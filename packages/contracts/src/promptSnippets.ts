@@ -17,6 +17,13 @@ export const PromptSnippetsState = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
 });
 export type PromptSnippetsState = typeof PromptSnippetsState.Type;
+export const PromptSnippetsListResult = Schema.Struct({
+  ...PromptSnippetsState.fields,
+  dismissedUsage: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ textKey: Schema.String, useCount: Schema.Number })),
+  ),
+});
+export type PromptSnippetsListResult = typeof PromptSnippetsListResult.Type;
 export const PromptSnippetUseInput = Schema.Struct({
   snippetId: Schema.String,
   query: Schema.String,

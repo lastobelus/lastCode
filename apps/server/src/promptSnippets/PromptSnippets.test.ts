@@ -6,6 +6,7 @@ import {
   TextGenerationError,
   type PromptSnippet,
 } from "@t3tools/contracts";
+import { promptSnippetTextKey } from "@t3tools/shared/promptSnippetSearch";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -418,7 +419,11 @@ it.effect(
       }).pipe(Effect.provide(serviceLayer));
       yield* Effect.gen(function* () {
         const service = yield* PromptSnippets.PromptSnippets;
-        expect((yield* service.list).snippets).toEqual([kept]);
+        const list = yield* service.listWithUsage;
+        expect(list.snippets).toEqual([kept]);
+        expect(list.dismissedUsage).toEqual([
+          { textKey: promptSnippetTextKey(savedSnippet.text), useCount: savedSnippet.useCount },
+        ]);
         const result = yield* service.discover();
         expect(result.lastError).toBeNull();
         expect(result.snippets).toHaveLength(2);
@@ -429,6 +434,7 @@ it.effect(
         expect(result.snippets.some((entry) => entry.text.includes("REVIEW this"))).toBe(false);
         yield* service.restore({ snippetId: savedSnippet.id });
         yield* service.restore({ snippetId: savedSnippet.id });
+        expect((yield* service.listWithUsage).dismissedUsage).toEqual([]);
         expect(
           (yield* service.list).snippets.find((entry) => entry.id === savedSnippet.id),
         ).toEqual(savedSnippet);

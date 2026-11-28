@@ -2,11 +2,13 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import {
   PromptSnippetsError,
+  type PromptSnippetsListResult,
   PromptSnippetsState,
   TextGenerationError,
   PromptSnippet,
   type PromptSnippetSaveInput,
 } from "@t3tools/contracts";
+import { promptSnippetTextKey } from "@t3tools/shared/promptSnippetSearch";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -140,6 +142,7 @@ export class PromptSnippets extends Context.Service<
   PromptSnippets,
   {
     readonly list: Effect.Effect<PromptSnippetsState>;
+    readonly listWithUsage: Effect.Effect<PromptSnippetsListResult>;
     readonly save: (
       input: PromptSnippetSaveInput,
     ) => Effect.Effect<PromptSnippet, PromptSnippetsError>;
@@ -205,11 +208,18 @@ const make = Effect.gen(function* () {
     ),
   );
   let discovering = false;
-  const list = Effect.sync(() => ({
+  const read = () => ({
     snippets: state.snippets,
     lastDiscoveryAt: state.lastDiscoveryAt,
     discovering,
     lastError: state.lastError,
+  });
+  const list = Effect.sync(read);
+  const listWithUsage = Effect.sync(() => ({
+    ...read(),
+    dismissedUsage: state.dismissed
+      .filter((snippet) => snippet.useCount > 0)
+      .map(({ text, useCount }) => ({ textKey: promptSnippetTextKey(text), useCount })),
   }));
   const persist = Effect.fn("PromptSnippets.persist")(
     function* (next: State) {
@@ -310,6 +320,7 @@ const make = Effect.gen(function* () {
   });
   return PromptSnippets.of({
     list,
+    listWithUsage,
     save: Effect.fn("PromptSnippets.save")(function* (input) {
       return yield* mutation.withPermits(1)(
         Effect.gen(function* () {

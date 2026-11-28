@@ -2,6 +2,7 @@ import {
   PromptSnippet,
   PromptSnippetSaveInput,
   PromptSnippetsState,
+  PromptSnippetsListResult,
   PromptSnippetUseInput,
   PromptSnippetDismissInput,
   PromptSnippetRestoreInput,
@@ -2898,7 +2899,7 @@ export const WsRpcGroup = RpcGroup.make(
   }),
   Rpc.make(WS_METHODS.promptSnippetsList, {
     payload: Schema.Struct({}),
-    success: PromptSnippetsState,
+    success: PromptSnippetsListResult,
     error: Schema.Union([PromptSnippetsError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.promptSnippetsRestore, {

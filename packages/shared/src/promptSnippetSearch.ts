@@ -1,5 +1,11 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils";
 import type { PromptSnippet } from "@t3tools/contracts";
 import { normalizeSearchQuery, scoreQueryMatch } from "./searchRanking.ts";
+
+/** Identifies a prompt in usage responses without returning dismissed text. */
+export const promptSnippetTextKey = (text: string): string =>
+  bytesToHex(sha256(utf8ToBytes(JSON.stringify(text))));
 
 function normalizeQuery(query: string): string {
   return normalizeSearchQuery(query).replace(/\s+/gu, " ");

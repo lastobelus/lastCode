@@ -1,4 +1,5 @@
-import { WS_METHODS, type EnvironmentId, type PromptSnippetsState } from "@t3tools/contracts";
+import { WS_METHODS, type EnvironmentId, type PromptSnippetsListResult } from "@t3tools/contracts";
+import { promptSnippetTextKey } from "@t3tools/shared/promptSnippetSearch";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
@@ -9,25 +10,29 @@ export function createPromptSnippetPickerList<E>(
   catalog: Atom.Atom<EnvironmentCatalogState>,
   list: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<AsyncResult.AsyncResult<PromptSnippetsState, E>>,
+  ) => Atom.Atom<AsyncResult.AsyncResult<PromptSnippetsListResult, E>>,
 ) {
   return Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const local = get(list(environmentId));
       const otherCounts = new Map<string, number>();
+      const addCount = (textKey: string, count: number) => {
+        otherCounts.set(textKey, (otherCounts.get(textKey) ?? 0) + count);
+      };
       for (const otherId of enabledEnvironmentIds(get(catalog))) {
         if (otherId === environmentId) continue;
         const other = get(list(otherId));
         if (!AsyncResult.isSuccess(other)) continue;
-        for (const snippet of other.value.snippets) {
-          otherCounts.set(snippet.text, (otherCounts.get(snippet.text) ?? 0) + snippet.useCount);
-        }
+        for (const { text, useCount } of other.value.snippets)
+          addCount(promptSnippetTextKey(text), useCount);
+        for (const { textKey, useCount } of other.value.dismissedUsage ?? [])
+          addCount(textKey, useCount);
       }
       if (otherCounts.size === 0) return local;
       return AsyncResult.map(local, (state) => ({
         ...state,
         snippets: state.snippets.map((snippet) => {
-          const otherCount = otherCounts.get(snippet.text) ?? 0;
+          const otherCount = otherCounts.get(promptSnippetTextKey(snippet.text)) ?? 0;
           return otherCount === 0
             ? snippet
             : { ...snippet, useCount: snippet.useCount + otherCount };

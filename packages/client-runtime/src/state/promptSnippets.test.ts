@@ -1,5 +1,10 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, type PromptSnippet, type PromptSnippetsState } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  type PromptSnippet,
+  type PromptSnippetsListResult,
+} from "@t3tools/contracts";
+import { promptSnippetTextKey } from "@t3tools/shared/promptSnippetSearch";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
@@ -37,7 +42,7 @@ function snippet(
   };
 }
 
-function library(...snippets: PromptSnippet[]): PromptSnippetsState {
+function library(...snippets: PromptSnippet[]): PromptSnippetsListResult {
   return { snippets, lastDiscoveryAt: null, discovering: false, lastError: null };
 }
 
@@ -53,7 +58,7 @@ it("totals matching prompt uses in either environment while keeping each library
   const secondPrompt = snippet("second-id", 1);
   const otherPrompt = snippet("first-id", 12, "Review this change.");
   const firstList = Atom.make(AsyncResult.success(library(firstPrompt)));
-  const secondList = Atom.make<AsyncResult.AsyncResult<PromptSnippetsState, string>>(
+  const secondList = Atom.make<AsyncResult.AsyncResult<PromptSnippetsListResult, string>>(
     AsyncResult.success(library(secondPrompt, otherPrompt)),
   );
   const pickerList = createPromptSnippetPickerList(catalog, (id) =>
@@ -67,6 +72,21 @@ it("totals matching prompt uses in either environment while keeping each library
     expect(prompts(first)).toEqual([{ ...firstPrompt, useCount: 9 }]);
     expect(prompts(second)).toEqual([{ ...secondPrompt, useCount: 9 }, otherPrompt]);
 
+    registry.set(
+      secondList,
+      AsyncResult.success(library({ ...secondPrompt, useCount: 2 }, otherPrompt)),
+    );
+    expect(prompts(first)).toEqual([{ ...firstPrompt, useCount: 10 }]);
+
+    registry.set(
+      secondList,
+      AsyncResult.success({
+        ...library(otherPrompt),
+        dismissedUsage: [{ textKey: promptSnippetTextKey(secondPrompt.text), useCount: 2 }],
+      }),
+    );
+    expect(prompts(first)).toEqual([{ ...firstPrompt, useCount: 10 }]);
+    expect(prompts(second)).toEqual([otherPrompt]);
     registry.set(
       secondList,
       AsyncResult.success(library({ ...secondPrompt, useCount: 2 }, otherPrompt)),
