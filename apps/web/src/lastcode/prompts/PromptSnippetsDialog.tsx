@@ -41,9 +41,7 @@ export function PromptSnippetsDialog(props: {
   readonly onInsert: (text: string) => boolean;
   readonly onReturnFocus: () => void;
 }) {
-  const library = useEnvironmentQuery(
-    promptSnippetsEnvironment.list({ environmentId: props.environmentId, input: {} }),
-  );
+  const library = useEnvironmentQuery(promptSnippetsEnvironment.list(props.environmentId));
   const save = useAtomCommand(promptSnippetsEnvironment.save);
   const canSave = useAtomValue(promptSnippetsEnvironment.save.permissionAtom(props.environmentId));
   const recordUse = useAtomCommand(promptSnippetsEnvironment.recordUse, { reportFailure: false });

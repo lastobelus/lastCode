@@ -29,7 +29,8 @@ rewordings of one instruction merge into a single entry, while prompts that
 differ in a detail stay separate. **Find new prompts** runs discovery now.
 Discovery keeps your shorthand instead of expanding it. The picker remembers
 what you typed before choosing a prompt and ranks that prompt higher when you
-type it again.
+type it again. Usage counts combine matching saved prompt text across your
+connected environments, including past uses of dismissed copies.
 
 Choose **Edit prompts** or press **Ctrl+,** to open the editor. Search the list,
 select a prompt, and save changes to its title or text. **Cmd+1** to **5** or

@@ -57,6 +57,7 @@ import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import { createFilesystemEnvironmentAtoms } from "./filesystem.ts";
 import { createIssueEnvironmentAtoms, createMergedIssueListAtoms } from "./issues.ts";
+import { createEnvironmentCatalogAtoms } from "./connections.ts";
 import { createPromptSnippetsEnvironmentAtoms } from "./promptSnippets.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentShellState } from "./shell.ts";
@@ -1630,10 +1631,11 @@ describe("environment query lifecycle", () => {
             },
           } as unknown as RpcSession.RpcSession,
         });
-        const atom = createPromptSnippetsEnvironmentAtoms(harness.runtime).list({
-          environmentId: QUERY_ENVIRONMENT.environmentId,
-          input: {},
-        });
+        const catalog = createEnvironmentCatalogAtoms(harness.runtime);
+        const atom = createPromptSnippetsEnvironmentAtoms(
+          harness.runtime,
+          catalog.catalogValueAtom,
+        ).list(QUERY_ENVIRONMENT.environmentId);
         const registry = AtomRegistry.make();
         const unmount = registry.mount(atom);
         yield* Effect.addFinalizer(() =>

@@ -46,9 +46,7 @@ export function PromptSnippetSheet(props: {
   const [wide, setWide] = useState(false);
   const closePending = useRef(false);
   const searchRef = useRef<TextInputInstance>(null);
-  const state = useEnvironmentQuery(
-    promptSnippetsEnvironment.list({ environmentId: props.environmentId, input: {} }),
-  );
+  const state = useEnvironmentQuery(promptSnippetsEnvironment.list(props.environmentId));
   const recordUse = useAtomCommand(promptSnippetsEnvironment.recordUse, { reportFailure: false });
   const discover = useAtomCommand(promptSnippetsEnvironment.discover);
   const dismiss = useAtomCommand(promptSnippetsEnvironment.dismiss);
