@@ -1,13 +1,47 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type EnvironmentId, type PromptSnippetsState } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { enabledEnvironmentIds, type EnvironmentCatalogState } from "./connections.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+
+export function createPromptSnippetPickerList<E>(
+  catalog: Atom.Atom<EnvironmentCatalogState>,
+  list: (
+    environmentId: EnvironmentId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<PromptSnippetsState, E>>,
+) {
+  return Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const local = get(list(environmentId));
+      const otherCounts = new Map<string, number>();
+      for (const otherId of enabledEnvironmentIds(get(catalog))) {
+        if (otherId === environmentId) continue;
+        const other = get(list(otherId));
+        if (!AsyncResult.isSuccess(other)) continue;
+        for (const snippet of other.value.snippets) {
+          otherCounts.set(snippet.text, (otherCounts.get(snippet.text) ?? 0) + snippet.useCount);
+        }
+      }
+      if (otherCounts.size === 0) return local;
+      return AsyncResult.map(local, (state) => ({
+        ...state,
+        snippets: state.snippets.map((snippet) => {
+          const otherCount = otherCounts.get(snippet.text) ?? 0;
+          return otherCount === 0
+            ? snippet
+            : { ...snippet, useCount: snippet.useCount + otherCount };
+        }),
+      }));
+    }).pipe(Atom.withLabel(`prompt-snippets:picker:${environmentId}`)),
+  );
+}
 
 export function createPromptSnippetsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  catalog: Atom.Atom<EnvironmentCatalogState>,
 ) {
-  const list = createEnvironmentRpcQueryAtomFamily(runtime, {
+  const localList = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "prompt-snippets:list",
     tag: WS_METHODS.promptSnippetsList,
     staleTimeMs: 0,
@@ -15,13 +49,15 @@ export function createPromptSnippetsEnvironmentAtoms<R, E>(
     refreshIntervalMs: 2_000,
   });
   return {
-    list,
+    list: createPromptSnippetPickerList(catalog, (environmentId) =>
+      localList({ environmentId, input: {} }),
+    ),
     save: createEnvironmentRpcCommand(runtime, {
       label: "prompt-snippets:save",
       tag: WS_METHODS.promptSnippetsSave,
       onSuccess: (target, registry) =>
         Effect.sync(() =>
-          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+          registry.refresh(localList({ environmentId: target.environmentId, input: {} })),
         ),
     }),
     recordUse: createEnvironmentRpcCommand(runtime, {
@@ -29,7 +65,7 @@ export function createPromptSnippetsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.promptSnippetsRecordUse,
       onSuccess: (target, registry) =>
         Effect.sync(() =>
-          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+          registry.refresh(localList({ environmentId: target.environmentId, input: {} })),
         ),
     }),
     restore: createEnvironmentRpcCommand(runtime, {
@@ -37,7 +73,7 @@ export function createPromptSnippetsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.promptSnippetsRestore,
       onSuccess: (target, registry) =>
         Effect.sync(() =>
-          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+          registry.refresh(localList({ environmentId: target.environmentId, input: {} })),
         ),
     }),
     dismiss: createEnvironmentRpcCommand(runtime, {
@@ -45,7 +81,7 @@ export function createPromptSnippetsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.promptSnippetsDismiss,
       onSuccess: (target, registry) =>
         Effect.sync(() =>
-          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+          registry.refresh(localList({ environmentId: target.environmentId, input: {} })),
         ),
     }),
     discover: createEnvironmentRpcCommand(runtime, {
@@ -53,7 +89,7 @@ export function createPromptSnippetsEnvironmentAtoms<R, E>(
       tag: WS_METHODS.promptSnippetsDiscover,
       onSuccess: (target, registry) =>
         Effect.sync(() =>
-          registry.refresh(list({ environmentId: target.environmentId, input: {} })),
+          registry.refresh(localList({ environmentId: target.environmentId, input: {} })),
         ),
     }),
   };
