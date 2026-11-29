@@ -92,7 +92,7 @@ const nextPublishedState = (emit: () => void) =>
   });
 
 describe("DesktopUpdates", () => {
-  it.effect("keeps an available local build actionable during a menu checkpoint request", () => {
+  it.effect("keeps an available local build actionable during a checkpoint request", () => {
     const harness = makeHarness({
       localNightliesEnabled: true,
       localInspect: (_version, requestCheckpoint) =>
@@ -113,7 +113,7 @@ describe("DesktopUpdates", () => {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
         const available = yield* updates.getState;
-        const requested = yield* updates.check("menu");
+        const requested = yield* updates.check("checkpoint-request");
         assert.equal(requested.state.status, "available");
         assert.equal(requested.state.availableVersion, available.availableVersion);
         assert.deepEqual(requested.state.releaseNotes, available.releaseNotes);
@@ -141,9 +141,14 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        const requested = yield* updates.check("menu");
+        const configured = yield* updates.getState;
+        yield* TestClock.adjust(Duration.millis(1));
+        const requested = yield* updates.check("checkpoint-request");
         assert.equal(requested.state.status, "idle");
         assert.include(requested.state.message ?? "", "Checkpoint requested");
+        // Requesting a checkpoint inspected nothing, so the last successful check stands.
+        assert.isDefined(configured.checkSucceededAt);
+        assert.equal(requested.state.checkSucceededAt, configured.checkSucceededAt);
         const inspected = yield* updates.check("poll");
         assert.equal(inspected.state.status, "up-to-date");
         assert.isNull(inspected.state.message);
@@ -194,12 +199,12 @@ describe("DesktopUpdates", () => {
           const updates = yield* DesktopUpdates.DesktopUpdates;
           yield* updates.configure;
           assert.equal((yield* updates.getState).errorContext, "check");
-          const recovered = yield* updates.check("menu");
+          const recovered = yield* updates.check("checkpoint-request");
           assert.isTrue(recovered.checkpointRequested);
           assert.equal(recovered.state.status, "idle");
           assert.isNull(recovered.state.errorContext);
           assert.include(recovered.state.message ?? "", "Checkpoint requested");
-          const discovered = yield* updates.check("menu");
+          const discovered = yield* updates.check("checkpoint-request");
           assert.isTrue(discovered.checkpointRequested);
           assert.equal(discovered.state.status, "available");
           assert.equal(discovered.state.availableVersion, "1.2.3-nightly.20260814.1089.1");
@@ -232,6 +237,7 @@ describe("DesktopUpdates", () => {
         assert.isTrue(requests.every((requested) => !requested));
         requests.length = 0;
         for (const reason of [
+          "checkpoint-request",
           "web-ui",
           "menu",
           "poll",
@@ -242,7 +248,7 @@ describe("DesktopUpdates", () => {
           const result = yield* updates.check(reason);
           assert.isTrue(result.checked);
         }
-        assert.deepEqual(requests, [true, true, false, false, false, false]);
+        assert.deepEqual(requests, [true, false, false, false, false, false, false]);
         yield* updates.setShowAndInstallLocalNightlies(false);
         requests.length = 0;
         yield* updates.check("web-ui");
@@ -274,7 +280,7 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
-        const result = yield* updates.check("web-ui");
+        const result = yield* updates.check("checkpoint-request");
         assert.equal(result.error, "Could not request checkpoint.");
         assert.equal(result.state.status, "error");
         assert.equal(result.state.errorContext, "check");
@@ -383,12 +389,16 @@ describe("DesktopUpdates", () => {
             assert.equal(prior.status, priorKind);
           }
           yield* TestClock.adjust(Duration.millis(1));
-          const requested = yield* updates.check("menu");
+          const requested = yield* updates.check("checkpoint-request");
           assert.isTrue(requested.checked);
           assert.isFalse(requested.checkpointRequested);
           assert.equal(requested.error, "Could not request checkpoint.");
           assert.notEqual(requested.state.checkedAt, prior.checkedAt);
-          assert.deepEqual({ ...requested.state, checkedAt: prior.checkedAt }, prior);
+          assert.isDefined(prior.checkSucceededAt);
+          assert.deepEqual(
+            { ...requested.state, checkedAt: prior.checkedAt },
+            { ...prior, refreshFailure: "Could not request checkpoint." },
+          );
           assert.deepEqual(yield* updates.getState, requested.state);
 
           if (priorKind === "available" || priorKind === "failed-build") {
@@ -452,6 +462,7 @@ describe("DesktopUpdates", () => {
         {
           version: "1.2.4-nightly.20260814.1090",
           heading: "LastCode changes",
+          release: { tag: "lastcode/checkpoint/v1.2.4-nightly.20260814.1090" },
           items: ["feat(lastcode): new workflow"],
           totalItems: 3,
           summaries: ["…and 2 more LastCode changes"],
@@ -459,6 +470,7 @@ describe("DesktopUpdates", () => {
         {
           version: "1.2.4-nightly.20260814.1090",
           heading: "Upstream changes",
+          release: { upstream: true },
           items: ["fix(web): newest upstream fix"],
           totalItems: 2,
           summaries: ["…and 1 more change"],
@@ -466,6 +478,7 @@ describe("DesktopUpdates", () => {
         {
           version: "1.2.4-nightly.20260814.1089",
           heading: "Upstream changes in 1.2.4-nightly.20260814.1089",
+          release: { upstream: true },
           items: ["fix(server): earlier upstream fix"],
           totalItems: 1,
           summaries: ["3 older nightlies not shown"],
@@ -502,6 +515,7 @@ describe("DesktopUpdates", () => {
         {
           version: "1.2.4-nightly.20260814.1090",
           heading: "LastCode changes",
+          release: { tag: "lastcode/checkpoint/v1.2.4-nightly.20260814.1090" },
           items: [],
           totalItems: 0,
           summaries: ["Couldn’t determine changes from this installed build."],
@@ -736,7 +750,7 @@ describe("DesktopUpdates", () => {
         assert.equal(failed.localBuildProgress?.phase, "Building DMG");
         assert.equal(failed.localBuildFailure?.errorKind, "packaging");
 
-        const requested = yield* updates.check("menu");
+        const requested = yield* updates.check("checkpoint-request");
         assert.deepEqual({ ...requested.state, checkedAt: failed.checkedAt }, failed);
 
         const retry = yield* updates.download;
@@ -908,7 +922,7 @@ describe("DesktopUpdates", () => {
           const failed = yield* updates.getState;
           assert.equal(failed.status, "downloaded");
           assert.equal(failed.errorContext, "install");
-          const requested = yield* updates.check("menu");
+          const requested = yield* updates.check("checkpoint-request");
           assert.isTrue(requested.checkpointRequested);
           assert.deepEqual({ ...requested.state, checkedAt: failed.checkedAt }, failed);
           const retried = yield* updates.install;
@@ -2141,6 +2155,8 @@ describe("DesktopUpdates", () => {
       Effect.gen(function* () {
         const updates = yield* DesktopUpdates.DesktopUpdates;
         yield* updates.configure;
+        const configured = yield* updates.getState;
+        yield* TestClock.adjust(Duration.millis(1));
         // A backed-out switch's download keeps reporting progress until it finishes.
         harness.emit("download-progress", { percent: 40 });
         yield* flushCallbacks;
@@ -2150,6 +2166,9 @@ describe("DesktopUpdates", () => {
         const state = yield* updates.getState;
         assert.equal(state.downloadedVersion, null);
         assert.notEqual(state.status, "downloading");
+        // The finished download inspected nothing, so it is not a fresher check.
+        assert.equal(state.checkSucceededAt, configured.checkSucceededAt);
+        assert.equal(state.refreshFailure, configured.refreshFailure);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });

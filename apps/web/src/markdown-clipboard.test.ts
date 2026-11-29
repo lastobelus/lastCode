@@ -187,13 +187,16 @@ describe("serializeRenderedMarkdownFragment", () => {
     ["\t", ""],
     [" \t", ""],
   ])("preserves hard breaks while tidying trailing whitespace %j", (trailing, expected) => {
+    const href = "https://example.com/repo/src/example.ts";
     const container = new FakeElement("DIV").append(
-      new FakeElement("BUTTON", [], {
-        "data-markdown-copy": `[src/${trailing}\nexample.ts](/repo/src/example.ts)`,
-      }),
+      new FakeElement("A", [], { href }).append(
+        new FakeText(`src/${trailing}`),
+        new FakeElement("BR"),
+        new FakeText("example.ts"),
+      ),
     );
     expect(serializeRenderedMarkdownFragment(asNode(container))).toBe(
-      `[src/${expected}\nexample.ts](/repo/src/example.ts)`,
+      `[src/${expected}\nexample.ts](${href})`,
     );
   });
 
