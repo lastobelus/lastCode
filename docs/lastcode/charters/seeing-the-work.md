@@ -8,6 +8,9 @@ paths:
   - apps/desktop/src/preview/
   - apps/web/src/browser/
   - apps/web/src/components/preview/
+  - apps/web/src/components/files/WorkspaceBrowserPreview.tsx
+  - apps/web/src/components/files/FilePreviewPanel.tsx
+  - apps/web/src/components/files/BrowserDocumentFrame.tsx
   - apps/server/src/device/
   - apps/server/src/mcp/toolkits/device/
   - apps/web/src/components/device/
@@ -34,6 +37,11 @@ An agent can check its own work in a real browser or simulator without taking ov
 - The user can see which processes a thread is keeping alive and stop them.
 - A broken preview asks the owning thread to recover it, from whichever client the user is on.
 - Links to other threads opened from a preview go to that thread.
+
+### Workspace file previews
+
+- An open HTML preview keeps its scroll position and form input through agent edits and access renewal. Reload preview shows the latest version, even after a long reading session. A PDF preview reloads when the file changes or the user reloads it. Renewing access for the same PDF revision leaves the document open, and the in-app viewer restores the page, scroll position and zoom when it loads a new revision.
+- If a lost connection interrupts authorization for an HTML preview, the preview retries when the environment reconnects. Reconnecting on its own leaves an already open HTML document in place.
 
 ### Browser profiles, import and annotations
 
