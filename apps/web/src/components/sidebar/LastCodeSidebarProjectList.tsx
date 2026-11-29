@@ -3,9 +3,13 @@ import { DndContext } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
+import { T } from "gt-react";
+import { FolderIcon } from "lucide-react";
+import { useClientSetting } from "../../hooks/useSettings";
+import { lastcodeSidebarScaleStyle } from "../../lastcodeSidebarScale";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { LastCodeSidebarProject } from "./LastCodeSidebarProject";
-import type { LastCodeProjectDragHandle } from "./LastCodeProjectHeader";
+import { LastCodeProjectDisclosure, type LastCodeProjectDragHandle } from "./LastCodeProjectHeader";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useLastCodeProjectSorting } from "./useLastCodeProjectSorting";
 import { useLastCodeSidebarListAnimation } from "./useLastCodeSidebarListAnimation";
@@ -41,7 +45,11 @@ function SortableProjectItem({
 interface Props {
   projects: readonly SidebarProjectSnapshot[];
   threadIndex?: ComponentProps<typeof LastCodeSidebarProject>["threadIndex"];
-  threadOnlyProjects?: readonly SidebarProjectSnapshot[];
+  temporarySection?: {
+    project: SidebarProjectSnapshot;
+    expanded: boolean;
+    onExpandedChange: (expanded: boolean) => void;
+  };
   orderedProjectKeys: readonly string[];
   activeRoute: { projectKey: string | null; threadKey: string | null };
   expandedLists: ReadonlySet<string>;
@@ -59,9 +67,11 @@ export function LastCodeSidebarProjectList(props: Props) {
     onExpandedChange,
     jumpLabels,
     newThread,
+    temporarySection,
   } = props;
   const sorting = useLastCodeProjectSorting(projects, orderedProjectKeys);
   const animate = useLastCodeSidebarListAnimation();
+  const scale = useClientSetting("legacySidebarScale");
   const { gestures } = sorting;
   const renderProject = (
     project: SidebarProjectSnapshot,
@@ -81,9 +91,31 @@ export function LastCodeSidebarProjectList(props: Props) {
       threadsOnly={threadsOnly}
     />
   );
-  const threadOnlyRows = props.threadOnlyProjects?.map((project) => (
-    <SidebarMenuItem key={project.projectKey}>{renderProject(project, null, true)}</SidebarMenuItem>
-  ));
+  const temporaryRow = temporarySection && (
+    <SidebarMenuItem key={temporarySection.project.projectKey}>
+      <div
+        data-lastcode-sidebar-scale={scale}
+        style={{
+          ...lastcodeSidebarScaleStyle(scale),
+          marginLeft: "calc(8px * var(--lastcode-sidebar-content-zoom) - 8px)",
+        }}
+      >
+        <SidebarMenuButton
+          size="tree"
+          render={<button type="button" />}
+          aria-expanded={temporarySection.expanded}
+          onClick={() => temporarySection.onExpandedChange(!temporarySection.expanded)}
+        >
+          <LastCodeProjectDisclosure expanded={temporarySection.expanded} status={null} />
+          <FolderIcon aria-hidden />
+          <span className="truncate text-sm font-medium text-sidebar-foreground/90">
+            <T>Temporary projects</T>
+          </span>
+        </SidebarMenuButton>
+      </div>
+      {temporarySection.expanded && renderProject(temporarySection.project, null, true)}
+    </SidebarMenuItem>
+  );
   if (sorting.manual)
     return (
       <DndContext
@@ -105,7 +137,7 @@ export function LastCodeSidebarProjectList(props: Props) {
               </SortableProjectItem>
             ))}
           </SortableContext>
-          {threadOnlyRows}
+          {temporaryRow}
         </SidebarMenu>
       </DndContext>
     );
@@ -114,7 +146,7 @@ export function LastCodeSidebarProjectList(props: Props) {
       {projects.map((project) => (
         <SidebarMenuItem key={project.projectKey}>{renderProject(project, null)}</SidebarMenuItem>
       ))}
-      {threadOnlyRows}
+      {temporaryRow}
     </SidebarMenu>
   );
 }

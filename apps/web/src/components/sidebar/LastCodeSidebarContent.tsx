@@ -1,5 +1,7 @@
 import { T } from "gt-react";
 import { useState } from "react";
+import { useAtom } from "@effect/atom-react";
+import { showTemporaryProjectsAtom } from "@t3tools/client-runtime/state/temporary-projects";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useClientSetting } from "../../hooks/useSettings";
@@ -39,12 +41,19 @@ function EmptyProjects() {
 /** Collection composition owns expansion once, shared by rendered rows and root navigation. */
 export function LastCodeSidebarContent() {
   const { grouping, presentation } = useLastCodeSidebarEnvironments();
-  const { sortedProjects, threadOnlyProjects, orderedProjectKeys, resolveProjectKey, index } =
-    useLastCodeSidebarProjects(grouping);
+  const [showTemporary, setShowTemporary] = useAtom(showTemporaryProjectsAtom);
+  const {
+    sortedProjects,
+    pickerProjects,
+    temporarySection,
+    orderedProjectKeys,
+    resolveProjectKey,
+    index,
+  } = useLastCodeSidebarProjects(grouping, showTemporary);
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(() => new Set());
   const navigation = useLastCodeSidebarNavigation(
     sortedProjects,
-    threadOnlyProjects,
+    showTemporary ? temporarySection : null,
     index,
     expandedLists,
   );
@@ -80,7 +89,7 @@ export function LastCodeSidebarContent() {
         <SidebarContent
           fixedHeader={
             <LastCodeSidebarSearch
-              projects={sortedProjects}
+              projects={pickerProjects}
               shortcutLabel={navigation.commandPaletteShortcutLabel}
             />
           }
@@ -93,7 +102,13 @@ export function LastCodeSidebarContent() {
             <LastCodeSidebarProjectList
               projects={sortedProjects}
               threadIndex={index}
-              threadOnlyProjects={threadOnlyProjects}
+              {...(temporarySection && {
+                temporarySection: {
+                  project: temporarySection,
+                  expanded: showTemporary,
+                  onExpandedChange: setShowTemporary,
+                },
+              })}
               orderedProjectKeys={orderedProjectKeys}
               activeRoute={activeRoute}
               expandedLists={expandedLists}
@@ -101,7 +116,7 @@ export function LastCodeSidebarContent() {
               jumpLabels={navigation.visibleThreadJumpLabelByKey}
               newThread={newThread}
             />
-            {sortedProjects.length === 0 && threadOnlyProjects.length === 0 && <EmptyProjects />}
+            {sortedProjects.length === 0 && temporarySection === null && <EmptyProjects />}
           </SidebarGroup>
         </SidebarContent>
       </LastCodeSidebarPresentationProvider>

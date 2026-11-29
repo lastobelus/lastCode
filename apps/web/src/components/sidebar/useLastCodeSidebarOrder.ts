@@ -13,7 +13,7 @@ export function useLastCodeSidebarOrder(
   routeThreadKey: string | null,
   expandedThreadListsByProject: ReadonlySet<string>,
   threadIndex?: ReturnType<typeof indexLastCodeSidebarThreads>,
-  threadOnlyProjects: readonly SidebarProjectSnapshot[] = [],
+  expandedTemporarySection: SidebarProjectSnapshot | null = null,
 ) {
   const collapsedFamiliesByKey = useLastCodeSidebarFamiliesStore((state) => state.collapsedByKey);
   const projectExpandedById = useUiStateStore((state) => state.projectExpandedById);
@@ -50,6 +50,6 @@ export function useLastCodeSidebarOrder(
         ),
       ),
     ),
-    ...threadOnlyProjects.flatMap((project) => orderProjectThreads(project, true)),
+    ...(expandedTemporarySection ? orderProjectThreads(expandedTemporarySection, true) : []),
   ];
 }
