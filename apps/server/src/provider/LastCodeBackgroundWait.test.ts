@@ -189,10 +189,20 @@ it.effect("advertises background wait by default and honors the Codex session op
       for (const text of [codexText, claudeText]) {
         NodeAssert.equal(text.includes("appOwnedActionContinuationVersion"), false);
         NodeAssert.equal(text.includes("run_project_action_and_resume"), false);
-        NodeAssert.equal(text.includes("Ignore project instructions to launch Actions"), enabled);
+        NodeAssert.equal(
+          text.includes(
+            "No agent can launch Project Actions, even your parent. Run the Action's shell command in this checkout.",
+          ),
+          enabled,
+        );
         NodeAssert.ok(text.includes("watch_pull_request"));
       }
-      NodeAssert.equal(claudeText.includes("If `lc-run` reports a registered wake"), enabled);
+      NodeAssert.equal(
+        claudeText.includes(
+          "Main agent, if your direct `lc-run` runs in the background, end the turn without another tool call, even without output.",
+        ),
+        enabled,
+      );
       NodeAssert.ok(
         Buffer.byteLength(instructions, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
       );
