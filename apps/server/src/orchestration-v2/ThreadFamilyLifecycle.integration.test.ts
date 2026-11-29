@@ -652,10 +652,16 @@ it.layer(TestLayer)("thread family lifecycle", (it) => {
         });
         const result = yield* Effect.exit(h.command(type, "protected-family"));
         assert.isTrue(Exit.isFailure(result));
-        const root = yield* h.store.getThread(rootId);
-        assert.isNull(root.archivedAt);
-        assert.isNull(root.deletedAt);
-        assert.isNull((yield* h.store.getThread(nativeId)).archivedAt);
+        for (const threadId of [rootId, nativeId, nestedId]) {
+          const thread = yield* h.store.getThread(threadId);
+          assert.isNull(thread.archivedAt);
+          assert.isNull(thread.deletedAt);
+        }
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        assert.deepEqual(
+          yield* outbox.listByCommandId(CommandId.make(`protected-family:${rootId}`)),
+          [],
+        );
       }),
   );
 });

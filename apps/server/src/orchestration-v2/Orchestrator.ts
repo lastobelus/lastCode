@@ -1,4 +1,5 @@
 import { makeLastCodeArchivePlanner } from "./LastCodeArchivePlanner.ts";
+import { makeThreadFamilyDeletion } from "./LastCodeThreadFamilyDeletion.ts";
 import { ArchiveTemporaryProjects } from "./LastCodeArchiveTemporaryProjects.ts";
 import { makeLastCodeThreadPromotion, threadPlacementParentId } from "./LastCodeThreadPromotion.ts";
 import { planGroupThreadUse } from "./planGroupThreadUse.ts";
@@ -295,7 +296,7 @@ import {
   isForkableSourceRunStatus,
   ThreadForkServiceV2,
 } from "./ThreadForkService.ts";
-import { planThreadDeletion, threadTerminalSessionTargets } from "./ThreadDeletion.ts";
+import { threadTerminalSessionTargets } from "./ThreadDeletion.ts";
 import {
   isThreadPlacementReleaseCommand,
   isGroupedCreatorThread,
@@ -19479,162 +19480,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         break;
       }
-      case "thread.delete": {
-        // A message committed since the client checked keeps the thread.
-        if (command.onlyIfUnused === true) {
-          const usage = yield* projectionStore
-            .getThreadRecords(command.threadId, ["runs", "messages"])
-            .pipe(mapDispatchError(command));
-          if (usage.runs.length > 0 || usage.messages.length > 0) {
-            return { events: [], effects: [] };
-          }
-        }
-        const projection = yield* projectionStore
-          .getThreadRecords(command.threadId, [
-            "runs",
-            "attempts",
-            "nodes",
-            "runtimeRequests",
-            "subagents",
-            "providerSessions",
-            "providerThreads",
-          ])
-          .pipe(
-            Effect.mapError(
-              (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-            ),
-          );
-        if (projection.thread.persistent === true) {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: `Thread ${command.threadId} is persistent. Disable or replace its protection before deleting it.`,
-          });
-        }
-        const familyIds = new Set([...(yield* ownedThreadFamily(command)), ...sideChatIds]);
-        const now = yield* DateTime.now;
-        let worktreeCleanup = projection.thread.worktreeCleanup ?? null;
-        if (command.deleteWorktree === true && projection.thread.deletedAt === null) {
-          const project = yield* projects
-            .get(projection.thread.projectId)
-            .pipe(mapDispatchError(command));
-          if (Option.isNone(project)) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "The thread project is missing.",
-            });
-          }
-          const shell = yield* projectionStore.getShellSnapshot().pipe(mapDispatchError(command));
-          const activeProjects = yield* projects.list().pipe(mapDispatchError(command));
-          const planned = WorktreeCleanupPolicy.planDeletionWorktreeCleanup({
-            thread: projection.thread,
-            deleteWorktree: true,
-            ...(command.repositoryKey === undefined
-              ? {}
-              : { repositoryKey: command.repositoryKey }),
-            repositoryRoot: project.value.workspaceRoot,
-            projects: activeProjects.map((project) => ({
-              id: project.projectId,
-              workspaceRoot: project.workspaceRoot,
-            })),
-            activeThreads: [...shell.threads, ...shell.archivedThreads].filter(
-              (thread) => thread.id === command.threadId || !familyIds.has(thread.id),
-            ),
-            cleanupOwners: (yield* projectionStore.getWorktreeCleanupThreads.pipe(
-              mapDispatchError(command),
-            )).map((thread) => ({
-              id: thread.id,
-              worktreeCleanup: thread.worktreeCleanup ?? null,
-            })),
-            now: DateTime.formatIso(now),
-          });
-          if (Result.isFailure(planned)) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: planned.failure,
-            });
-          }
-          worktreeCleanup = planned.success;
-        }
-        yield* disposeOwnedWatches(command, command.threadId, events, "lifecycle");
-        const watchProjection = yield* getProjectionWithPendingEvents(
-          command.threadId,
-          events,
-        ).pipe(mapDispatchError(command));
-        const deletion = yield* mapDispatchError(command)(
-          planThreadDeletion({
-            command,
-            projection: {
-              ...watchProjection,
-              thread: { ...watchProjection.thread, worktreeCleanup },
-            },
-            attachmentIds: yield* projectionStore
-              .getThreadAttachmentIds(command.threadId)
-              .pipe(mapDispatchError(command)),
-            now,
-            idAllocator,
-          }),
-        );
-        const familyEvents = [...deletion.events];
-        const familyEffects = [...deletion.effects];
-        for (const threadId of familyIds) {
-          if (threadId === command.threadId) continue;
-          const child = yield* projectionStore
-            .getThreadRecords(threadId, [
-              "runs",
-              "attempts",
-              "nodes",
-              "runtimeRequests",
-              "subagents",
-              "providerSessions",
-              "providerThreads",
-            ])
-            .pipe(mapDispatchError(command));
-          if (child.thread.deletedAt !== null) continue;
-          if (child.thread.persistent === true) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: `Thread ${threadId} is persistent. Disable its protection before deleting its parent.`,
-            });
-          }
-          yield* disposeOwnedWatches(command, threadId, events, "lifecycle");
-          const watchChild = yield* getProjectionWithPendingEvents(threadId, events).pipe(
-            mapDispatchError(command),
-          );
-          const childDeletion = yield* planThreadDeletion({
-            command: {
-              type: "thread.delete",
-              commandId: CommandId.make(
-                `${command.commandId}:${sideChatIds.includes(threadId) ? "side-chat" : "owned"}:${threadId}`,
-              ),
-              threadId,
-            },
-            projection: watchChild,
-            attachmentIds: yield* projectionStore
-              .getThreadAttachmentIds(threadId)
-              .pipe(mapDispatchError(command)),
-            now,
-            idAllocator,
-          }).pipe(mapDispatchError(command));
-          familyEvents.push(...childDeletion.events);
-          familyEffects.push(...childDeletion.effects);
-        }
-        return {
-          events: [...(yield* Ref.get(events)), ...familyEvents],
-          effects: [...(yield* Ref.get(effects)), ...familyEffects],
-          // A continuation would hold off the purge, and a late title would bring text back.
-          cancelUnsettledEffects: {
-            effectTypes: ["provider-runtime.continue", "thread-title.generate"],
-            threadIds: familyEvents
-              .filter((event) => event.type === "thread.deleted")
-              .map((event) => event.threadId),
-            reason: "Thread deleted.",
-          },
-        };
-      }
+      case "thread.delete":
+        return yield* planThreadFamilyDeletion(command, sideChatIds, events, effects);
       case "thread.archive":
       case "thread.archive.complete":
       case "thread.archive.fail":
@@ -21489,6 +21336,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : cause,
       ),
     );
+  });
+
+  const planThreadFamilyDeletion = yield* makeThreadFamilyDeletion({
+    OrchestratorDispatchError,
+    OrchestratorProjectionError,
+    mapDispatchError,
+    ownedThreadFamily,
+    disposeOwnedWatches,
+    getProjectionWithPendingEvents,
   });
 
   const archiveProjects = yield* Effect.serviceOption(ArchiveTemporaryProjects);
