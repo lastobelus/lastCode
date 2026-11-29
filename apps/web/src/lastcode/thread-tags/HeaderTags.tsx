@@ -1,16 +1,12 @@
 import { T, useGT } from "gt-react";
-import { useAtomValue } from "@effect/atom-react";
-import { CommandId, type ScopedThreadRef } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useState } from "react";
-import { randomUUID } from "../../lib/utils";
 import { XIcon } from "lucide-react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useQuietThreadShell } from "../../state/entities";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
-import { setThreadTag } from "./state";
 import { TagPicker } from "./TagPicker";
+import { useThreadTagMutation } from "./useThreadTagMutation";
 
 const tagStyle =
   "group inline-flex min-w-0 shrink-0 items-center rounded-sm border border-transparent px-1 text-foreground/30 hover:border-border/50 hover:bg-foreground/5 hover:text-foreground/80 focus-within:border-border/50 focus-within:bg-foreground/5 focus-within:text-foreground/80";
@@ -28,38 +24,9 @@ export function HeaderTags({ threadRef }: { readonly threadRef: ScopedThreadRef 
 function HeaderTagsContent({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
   const thread = useQuietThreadShell(threadRef);
-  const canEdit = useAtomValue(setThreadTag.permissionAtom(threadRef.environmentId));
-  const update = useAtomCommand(setThreadTag, { reportFailure: false });
   const [open, setOpen] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { canEdit, saving, error, change } = useThreadTagMutation(threadRef, () => setOpen(true));
   if (!thread) return null;
-
-  async function change(tag: string, tagged: boolean) {
-    if (saving || !canEdit) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const result = await update({
-        environmentId: threadRef.environmentId,
-        input: {
-          type: "thread.tag.set",
-          commandId: CommandId.make(randomUUID()),
-          threadId: threadRef.threadId,
-          tag,
-          tagged,
-        },
-      });
-      if (AsyncResult.isFailure(result)) {
-        setError(gt("Could not update this tag. Try again."));
-        setOpen(true);
-      }
-    } catch {
-      setError(gt("Could not update this tag. Try again."));
-      setOpen(true);
-    }
-    setSaving(false);
-  }
 
   return (
     <div

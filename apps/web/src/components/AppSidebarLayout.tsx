@@ -1,4 +1,5 @@
 import { TagSidebarResults, useActiveTagFilter } from "../lastcode/thread-tags/TagSidebar";
+import { SidebarThreadTagEditor } from "../lastcode/thread-tags/SidebarThreadTagEditor";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -548,6 +549,7 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <SidebarThreadTagEditor />
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}

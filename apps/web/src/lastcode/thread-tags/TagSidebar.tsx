@@ -9,6 +9,7 @@ import {
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { XIcon } from "lucide-react";
+import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useEffect, useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
@@ -33,6 +34,7 @@ import { Switch } from "../../components/ui/switch";
 import { useTagEnvironmentIds, useTagFilterStore } from "./state";
 import { tagResultRows, tagResultShells } from "./query";
 import { TagThreadRow } from "./TagThreadRow";
+import { showSidebarThreadTagMenu } from "./sidebarThreadTagMenu";
 
 export function useActiveTagFilter() {
   const enabled = useClientSettings((settings) => settings.lastcodeThreadTagsSidebarEnabled);
@@ -166,7 +168,12 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
                 />
               );
               return (
-                <SidebarMenuItem key={`${environmentId}/${thread.id}`}>
+                <SidebarMenuItem
+                  key={`${environmentId}/${thread.id}`}
+                  tabIndex={archived ? 0 : undefined}
+                  onContextMenu={(event) => void showSidebarThreadTagMenu(event, thread)}
+                  onKeyDown={openContextMenuFromKeyboard}
+                >
                   {archived ? (
                     <div className="px-2 py-1.5 text-sm">{label}</div>
                   ) : (
