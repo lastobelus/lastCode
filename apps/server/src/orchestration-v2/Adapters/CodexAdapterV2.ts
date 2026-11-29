@@ -58,6 +58,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LASTCODE_AGENT_STATE_DIR_ENV } from "@t3tools/shared/lastcodeAgentEnvironment";
 import {
   COMPUTER_USE_TOOL_SOURCE,
   dynamicToolSurface,
@@ -1782,6 +1783,7 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
 
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
+  readonly agentStateDir: string;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
   readonly stdioMcpServers?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string };
@@ -1811,11 +1813,12 @@ function codexThreadRuntimeParams(input: {
         ? {}
         : {
             [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
+            [`shell_environment_policy.set.${LASTCODE_AGENT_STATE_DIR_ENV}`]: input.agentStateDir,
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
-              (input.stdioMcpServers ?? []).map((name) => [
-                `mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`,
-                input.threadId,
+              (input.stdioMcpServers ?? []).flatMap((name) => [
+                [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                [`mcp_servers.${name}.env.${LASTCODE_AGENT_STATE_DIR_ENV}`, input.agentStateDir],
               ]),
             ),
           }),
@@ -8588,6 +8591,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: turnInput.threadId,
+                  agentStateDir: serverConfig.stateDir,
                   mcpSession,
                   stdioMcpServers,
                 }),
@@ -8838,6 +8842,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     excludeTurns: true,
                     ...codexThreadRuntimeParams({
                       threadId: providerThread.appThreadId,
+                      agentStateDir: serverConfig.stateDir,
                       mcpSession,
                       stdioMcpServers,
                     }),
@@ -9199,6 +9204,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
                       threadId: threadInput.threadId,
+                      agentStateDir: serverConfig.stateDir,
                       mcpSession,
                       stdioMcpServers,
                       modelSelection: threadInput.modelSelection,
@@ -9250,6 +9256,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   threadId: appThreadId,
+                  agentStateDir: serverConfig.stateDir,
                   mcpSession: yield* readMcpSession(appThreadId),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined
@@ -10359,6 +10366,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: threadInput.providerThread.appThreadId,
+                    agentStateDir: serverConfig.stateDir,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     stdioMcpServers,
                   }),
@@ -10412,6 +10420,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
                   threadId: threadInput.targetThreadId,
+                  agentStateDir: serverConfig.stateDir,
                   mcpSession: yield* mcpSessions.read(threadInput.targetThreadId),
                   stdioMcpServers,
                   ...(threadInput.modelSelection === undefined

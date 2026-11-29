@@ -1151,7 +1151,6 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
       message: "  Tell me the status.  ",
       commandId: CommandId.make("command-send"),
       messageId: MessageId.make("message-send"),
-      sourceThreadId: ThreadId.make("thread-source"),
     });
 
     assert.deepStrictEqual(result, {
@@ -1169,9 +1168,8 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
         text: "Tell me the status.",
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
+        createdBy: "user",
         creationSource: "server",
-        senderThreadId: "thread-source",
       },
     ]);
   }),
@@ -1243,28 +1241,6 @@ it.effect("rejects a native steer to an idle thread without creating a queued tu
     );
     assert.strictEqual(result._tag, "Failure");
     assert.strictEqual(dispatchCount, 0);
-  }),
-);
-
-it.effect("does not mark a send to the current thread as cross-thread", () =>
-  Effect.gen(function* () {
-    const { source } = runnerSource();
-    const dispatched: unknown[] = [];
-    yield* sendThreadOutput(
-      {
-        ...source,
-        dispatch: (command) => Effect.sync(() => dispatched.push(command)),
-      },
-      {
-        identifier: "thread-runner",
-        message: "status",
-        commandId: CommandId.make("command-self-send"),
-        messageId: MessageId.make("message-self-send"),
-        sourceThreadId: ThreadId.make("thread-runner"),
-      },
-    );
-
-    assert.notProperty(dispatched[0] as object, "senderThreadId");
   }),
 );
 
@@ -1437,10 +1413,10 @@ it.effect("issues read and operate scopes and revokes send sessions on every exi
       },
     } as never;
 
-    yield* withSendSession(auth, () => Effect.succeed("ok"));
-    yield* Effect.result(withSendSession(auth, () => Effect.fail("rejected")));
+    yield* withSendSession(auth, undefined, () => Effect.succeed("ok"));
+    yield* Effect.result(withSendSession(auth, undefined, () => Effect.fail("rejected")));
     yield* Effect.result(
-      withSendSession(auth, () => Effect.fail({ _tag: "TimeoutException" as const })),
+      withSendSession(auth, undefined, () => Effect.fail({ _tag: "TimeoutException" as const })),
     );
 
     assert.deepStrictEqual(issuedScopes, [

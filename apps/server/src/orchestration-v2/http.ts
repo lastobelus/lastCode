@@ -37,6 +37,7 @@ import {
   OLDER_THREAD_USER_TURN_LIMIT,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { withCliMessageAttribution } from "./LastCodeCliMessageAttribution.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
@@ -213,11 +214,14 @@ export const layer = HttpApiBuilder.group(
           const result = yield* startup
             .enqueueCommand(
               ThreadMessageIntake.dispatchUserCommand(
-                ThreadManagementService.withCreationProvenance(args.payload, {
-                  createdBy: "user",
-                  creationSource:
-                    "creationSource" in args.payload ? args.payload.creationSource : "server",
-                }),
+                withCliMessageAttribution(
+                  ThreadManagementService.withCreationProvenance(args.payload, {
+                    createdBy: "user",
+                    creationSource:
+                      "creationSource" in args.payload ? args.payload.creationSource : "server",
+                  }),
+                  session.cliSenderThreadId,
+                ),
                 { managesProviders: session.scopes.has(AuthProvidersManageScope) },
               ).pipe(Effect.provide(intakeContext)),
             )
