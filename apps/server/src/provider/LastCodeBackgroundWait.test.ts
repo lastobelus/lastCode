@@ -199,7 +199,7 @@ it.effect("advertises background wait by default and honors the Codex session op
       }
       NodeAssert.equal(
         claudeText.includes(
-          "Main agent, if Bash backgrounds a simple `lc-run` (literal path, no pipes or redirects), end the turn without more tool calls, even without output.",
+          "Main agent, if Bash backgrounds a valid, simple `lc-run` (literal path and args, no pipes or redirects), end the turn without more calls, even without output.",
         ),
         enabled,
       );
