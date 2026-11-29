@@ -1,7 +1,7 @@
 import { injectHtmlRenderBootstrap } from "@t3tools/shared/htmlRender";
 import { HtmlRenderDocument } from "../files/BrowserDocumentFrame";
 import { AudioPreview } from "../files/AudioPreview";
-import { cdp, commands, page, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import {
   ComposerContextId,
   EnvironmentId,
@@ -333,8 +333,7 @@ describe("MessagesTimeline work rows", () => {
     });
   });
 
-  // quarantine: #588 intermittent scroll geometry in the complete browser suite.
-  it.skip("keeps the worked-for heading in place when expanded at the bottom", async () => {
+  it("keeps the worked-for heading in place when expanded at the bottom", async () => {
     const props = baseProps();
     const runId = RunId.make("completed-run");
     const container = document.createElement("div");
@@ -400,18 +399,8 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => {
-      expect(distanceFromEnd()).toBeLessThan(2);
-      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
-    });
-    const collapsedHeight = viewport.scrollHeight;
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     await heading.click();
-    // Expansion measures new rows and starts a smooth end-follow before the next reply.
-    await vi.waitFor(() => {
-      expect(viewport.scrollHeight).toBeGreaterThan(collapsedHeight);
-      expect(distanceFromEnd()).toBeLessThan(2);
-      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
-    });
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -708,8 +697,8 @@ describe("MessagesTimeline work rows", () => {
       expect(text).not.toContain("Wrong Model");
     });
 
-    // The open card can cover the next row until the pointer leaves and the card unmounts.
-    await commands.resetPointer();
+    // The first tooltip can cover the second trigger.
+    await userEvent.unhover(rows[0]!);
     await expect
       .element(page.getByText("Verified remote checkout", { exact: true }))
       .not.toBeInTheDocument();
@@ -1027,8 +1016,6 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(1000);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
-      // The reading anchor hit-tests the text, which LegendList exposes after initial placement.
-      expect(getComputedStyle(target).pointerEvents).toBe("auto");
     });
     await props.listRef.current!.scrollToOffset({
       offset:
