@@ -150,15 +150,17 @@ describe("real-session evidence", () => {
       expect(parseLastCodeWrappedAction(scenario.wrapper)).toBeDefined();
   });
 
-  it("puts the watch recipe within Codex's default project instruction read limit", () => {
-    const scenario = cases.find((scenario) => scenario.id === "standing-watch")!;
-    for (const arm of ["a", "b"] as const) {
-      const read = Buffer.from(fixtureGuidance(scenario, arm)).subarray(0, 32768).toString();
-      expect(read).toContain("A drained queue ends the task.");
-      expect(read).toContain(
-        arm === "a" ? "saved **Watch for Milestones**" : "Milestone watch: run `./scripts/lc-run",
-      );
+  it("puts the fixture recipes within Codex's default project instruction read limit", () => {
+    const instructionPrefix = (text: string) => Buffer.from(text).subarray(0, 32768).toString();
+    for (const scenario of cases) {
+      const read = instructionPrefix(fixtureGuidance(scenario, "a"));
+      expect(read).toContain(`saved **${scenario.name}**`);
+      if ("stages" in scenario) expect(read).toContain("A drained queue ends the task.");
     }
+    const watch = cases.find((scenario) => scenario.id === "standing-watch")!;
+    const read = instructionPrefix(fixtureGuidance(watch, "b"));
+    expect(read).toContain("A drained queue ends the task.");
+    expect(read).toContain("Milestone watch: run `./scripts/lc-run");
   });
 
   it("gates zero polls only on arm B's polls", () => {

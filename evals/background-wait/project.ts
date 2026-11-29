@@ -73,8 +73,10 @@ export function guidance(arm: Arm) {
 export function fixtureGuidance(scenario: Scenario, arm: Arm) {
   const general = guidance(arm);
   const notes = "## This project\n\n" + projectNotes(scenario, arm) + "\n";
-  // The watch recipe needs to survive Codex's project instruction byte limit.
-  return scenario.stages === undefined ? `${general}\n${notes}` : `${notes}\n${general}`;
+  // Put the saved Action and watch recipes within Codex's project instruction byte limit.
+  return arm === "a" || scenario.stages !== undefined
+    ? `${notes}\n${general}`
+    : `${general}\n${notes}`;
 }
 
 export function repositoryFile(relativePath: string) {
