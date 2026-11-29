@@ -396,11 +396,18 @@ describe("MessagesTimeline work rows", () => {
     });
     const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
+    const waitForMeasuredEnd = (previousHeight: number) =>
+      vi.waitFor(() => {
+        expect(viewport.scrollHeight).toBeGreaterThan(previousHeight);
+        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+        expect(list.getState().isFollowingEnd).toBe(true);
+        return viewport.scrollHeight;
+      });
+    const collapsedHeight = await waitForMeasuredEnd(0);
     await heading.click();
+    const expandedHeight = await waitForMeasuredEnd(collapsedHeight);
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -410,7 +417,7 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await waitForMeasuredEnd(expandedHeight);
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -1016,6 +1023,8 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(1000);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      // The reading anchor hit-tests the text, which LegendList exposes after initial placement.
+      expect(getComputedStyle(target).pointerEvents).toBe("auto");
     });
     await props.listRef.current!.scrollToOffset({
       offset:
