@@ -30,6 +30,8 @@ The dry run prints case prompts, workload durations and a standing context estim
 
 Use a coordinator agent to start each sample as a fresh LastCode thread in a temporary project, on the selected build and configured provider subscription. See [Choose the evidence](../README.md#choose-the-evidence). Use the same fixture revision, provider, model, effort and duration scale for both arms. Keep the source checkout, fixtures, server data and outputs separate.
 
+For external Codex grading, configure the isolated provider instance’s effective home as the `codex-home` directory inside `server_home`. The grader accepts Codex rollouts only within that directory.
+
 1. Set `server_home` to the isolated eval server's existing data directory, and `fixtures_root` to an existing directory outside the server data and source checkout. The fixture maker only needs the directory to exist. It does not open the database.
 2. Set `arm`, `case_id`, `model` and a unique `sample_name`. Generate the fixture in a new directory.
 
