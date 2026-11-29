@@ -1,7 +1,9 @@
-import { RunAttemptId } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { it } from "@effect/vitest";
+import { RunAttemptId, ThreadId, type OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { expect, vi } from "vite-plus/test";
 
-import { presentThreadReadRun } from "./threadReadRun.ts";
+import { presentThreadReadRun, readOfflineThreadProjection } from "./threadReadRun.ts";
 
 const activeAttemptId = RunAttemptId.make("active-attempt");
 const run = {
@@ -11,7 +13,7 @@ const run = {
   modelSelection: {
     instanceId: "codex",
     model: "requested-model",
-    options: { reasoningEffort: "high" },
+    options: [{ id: "reasoningEffort", value: "high" }],
   },
 };
 const previousAttemptTurn = {
@@ -37,3 +39,36 @@ it("reports no model when the active attempt lacks current evidence", () => {
     presentThreadReadRun(run, [firstTurn, { runAttemptId: activeAttemptId, ordinal: 2 }]),
   ).toEqual({ ...run, executedModel: null });
 });
+
+it.effect(
+  "reads the latest run's exact attempt when the offline transcript window omits its turns",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("recorded-thread");
+      const olderRun = { ...run, ordinal: 1, activeAttemptId: previousAttemptTurn.runAttemptId };
+      const projection = {
+        runs: [run, olderRun],
+        providerTurns: [previousAttemptTurn],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const getThreadRecords = vi
+        .fn()
+        .mockReturnValue(Effect.succeed({ providerTurns: [firstTurn] }));
+      const result = yield* readOfflineThreadProjection(
+        {
+          getThreadSnapshotWindow: () =>
+            Effect.succeed({ schemaVersion: 2, snapshotSequence: 0, projection }),
+          getThreadRecords,
+        },
+        threadId,
+        1,
+      );
+
+      expect(getThreadRecords).toHaveBeenCalledWith(threadId, ["providerTurns"], {
+        providerTurnAttemptIds: [activeAttemptId],
+      });
+      expect(presentThreadReadRun(run, result.providerTurns)).toEqual({
+        ...run,
+        executedModel: "first-model",
+      });
+    }),
+);

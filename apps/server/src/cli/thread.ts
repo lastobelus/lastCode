@@ -57,7 +57,7 @@ import {
 } from "./threadMcp.ts";
 import * as ThreadCliAuth from "./threadCliAuth.ts";
 import { callingAgentThreadForStateDir } from "./lastCodeCliAgent.ts";
-import { presentThreadReadRun } from "./threadReadRun.ts";
+import { presentThreadReadRun, readOfflineThreadProjection } from "./threadReadRun.ts";
 
 export {
   jsonFlag,
@@ -1082,20 +1082,14 @@ const runThreadRead = Effect.fn("runThreadRead")(function* (
             Effect.mapError(threadRecordLookupError),
           ),
         getThread: (threadId, turnLimit) =>
-          query
-            .getThreadSnapshotWindow(threadId, {
-              rowLimit: 2_000,
-              userTurnLimit: turnLimit,
-            })
-            .pipe(
-              Effect.map(({ projection }) => projection),
-              Effect.catchTags({
-                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-              }),
-              Effect.mapError(
-                (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
-              ),
+          readOfflineThreadProjection(query, threadId, turnLimit).pipe(
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+            }),
+            Effect.mapError(
+              (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
             ),
+          ),
       };
       const output = yield* run(source);
       yield* Console.log(yield* encodeJson(output));
