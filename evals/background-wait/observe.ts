@@ -363,7 +363,8 @@ export function readBackgroundWakes(db: NodeSqlite.DatabaseSync, threadId: strin
 }
 
 function wrapperCall(args: string): boolean {
-  return /(?:\.\/scripts\/lc-run|scripts\/lastcode-run\.ts)\s+(?:prepare(?:-checkpoint)?|ci|wait-checkpoint|package)\b/u.test(
+  // Match the launcher suffix in both serialized tool arguments and shell wake headers.
+  return /\bscripts\/(?:lc-run|lastcode-run\.ts)(?:\\?["'])?\s+(?:prepare(?:-checkpoint)?|ci|wait-checkpoint|package)\b/u.test(
     args,
   );
 }

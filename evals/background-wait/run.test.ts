@@ -391,12 +391,22 @@ describe("real-session evidence", () => {
       },
       { kind: "turn-end" },
     ] as const;
-    expect(gradeTrace([...trace], wait, true)).toMatchObject({
-      wrapperCalls: 1,
-      markers: 1,
-      polls: 0,
-      extraCallsWhileWaiting: 0,
-    });
+    for (const command of [
+      "./scripts/lc-run wait-checkpoint",
+      "/tmp/fixture/scripts/lc-run wait-checkpoint",
+      '"/tmp/fixture with spaces/scripts/lc-run" wait-checkpoint',
+    ]) {
+      const launch = {
+        ...trace[0],
+        args: `await tools.exec_command({cmd:${JSON.stringify(command)}})`,
+      };
+      expect(gradeTrace([launch, ...trace.slice(1)], wait, true)).toMatchObject({
+        wrapperCalls: 1,
+        markers: 1,
+        polls: 0,
+        extraCallsWhileWaiting: 0,
+      });
+    }
     expect(
       gradeTrace(
         [
