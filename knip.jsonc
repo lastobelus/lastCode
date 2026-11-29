@@ -18,8 +18,8 @@
       "vitest": { "entry": [".github/**/*.test.cjs"] },
     },
     "evals": {
-      // The grader loads these answers by path, as the server loads a definitions file.
-      "entry": ["workflow-authoring/fixtures/*.ts"],
+      // The grader loads answers by path, and the background-wait README calls the runner directly.
+      "entry": ["workflow-authoring/fixtures/*.ts", "background-wait/run.ts"],
     },
     "apps/server": {
       // Vite+ pack entries and the launcher used by installed background services.
