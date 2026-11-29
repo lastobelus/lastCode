@@ -2,7 +2,7 @@
 
 On supported hosts, LastCode adds `lastcode-thread` to the `PATH` of Codex sessions it starts.
 The command identifies the current LastCode thread, reads thread history, and sends a
-user-directed message to a live thread owned by the same LastCode environment:
+message to a live thread owned by the selected LastCode environment:
 
 ```sh
 lastcode-thread current --json
@@ -38,13 +38,15 @@ confirms that LastCode persisted the request, not that the provider finished it.
 oversized messages, missing, archived, or ambiguous targets, authorization failures, and rejected dispatches
 fail without reporting acceptance.
 
-Messages sent from one LastCode thread to another appear in the target conversation as agent
-message cards. The card links back to the source thread and shows its current status. A plain
-`send` to the caller's own thread remains a normal user message.
+When a Codex, Claude, Pi, or ACP agent sends from its shell to the same LastCode installation,
+the message appears as an agent card, even when the agent sends to its own thread. The card
+links to the sender thread and shows its current status. Sends from interactive terminals,
+across installations, or from providers without this support appear as user messages and count
+as human input for family archive.
 
 Add `--wait` when the caller needs the exact resulting turn rather than dispatch acceptance.
-`send --wait` cannot target the caller's current thread because that queued turn cannot begin
-until the current command returns; use plain `send` for a self-directed follow-up.
+An agent cannot use `send --wait` on its own thread because that queued turn cannot begin
+until the current command returns. Use plain `send` for a self-directed follow-up.
 LastCode emits one `LASTCODE_WAIT_HANDLE=<compact-json>` recovery line on stderr before the
 long wait, then prints one final JSON result on stdout. A completed result includes the exact
 turn ID and a response bounded to 64,000 characters. Timeouts do not interrupt the target;
