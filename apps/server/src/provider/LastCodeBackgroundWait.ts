@@ -95,10 +95,10 @@ export function claudeBackgroundWaitInstructions(
 ): string {
   return [
     "\n\n### Background work you wait on\n\n",
-    "For a needed background command or Monitor, call `t3_background_wait` with the task ID before ending your turn. Load it with ToolSearch. Leave unattended work and PRs unmarked.",
     wrapperRegistersWait
-      ? " If `lc-run` reports a registered wake, end the turn without another tool call."
-      : "",
+      ? "Main agent, if Bash backgrounds a valid, simple `lc-run` (literal path and args, no pipes or redirects), end the turn without more calls, even without output. For other needed IDs call `t3_background_wait` (ToolSearch)."
+      : "For a needed background command or Monitor, call `t3_background_wait` with the task ID before ending your turn. Load it with ToolSearch.",
+    " Leave unattended work and PRs unmarked.",
   ].join("");
 }
 

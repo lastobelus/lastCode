@@ -14,7 +14,7 @@ it("refreshes the Action instruction in a resumed conversation without repeating
       projectActionLaunchDisabled: disabled,
       projectActionLaunchInstructionsDelivered: alreadyDelivered,
     });
-  assert.include(resumed(true, false), "./scripts/lc-run");
+  assert.include(resumed(true, false), "Run the Action's shell command in this checkout.");
   assert.include(resumed(false, false), "opted-in Actions");
   assert.notInclude(resumed(true, false), "## T3 Code orchestration");
   assert.notInclude(resumed(false, false), "## T3 Code orchestration");
