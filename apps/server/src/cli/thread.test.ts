@@ -669,6 +669,7 @@ const runnerSource = () => {
           runs: [],
           providerThreads: [],
           providerSessions: [],
+          providerTurns: [],
         } as never);
       },
     } as unknown as ThreadReadSource,
@@ -746,7 +747,7 @@ it.effect("runs current, list, and bounded read outputs and rejects missing curr
     assert.strictEqual(list.threads[0]?.threadId, "thread-runner");
     assert.isFalse("threadsTruncated" in list);
     assert.isFalse("originalThreadCount" in list);
-    assert.strictEqual(read.kind, "read");
+    assert.include(read, { kind: "read", latestRun: null });
     assert.deepStrictEqual(limits, [1, 7]);
     assert.strictEqual(missing._tag, "Failure");
   }),
@@ -1888,6 +1889,7 @@ const readPresentation = (
         messages,
         providerThreads: [],
         providerSessions: [],
+        providerTurns: [],
       } as never),
   };
   return readThreadOutput(fixtureSource, "thread-runner", turnLimit).pipe(
@@ -2062,7 +2064,7 @@ it.effect("keeps the newest run window and pins pending requests while clipping 
       ],
       1,
     );
-    assert.deepStrictEqual(result.latestRun, { id: "new", ordinal: 2 });
+    assert.deepStrictEqual(result.latestRun, { id: "new", ordinal: 2, executedModel: null });
     assert.strictEqual(result.messages.length, 1);
     assert.strictEqual(result.activities.length, THREAD_ACTIVITY_MAX_RESULTS);
     assert.strictEqual(result.activities[0]?.id, "pending");
