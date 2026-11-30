@@ -59,7 +59,7 @@ test("the APT action replaces both runner lists, rewrites Ubuntu sources, and pr
     assert.equal(readFileSync(join(apt, "sources.list.d", "vendor.sources"), "utf8"), vendorSource);
     assert.equal(
       readFileSync(join(apt, "apt.conf.d", "80-mirror-timeouts"), "utf8"),
-      'Acquire::http::Timeout "15";\nAcquire::https::Timeout "15";\n',
+      'Acquire::http::Timeout "5";\nAcquire::https::Timeout "5";\n',
     );
   } finally {
     rmSync(root, { recursive: true, force: true });
