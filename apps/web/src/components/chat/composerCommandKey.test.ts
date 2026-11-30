@@ -21,6 +21,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     composerRichTextEnabled,
     routeKind: "draft",
     phase: "ready",
+    forceQueue: false,
     canSteer: true,
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
