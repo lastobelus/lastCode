@@ -1,6 +1,9 @@
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { act, render, type Screen } from "../../../test/render";
 import { useEffect, type ComponentProps, type ReactNode } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
+import { showTemporaryProjectsAtom } from "@t3tools/client-runtime/state/temporary-projects";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { DndContext } from "@dnd-kit/core";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
@@ -16,7 +19,12 @@ import { useLastCodeProjectThreads } from "./useLastCodeProjectThreads";
 import { indexLastCodeSidebarThreads } from "./lastcodeSidebarProjects";
 import { useLastCodeSidebarFamiliesStore } from "../lastcodeSidebarFamilies.store";
 import { makeThreadFixture } from "../../test-fixtures";
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type { Project, SidebarThreadSummary } from "../../types";
+import {
+  buildSidebarProjectPickerEntries,
+  type SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
+import { SidebarProvider } from "../ui/sidebar";
 const mocks = vi.hoisted(() => ({
   manual: true,
   drag: null as ComponentProps<typeof DndContext> | null,
@@ -91,12 +99,31 @@ vi.mock("./LastCodeSidebarProject", () => ({
           {props.listExpanded ? "Show less" : "Show more"}
         </button>
         <output>{rendering.familyProjection.orderedThreadKeys.join(",")}</output>
+        {rendering.familyProjection.renderedItems.map((item) =>
+          item.type === "owner" ? (
+            <span key={item.key} data-owner-group>
+              {item.count}
+            </span>
+          ) : null,
+        )}
         <span data-active>{props.activeThreadKey}</span>
       </section>
     );
   },
 }));
-vi.mock("./LastCodeSidebarSearch", () => ({ LastCodeSidebarSearch: () => null }));
+vi.mock("./LastCodeSidebarSearch", () => ({
+  LastCodeSidebarSearch: ({ projects }: { projects: readonly SidebarProjectSnapshot[] }) => {
+    const entries = buildSidebarProjectPickerEntries({
+      groups: projects,
+      preferredProjectRef: null,
+    });
+    return (
+      <output data-picker-projects>
+        {entries.map(({ targetProject }) => targetProject.title).join(",")}
+      </output>
+    );
+  },
+}));
 vi.mock("./LastCodeSidebarProjectToolbar", () => ({ LastCodeSidebarProjectToolbar: () => null }));
 vi.mock("./ProjectSidebarDraftList", () => ({
   ProjectSidebarDraftList: () => <input aria-label="unsent draft" defaultValue="draft" />,
@@ -107,7 +134,13 @@ vi.mock("./LastCodeSidebarConnectionNotice", () => ({
 }));
 vi.mock("../../lib/openPullRequestLink", () => ({ useOpenPrLink: () => () => true }));
 const environmentMetadata = {
-  grouping: {},
+  grouping: {
+    primaryEnvironmentId: null,
+    scratchWorkspaceRootsByEnvironmentId: new Map(),
+    environmentLabelById: new Map(),
+    desktopLocalEnvironmentIds: new Set(),
+    wslEnvironmentIds: new Set(),
+  },
   presentation: {
     projectEnvironments: {
       desktopLocalEnvironmentIds: new Set(),
@@ -165,25 +198,36 @@ vi.mock("../../state/olderSettledShelf", () => ({
   }),
 }));
 vi.mock("../../state/entities", () => ({
+  useProjects: () => fixture.physicalProjects ?? [],
+  useThreadShells: () => fixture.threadShells,
   useThreadShellsForProjectRefs: (
     refs: readonly { environmentId: EnvironmentId; projectId: ProjectId }[],
   ) =>
-    threads.filter((t) =>
+    fixture.threadShells.filter((t) =>
       refs.some((ref) => ref.environmentId === t.environmentId && ref.projectId === t.projectId),
     ),
 }));
-vi.mock("./useLastCodeSidebarProjects", () => ({
-  useLastCodeSidebarProjects: () => {
-    useUiStateStore((s) => s.projectOrder);
-    return {
-      sortedProjects: fixture.projects,
-      threadOnlyProjects: fixture.threadOnlyProjects,
-      orderedProjectKeys: orderedKeys,
-      resolveProjectKey,
-      index,
-    };
-  },
-}));
+vi.mock("./useLastCodeHiddenThreadKeys", () => ({ useLastCodeHiddenThreadKeys: () => new Set() }));
+vi.mock("./useLastCodeSidebarProjects", async (importOriginal) => {
+  const source = await importOriginal<typeof import("./useLastCodeSidebarProjects")>();
+  return {
+    useLastCodeSidebarProjects: (
+      ...input: Parameters<typeof source.useLastCodeSidebarProjects>
+    ) => {
+      const actual = source.useLastCodeSidebarProjects(...input);
+      return fixture.physicalProjects
+        ? actual
+        : {
+            sortedProjects: fixture.projects,
+            pickerProjects: fixture.projects,
+            temporarySection: null,
+            orderedProjectKeys: orderedKeys,
+            resolveProjectKey,
+            index,
+          };
+    },
+  };
+});
 function project(key: string, members: string[]): SidebarProjectSnapshot {
   const memberProjects = members.map((key, i) => ({
     id: ProjectId.make("collision"),
@@ -236,7 +280,8 @@ const resolveProjectKey = (ref: { environmentId: EnvironmentId; projectId: Proje
 const index = indexLastCodeSidebarThreads(threads, resolveProjectKey);
 const fixture = {
   projects: defaultProjects,
-  threadOnlyProjects: [] as SidebarProjectSnapshot[],
+  physicalProjects: null as Project[] | null,
+  threadShells: threads as SidebarThreadSummary[],
   route: null as string | null,
   navigation: [] as readonly string[],
   prewarm: new Set<string>(),
@@ -306,21 +351,59 @@ describe("content-owned expansion and navigation", () => {
     expect(fixture.navigation).toEqual(renderedKeys(screen.container));
     expect(renderedKeys(screen.container)).toHaveLength(4);
   });
-  it("keeps a hidden temporary project's threads in the rendered navigation order", async () => {
+  it("hides temporary threads until requested and renders shared owners in one section", async () => {
     setup();
-    fixture.projects = [grouped];
-    fixture.threadOnlyProjects = [other];
-    useUiStateStore.setState({ projectExpandedById: { [other.projectKey]: false } });
-    await using screen = await render(null);
-
-    await show(screen);
-
-    expect(section(screen.container, "other").querySelector("input")).toBeNull();
-    const firstThread = threads[3]!;
-    expect(renderedKeys(screen.container)).toContain(
-      scopedThreadKey(scopeThreadRef(firstThread.environmentId, firstThread.id)),
+    const owner = threads[0]!;
+    const temporary = [other, project("another", ["four"])].map((entry) => ({
+      ...entry.memberProjects[0]!,
+      temporary: true as const,
+    }));
+    fixture.physicalProjects = [grouped.memberProjects[0]!, ...temporary];
+    const children = temporary.map((entry) =>
+      makeThreadFixture({
+        environmentId: entry.environmentId,
+        projectId: entry.id,
+        id: ThreadId.make("child"),
+        creatorOrigin: {
+          kind: "thread_launch",
+          environmentId: owner.environmentId,
+          threadId: owner.id,
+          owned: true,
+        },
+      }),
     );
+    fixture.threadShells = [owner, ...children];
+    const registry = AtomRegistry.make();
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <LastCodeSidebarContent />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+    const ownerKey = scopedThreadKey(scopeThreadRef(owner.environmentId, owner.id));
+    const toggle = screen.getByRole("button", { name: "Temporary projects" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    const picker = screen.container.querySelector("[data-picker-projects]")!;
+    expect(picker.textContent).toBe("one");
+    expect(screen.container.querySelectorAll("[data-owner-group]")).toHaveLength(0);
+    expect(renderedKeys(screen.container)).toEqual([ownerKey]);
     expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+
+    await act(() => registry.set(showTemporaryProjectsAtom, true));
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(picker.textContent).toBe("one,three,four");
+    expect(screen.container.querySelectorAll("section")).toHaveLength(2);
+    expect(
+      [...screen.container.querySelectorAll("[data-owner-group]")].map((row) => row.textContent),
+    ).toEqual(["2"]);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+
+    await toggle.click();
+    expect(registry.get(showTemporaryProjectsAtom)).toBe(false);
+    expect(picker.textContent).toBe("one");
+    expect(renderedKeys(screen.container)).toEqual([ownerKey]);
+    expect(fixture.navigation).toEqual([ownerKey]);
   });
   it("retains expansion through scoped route and collection refreshes", async () => {
     setup();
@@ -357,7 +440,8 @@ function setup() {
   });
   useLastCodeSidebarFamiliesStore.setState({ collapsedByKey: {} });
   fixture.projects = defaultProjects;
-  fixture.threadOnlyProjects = [];
+  fixture.physicalProjects = null;
+  fixture.threadShells = threads;
   fixture.route = null;
   fixture.navigation = [];
   fixture.prewarm.clear();

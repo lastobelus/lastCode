@@ -25,7 +25,7 @@ export type LastCodeProjectDragHandle = Pick<
 export type LastCodeProjectEnvironmentBadge = ProjectEnvironmentIconEntry & {
   readonly color: EnvironmentIconColor | undefined;
 };
-function ProjectDisclosure({
+export function LastCodeProjectDisclosure({
   expanded,
   status,
 }: {
@@ -199,7 +199,7 @@ export function LastCodeProjectHeader({
         {...(isManualProjectSorting && dragHandleProps ? dragHandleProps.listeners : {})}
         {...headerGestures}
       >
-        <ProjectDisclosure expanded={projectExpanded} status={projectStatus} />
+        <LastCodeProjectDisclosure expanded={projectExpanded} status={projectStatus} />
         <span className="mr-0.5 flex shrink-0">
           <ProjectFavicon project={project} />
         </span>

@@ -8,7 +8,7 @@ import { useLastCodeSidebarShortcuts } from "./useLastCodeSidebarShortcuts";
 /** Compose route, family order and shortcuts with the existing three-thread prewarm cap. */
 export function useLastCodeSidebarNavigation(
   projects: readonly SidebarProjectSnapshot[],
-  threadOnlyProjects: readonly SidebarProjectSnapshot[],
+  expandedTemporarySection: SidebarProjectSnapshot | null,
   index: ReturnType<typeof indexLastCodeSidebarThreads>,
   expandedLists: ReadonlySet<string>,
 ) {
@@ -19,7 +19,7 @@ export function useLastCodeSidebarNavigation(
     route.routeThreadKey,
     expandedLists,
     index,
-    threadOnlyProjects,
+    expandedTemporarySection,
   );
   const shortcuts = useLastCodeSidebarShortcuts(keys, index.byThreadKey, route);
   const prewarmKeys = getSidebarThreadIdsToPrewarm(keys);

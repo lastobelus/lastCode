@@ -69,7 +69,7 @@ export function LastCodeSidebarProject(props: Props) {
     newThread.handle,
   );
   const renderRow = createLastCodeThreadRowRenderer(
-    project.workspaceRoot,
+    props.threadsOnly ? null : project.workspaceRoot,
     activeThreadKey,
     props.jumpLabels,
     editing,
