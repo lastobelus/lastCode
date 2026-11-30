@@ -39,6 +39,8 @@ vi.mock("react", () => ({
 vi.mock("react-native", () => ({ Alert: { alert: state.alert } }));
 vi.mock("../../state/assets", () => ({
   assetEnvironment: { createUrl: {} },
+}));
+vi.mock("../../state/lastcodeHostFileAccess", () => ({
   useHostFileAccess: () => ({
     canReadFiles: sessionGrantsScope(state.session, AuthFilesystemReadScope),
   }),

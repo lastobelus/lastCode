@@ -8,7 +8,8 @@ import { m } from "../../i18n/messages";
 import { useEffect, useLayoutEffect, useRef } from "react";
 
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
-import { assetEnvironment, useHostFileAccess } from "../../state/assets";
+import { assetEnvironment } from "../../state/assets";
+import { useHostFileAccess } from "../../state/lastcodeHostFileAccess";
 import { usePreparedConnection } from "../../state/session";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { fileChipShareSource, type FileChipTarget } from "./fileChipMenu";
