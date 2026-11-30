@@ -259,9 +259,12 @@ function v2Item(type: string, fields: Record<string, unknown>) {
   } as never;
 }
 
-async function renderElement(element: ReactElement, options: { router?: false } = {}) {
+async function renderElement(
+  element: ReactElement,
+  { height = 1200, ...options }: { height?: number; router?: false } = {},
+) {
   const container = document.createElement("div");
-  container.style.cssText = "height: 1200px; width: 900px; display: flex; flex-direction: column;";
+  container.style.cssText = `height: ${height}px; width: 900px; display: flex; flex-direction: column;`;
   const screen = await render(element, { container, ...options });
   const buttons = (name: string | RegExp) =>
     [...container.querySelectorAll<HTMLElement>("button, [role=button]")].filter((button) => {
@@ -1795,8 +1798,8 @@ describe("MessagesTimeline messages", () => {
       ) : (
         timeline()
       ),
+      mode === "grouped-end" ? { height: 648 } : undefined,
     );
-    if (mode === "grouped-end") screen.container.style.height = "648px";
     await vi.waitFor(() => expect(props.listRef.current?.getScrollableNode()).toBeTruthy());
     const viewport = props.listRef.current!.getScrollableNode()!;
     if (mode === "grouped-delayed") {
