@@ -33,6 +33,10 @@ const UPSTREAM_PINS = JSON.stringify([
   },
 ]);
 
+function localUpdateSignalPath(home: string): string {
+  return NodePath.join(home, ".lastcode", "local-updates", "artifacts", "package-ready");
+}
+
 describe("checkpoint publication with open PRs", () => {
   it("checks pins from the publishing source and still publishes when GitHub is unavailable", () => {
     const { fixture, queryMarker, environment } = historicalFixture();
@@ -45,6 +49,8 @@ describe("checkpoint publication with open PRs", () => {
       const preview = checkpoint(fixture, ["--dry-run", "--push-tags"], environment);
       assert.equal(preview.status, 0, preview.stderr || preview.stdout);
       assert.equal(NodeFS.existsSync(queryMarker), false);
+      const signal = localUpdateSignalPath(fixture.home);
+      assert.isFalse(NodeFS.existsSync(signal));
 
       const result = checkpoint(fixture, ["--push-tags"], environment);
       assert.equal(result.status, 0, result.stderr || result.stdout);
@@ -53,6 +59,10 @@ describe("checkpoint publication with open PRs", () => {
       assert.equal(
         remoteMissing(fixture.origin, `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`),
         false,
+      );
+      assert.equal(
+        NodeFS.readFileSync(signal, "utf8"),
+        `${remoteCommit(fixture.origin, `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`)}\n`,
       );
     } finally {
       NodeFS.rmSync(fixture.root, { recursive: true, force: true });
@@ -66,13 +76,14 @@ describe("checkpoint publication with open PRs", () => {
       const command = NodePath.join(fixture.root, "post-publish.mjs");
       const attempts = NodePath.join(fixture.root, "post-publish-attempts");
       const ready = NodePath.join(fixture.root, "post-publish-ready");
+      const signal = localUpdateSignalPath(fixture.home);
       write(
         fixture.root,
         "post-publish.mjs",
         `import { appendFileSync, existsSync } from "node:fs";
-const [attempts, ready] = process.argv.slice(2);
+const [attempts, ready, signal] = process.argv.slice(2);
 const { LASTCODE_CHECKPOINT_TAG: tag, LASTCODE_CHECKPOINT_SHA: sha } = process.env;
-appendFileSync(attempts, JSON.stringify({ tag, sha, cwd: process.cwd() }) + "\\n");
+appendFileSync(attempts, JSON.stringify({ tag, sha, cwd: process.cwd(), signalled: existsSync(signal) }) + "\\n");
 if (!existsSync(ready)) process.exitCode = 7;
 `,
       );
@@ -82,7 +93,7 @@ if (!existsSync(ready)) process.exitCode = 7;
         NodePath.join(automation, "checkpoint-supervisor.json"),
         JSON.stringify({
           schemaVersion: 1,
-          postPublishCommand: [process.execPath, command, attempts, ready],
+          postPublishCommand: [process.execPath, command, attempts, ready, signal],
         }),
       );
       const tag = `lastcode/checkpoint/${NIGHTLY_B}`;
@@ -106,6 +117,7 @@ if (!existsSync(ready)) process.exitCode = 7;
       const failed = checkpoint(fixture, args, serviceEnvironment);
       assert.equal(failed.status, 75, failed.stderr || failed.stdout);
       assert.include(failed.stderr, "post-publish");
+      assert.isFalse(NodeFS.existsSync(signal));
       const tagObject = git(fixture.origin, ["rev-parse", ref]);
       const sha = remoteCommit(fixture.origin, ref);
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), source);
@@ -114,7 +126,7 @@ if (!existsSync(ready)) process.exitCode = 7;
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line));
-      const expected = { tag, sha, cwd: NodeFS.realpathSync(fixture.repo) };
+      const expected = { tag, sha, cwd: NodeFS.realpathSync(fixture.repo), signalled: false };
       assert.deepEqual(readAttempts(), [expected]);
       assert.equal(eligibleTag(), `lastcode/checkpoint/${NIGHTLY_A}`);
       assert.equal(
@@ -148,6 +160,7 @@ if (!existsSync(ready)) process.exitCode = 7;
       assert.equal(git(fixture.origin, ["rev-parse", ref]), tagObject);
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), sha);
       assert.equal(eligibleTag(), tag);
+      assert.equal(NodeFS.readFileSync(signal, "utf8"), `${sha}\n`);
       assert.include(history().at(-1), {
         status: "success",
         checkpointTag: tag,
@@ -170,9 +183,11 @@ if (!existsSync(ready)) process.exitCode = 7;
         ],
       );
 
+      NodeFS.unlinkSync(signal);
       const noOp = checkpoint(fixture, args, environment);
       assert.equal(noOp.status, 0, noOp.stderr || noOp.stdout);
       assert.deepEqual(readAttempts(), [expected, expected, expected]);
+      assert.isFalse(NodeFS.existsSync(signal));
     } finally {
       NodeFS.rmSync(fixture.root, { recursive: true, force: true });
     }

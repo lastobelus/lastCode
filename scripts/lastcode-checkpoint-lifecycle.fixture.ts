@@ -32,6 +32,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "packages/shared/src/nativeFileSystem.ts",
   "scripts/lastcode-local-ci.ts",
   "scripts/lib/lastcode-action-kit.ts",
+  "scripts/lib/lastcode-build-progress.ts",
   "scripts/lib/lastcode-ci-admission-lock.ts",
   "scripts/lib/lastcode-ci-budget.ts",
   "scripts/lib/lastcode-ci-collection.ts",

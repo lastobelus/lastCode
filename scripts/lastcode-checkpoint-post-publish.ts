@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { LOCAL_PACKAGE_READY_FILE } from "./lib/lastcode-build-progress.ts";
 import {
   checkpointPostPublishPendingPath,
   type CheckpointPostPublishTarget,
@@ -61,6 +62,19 @@ function readCommand(): readonly [string, ...string[]] | undefined {
   return [command[0], ...command.slice(1)];
 }
 
+function notifyLocalUpdater(commit: string): void {
+  const artifacts = NodePath.join(NodeOS.homedir(), ".lastcode", "local-updates", "artifacts");
+  try {
+    // Installed updaters use this marker to rediscover eligible tags and packages.
+    NodeFS.mkdirSync(artifacts, { recursive: true, mode: 0o700 });
+    NodeFS.writeFileSync(NodePath.join(artifacts, LOCAL_PACKAGE_READY_FILE), `${commit}\n`, {
+      mode: 0o600,
+    });
+  } catch (error) {
+    console.warn("[lastcode:checkpoint] Could not notify the local updater:", error);
+  }
+}
+
 export function checkpointPostPublishGate(
   repoRoot: string,
   commonDirectory: string,
@@ -116,25 +130,27 @@ export function checkpointPostPublishGate(
 
   return {
     prepare(tag: string, commit: string): void {
-      if (!command) return;
       const target: CheckpointPostPublishTarget = {
         tag,
         commit,
         remote,
         ...(options.revisionOnly ? { revisionOnly: true } : {}),
       };
-      const temporary = `${path}.${process.pid}.tmp`;
-      try {
-        NodeFS.writeFileSync(temporary, `${JSON.stringify(target)}\n`, { mode: 0o600 });
-        NodeFS.renameSync(temporary, path);
-      } finally {
-        NodeFS.rmSync(temporary, { force: true });
+      if (command) {
+        const temporary = `${path}.${process.pid}.tmp`;
+        try {
+          NodeFS.writeFileSync(temporary, `${JSON.stringify(target)}\n`, { mode: 0o600 });
+          NodeFS.renameSync(temporary, path);
+        } finally {
+          NodeFS.rmSync(temporary, { force: true });
+        }
       }
       prepared = target;
     },
     finishPublication(): void {
       if (!prepared) return;
-      complete(prepared);
+      if (command) complete(prepared);
+      notifyLocalUpdater(prepared.commit);
       prepared = undefined;
     },
     retry(
@@ -157,6 +173,7 @@ export function checkpointPostPublishGate(
         );
       }
       complete(pending);
+      notifyLocalUpdater(pending.commit);
       return pending;
     },
   };
