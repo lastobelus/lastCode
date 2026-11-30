@@ -35,7 +35,8 @@ export function useThreadPreviewLeases(threadRef: ScopedThreadRef | null) {
       ? null
       : previewEnvironment.hostingLeases({ environmentId: threadRef.environmentId, input: {} }),
   ).data;
-  return leases?.filter((lease) => lease.threadId === threadRef?.threadId) ?? EMPTY_PREVIEW_LEASES;
+  if (threadRef === null) return EMPTY_PREVIEW_LEASES;
+  return leases?.filter((lease) => lease.threadId === threadRef.threadId) ?? EMPTY_PREVIEW_LEASES;
 }
 
 export function useStopThreadProcesses() {

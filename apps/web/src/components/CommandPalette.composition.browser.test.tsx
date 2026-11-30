@@ -163,16 +163,11 @@ vi.mock("../state/filesystem", async (original) => ({
 }));
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
-  useEnvironmentQuery: (atom: unknown) => {
-    const isDiscovery =
-      atom ===
-      sourceControlEnvironment.discovery({ environmentId: EnvironmentId.make("local"), input: {} });
-    return {
-      data: isDiscovery ? scopes.sourceControl : null,
-      isLoading: false,
-      isPending: atom != null && !isDiscovery && scopes.isBrowsePending,
-    };
-  },
+  useEnvironmentQuery: () => ({
+    data: scopes.sourceControl,
+    isLoading: false,
+    isPending: scopes.isBrowsePending,
+  }),
 }));
 vi.mock("./settings/useAvailableSettingsSearchItems", () => ({
   useAvailableSettingsSearchItems: () => [],
