@@ -51,7 +51,7 @@ describe("buildRuntimeInstructions", () => {
     );
     assert.include(
       instructions,
-      "its brief assigns it the watch after the parent's orchestrator_capabilities call for the child's destination environment showed features.appOwnedPullRequestWatchContinuationVersion equal 1",
+      "its brief assigns the watch and confirms destination features.appOwnedPullRequestWatchContinuationVersion is 1",
     );
     assert.notInclude(instructions, "#482 Phase 4 acceptance");
     assert.include(
