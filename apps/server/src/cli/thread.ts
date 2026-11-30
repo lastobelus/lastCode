@@ -56,6 +56,7 @@ import {
   reportThreadErrors,
 } from "./threadMcp.ts";
 import * as ThreadCliAuth from "./threadCliAuth.ts";
+import { callingAgentThreadForStateDir } from "./lastCodeCliAgent.ts";
 
 export {
   jsonFlag,
@@ -111,9 +112,6 @@ export class ThreadCliError extends Schema.TaggedError<ThreadCliError>()("Thread
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isThreadCliError = Schema.is(ThreadCliError);
-
-const currentThreadIdForHome = (home: string): string | undefined =>
-  process.env.T3CODE_HOME?.trim() === home ? process.env.T3CODE_THREAD_ID?.trim() : undefined;
 
 const ThreadIdentity = Schema.Struct({
   environmentId: Schema.String,
@@ -603,7 +601,6 @@ export const sendThreadOutput = Effect.fn("sendThreadOutput")(function* (
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly steerNative?: boolean;
-    readonly sourceThreadId?: ThreadId;
     readonly trackRequestCorrelation?: true;
     readonly rejectWaitForThreadId?: ThreadId;
   },
@@ -656,11 +653,8 @@ export const sendThreadOutput = Effect.fn("sendThreadOutput")(function* (
       input.steerNative && activeRunId != null
         ? { type: "steer_active_native", targetRunId: activeRunId }
         : { type: "queue_after_active" },
-    createdBy: input.sourceThreadId ? "agent" : "user",
+    createdBy: "user",
     creationSource: "server",
-    ...(input.sourceThreadId !== undefined && input.sourceThreadId !== resolution.thread.id
-      ? { senderThreadId: input.sourceThreadId }
-      : {}),
   });
   return yield* decodeThreadSendAcceptedResult({
     kind: "accepted",
@@ -948,12 +942,15 @@ export const withReadSession = <A, E, R>(
 
 export const withSendSession = <A, E, R>(
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  cliSenderThreadId: ThreadId | undefined,
   run: (token: string) => Effect.Effect<A, E, R>,
 ) =>
   Effect.acquireUseRelease(
     auth.issueSession({
       scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
       label: "lastcode thread cli",
+      ttl: Duration.minutes(2),
+      ...(cliSenderThreadId === undefined ? {} : { cliSenderThreadId }),
     }),
     ({ token }) => run(token),
     ({ sessionId }) => auth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
@@ -1121,13 +1118,13 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
     Effect.mapError((cause) => new ThreadSendServerUnavailableError({ cause })),
   );
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  const currentThreadId = currentThreadIdForHome(config.baseDir);
+  const currentThreadId = yield* callingAgentThreadForStateDir(config.stateDir);
 
   return yield* Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     let waitHandle: ThreadWaitHandle | undefined;
     const dispatched = yield* Effect.result(
-      withSendSession(auth, (token) =>
+      withSendSession(auth, currentThreadId, (token) =>
         Effect.gen(function* () {
           const headers = {
             authorization: `Bearer ${token}`,
@@ -1199,10 +1196,9 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
               commandId,
               messageId,
               steerNative,
-              ...(currentThreadId ? { sourceThreadId: ThreadId.make(currentThreadId) } : {}),
               ...(waitForCompletion ? { trackRequestCorrelation: true as const } : {}),
               ...(waitForCompletion && currentThreadId
-                ? { rejectWaitForThreadId: ThreadId.make(currentThreadId) }
+                ? { rejectWaitForThreadId: currentThreadId }
                 : {}),
             },
           );
@@ -1295,7 +1291,7 @@ const runThreadWait = Effect.fn("runThreadWait")(function* (
       ),
     });
   }
-  const currentThreadId = currentThreadIdForHome(config.baseDir);
+  const currentThreadId = yield* callingAgentThreadForStateDir(config.stateDir);
   const waitingOnCurrentThread = currentThreadId === waitHandle.threadId;
   return yield* Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;

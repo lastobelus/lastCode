@@ -35,6 +35,10 @@
       "types": "./src/lastcodeVersionLabel.ts",
       "import": "./src/lastcodeVersionLabel.ts"
     },
+    "./lastcodeAgentEnvironment": {
+      "types": "./src/lastcodeAgentEnvironment.ts",
+      "import": "./src/lastcodeAgentEnvironment.ts"
+    },
     "./orchestrationV2ThreadError": {
       "types": "./src/orchestrationV2ThreadError.ts",
       "import": "./src/orchestrationV2ThreadError.ts"

@@ -87,6 +87,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LASTCODE_AGENT_STATE_DIR_ENV } from "@t3tools/shared/lastcodeAgentEnvironment";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
@@ -17350,7 +17351,7 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     return yield* makeClaudeAdapterV2({
       instanceId,
       settings: { ...config, enabled, binaryPath },
-      environment: claudeEnvironment,
+      environment: { ...claudeEnvironment, [LASTCODE_AGENT_STATE_DIR_ENV]: serverConfig.stateDir },
       attachmentsDir: serverConfig.attachmentsDir,
       fileSystem,
       path,

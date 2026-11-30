@@ -89,6 +89,7 @@ import { routineSpan } from "@t3tools/shared/observability";
 import * as ThreadRecovery from "./ThreadRecoveryService.ts";
 import * as LastCodeArchiveRunner from "./LastCodeArchiveRunner.ts";
 import { withVerifiedArchiveActivity } from "./ThreadArchiveActivity.ts";
+import { withoutClientMessageSender } from "./LastCodeCliMessageAttribution.ts";
 import * as WorkspaceLifecycle from "../workspace/WorkspaceLifecycle.ts";
 
 const isWorktreeSuspensionRequestError = Schema.is(WorktreeSuspensionRequestError);
@@ -128,6 +129,7 @@ export function withCreationProvenance(
       return { ...rest, ...provenance };
     }
     case "message.dispatch":
+      return { ...withoutClientMessageSender(command), ...provenance };
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

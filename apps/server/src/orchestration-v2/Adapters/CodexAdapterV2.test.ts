@@ -3195,7 +3195,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("adds the session MCP server and gives stdio servers the thread id", () =>
+  it.effect("gives the Codex shell and stdio servers the agent context", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
@@ -3213,7 +3213,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         nativeTurnId: "unused",
         prompt: "unused",
       });
-      yield* makeCodexReplayHarness(
+      const { serverConfig } = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
           scenario,
           entries: [
@@ -3258,7 +3258,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "shell_environment_policy.set.T3CODE_AGENT_STATE_DIR": serverConfig.stateDir,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
+            "mcp_servers.envprobe.env.T3CODE_AGENT_STATE_DIR": serverConfig.stateDir,
             "mcp_servers.t3-code": {
               url: "http://127.0.0.1:43123/mcp",
               tool_timeout_sec: 3_900,
