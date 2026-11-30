@@ -104,14 +104,6 @@ If the agent manually polls instead, inspect the repository guidance first. Comm
 or conflicting workflow instructions, a skill that mentions the Action without prescribing the
 tool sequence, or an Action that is missing or disabled in the current environment.
 
-## PR watches for delegated children
-
-A child owns its PR watch only when the parent separately verifies
-`features.appOwnedPullRequestWatchContinuationVersion` and explicit Phase 4
-acceptance of the destination's installed checkpoint in #482, or a narrowly
-authorized isolated acceptance scenario applies. Otherwise the parent keeps
-the watch. Watches already handed to a parent stay with that parent.
-
 ## In-flight Action runs
 
 Inspect or recover an existing Action run from the thread that launched it.

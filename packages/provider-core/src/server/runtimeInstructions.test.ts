@@ -51,8 +51,9 @@ describe("buildRuntimeInstructions", () => {
     );
     assert.include(
       instructions,
-      "An app-owned delegated child owns a PR watch only when its brief says the parent verified features.appOwnedPullRequestWatchContinuationVersion and #482 Phase 4 acceptance",
+      "its brief assigns it the watch after the parent's orchestrator_capabilities call for the child's destination environment showed features.appOwnedPullRequestWatchContinuationVersion equal 1",
     );
+    assert.notInclude(instructions, "#482 Phase 4 acceptance");
     assert.include(
       instructions,
       "After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>.",
