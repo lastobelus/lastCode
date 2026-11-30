@@ -57,6 +57,7 @@ import {
 } from "./threadMcp.ts";
 import * as ThreadCliAuth from "./threadCliAuth.ts";
 import { callingAgentThreadForStateDir } from "./lastCodeCliAgent.ts";
+import { presentThreadReadRun, readOfflineThreadProjection } from "./threadReadRun.ts";
 
 export {
   jsonFlag,
@@ -90,7 +91,13 @@ export interface ThreadCliActivity {
 
 type ThreadCliProjection = Pick<
   OrchestrationV2ThreadProjection,
-  "thread" | "runs" | "messages" | "turnItems" | "providerThreads" | "providerSessions"
+  | "thread"
+  | "runs"
+  | "messages"
+  | "turnItems"
+  | "providerThreads"
+  | "providerSessions"
+  | "providerTurns"
 >;
 
 const THREAD_READ_DEFAULT_TURN_LIMIT = 5;
@@ -806,7 +813,10 @@ function projectThreadCliPresentation(projection: ThreadCliProjection, turnLimit
         (item.runId === null || runIds.has(item.runId)),
     )
     .map(presentActivity);
-  return { latestRun: selectedRuns[0] ?? null, ...boundThreadPresentation(messages, activities) };
+  return {
+    latestRun: presentThreadReadRun(selectedRuns[0], projection.providerTurns),
+    ...boundThreadPresentation(messages, activities),
+  };
 }
 
 export const readThreadOutput = Effect.fn("readThreadOutput")(function* (
@@ -1072,20 +1082,14 @@ const runThreadRead = Effect.fn("runThreadRead")(function* (
             Effect.mapError(threadRecordLookupError),
           ),
         getThread: (threadId, turnLimit) =>
-          query
-            .getThreadSnapshotWindow(threadId, {
-              rowLimit: 2_000,
-              userTurnLimit: turnLimit,
-            })
-            .pipe(
-              Effect.map(({ projection }) => projection),
-              Effect.catchTags({
-                ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-              }),
-              Effect.mapError(
-                (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
-              ),
+          readOfflineThreadProjection(query, threadId, turnLimit).pipe(
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+            }),
+            Effect.mapError(
+              (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
             ),
+          ),
       };
       const output = yield* run(source);
       yield* Console.log(yield* encodeJson(output));
