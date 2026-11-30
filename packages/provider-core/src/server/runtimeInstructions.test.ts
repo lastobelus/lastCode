@@ -51,7 +51,7 @@ describe("buildRuntimeInstructions", () => {
     );
     assert.include(
       instructions,
-      "its brief assigns the watch and confirms destination features.appOwnedPullRequestWatchContinuationVersion is 1",
+      "An app-owned delegated child may watch if its brief assigns the watch. The parent checks that destination features.appOwnedPullRequestWatchContinuationVersion is 1 before assigning it.",
     );
     assert.notInclude(instructions, "#482 Phase 4 acceptance");
     assert.include(
