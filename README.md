@@ -18,10 +18,10 @@ LastCode is built for one person overseeing many agents at once: agents that lau
 ## Before you use it
 
 - **It is built for one person's setup.** Features appear, change and disappear as the maintainer's needs change, without notice or migration guides. Nothing is promised to stay.
-- **Desktop builds are macOS only.** The documented setup targets Apple Silicon. The server also runs on Linux; Windows is unsupported.
+- **Desktop builds are macOS only, for Apple Silicon and Intel.** The documented setup builds on Apple Silicon. [Intel builds](./docs/lastcode/release.md#intel-dmg-build-publication) are made on GitHub-hosted runners, only for versions that already passed full CI on Apple Silicon. The server also runs on Linux; Windows is unsupported.
 - **Mobile is untested.** The maintainer doesn't currently use the mobile apps and doesn't know whether, or how badly, LastCode has broken them. LastCode changes the server, the shared client code and the mobile app itself, and beyond automated tests, nobody checks that a phone still works against a LastCode server. There are no LastCode mobile builds: the App Store and Google Play apps are T3 Code's, and they don't show LastCode-only features.
 - **Setup takes over a fork.** Installation builds from source and installs a background service that rebases LastCode onto each T3 Code nightly and pushes tags and branches to your `origin`. That is a working fork you maintain, not a download.
-- **It trails upstream.** LastCode is rebased onto T3 Code continuously, but a rebase that conflicts stalls until someone repairs it. At any given time LastCode can be a day or more behind T3 Code.
+- **It tracks T3 Code nightly, a day or more behind.** LastCode follows T3 Code's nightly builds, not its stable releases, so it carries upstream changes that haven't reached a release yet. Each nightly is rebased in automatically, but a rebase that conflicts stalls until someone repairs it, so LastCode can trail the latest nightly by a day or more.
 - **It carries more risk.** Agents get more reach than they do in T3 Code: they can launch, message and archive other threads, suspend worktrees, clean up storage and wake on events. This adds security-sensitive surface and more ways for an agent to delete or mangle data on your machine, and it has not been exhaustively reviewed for either. For the smaller upstream surface and its supported release path, use [T3 Code](https://github.com/pingdotgg/t3code).
 - **It is large.** As of November 2026 LastCode adds roughly 165,000 lines of non-test code and 270,000 lines of tests and fixtures on top of T3 Code. A sizeable share of that is tooling whose only job is keeping the fork current. Little of it is headed upstream: T3 Code accepts small, focused fixes, and most of this work is larger features.
 
@@ -61,6 +61,8 @@ lastcode-install
 The full setup guide explains the remote-write boundary, initial ad-hoc-signed build, settings import, runtime isolation, updater opt-in, and uninstall commands: [Set up LastCode alongside T3 Code](./docs/lastcode/setup.md).
 
 ## About T3 Code
+
+Everything below is [T3 Code's own README](https://github.com/pingdotgg/t3code#readme), carried over from upstream unchanged and refreshed with each nightly. Its download and install links get you T3 Code, not LastCode.
 
 <p align="center">
   <a href="https://t3.codes">
