@@ -26,6 +26,7 @@ export type ThreadActionMenuId =
   | "mark-unread"
   | "share-guest"
   | "continue-elsewhere"
+  | "mark-read"
   | "copy"
   | "copy-path"
   | "copy-branch"
@@ -134,7 +135,7 @@ export interface ThreadActionMenuState {
   readonly canTurnIntoProject?: boolean;
 }
 
-/** Local navigation, read markers, and copying remain available to read-only clients. */
+/** Local actions need no operate grant; synced read markers are gated by their destination. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
   return ![
     "find",
@@ -142,6 +143,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "project-settings",
     "mark-unread",
     "share-guest",
+    "mark-read",
     "copy",
     "copy-path",
     "copy-branch",
@@ -274,6 +276,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    { id: "mark-read", label: "Mark read", icon: "check" },
     ...(state.projectFilter
       ? [
           {
