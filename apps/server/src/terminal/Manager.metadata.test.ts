@@ -73,89 +73,87 @@ const createManager = Effect.gen(function* () {
 
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("delivers both removals after a cancelled close", () =>
-    Effect.gen(function* () {
-      const { manager, input, exitByPid } = yield* createManager;
-      const first = input("first");
-      const second = input("second");
-      const third = input("third");
-
-      const firstExited = yield* Deferred.make<void>();
-      const secondExited = yield* Deferred.make<void>();
-      const exitsByThread = new Map<string, Deferred.Deferred<void>>([
-        [first.threadId, firstExited],
-        [second.threadId, secondExited],
-      ]);
-      const removing = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      const closedSecond = yield* Deferred.make<void>();
-      const reopened = yield* Deferred.make<void>();
-      const delivery: string[] = [];
-
-      yield* Effect.acquireRelease(
-        manager.subscribe((event) =>
-          event.type === "closed" && event.threadId === second.threadId
-            ? Deferred.succeed(closedSecond, undefined).pipe(Effect.andThen(Effect.never))
-            : Effect.void,
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      );
-      yield* Effect.acquireRelease(
-        manager.subscribeMetadata((event) =>
-          Effect.gen(function* () {
-            if (event.type === "upsert") {
-              const { threadId, status, pid } = event.terminal;
-              const exited = exitsByThread.get(threadId);
-              if (status === "exited" && exited !== undefined) {
-                yield* Deferred.succeed(exited, undefined);
-                return;
-              }
-              if (status !== "running") return;
-              if (threadId !== first.threadId || pid === 9000) return;
-              delivery.push("reopened");
-              yield* Deferred.succeed(reopened, undefined);
-              return;
-            }
-            if (event.type !== "remove") return;
-            if (event.threadId === first.threadId) {
-              yield* Deferred.succeed(removing, undefined);
-              yield* Deferred.await(resume);
-              delivery.push("evicted");
-            }
-            if (event.threadId === second.threadId) delivery.push("closed");
-          }),
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      );
-
-      yield* manager.open(first);
-      yield* manager.open(second);
-      yield* manager.open(third);
-      exitByPid.get(9000)!({ exitCode: 0, signal: null });
-      yield* Deferred.await(firstExited);
-      exitByPid.get(9001)!({ exitCode: 0, signal: null });
-      yield* Deferred.await(secondExited);
-
-      const evicting = yield* manager
-        .close(third)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(removing);
-      const closing = yield* manager
-        .close(second)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(closedSecond);
-      yield* Fiber.interrupt(closing);
-      yield* Deferred.succeed(resume, undefined);
-      yield* Fiber.join(evicting);
-      yield* manager.open(first);
-      yield* Deferred.await(reopened);
-      expect(delivery).toEqual(["evicted", "closed", "reopened"]);
-    }),
+    Effect.gen(exerciseCancelledClose),
   );
 
   it.effect("recovers a stalled metadata feed with a snapshot and later changes", () =>
     Effect.gen(exerciseStalledMetadataFeed),
   );
 });
+
+function* exerciseCancelledClose() {
+  const { manager, input, exitByPid } = yield* createManager;
+  const first = input("first");
+  const second = input("second");
+  const third = input("third");
+
+  const firstExited = yield* Deferred.make<void>();
+  const secondExited = yield* Deferred.make<void>();
+  const exitsByThread = new Map<string, Deferred.Deferred<void>>([
+    [first.threadId, firstExited],
+    [second.threadId, secondExited],
+  ]);
+  const removing = yield* Deferred.make<void>();
+  const resume = yield* Deferred.make<void>();
+  const closedSecond = yield* Deferred.make<void>();
+  const reopened = yield* Deferred.make<void>();
+  const delivery: string[] = [];
+
+  yield* Effect.acquireRelease(
+    manager.subscribe((event) =>
+      event.type === "closed" && event.threadId === second.threadId
+        ? Deferred.succeed(closedSecond, undefined).pipe(Effect.andThen(Effect.never))
+        : Effect.void,
+    ),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
+  yield* Effect.acquireRelease(
+    manager.subscribeMetadata((event) =>
+      Effect.gen(function* () {
+        if (event.type === "upsert") {
+          const { threadId, status, pid } = event.terminal;
+          const exited = exitsByThread.get(threadId);
+          if (status === "exited" && exited !== undefined) {
+            yield* Deferred.succeed(exited, undefined);
+            return;
+          }
+          if (status !== "running") return;
+          if (threadId !== first.threadId || pid === 9000) return;
+          delivery.push("reopened");
+          yield* Deferred.succeed(reopened, undefined);
+          return;
+        }
+        if (event.type !== "remove") return;
+        if (event.threadId === first.threadId) {
+          yield* Deferred.succeed(removing, undefined);
+          yield* Deferred.await(resume);
+          delivery.push("evicted");
+        }
+        if (event.threadId === second.threadId) delivery.push("closed");
+      }),
+    ),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
+
+  yield* manager.open(first);
+  yield* manager.open(second);
+  yield* manager.open(third);
+  exitByPid.get(9000)!({ exitCode: 0, signal: null });
+  yield* Deferred.await(firstExited);
+  exitByPid.get(9001)!({ exitCode: 0, signal: null });
+  yield* Deferred.await(secondExited);
+
+  const evicting = yield* manager.close(third).pipe(Effect.forkChild({ startImmediately: true }));
+  yield* Deferred.await(removing);
+  const closing = yield* manager.close(second).pipe(Effect.forkChild({ startImmediately: true }));
+  yield* Deferred.await(closedSecond);
+  yield* Fiber.interrupt(closing);
+  yield* Deferred.succeed(resume, undefined);
+  yield* Fiber.join(evicting);
+  yield* manager.open(first);
+  yield* Deferred.await(reopened);
+  expect(delivery).toEqual(["evicted", "closed", "reopened"]);
+}
 
 function* exerciseStalledMetadataFeed() {
   const { manager, input } = yield* createManager;
