@@ -92,6 +92,8 @@ import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion"
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import * as TerminalInput from "./lastcodeTerminalInput.ts";
+import * as TerminalProcessInspection from "./lastcodeTerminalProcessInspection.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
@@ -385,7 +387,8 @@ interface TerminalStartInput {
   readonly rows: number;
 }
 
-interface TerminalSessionState {
+interface TerminalSessionState
+  extends TerminalInput.TerminalInputState, TerminalProcessInspection.TerminalProcessSnapshotState {
   threadId: string;
   terminalId: string;
   cwd: string;
@@ -404,13 +407,7 @@ interface TerminalSessionState {
   inputCount: number;
   /** Successful opens/attachments invalidate earlier idle inspections. */
   attachmentGeneration: number;
-  processSnapshotGeneration: number;
-  processOutputGeneration: number;
   observedProcessIds: ReadonlyArray<number>;
-  /** Queued or executing writes keep automatic cleanup away from the terminal. */
-  pendingInputCount: number;
-  /** Reservations preserve input order independently of thread-lock scheduling. */
-  inputWaiters: Array<Deferred.Deferred<void>>;
   cols: number;
   rows: number;
   process: PtyAdapter.PtyProcess | null;
@@ -423,9 +420,6 @@ interface TerminalSessionState {
   shellFamily: TerminalShellFamily | null;
   /** Startup identity; null when first-input capture could not verify it. */
   spawnedShellName: string | null;
-  /** Consecutively confirmed root identity observed before input reached the PTY. */
-  observedShellName: string | null;
-  observedShellSample: { readonly name: string; readonly generation: number } | null;
   /** Final capture runs under the thread lock immediately before first input. */
   captureShellIdentity: Effect.Effect<void> | null;
   runtimeEnv: Record<string, string> | null;
@@ -1004,35 +998,8 @@ const INTERACTIVE_SHELL_NAMES = new Set([
   "nu",
 ]);
 
-function startupShellIdentity(
-  rawObservedName: string,
-  spawnedShellName: string | null,
-  platform: NodeJS.Platform,
-): string | null {
-  const observedName = normalizeRootCommandName(rawObservedName, platform);
-  if (observedName === null) return null;
-  // A truncated Linux name cannot distinguish a long shell from another
-  // executable with the same prefix. Count bytes before stripping a login
-  // shell's dash, which occupies one of the 15 comm bytes.
-  if (
-    platform === "linux" &&
-    observedName !== spawnedShellName &&
-    (Buffer.byteLength(rawObservedName.trim()) === 15 ||
-      Buffer.byteLength(observedName) === 15 ||
-      (spawnedShellName !== null &&
-        Buffer.byteLength(spawnedShellName) > 15 &&
-        observedName === Buffer.from(spawnedShellName).subarray(0, 15).toString("utf8")))
-  ) {
-    return spawnedShellName;
-  }
-  return observedName;
-}
-
 function isRecognizedPosixShell(name: string | null): name is string {
-  return (
-    name !== null &&
-    /^(?:sh|ash|dash|bash|zsh|ksh|mksh|pdksh|fish|csh|tcsh|yash|nu|pwsh)$/.test(name)
-  );
+  return TerminalInput.isRecognizedPosixShell(name);
 }
 
 function foregroundSubprocessBusy(
@@ -1075,30 +1042,14 @@ function deriveSubprocessInspectResult(
     normalizeChildCommandName(snapshot.commandById.get(pid) ?? "", platform);
   const rawShellName = snapshot.commandById.get(terminalPid) ?? "";
   const shellName = normalizeRootCommandName(rawShellName, platform);
-  // POSIX exec replaces the shell while retaining the PTY root PID. It can
-  // run real work without any child processes. Linux comm can truncate names
-  // to 15 bytes, so matching a long shell's truncated prefix cannot prove it
-  // is still the shell. Keep ambiguous roots active until a full name matches.
-  const shellIdentity = beforeFirstInput
-    ? startupShellIdentity(rawShellName, spawnedShellName, platform)
-    : spawnedShellName;
-  // Without a pre-input observation, an idle wrapper and a childless exec
-  // cannot be distinguished. Keep the root owned instead of closing it,
-  // including when a later snapshot omits its name.
-  const rootIsCommand =
-    spawnedShellName !== null &&
-    shellName !== null &&
-    shellName !== spawnedShellName &&
-    !INTERACTIVE_SHELL_NAMES.has(shellName);
-  const rootIsActive =
-    platform !== "win32" &&
-    (rootIsCommand ||
-      (!beforeFirstInput && shellIdentity === null) ||
-      (shellName !== null &&
-        (shellName !== shellIdentity ||
-          (platform === "linux" &&
-            (Buffer.byteLength(rawShellName.trim()) === 15 ||
-              Buffer.byteLength(shellName) === 15)))));
+  const { rootIsActive, startupIdentity } = TerminalProcessInspection.inspectTerminalRoot(
+    rawShellName,
+    shellName,
+    spawnedShellName,
+    platform,
+    beforeFirstInput,
+    INTERACTIVE_SHELL_NAMES,
+  );
   // Async prompt themes fork childless shell helpers that are not user commands.
   const childPid = (snapshot.childrenByParent.get(terminalPid) ?? []).find(
     (pid) =>
@@ -1108,7 +1059,6 @@ function deriveSubprocessInspectResult(
       (foregroundProcessGroup !== undefined && foregroundProcessGroup !== terminalPid),
   );
   const activePid = rootIsActive ? terminalPid : childPid;
-  const startupIdentity = beforeFirstInput ? { startupShellName: shellIdentity } : {};
   if (activePid === undefined) {
     return {
       hasRunningSubprocess: false,
@@ -2265,47 +2215,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
-  // Spawn and input require a new table. Output invalidates only its session
-  // so unrelated terminals can still share pending inspection; a completed
-  // zero-TTL table expires before the next call.
-  let processTableGeneration = 0;
-  const processTableSnapshotWithGeneration = (fallbackTimeout: Duration.Input) =>
-    Effect.suspend(() => {
-      const generation = ++processTableGeneration;
-      return processTableSnapshot(fallbackTimeout).pipe(
-        Effect.map((result) => ({ ...result, generation })),
-      );
-    });
-  let sharedProcessTableSnapshot: ReturnType<typeof processTableSnapshotWithGeneration> | undefined;
+  const processSnapshots = TerminalProcessInspection.makeTerminalProcessSnapshots(
+    processTableSnapshot,
+    PROCESS_TABLE_QUERY_TIMEOUT,
+  );
   const invalidateProcessTableSnapshot = (session: TerminalSessionState, outputOnly = false) => {
-    processTableGeneration += 1;
-    if (outputOnly) session.processOutputGeneration = processTableGeneration;
-    else {
-      session.processSnapshotGeneration = processTableGeneration;
-      sharedProcessTableSnapshot = undefined;
-    }
-    if (session.captureShellIdentity !== null) {
-      session.observedShellName = null;
-      session.observedShellSample = null;
-    }
+    processSnapshots.invalidate(session, outputOnly);
+    if (session.captureShellIdentity !== null) TerminalInput.clearObservedShellIdentity(session);
   };
-  const isCurrentProcessTableSnapshot = (
-    session: TerminalSessionState,
-    generation: number | undefined,
-  ) => generation === undefined || generation >= session.processSnapshotGeneration;
-  const fetchProcessTableSnapshot = Effect.suspend(() => {
-    if (sharedProcessTableSnapshot !== undefined) return sharedProcessTableSnapshot;
-    const generation = processTableGeneration;
-    return Effect.cachedWithTTL(
-      processTableSnapshotWithGeneration(PROCESS_TABLE_QUERY_TIMEOUT),
-      0,
-    ).pipe(
-      Effect.flatMap((cached) => {
-        if (generation === processTableGeneration) sharedProcessTableSnapshot = cached;
-        return cached;
-      }),
-    );
-  });
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -2324,9 +2241,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           queryElapsedMs: 0,
         })
       : Effect.map(
-          freshSnapshot
-            ? processTableSnapshotWithGeneration(fallbackTimeout)
-            : fetchProcessTableSnapshot,
+          freshSnapshot ? processSnapshots.fresh(fallbackTimeout) : processSnapshots.shared,
           ({ snapshot, snapshotSucceeded, queryElapsedMs, generation }) => ({
             inspector: Result.map(
               snapshot,
@@ -3522,8 +3437,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.childCommandLabel = null;
       session.shellFamily = null;
       session.spawnedShellName = null;
-      session.observedShellName = null;
-      session.observedShellSample = null;
+      TerminalInput.clearObservedShellIdentity(session);
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -3609,62 +3523,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             const captureShellIdentity =
               platform === "win32" || customSubprocessInspector !== undefined
                 ? null
-                : Effect.gen(function* () {
-                    const readIdentity = fetchProcessTableSnapshot.pipe(
-                      Effect.flatMap(({ snapshot, generation }) =>
-                        Effect.fromResult(snapshot).pipe(
-                          Effect.map((table) => ({
-                            identity: startupShellIdentity(
-                              table.commandById.get(processPid) ?? "",
-                              spawnResult.shellName,
-                              platform,
-                            ),
-                            generation,
-                          })),
-                        ),
-                      ),
-                    );
-                    let previous: { identity: string | null; generation: number } | undefined;
-                    while (true) {
-                      const next = yield* readIdentity;
-                      if (
-                        previous !== undefined &&
-                        (previous.generation < session.processSnapshotGeneration ||
-                          previous.generation < session.processOutputGeneration)
-                      ) {
-                        previous = undefined;
-                      }
-                      // Output from this terminal can make a shared pending
-                      // table too old, without discarding it for other callers.
-                      if (
-                        next.generation < session.processSnapshotGeneration ||
-                        next.generation < session.processOutputGeneration ||
-                        (previous !== undefined && next.generation <= previous.generation)
-                      ) {
-                        continue;
-                      }
-                      if (
-                        previous !== undefined &&
-                        next.identity === previous.identity &&
-                        isRecognizedPosixShell(next.identity)
-                      ) {
-                        return next.identity;
-                      }
-                      const hadPrevious = previous !== undefined;
-                      previous = next;
-                      if (hadPrevious) yield* Effect.sleep("10 millis");
-                    }
-                  }).pipe(
-                    // Keep one typing bound, after acquiring the lifecycle lock.
-                    Effect.timeoutOption("100 millis"),
-                    Effect.map(Option.getOrElse(() => session.observedShellName)),
-                    Effect.orElseSucceed(() => session.observedShellName),
-                    Effect.flatMap((identity) =>
-                      Effect.sync(() => {
-                        if (session.process !== spawnResult.process) return;
-                        session.spawnedShellName = identity ?? session.observedShellName;
-                      }),
+                : TerminalInput.captureTerminalShellIdentity(
+                    session,
+                    TerminalProcessInspection.readStartupShellIdentity(
+                      processSnapshots.shared,
+                      processPid,
+                      spawnResult.shellName,
+                      platform,
+                      normalizeRootCommandName,
                     ),
+                    () => session.process === spawnResult.process,
                   );
             let eventsActivated = false;
 
@@ -3733,8 +3601,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.childCommandLabel = null;
         session.shellFamily = null;
         session.spawnedShellName = null;
-        session.observedShellName = null;
-        session.observedShellSample = null;
+        TerminalInput.clearObservedShellIdentity(session);
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3904,7 +3771,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // A replaced scan must never overwrite a newer refresh's owned PIDs.
       const event = yield* processSnapshotApplicationLock.withPermit(
         Effect.gen(function* () {
-          if (!isCurrentProcessTableSnapshot(session, generation)) return Option.none();
+          if (!TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation))
+            return Option.none();
           const current = yield* getSession(session.threadId, session.terminalId);
           if (
             Option.isNone(current) ||
@@ -3935,7 +3803,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           ) {
             return Option.none();
           }
-          if (!isCurrentProcessTableSnapshot(session, generation)) {
+          if (!TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation)) {
             yield* register(session.observedProcessIds);
             return Option.none();
           }
@@ -3944,7 +3812,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               toSessionKey(session.threadId, session.terminalId),
             );
             if (
-              !isCurrentProcessTableSnapshot(session, generation) ||
+              !TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation) ||
               liveSession !== session ||
               liveSession.status !== "running" ||
               liveSession.pid !== terminalPid
@@ -3956,26 +3824,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             // reflect this scan's command tree so exited PIDs do not accumulate.
             if (generation !== undefined) liveSession.processSnapshotGeneration = generation;
             liveSession.observedProcessIds = next.processIds;
-            if (liveSession.captureShellIdentity !== null) {
-              const name = next.startupShellName;
-              if (
-                generation !== undefined &&
-                !outputInvalidated() &&
-                name !== undefined &&
-                isRecognizedPosixShell(name)
-              ) {
-                const previous = liveSession.observedShellSample;
-                if (previous !== null && previous.name === name) {
-                  if (generation > previous.generation) liveSession.observedShellName = name;
-                } else {
-                  liveSession.observedShellName = null;
-                }
-                liveSession.observedShellSample = { name, generation };
-              } else {
-                liveSession.observedShellName = null;
-                liveSession.observedShellSample = null;
-              }
-            }
+            TerminalInput.observeShellIdentity(liveSession, next.startupShellName, generation);
             const preserveActivity = outputInvalidated() && liveSession.hasRunningSubprocess;
             const hasRunningSubprocess = preserveActivity ? true : next.hasRunningSubprocess;
             const childCommandLabel = preserveActivity
@@ -4018,7 +3867,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : null;
       if (
         snapshotSucceeded &&
-        isCurrentProcessTableSnapshot(session, generation) &&
+        TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation) &&
         next.hasRunningSubprocess === session.hasRunningSubprocess &&
         session.pendingInputCount === 0 &&
         session.status === "running" &&
@@ -4213,11 +4062,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         eventSequence: 0,
         inputCount: 0,
         attachmentGeneration: 0,
-        processSnapshotGeneration: 0,
-        processOutputGeneration: 0,
+        ...TerminalProcessInspection.makeTerminalProcessSnapshotState(),
+        ...TerminalInput.makeTerminalInputState(),
         observedProcessIds: [],
-        pendingInputCount: 0,
-        inputWaiters: [],
         cols,
         rows,
         process: null,
@@ -4228,8 +4075,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         childCommandLabel: null,
         shellFamily: null,
         spawnedShellName: null,
-        observedShellName: null,
-        observedShellSample: null,
         captureShellIdentity: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         stopOnSettle: input.stopOnSettle ?? false,
@@ -4885,16 +4730,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.try({ try: write, catch: writeError }).pipe(
         Effect.flatMap((error) => (error ? Effect.fail(error) : Effect.void)),
       );
-    const writeData = (data: string, binary?: boolean) => {
-      // A timed-out capture can use only confirmed pre-input observations.
-      if (session.captureShellIdentity !== null && session.spawnedShellName === null) {
-        session.spawnedShellName = session.observedShellName;
-      }
-      process.write(PtyAdapter.ptyInput(data, binary));
-      invalidateProcessTableSnapshot(session);
-      // Forwarding and clearing the first-input gate must be synchronous.
-      session.captureShellIdentity = null;
-    };
+    const writeData = (data: string, binary?: boolean) =>
+      TerminalInput.forwardTerminalInput(session, () => {
+        process.write(PtyAdapter.ptyInput(data, binary));
+        invalidateProcessTableSnapshot(session);
+      });
     if (
       phase &&
       (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
@@ -5042,57 +4882,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           cause: "Split terminal write already active",
         });
       }
-      const forward = writeToSession(input, session, process, viewerId, phase);
-      return yield* Effect.acquireUseRelease(
-        Effect.sync(() => {
-          session.inputCount += 1;
-          session.pendingInputCount += 1;
-          // The owner must be able to finish while other input waits behind the paste.
-          if (phase !== undefined && phase !== "start") return null;
-          const waiter = Deferred.makeUnsafe<void>();
-          session.inputWaiters.push(waiter);
-          if (session.inputWaiters.length === 1) Deferred.doneUnsafe(waiter, Effect.void);
-          return waiter;
-        }),
-        (waiter) =>
-          Effect.gen(function* () {
-            if (waiter === null) return yield* forward;
-            if (session.captureShellIdentity === null) {
-              yield* Deferred.await(waiter);
-              return yield* forward;
-            }
-
-            // Overlapping first writes can share the pending scan. Confirm the
-            // identity under the lifecycle lock, immediately before forwarding.
-            const prefetchFiber = yield* fetchProcessTableSnapshot.pipe(
-              Effect.ignore,
-              Effect.timeoutOption("100 millis"),
-              Effect.forkChild({ startImmediately: true }),
-            );
-            return yield* Deferred.await(waiter).pipe(
-              Effect.andThen(
-                Effect.suspend(() =>
-                  // An earlier write may have captured the shell and started a paste.
-                  // Waiting for that paste must leave the lifecycle lock free.
-                  session.captureShellIdentity === null
-                    ? forward
-                    : withThreadLock(target.threadId, forward),
-                ),
-              ),
-              Effect.ensuring(Fiber.interrupt(prefetchFiber)),
-            );
-          }),
-        (waiter) =>
-          Effect.sync(() => {
-            session.pendingInputCount -= 1;
-            if (waiter === null) return;
-            const index = session.inputWaiters.indexOf(waiter);
-            session.inputWaiters.splice(index, 1);
-            if (index === 0 && session.inputWaiters[0] !== undefined) {
-              Deferred.doneUnsafe(session.inputWaiters[0], Effect.void);
-            }
-          }),
-      );
+      return yield* TerminalInput.withTerminalInputReservation(session, {
+        continuesPaste: phase !== undefined && phase !== "start",
+        forward: writeToSession(input, session, process, viewerId, phase),
+        prefetchSnapshot: processSnapshots.shared,
+        withLifecycleLock: (forward) => withThreadLock(target.threadId, forward),
+      });
     },
   );
 
