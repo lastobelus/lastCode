@@ -164,33 +164,34 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       const observed = yield* Deferred.make<void>();
       const afterSnapshot = yield* Deferred.make<void>();
       let snapshots = 0;
-      const ids = new Set<string>();
+      let ids = new Set<string>();
 
       yield* Effect.acquireRelease(
         manager.subscribeMetadata((event) =>
           Effect.gen(function* () {
             if (event.type === "snapshot") {
               snapshots += 1;
-              ids.clear();
-              for (const terminal of event.terminals) ids.add(terminal.threadId);
-              if (ids.has(marker.threadId)) {
-                yield* manager.close(initial).pipe(Effect.orDie);
-                yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
-                yield* manager.open(later).pipe(Effect.orDie);
-                yield* Deferred.succeed(observed, undefined);
-              }
-            } else if (event.type === "upsert") {
-              const { threadId } = event.terminal;
-              ids.add(threadId);
-              if (threadId === initial.threadId) {
-                yield* Deferred.succeed(stalled, undefined);
-                yield* Deferred.await(resume);
-              }
-              if (threadId === marker.threadId) yield* Deferred.succeed(observed, undefined);
-              if (threadId === later.threadId) yield* Deferred.succeed(afterSnapshot, undefined);
-            } else {
-              ids.delete(event.threadId);
+              ids = new Set(event.terminals.map(({ threadId }) => threadId));
+              if (!ids.has(marker.threadId)) return;
+              yield* manager.close(initial).pipe(Effect.orDie);
+              yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
+              yield* manager.open(later).pipe(Effect.orDie);
+              yield* Deferred.succeed(observed, undefined);
+              return;
             }
+            if (event.type === "remove") {
+              ids.delete(event.threadId);
+              return;
+            }
+
+            const { threadId } = event.terminal;
+            ids.add(threadId);
+            if (threadId === initial.threadId) {
+              yield* Deferred.succeed(stalled, undefined);
+              yield* Deferred.await(resume);
+            }
+            if (threadId === marker.threadId) yield* Deferred.succeed(observed, undefined);
+            if (threadId === later.threadId) yield* Deferred.succeed(afterSnapshot, undefined);
           }),
         ),
         (unsubscribe) => Effect.sync(unsubscribe),
