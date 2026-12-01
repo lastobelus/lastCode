@@ -2,7 +2,13 @@ import { PreviewHostingLeaseId, ThreadId } from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { stripPreviewBootstrapTokenFromUrl } from "@t3tools/shared/remote";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpServerResponse } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpClient,
+  HttpClientRequest,
+  type HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 
 import * as PreviewHosting from "../preview/Hosting.ts";
 
@@ -46,7 +52,7 @@ export const managedPreviewResourceResponse = Effect.fn("ManagedPreviewResource.
   function* (
     asset: { readonly threadId: string; readonly leaseId: string; readonly url: string },
     requestHeaders: Record<string, string | undefined>,
-    method: "GET" | "HEAD" = "GET",
+    method: HttpServerRequest.HttpServerRequest["method"] = "GET",
   ) {
     const hosting = yield* PreviewHosting.PreviewHosting;
     const lease = (yield* hosting.list(asset.threadId)).find(
@@ -119,4 +125,10 @@ export const managedPreviewResourceResponse = Effect.fn("ManagedPreviewResource.
           contentType,
         });
   },
+  Effect.orElseSucceed(() =>
+    HttpServerResponse.empty({
+      status: 502,
+      headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
+    }),
+  ),
 );
