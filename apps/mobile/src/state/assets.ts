@@ -1,6 +1,5 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   assetUrlStateFromResult,
   blockedAssetUrlState,
@@ -11,12 +10,10 @@ import {
   makeRevisionedAssetUrlFamily,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, useMessages } from "gt-react-native";
+import { msg } from "gt-react-native";
 import { m } from "../i18n/messages";
 import {
   AuthFilesystemReadScope,
-  AuthOrchestrationReadScope,
-  sessionGrantsScope,
   type AssetResource,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -30,10 +27,10 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
+import { useHostFileAccess } from "./lastcodeHostFileAccess";
 import { environmentProjectCloneListAtom } from "./projectClones";
 import { environmentSession, readEnvironmentScope, usePreparedConnection } from "./session";
 import { useEnvironmentPresentation } from "./presentation";
-import { useEnvironmentQuery } from "./query";
 import { useAtomQueryRunner } from "./use-atom-query-runner";
 
 export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
@@ -48,30 +45,6 @@ export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
 });
 
 const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createUrl);
-
-export function useHostFileAccess(environmentId: EnvironmentId | null) {
-  const fileAccessSession = useEnvironmentQuery(
-    environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
-  );
-  const messages = useMessages();
-  const fileEnvironment = useEnvironmentPresentation(environmentId);
-  const fileAccess = resolveFilesystemReadAccess(
-    {
-      isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.presentation?.connection ?? null,
-      session: fileAccessSession.data,
-      sessionError: fileAccessSession.error,
-    },
-    messages,
-  );
-  return {
-    ...fileAccess,
-    canReadLinkedFiles:
-      fileAccessSession.error === null &&
-      fileAccessSession.data !== null &&
-      sessionGrantsScope(fileAccessSession.data, AuthOrchestrationReadScope),
-  };
-}
 
 /**
  * Pass `revision` for a host file whose bytes can change under the same path; each new
