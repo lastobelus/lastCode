@@ -75,6 +75,8 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
+export type ProjectThreadFindFileLink = (node: TextTree, href: string, chip: string) => string;
+
 function markdownThreadFindText(
   markdown: string,
   {
@@ -84,6 +86,7 @@ function markdownThreadFindText(
     lineBreaks = false,
     renderInsights = false,
     theme,
+    projectFileLink,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -91,6 +94,7 @@ function markdownThreadFindText(
     lineBreaks?: boolean;
     renderInsights?: boolean;
     theme: "dark" | "light" | undefined;
+    projectFileLink: ProjectThreadFindFileLink | undefined;
   },
 ): string[] {
   const processor = userMessage
@@ -162,17 +166,19 @@ function markdownThreadFindText(
       }
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
+        if (projectFileLink) {
+          text += projectFileLink(
+            node,
+            candidate,
+            fileLinkLabel(resolved.position, parentSuffixes),
+          );
+          return;
+        }
         const labelText = (node: TextTree): string =>
-          node.tagName === "br"
-            ? "\n"
-            : (node.value?.replace(/\r?\n/g, " ") ?? (node.children ?? []).map(labelText).join(""));
-        const hasImage = (node: TextTree): boolean =>
-          node.tagName === "img" || (node.children ?? []).some(hasImage);
+          node.value ?? (node.children ?? []).map(labelText).join("");
         const label = labelText(node);
-        const chip = fileLinkLabel(resolved.position, parentSuffixes);
-        const customLabel =
-          node.tagName === "a" && (hasImage(node) || !isMarkdownFileLinkLabel(label, candidate));
-        text += customLabel ? `${label} (${chip})` : chip;
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
+        text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }
@@ -218,10 +224,15 @@ export function searchablePlanSegments(
   markdown: string,
   cwd?: string,
   theme?: "dark" | "light",
+  projectFileLink?: ProjectThreadFindFileLink,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
-    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), { cwd, theme }),
+    ...markdownThreadFindText(stripDisplayedPlanMarkdown(markdown), {
+      cwd,
+      theme,
+      projectFileLink,
+    }),
   ];
 }
 
@@ -230,12 +241,13 @@ export function searchableMessageSegments(
   cwd?: string,
   skills: readonly InlineSkill[] = [],
   theme?: "dark" | "light",
+  projectFileLink?: ProjectThreadFindFileLink,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
     const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
-    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme });
+    return markdownThreadFindText(text, { userMessage: true, cwd, skills, theme, projectFileLink });
   }
   if (message.role !== "assistant") return null;
   const text =
@@ -246,5 +258,6 @@ export function searchableMessageSegments(
     lineBreaks: shouldPreserveAssistantLineBreaks(message.text),
     renderInsights: true,
     theme,
+    projectFileLink,
   });
 }

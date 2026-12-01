@@ -638,8 +638,8 @@
       "import": "./src/lastcodeMarkdownSourceRanges.ts"
     },
     "./threadFindText": {
-      "types": "./src/threadFindText.ts",
-      "import": "./src/threadFindText.ts"
+      "types": "./src/lastcodeThreadFindText.ts",
+      "import": "./src/lastcodeThreadFindText.ts"
     },
     "./threadSearch": {
       "types": "./src/threadSearch.ts",
