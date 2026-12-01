@@ -42,3 +42,7 @@ The owner spends the day reading, writing and steering inside threads, mostly fr
 ### Provider adjustments
 
 - No intents of its own. Adapter changes that serve delegation, waiting or the background browser take the tier of **Agents directing agents** or **Seeing what agents build**. Fixes to upstream adapter behaviour follow lean upstream.
+
+### File links in chat
+
+- No intents of its own. Upstream keeps the words of a descriptive file-link label beside the file chip, which was the reason LastCode imported its own version. How labels render, copy and index for thread find follows lean upstream: when a replay conflicts here, take upstream's behaviour and retire ours.
