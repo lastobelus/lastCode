@@ -12,7 +12,7 @@ import * as Layer from "effect/Layer";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
 import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
-import { makeWithOptions } from "./Manager.ts";
+import { makeWithOptions, type TerminalManager } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
 const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(node)));
@@ -71,6 +71,29 @@ const createManager = Effect.gen(function* () {
   return { manager, input, exitByPid };
 });
 
+function subscribeToMetadata(
+  manager: TerminalManager["Service"],
+  handlers: {
+    readonly snapshot?: (terminals: ReadonlyArray<TerminalSummary>) => Effect.Effect<void>;
+    readonly upsert: (terminal: TerminalSummary) => Effect.Effect<void>;
+    readonly remove: (threadId: string) => Effect.Effect<void>;
+  },
+) {
+  return Effect.acquireRelease(
+    manager.subscribeMetadata((event) => {
+      switch (event.type) {
+        case "snapshot":
+          return handlers.snapshot?.(event.terminals) ?? Effect.void;
+        case "upsert":
+          return handlers.upsert(event.terminal);
+        case "remove":
+          return handlers.remove(event.threadId);
+      }
+    }),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
+}
+
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("delivers both removals after a cancelled close", () =>
     Effect.gen(exerciseCancelledClose),
@@ -107,33 +130,29 @@ function* exerciseCancelledClose() {
     ),
     (unsubscribe) => Effect.sync(unsubscribe),
   );
-  yield* Effect.acquireRelease(
-    manager.subscribeMetadata((event) =>
+  yield* subscribeToMetadata(manager, {
+    upsert: ({ threadId, status, pid }) =>
       Effect.gen(function* () {
-        if (event.type === "upsert") {
-          const { threadId, status, pid } = event.terminal;
-          const exited = exitsByThread.get(threadId);
-          if (status === "exited" && exited !== undefined) {
-            yield* Deferred.succeed(exited, undefined);
-            return;
-          }
-          if (status !== "running") return;
-          if (threadId !== first.threadId || pid === 9000) return;
-          delivery.push("reopened");
-          yield* Deferred.succeed(reopened, undefined);
+        const exited = exitsByThread.get(threadId);
+        if (status === "exited" && exited !== undefined) {
+          yield* Deferred.succeed(exited, undefined);
           return;
         }
-        if (event.type !== "remove") return;
-        if (event.threadId === first.threadId) {
+        if (status !== "running") return;
+        if (threadId !== first.threadId || pid === 9000) return;
+        delivery.push("reopened");
+        yield* Deferred.succeed(reopened, undefined);
+      }),
+    remove: (threadId) =>
+      Effect.gen(function* () {
+        if (threadId === first.threadId) {
           yield* Deferred.succeed(removing, undefined);
           yield* Deferred.await(resume);
           delivery.push("evicted");
         }
-        if (event.threadId === second.threadId) delivery.push("closed");
+        if (threadId === second.threadId) delivery.push("closed");
       }),
-    ),
-    (unsubscribe) => Effect.sync(unsubscribe),
-  );
+  });
 
   yield* manager.open(first);
   yield* manager.open(second);
@@ -179,16 +198,14 @@ function* exerciseStalledMetadataFeed() {
       yield* Deferred.succeed(observed, undefined);
     });
 
-  yield* Effect.acquireRelease(
-    manager.subscribeMetadata((event) =>
+  yield* subscribeToMetadata(manager, {
+    snapshot: receiveSnapshot,
+    remove: (threadId) =>
+      Effect.sync(() => {
+        ids.delete(threadId);
+      }),
+    upsert: ({ threadId }) =>
       Effect.gen(function* () {
-        if (event.type === "snapshot") return yield* receiveSnapshot(event.terminals);
-        if (event.type === "remove") {
-          ids.delete(event.threadId);
-          return;
-        }
-
-        const { threadId } = event.terminal;
         ids.add(threadId);
         if (threadId === initial.threadId) {
           yield* Deferred.succeed(stalled, undefined);
@@ -197,9 +214,7 @@ function* exerciseStalledMetadataFeed() {
         if (threadId === marker.threadId) yield* Deferred.succeed(observed, undefined);
         if (threadId === later.threadId) yield* Deferred.succeed(afterSnapshot, undefined);
       }),
-    ),
-    (unsubscribe) => Effect.sync(unsubscribe),
-  );
+  });
 
   yield* manager.open(initial);
   yield* Deferred.await(stalled);
