@@ -94,6 +94,21 @@ function subscribeToMetadata(
   );
 }
 
+function stallCloseNotification(manager: TerminalManager["Service"], threadId: ThreadId) {
+  return Effect.gen(function* () {
+    const stalled = yield* Deferred.make<void>();
+    yield* Effect.acquireRelease(
+      manager.subscribe((event) =>
+        event.type === "closed" && event.threadId === threadId
+          ? Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.void,
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+    return Deferred.await(stalled);
+  });
+}
+
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("delivers both removals after a cancelled close", () =>
     Effect.gen(exerciseCancelledClose),
@@ -118,18 +133,10 @@ function* exerciseCancelledClose() {
   ]);
   const removing = yield* Deferred.make<void>();
   const resume = yield* Deferred.make<void>();
-  const closedSecond = yield* Deferred.make<void>();
   const reopened = yield* Deferred.make<void>();
   const delivery: string[] = [];
 
-  yield* Effect.acquireRelease(
-    manager.subscribe((event) =>
-      event.type === "closed" && event.threadId === second.threadId
-        ? Deferred.succeed(closedSecond, undefined).pipe(Effect.andThen(Effect.never))
-        : Effect.void,
-    ),
-    (unsubscribe) => Effect.sync(unsubscribe),
-  );
+  const closeNotificationStalled = yield* stallCloseNotification(manager, second.threadId);
   yield* subscribeToMetadata(manager, {
     upsert: ({ threadId, status, pid }) =>
       Effect.gen(function* () {
@@ -165,7 +172,7 @@ function* exerciseCancelledClose() {
   const evicting = yield* manager.close(third).pipe(Effect.forkChild({ startImmediately: true }));
   yield* Deferred.await(removing);
   const closing = yield* manager.close(second).pipe(Effect.forkChild({ startImmediately: true }));
-  yield* Deferred.await(closedSecond);
+  yield* closeNotificationStalled;
   yield* Fiber.interrupt(closing);
   yield* Deferred.succeed(resume, undefined);
   yield* Fiber.join(evicting);
