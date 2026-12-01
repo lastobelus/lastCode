@@ -14454,5 +14454,7 @@
   "bd9130b2a7ca2500": "{count, plural, =1 {Tentou buscar pull requests} other {Tentou buscar pull requests {count} vezes}}",
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
   "0ab16faca23d31b4": "Anexar ao chat",
-  "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente."
+  "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente.",
+  "021b3456e508b7a4": "Codex com limite de requisições ({progress}) · Nova tentativa após {duration}",
+  "586d6a721a5ec405": "O provedor do modelo do Codex está limitando as requisições (HTTP 429)."
 }

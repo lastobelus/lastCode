@@ -198,6 +198,13 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  codexRetryDiagnosticEnvironment,
+  formatCodexStderrExitLine,
+  makeCodexRetryNotice,
+  observeCodexRetryDiagnostics,
+  type CodexRetryDiagnostic,
+} from "./CodexRetryDiagnostics.ts";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 const CODEX_CAPACITY_MAX_RETRIES = 5;
@@ -1753,6 +1760,7 @@ export interface CodexAppServerClientFactoryShape {
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
     readonly settings: CodexSettings;
     readonly environment: NodeJS.ProcessEnv;
+    readonly onRetryDiagnostic?: (diagnostic: CodexRetryDiagnostic) => Effect.Effect<void>;
   }) => Effect.Effect<
     CodexClient.CodexAppServerClient["Service"],
     ProviderAdapter.ProviderAdapterOpenSessionError,
@@ -2149,7 +2157,10 @@ export const layerAppServerClientFactory: Layer.Layer<
         const command = yield* makeCodexAppServerSpawnCommand({
           command: binaryPath,
           args,
-          env: environment,
+          env:
+            input.onRetryDiagnostic === undefined
+              ? environment
+              : { ...environment, ...codexRetryDiagnosticEnvironment(environment) },
           threadId: input.threadId,
         }).pipe(Effect.provideService(AgentScope, agentScope));
         const handle = yield* spawner.spawn(command).pipe(
@@ -2179,7 +2190,17 @@ export const layerAppServerClientFactory: Layer.Layer<
                 logOutgoing: true,
                 logger: protocolLogger,
               };
-        const context = yield* Layer.build(CodexClient.layerChildProcess(handle, clientOptions));
+        const context = yield* Layer.build(
+          CodexClient.layerChildProcess(handle, {
+            ...clientOptions,
+            ...(input.onRetryDiagnostic === undefined
+              ? {}
+              : {
+                  onStderrChunk: observeCodexRetryDiagnostics(input.onRetryDiagnostic),
+                  formatStderrExitLine: formatCodexStderrExitLine,
+                }),
+          }),
+        );
         return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
           Effect.provide(context),
         );
@@ -2333,12 +2354,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
+        const retryDiagnostics = yield* Queue.sliding<CodexRetryDiagnostic>(128);
         const client = yield* clientFactory.open({
           instanceId: adapterOptions.instanceId,
           threadId: input.threadId,
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
+          onRetryDiagnostic: (diagnostic) =>
+            Queue.offer(retryDiagnostics, diagnostic).pipe(Effect.asVoid),
           environment: yield* mergeProviderInstanceEnvironment(
             undefined,
             resolvedRuntime?.environment ?? adapterOptions.environment,
@@ -6111,6 +6135,43 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               turnItem: codexRetryTurnItem(context, state, "running", updatedAt),
             });
           }).pipe(Effect.orDie),
+        );
+
+        let retryNoticeOrdinal = 0;
+        yield* Stream.fromQueue(retryDiagnostics).pipe(
+          Stream.runForEach(
+            Effect.fn("CodexAdapterV2.emitRetryNotice")(function* (diagnostic) {
+              const context = yield* awaitActiveTurn(diagnostic.turnId);
+              if (context === undefined) return;
+              const key = `retry-notice:${context.nativeTurnId}:${input.providerSessionId}:${diagnostic.atMs}:${++retryNoticeOrdinal}`;
+              const position = yield* resolveItemPosition(
+                context,
+                key,
+                DateTime.makeUnsafe(diagnostic.atMs),
+              );
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: makeCodexRetryNotice(
+                  {
+                    id: IdAllocator.derive.turnItemFromProviderItem({
+                      driver: CODEX_PROVIDER,
+                      nativeItemId: key,
+                    }),
+                    driver: CODEX_PROVIDER,
+                    threadId: context.projectionThreadId,
+                    runId: context.projectionRunId,
+                    nodeId: context.providerNodeId,
+                    providerThreadId: context.providerThread.id,
+                    providerTurnId: context.providerTurnId,
+                    itemOrdinal: position.ordinal,
+                  },
+                  diagnostic,
+                ),
+              });
+            }),
+          ),
+          Effect.forkIn(scope),
         );
 
         const emitCompactionItem = Effect.fn("CodexAdapterV2.emitCompactionItem")(function* (

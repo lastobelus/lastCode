@@ -3238,6 +3238,26 @@ it.effect("ProviderSessionManagerV2 fails a turn whose provider retry never resu
       yield* TestClock.adjust("1 minute");
       // Another thread's output lets the timer start its next wait and does not count.
       yield* offerOutput(ThreadId.make("thread-provider-session-manager-retry-stall-other"));
+      // The separate Codex notice neither settles the retry nor resets its stall window.
+      const notice = retryItem("interrupted");
+      yield* Queue.offer(adapterQueue!, {
+        type: "turn_item.updated",
+        driver: CODEX_DRIVER,
+        turnItem: {
+          ...notice,
+          id: idAllocator.derive.turnItemFromProviderItem({
+            driver: CODEX_DRIVER,
+            nativeItemId: "retry-delay-notice",
+          }),
+          status: "completed",
+          failure: {
+            ...notice.failure,
+            class: "transport_error",
+            code: "codexModelProviderRateLimited",
+          },
+        },
+      });
+      yield* Queue.take(published);
       yield* TestClock.adjust("15 minutes");
       assert.equal((yield* Ref.get(state)).interruptCount, 0);
       yield* TestClock.adjust("1 minute");

@@ -3166,12 +3166,13 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
+      expandRun = true,
     ) =>
       deriveMessagesTimelineRows({
         timelineEntries,
-        expandedRunIds: new Set([runId]),
+        expandedRunIds: expandRun ? new Set([runId]) : new Set(),
         isWorking: latestRun !== undefined,
         ...(latestRun ? { latestRun } : {}),
         turnDiffSummaries: [],
@@ -3189,6 +3190,32 @@ describe("v2 run and attempt history", () => {
     ]);
     expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    const retryNotice: TimelineEntry = {
+      id: "retry-notice",
+      kind: "work",
+      createdAt: at(10),
+      entry: {
+        id: "retry-notice",
+        createdAt: at(10),
+        runId,
+        label: "Scheduled retry",
+        tone: "info",
+        itemType: "error",
+        toolLifecycleStatus: "completed",
+        projectedItem: {
+          item: {
+            type: "error",
+            status: "completed",
+            failure: { code: "codexModelProviderRateLimited" },
+            retry: { attempt: 1, maxAttempts: 5, retryDelayMs: 540_000 },
+          },
+        } as OrchestrationV2ProjectedTurnItem,
+      },
+    };
+    expect(rows([user, retryNotice, final], "zen")).toEqual(["user", "retry-notice", "final"]);
+    const retryTurn = [user, step, passed, retryNotice, command("next", "completed", 11)];
+    expect(rows(retryTurn, "showAll", running)).toContain("retry-notice");
+    expect(rows([...retryTurn, final], "showAll", undefined, false)).toContain("retry-notice");
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
       message("answer", "assistant", 7),

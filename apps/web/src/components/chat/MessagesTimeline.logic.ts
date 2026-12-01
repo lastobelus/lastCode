@@ -50,6 +50,7 @@ import {
 import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../../types";
 import {
   idleCompactionOf,
+  isCodexRetryNotice,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
   type MessageId,
@@ -110,6 +111,10 @@ function workEntryIsActiveTurnActivity(entry: WorkLogEntry): boolean {
     (entry.toolLifecycleStatus === undefined &&
       (entry.sourceActivityKind === "task.progress" || workLogEntryIsToolLike(entry)))
   );
+}
+
+function workEntryIsStandaloneNotice(entry: WorkLogEntry): boolean {
+  return entry.itemType === "system_notice" || isCodexRetryNotice(entry.projectedItem?.item);
 }
 
 // Undefined leaves the label to the row, which knows the workspace root to shorten paths with.
@@ -809,7 +814,7 @@ function retainedAssistantReplyEntryIds(
       entry.attempt?.status !== "superseded" ||
       (entry.kind === "message" && entry.message.role === "user") ||
       (entry.kind === "work" &&
-        (entry.entry.itemType === "system_notice" || entry.entry.itemType === "notification")) ||
+        (workEntryIsStandaloneNotice(entry.entry) || entry.entry.itemType === "notification")) ||
       (entry.kind !== "message" && entry.kind !== "work")
     ) {
       continue;
@@ -871,7 +876,7 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" && workEntryIsStandaloneNotice(entry.entry))
     ) {
       continue;
     }
@@ -949,7 +954,7 @@ function liveSubagentCardEntryIds(entries: ReadonlyArray<TimelineEntry>): Readon
 }
 
 function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null): RunId | null {
-  if (entry.kind === "work" && entry.entry.itemType === "system_notice") return null;
+  if (entry.kind === "work" && workEntryIsStandaloneNotice(entry.entry)) return null;
   if (entry.kind === "message" && entry.message.role === "assistant") {
     return entry.message.runId ?? runlessKey;
   }
@@ -1478,6 +1483,7 @@ function workShownAsFinalAnswerOnly(
     timelineEntryStartsResponse(entry) ||
     work.tone === "error" ||
     work.sourceActivityKind === "runtime.error" ||
+    isCodexRetryNotice(item) ||
     (work.itemType === "error" && work.toolLifecycleStatus !== "completed")
   );
 }
@@ -1758,7 +1764,7 @@ export function deriveMessagesTimelineRows(
         entry.kind !== "work" ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
-        entry.entry.itemType === "system_notice" ||
+        workEntryIsStandaloneNotice(entry.entry) ||
         entry.entry.itemType === "notification" ||
         entry.entry.itemType === "todo_list" ||
         entry.entry.questionAnswer !== undefined ||
@@ -2074,7 +2080,7 @@ export function deriveMessagesTimelineRows(
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
         timelineEntry.entry.sourceActivityKind === "runtime.error" ||
-        timelineEntry.entry.itemType === "system_notice" ||
+        workEntryIsStandaloneNotice(timelineEntry.entry) ||
         timelineEntry.entry.itemType === "notification" ||
         timelineEntry.entry.itemType === "todo_list" ||
         timelineEntry.entry.questionAnswer !== undefined
@@ -2100,7 +2106,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.entry.toolLifecycleStatus === "failed") ||
           nextEntry.entry.tone === "error" ||
           nextEntry.entry.sourceActivityKind === "runtime.error" ||
-          nextEntry.entry.itemType === "system_notice" ||
+          workEntryIsStandaloneNotice(nextEntry.entry) ||
           nextEntry.entry.itemType === "notification" ||
           nextEntry.entry.itemType === "todo_list" ||
           nextEntry.entry.questionAnswer !== undefined ||
