@@ -1941,6 +1941,7 @@ export const layerWsRpc = (
           environment,
           auth,
           scratchWorkspaceRoot,
+          triageCliCommand,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
@@ -1952,6 +1953,7 @@ export const layerWsRpc = (
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
+            triageCliCommand: triage.getCliCommand(),
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2047,6 +2049,10 @@ export const layerWsRpc = (
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
+          }),
+          ...Option.match(triageCliCommand, {
+            onNone: () => ({}),
+            onSome: (command) => ({ triageCliCommand: command }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
@@ -2924,6 +2930,10 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
         [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+        [WS_METHODS.serverGetBuildReviewTargets]: (input) =>
+          storageCleanup.buildReviewTargets(input),
+        [WS_METHODS.serverPreviewBuildReview]: (input) => storageCleanup.previewBuildReview(input),
+        [WS_METHODS.serverSelectBuildReview]: (input) => storageCleanup.selectBuildReview(input),
         [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
         [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
         [WS_METHODS.peerLinksList]: (_input) =>
