@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
-import { DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, type TerminalSummary, ThreadId } from "@t3tools/contracts";
 import type { PtyExitEvent } from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Deferred from "effect/Deferred";
@@ -166,19 +166,21 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       let snapshots = 0;
       let ids = new Set<string>();
 
+      const receiveSnapshot = (terminals: ReadonlyArray<TerminalSummary>) =>
+        Effect.gen(function* () {
+          snapshots += 1;
+          ids = new Set(terminals.map(({ threadId }) => threadId));
+          if (!ids.has(marker.threadId)) return;
+          yield* manager.close(initial).pipe(Effect.orDie);
+          yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
+          yield* manager.open(later).pipe(Effect.orDie);
+          yield* Deferred.succeed(observed, undefined);
+        });
+
       yield* Effect.acquireRelease(
         manager.subscribeMetadata((event) =>
           Effect.gen(function* () {
-            if (event.type === "snapshot") {
-              snapshots += 1;
-              ids = new Set(event.terminals.map(({ threadId }) => threadId));
-              if (!ids.has(marker.threadId)) return;
-              yield* manager.close(initial).pipe(Effect.orDie);
-              yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
-              yield* manager.open(later).pipe(Effect.orDie);
-              yield* Deferred.succeed(observed, undefined);
-              return;
-            }
+            if (event.type === "snapshot") return yield* receiveSnapshot(event.terminals);
             if (event.type === "remove") {
               ids.delete(event.threadId);
               return;
