@@ -11,6 +11,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import { expect } from "vite-plus/test";
 import * as ProcessRunner from "../processRunner.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import { makeWithOptions } from "./Manager.ts";
 
 const node = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -19,7 +20,7 @@ const services = Layer.mergeAll(node, ProcessRunner.layer.pipe(Layer.provide(nod
 const createManager = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const cwd = yield* fs.makeTempDirectoryScoped();
-  const exitListeners = new Map<number, (event: PtyExitEvent) => void>();
+  const exitByPid = new Map<number, (event: PtyExitEvent) => void>();
   let nextPid = 9000;
   const manager = yield* makeWithOptions({
     logsDir: cwd,
@@ -29,34 +30,51 @@ const createManager = Effect.gen(function* () {
       spawn: () =>
         Effect.sync(() => {
           const pid = nextPid++;
+          const listeners = new Set<(event: PtyExitEvent) => void>();
+          let exitEvent: PtyExitEvent | undefined;
+          const emitExit = (event: PtyExitEvent) => {
+            if (exitEvent) return;
+            exitEvent = event;
+            exitByPid.delete(pid);
+            for (const listener of listeners) listener(event);
+            listeners.clear();
+          };
+          exitByPid.set(pid, emitExit);
           return {
             pid,
             write: () => {},
             resize: () => {},
-            kill: () => exitListeners.get(pid)?.({ exitCode: 0, signal: null }),
+            kill: () => emitExit({ exitCode: 0, signal: null }),
             onData: () => () => {},
             onExit: (listener: (event: PtyExitEvent) => void) => {
-              exitListeners.set(pid, listener);
-              return () => exitListeners.delete(pid);
+              if (exitEvent) {
+                listener(exitEvent);
+                return () => {};
+              }
+              listeners.add(listener);
+              return () => listeners.delete(listener);
             },
           };
         }),
     },
     foregroundProcessGroup: (pid) => Effect.succeed(pid),
-  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => command));
+  }).pipe(
+    Effect.provideService(SpawnExecutableResolution, (command) => command),
+    Effect.provide(WorkspaceAcquisitionTestkit.layer),
+  );
 
   const input = (threadId: string) => ({
     cwd,
     threadId: ThreadId.make(threadId),
     terminalId: DEFAULT_TERMINAL_ID,
   });
-  return { manager, input, exitListeners };
+  return { manager, input, exitByPid };
 });
 
 it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   it.effect("delivers both removals after a cancelled close", () =>
     Effect.gen(function* () {
-      const { manager, input, exitListeners } = yield* createManager;
+      const { manager, input, exitByPid } = yield* createManager;
       const first = input("first");
       const second = input("second");
       const third = input("third");
@@ -106,9 +124,9 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
       yield* manager.open(first);
       yield* manager.open(second);
       yield* manager.open(third);
-      exitListeners.get(9000)!({ exitCode: 0, signal: null });
+      exitByPid.get(9000)!({ exitCode: 0, signal: null });
       yield* Deferred.await(firstExited);
-      exitListeners.get(9001)!({ exitCode: 0, signal: null });
+      exitByPid.get(9001)!({ exitCode: 0, signal: null });
       yield* Deferred.await(secondExited);
 
       const evicting = yield* manager
@@ -151,6 +169,7 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
               for (const terminal of event.terminals) ids.add(terminal.threadId);
               if (ids.has(marker.threadId)) {
                 yield* manager.close(initial).pipe(Effect.orDie);
+                yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
                 yield* manager.open(later).pipe(Effect.orDie);
                 yield* Deferred.succeed(observed, undefined);
               }

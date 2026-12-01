@@ -35,16 +35,20 @@ import { flushCompileCache } from "./compileCache.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
+import { backfillGroupThreads } from "./orchestration-v2/backfillGroupThreads.ts";
 import { repairHistoricalThreadCreators } from "./orchestration-v2/repairHistoricalThreadCreators.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadRecovery from "./orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as AutoPullStatus from "./project/AutoPullStatus.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
+import { protectProjectRoot } from "./vcs/ProjectRootGuard.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -202,6 +206,7 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     ),
   ];
 
+  const autoPullStatus = yield* AutoPullStatus.AutoPullStatus;
   yield* Effect.forEach(
     workspaceRoots,
     (cwd) =>
@@ -212,17 +217,32 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
           .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
         const skip = (reason: string) =>
-          Effect.logDebug("Skipped automatic project pull", { cwd, reason });
-        if (!remote.isRepo) return yield* skip("not-a-repository");
-        if (!remote.isDefaultBranch) return yield* skip("not-on-default-branch");
-        if (!remote.hasUpstream) return yield* skip("no-upstream");
-        if (remote.aheadCount > 0) return yield* skip("local-commits");
-        if (remote.behindCount <= 0) return;
+          Effect.logInfo("Skipped automatic project pull", { cwd, reason }).pipe(
+            Effect.andThen(autoPullStatus.record(cwd, { result: "skipped", reason })),
+          );
+        const remoteSkipReason = AutoPullStatus.autoPullSkipReason({
+          ...remote,
+          hasWorkingTreeChanges: false,
+        });
+        if (remoteSkipReason !== null) return yield* skip(remoteSkipReason);
+        if (remote.behindCount <= 0) {
+          return yield* autoPullStatus.record(
+            cwd,
+            AutoPullStatus.autoPullCurrencyOutcome(yield* git.statusFetchState(cwd)),
+          );
+        }
 
         const local = yield* git.statusDetailsLocal(cwd, { includeDivergence: false });
-        if (local.hasWorkingTreeChanges) return yield* skip("working-tree-changes");
+        const localSkipReason = AutoPullStatus.autoPullSkipReason({
+          ...remote,
+          hasWorkingTreeChanges: local.hasWorkingTreeChanges,
+        });
+        if (localSkipReason !== null) return yield* skip(localSkipReason);
 
         const result = yield* git.pullCurrentBranch(cwd);
+        yield* autoPullStatus.record(cwd, {
+          result: result.status === "pulled" ? "pulled" : "up-to-date",
+        });
         yield* Effect.logDebug("Automatic project pull completed", {
           cwd,
           status: result.status,
@@ -233,9 +253,26 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           Effect.logWarning("Automatic project pull failed", {
             cwd,
             cause,
-          }),
+          }).pipe(
+            Effect.andThen(
+              autoPullStatus.record(cwd, {
+                result: "failed",
+                reason: AutoPullStatus.autoPullFailureReason(cause),
+              }),
+            ),
+          ),
         ),
       ),
+    { concurrency: 4, discard: true },
+  );
+});
+
+const protectProjectRoots = Effect.fn("protectProjectRoots")(function* (
+  projects: ReadonlyArray<Pick<Project, "workspaceRoot">>,
+) {
+  yield* Effect.forEach(
+    new Set(projects.map((project) => project.workspaceRoot)),
+    protectProjectRoot,
     { concurrency: 4, discard: true },
   );
 });
@@ -446,6 +483,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
   const providerRuntimeRecovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const threadRecovery = yield* ThreadRecovery.ThreadRecoveryService;
   const agentAwarenessRelay = yield* AgentAwarenessRelay.AgentAwarenessRelay;
   const lifecycleEvents = yield* ServerLifecycleEvents.ServerLifecycleEvents;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -543,7 +581,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       ),
       recover: runStartupPhase(
         "orchestration-v2.creator-history.repair",
-        repairHistoricalThreadCreators.pipe(
+        repairHistoricalThreadCreators(environment.environmentId).pipe(
           Effect.tap((repairedThreadCount) =>
             repairedThreadCount === 0
               ? Effect.void
@@ -551,6 +589,18 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
           ),
         ),
       ).pipe(
+        Effect.andThen(
+          runStartupPhase(
+            "orchestration-v2.group-history.backfill",
+            backfillGroupThreads().pipe(
+              Effect.tap((groupThreadCount) =>
+                groupThreadCount === 0
+                  ? Effect.void
+                  : Effect.logInfo("Marked historical group threads", { groupThreadCount }),
+              ),
+            ),
+          ),
+        ),
         Effect.andThen(
           runStartupPhase("orchestration-v2.recovery", providerRuntimeRecovery.recover),
         ),
@@ -562,7 +612,9 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
       startEffectWorker: runStartupPhase(
         "orchestration-v2.effect-worker.start",
         startEffectWorkerWithRelay({
-          runWorker: EffectWorker.runDaemon,
+          runWorker: EffectWorker.runDaemonWithOptions({
+            reconcileThreadHealth: threadRecovery.reconcile,
+          }),
           startRelay: agentAwarenessRelay.start(),
           workerFiberRef: effectWorkerFiber,
         }),
@@ -604,6 +656,19 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     }).pipe(Effect.forever);
     yield* runStartupPhase("projects.auto-pull", autoPullEnabledProjects).pipe(
       Effect.andThen(autoPullOnFetchInterval),
+      forkParked,
+    );
+
+    yield* runStartupPhase(
+      "projects.root-guard",
+      ProjectStore.ProjectStoreV2.pipe(
+        Effect.flatMap((store) => store.listShells()),
+        Effect.flatMap(protectProjectRoots),
+      ),
+    ).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Failed to load projects for the root guard", { cause }),
+      ),
       forkParked,
     );
 

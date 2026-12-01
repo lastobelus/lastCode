@@ -57,8 +57,8 @@ import { requestThreadMessageJump } from "../threads/threadMessageJump";
 import { useCanShareWithGuest } from "../threads/useCanShareWithGuest";
 import { useCanMoveThreads } from "../../state/threadHandoff";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { threadEnvironment } from "../../state/threads";
+import { threadRuntimeBlocksMarkUnread } from "@t3tools/client-runtime/state/models";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
@@ -76,6 +76,7 @@ import {
   type CommandPaletteResult,
 } from "./commandPaletteItems";
 import { parseActiveThreadPath, type HardwareKeyboardCommand } from "./hardwareKeyboardCommands";
+import { filterLastCodeMobilePaletteThreads } from "../threads/lastCodeAnnotationThreadLists";
 import { threadJumpIndex } from "./threadKeyboardShortcuts";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { openSettings } from "../settings/settings-navigation";
@@ -246,6 +247,11 @@ export function CommandPalette(props: {
   const environments = useWorkspaceEnvironments();
   const { savedConnectionsById } = useSavedRemoteConnections();
   const [query, setQuery] = useState("");
+  const annotationHidden = useAtomValue(environmentThreadShells.annotationHiddenThreadKeysAtom);
+  const paletteThreads = useMemo(
+    () => filterLastCodeMobilePaletteThreads(threads, query, annotationHidden),
+    [threads, query, annotationHidden],
+  );
   // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
   const [now] = useState(() => Date.now());
   const [selection, setSelection] = useState<string | null>(null);
@@ -432,7 +438,7 @@ export function CommandPalette(props: {
         canMoveThreads &&
         activeThread != null &&
         threadCanStartHandoff(activeThread.handoff) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        !threadRuntimeBlocksMarkUnread(activeThread.runtime)
       ) {
         actions.push({
           key: "continueElsewhere",
@@ -468,7 +474,7 @@ export function CommandPalette(props: {
             },
           }),
       }));
-    const threadItems: CommandPaletteItem[] = threads
+    const threadItems: CommandPaletteItem[] = paletteThreads
       .filter(
         (thread) =>
           thread.archivedAt === null &&
@@ -526,7 +532,7 @@ export function CommandPalette(props: {
     savedConnectionsById,
     selectDetail,
     startTriage,
-    threads,
+    paletteThreads,
     delegatedUnderParent,
     triageEnvironmentId,
     gt,

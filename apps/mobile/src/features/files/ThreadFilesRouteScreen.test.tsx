@@ -52,7 +52,15 @@ vi.mock("../../state/use-thread-selection", () => ({
 vi.mock("../../state/use-selected-thread-worktree", () => ({
   useSelectedThreadWorktree: () => ({ selectedThreadCwd: "/repo" }),
 }));
-vi.mock("../../state/assets", () => ({ useFreshAssetUrl: () => ({ _tag: "Initial" }) }));
+vi.mock("../../state/assets", () => ({
+  useFreshAssetUrl: () => ({ _tag: "Initial" }),
+  useHostFileAccess: () => ({
+    canReadFiles: true,
+    canReadLinkedFiles: false,
+    isPending: false,
+    error: null,
+  }),
+}));
 vi.mock("../../state/mediaActions", () => ({ useMediaActions: () => ({ actions: [] }) }));
 vi.mock("../layout/AdaptiveWorkspaceLayout", () => ({
   Inspector: stub,

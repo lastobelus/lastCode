@@ -15,6 +15,10 @@ import { subagentHoldsCompletion } from "@t3tools/provider-core/server/subagentP
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  hasLostBackgroundResult,
+  lostBackgroundResultNote,
+} from "./LastCodeLostBackgroundResults.ts";
 
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
@@ -144,9 +148,18 @@ export function restartCancelledBackgroundWorkNote(
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
   const omitted = work.length - MAX_NOTE_ENTRIES;
+  const restart =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+    hasLostBackgroundResult(work)
+      ? lostBackgroundResultNote(restart)
+      : `Note: ${restart}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+    ...work
+      .slice(0, MAX_NOTE_ENTRIES)
+      .map(
+        (entry) =>
+          `- ${entry.resultDeliveryLost === true ? "undelivered result" : entry.kind}: ${entry.label}`,
+      ),
     ...(omitted > 0 ? [`- and ${omitted} more`] : []),
   ].join("\n");
 }
@@ -348,7 +361,7 @@ export function delegatedTaskAwaitsWork(
   runs: ReadonlyArray<OrchestrationV2Run>,
   child: {
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2Subagent, "runId" | "status" | "completionDelivery">
+      Pick<OrchestrationV2Subagent, "runId" | "status" | "completionDelivery" | "ownershipReleased">
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ProviderThread, "pendingBackgroundTasks">
@@ -357,7 +370,10 @@ export function delegatedTaskAwaitsWork(
 ): boolean {
   const runIds = new Set<string | null>(runs.map((run) => run.id));
   return (
-    child.subagents.some((task) => runIds.has(task.runId) && subagentHoldsCompletion(task)) ||
+    child.subagents.some(
+      (task) =>
+        task.ownershipReleased !== true && runIds.has(task.runId) && subagentHoldsCompletion(task),
+    ) ||
     child.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(
         (thread.pendingBackgroundTasks ?? []).filter(
@@ -373,8 +389,22 @@ export function delegatedTaskResultRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2Run | undefined {
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
+  const actionContinuations = new Set(
+    taskRuns.flatMap(
+      (run) =>
+        run.actionObligations?.flatMap((row) =>
+          row.state === "transferred" && row.continuationRunId !== undefined
+            ? [row.continuationRunId]
+            : [],
+        ) ?? [],
+    ),
+  );
+  // Owned continuations retain the task's work and outcome even when held or cancelled before start.
   const awaited = taskRuns.filter(
-    (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
+    (run) =>
+      run.pullRequestWatchContinuation !== undefined ||
+      actionContinuations.has(run.id) ||
+      (!cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true)),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

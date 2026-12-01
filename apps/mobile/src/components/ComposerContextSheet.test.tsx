@@ -22,6 +22,11 @@ vi.mock("./ui/FilePreviewModal", async () => {
     ),
   };
 });
+vi.mock("../state/environments", () => ({ useEnvironments: () => ({ environments: [] }) }));
+vi.mock("../state/session", () => ({ useEnvironmentsWithScope: () => new Set() }));
+vi.mock("../state/queries", () => ({
+  useThreadSearch: () => ({ matches: [], query: "", isPending: false, failed: false }),
+}));
 vi.mock("../state/assets", () => ({
   refreshAssetUrl: async () => "https://signed.test/image.png",
   useRefreshAssetUrl: () => async () => "https://signed.test/image.png",

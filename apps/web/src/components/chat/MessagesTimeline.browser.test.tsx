@@ -70,6 +70,7 @@ import {
   decodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -258,9 +259,12 @@ function v2Item(type: string, fields: Record<string, unknown>) {
   } as never;
 }
 
-async function renderElement(element: ReactElement, options: { router?: false } = {}) {
+async function renderElement(
+  element: ReactElement,
+  { height = 1200, ...options }: { height?: number; router?: false } = {},
+) {
   const container = document.createElement("div");
-  container.style.cssText = "height: 1200px; width: 900px; display: flex; flex-direction: column;";
+  container.style.cssText = `height: ${height}px; width: 900px; display: flex; flex-direction: column;`;
   const screen = await render(element, { container, ...options });
   const buttons = (name: string | RegExp) =>
     [...container.querySelectorAll<HTMLElement>("button, [role=button]")].filter((button) => {
@@ -577,11 +581,18 @@ describe("MessagesTimeline work rows", () => {
     });
     const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
+    const waitForMeasuredEnd = (previousHeight: number) =>
+      vi.waitFor(() => {
+        expect(viewport.scrollHeight).toBeGreaterThan(previousHeight);
+        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+        expect(list.getState().isFollowingEnd).toBe(true);
+        return viewport.scrollHeight;
+      });
+    const collapsedHeight = await waitForMeasuredEnd(0);
     await heading.click();
+    const expandedHeight = await waitForMeasuredEnd(collapsedHeight);
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -591,7 +602,7 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await waitForMeasuredEnd(expandedHeight);
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -878,6 +889,11 @@ describe("MessagesTimeline work rows", () => {
       expect(text).not.toContain("Wrong Model");
     });
 
+    // The first tooltip can cover the second trigger.
+    await userEvent.unhover(rows[0]!);
+    await expect
+      .element(page.getByText("Verified remote checkout", { exact: true }))
+      .not.toBeInTheDocument();
     await userEvent.hover(rows[1]!);
     await vi.waitFor(() => {
       const popup = openPopup();
@@ -1076,6 +1092,34 @@ describe("MessagesTimeline messages", () => {
     expect(long!.offsetHeight).toBeGreaterThanOrEqual(foldedHeight * 2);
   });
 
+  it("measures a quote chip by its label, not its encoded link", async () => {
+    setup();
+    const quote = "A long assistant paragraph that the user quoted. ".repeat(40);
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("source"),
+      text: quote,
+      comment: "Why does this matter?",
+      start: 0,
+      end: quote.length,
+      prefix: "",
+      suffix: "",
+    });
+    await using screen = await renderTimeline([
+      message(`${citation} Can you expand on this?`, {}, "short-quote"),
+      message(`${citation} ${"More text.\n".repeat(60)}`, {}, "long-quote"),
+    ]);
+    const [short, long] = [
+      ...screen.container.querySelectorAll<HTMLElement>("[data-user-message-body]"),
+    ];
+    await vi.waitFor(() => {
+      expect(short!.dataset.userMessageCollapsible).toBe("false");
+      expect(long!.dataset.userMessageCollapsible).toBe("true");
+    });
+  });
+
   it("keeps the first and last message headings reachable from either end", async () => {
     setup();
     const props = baseProps();
@@ -1178,6 +1222,8 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(1000);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      // The reading anchor hit-tests the text, which LegendList exposes after initial placement.
+      expect(getComputedStyle(target).pointerEvents).toBe("auto");
     });
     await props.listRef.current!.scrollToOffset({
       offset:
@@ -1766,8 +1812,8 @@ describe("MessagesTimeline messages", () => {
       ) : (
         timeline()
       ),
+      mode === "grouped-end" ? { height: 648 } : undefined,
     );
-    if (mode === "grouped-end") screen.container.style.height = "648px";
     await vi.waitFor(() => expect(props.listRef.current?.getScrollableNode()).toBeTruthy());
     const viewport = props.listRef.current!.getScrollableNode()!;
     if (mode === "grouped-delayed") {
@@ -2224,7 +2270,7 @@ describe("MessagesTimeline agent messages", () => {
         message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
         // Sent from a linked environment this client does not reach.
         message(
-          "Linked review finished",
+          "Linked review finished\n\nThe remote review is ready.",
           {
             createdBy: "agent",
             linkedSender: {
@@ -2238,7 +2284,7 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    const row = screen.button(/^Agent/);
+    const row = screen.button(/Review finished.*Show full message/);
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
@@ -2249,20 +2295,23 @@ describe("MessagesTimeline agent messages", () => {
     await click(screen.button("Open thread"));
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
 
-    await click(screen.button(/^Agent/));
+    await click(screen.button("Show less"));
     expect(screen.text()).not.toContain("drops the index");
 
     // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
+    expect(screen.text()).toContain("Release lead");
+    await click(screen.button(/Linked review finished.*Show full message/));
     expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
-  it("leaves messages sent by T3 Code as full bubbles", async () => {
+  it("keeps the original T3 Code message available through its incoming preview", async () => {
     setup();
     await using screen = await renderTimeline([
       message(AGENT_MESSAGE, { createdBy: "agent", creationSource: "server" }),
     ]);
-    expect(screen.buttons(/^Agent/)).toHaveLength(0);
+    expect(screen.text()).toContain("Sent by T3 Code");
+    expect(screen.buttons("Open thread")).toHaveLength(0);
+    await click(screen.button(/Review finished.*Show full message/));
     expect(screen.text()).toContain("drops the index");
   });
 
@@ -2278,7 +2327,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Show less").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
@@ -2296,7 +2345,7 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const row = screen.button(/^Agent/);
+    const row = screen.button(/definition\.ts has the bug.*Show full message/);
     expect(row.textContent).toContain("definition.ts has the bug");
     expect(row.textContent).not.toContain("/abs/path/definition.ts");
   });
