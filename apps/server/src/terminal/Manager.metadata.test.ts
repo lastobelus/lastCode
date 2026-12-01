@@ -153,64 +153,66 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
   );
 
   it.effect("recovers a stalled metadata feed with a snapshot and later changes", () =>
-    Effect.gen(function* () {
-      const { manager, input } = yield* createManager;
-      const initial = input("initial");
-      const churn = input("churn");
-      const marker = input("marker");
-      const later = input("later");
-      const stalled = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      const observed = yield* Deferred.make<void>();
-      const afterSnapshot = yield* Deferred.make<void>();
-      let snapshots = 0;
-      let ids = new Set<string>();
-
-      const receiveSnapshot = (terminals: ReadonlyArray<TerminalSummary>) =>
-        Effect.gen(function* () {
-          snapshots += 1;
-          ids = new Set(terminals.map(({ threadId }) => threadId));
-          if (!ids.has(marker.threadId)) return;
-          yield* manager.close(initial).pipe(Effect.orDie);
-          yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
-          yield* manager.open(later).pipe(Effect.orDie);
-          yield* Deferred.succeed(observed, undefined);
-        });
-
-      yield* Effect.acquireRelease(
-        manager.subscribeMetadata((event) =>
-          Effect.gen(function* () {
-            if (event.type === "snapshot") return yield* receiveSnapshot(event.terminals);
-            if (event.type === "remove") {
-              ids.delete(event.threadId);
-              return;
-            }
-
-            const { threadId } = event.terminal;
-            ids.add(threadId);
-            if (threadId === initial.threadId) {
-              yield* Deferred.succeed(stalled, undefined);
-              yield* Deferred.await(resume);
-            }
-            if (threadId === marker.threadId) yield* Deferred.succeed(observed, undefined);
-            if (threadId === later.threadId) yield* Deferred.succeed(afterSnapshot, undefined);
-          }),
-        ),
-        (unsubscribe) => Effect.sync(unsubscribe),
-      );
-
-      yield* manager.open(initial);
-      yield* Deferred.await(stalled);
-      for (let index = 0; index < 160; index += 1) {
-        yield* manager.open(churn);
-        yield* manager.close(churn);
-      }
-      yield* manager.open(marker);
-      yield* Deferred.succeed(resume, undefined);
-      yield* Deferred.await(observed);
-      expect(snapshots).toBe(2);
-      yield* Deferred.await(afterSnapshot);
-      expect([...ids]).toEqual([marker.threadId, later.threadId]);
-    }),
+    Effect.gen(exerciseStalledMetadataFeed),
   );
 });
+
+function* exerciseStalledMetadataFeed() {
+  const { manager, input } = yield* createManager;
+  const initial = input("initial");
+  const churn = input("churn");
+  const marker = input("marker");
+  const later = input("later");
+  const stalled = yield* Deferred.make<void>();
+  const resume = yield* Deferred.make<void>();
+  const observed = yield* Deferred.make<void>();
+  const afterSnapshot = yield* Deferred.make<void>();
+  let snapshots = 0;
+  let ids = new Set<string>();
+
+  const receiveSnapshot = (terminals: ReadonlyArray<TerminalSummary>) =>
+    Effect.gen(function* () {
+      snapshots += 1;
+      ids = new Set(terminals.map(({ threadId }) => threadId));
+      if (!ids.has(marker.threadId)) return;
+      yield* manager.close(initial).pipe(Effect.orDie);
+      yield* manager.waitForThreadShutdown(initial.threadId).pipe(Effect.orDie);
+      yield* manager.open(later).pipe(Effect.orDie);
+      yield* Deferred.succeed(observed, undefined);
+    });
+
+  yield* Effect.acquireRelease(
+    manager.subscribeMetadata((event) =>
+      Effect.gen(function* () {
+        if (event.type === "snapshot") return yield* receiveSnapshot(event.terminals);
+        if (event.type === "remove") {
+          ids.delete(event.threadId);
+          return;
+        }
+
+        const { threadId } = event.terminal;
+        ids.add(threadId);
+        if (threadId === initial.threadId) {
+          yield* Deferred.succeed(stalled, undefined);
+          yield* Deferred.await(resume);
+        }
+        if (threadId === marker.threadId) yield* Deferred.succeed(observed, undefined);
+        if (threadId === later.threadId) yield* Deferred.succeed(afterSnapshot, undefined);
+      }),
+    ),
+    (unsubscribe) => Effect.sync(unsubscribe),
+  );
+
+  yield* manager.open(initial);
+  yield* Deferred.await(stalled);
+  for (let index = 0; index < 160; index += 1) {
+    yield* manager.open(churn);
+    yield* manager.close(churn);
+  }
+  yield* manager.open(marker);
+  yield* Deferred.succeed(resume, undefined);
+  yield* Deferred.await(observed);
+  expect(snapshots).toBe(2);
+  yield* Deferred.await(afterSnapshot);
+  expect([...ids]).toEqual([marker.threadId, later.threadId]);
+}
