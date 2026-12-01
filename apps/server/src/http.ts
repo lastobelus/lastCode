@@ -546,6 +546,8 @@ export const layerAssetRoute = HttpRouter.add(
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    if (asset.kind === "managed-preview-resource")
+      return yield* managedPreviewResourceResponse(asset, request.headers, request.method);
     if (asset.kind === "bytes") {
       return HttpServerResponse.uint8Array(asset.bytes, {
         contentType: asset.mimeType,
@@ -562,20 +564,6 @@ export const layerAssetRoute = HttpRouter.add(
             reason: cause.reason._tag,
           }),
         ),
-        Effect.orElseSucceed(() =>
-          HttpServerResponse.empty({
-            status: 502,
-            headers: { "cache-control": "private, no-store", "x-content-type-options": "nosniff" },
-          }),
-        ),
-      );
-    }
-    if (asset.kind === "managed-preview-resource") {
-      return yield* managedPreviewResourceResponse(
-        asset,
-        request.headers,
-        request.method === "HEAD" ? "HEAD" : "GET",
-      ).pipe(
         Effect.orElseSucceed(() =>
           HttpServerResponse.empty({
             status: 502,
