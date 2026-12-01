@@ -18,6 +18,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import { codexRetryCopy } from "@t3tools/client-runtime/work-log/codex-retry-copy";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -335,6 +336,8 @@ export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,
 ): { readonly label: string; readonly detail: string } {
+  const diagnostic = codexRetryCopy(item, resolve);
+  if (diagnostic !== undefined) return diagnostic;
   if (item.retry === undefined) {
     return {
       label:

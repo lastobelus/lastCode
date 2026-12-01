@@ -1780,9 +1780,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         withConfigReads(transcript),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
+      let reportRetryDiagnostic: Parameters<
+        CodexAdapterV2.CodexAppServerClientFactoryShape["open"]
+      >[0]["onRetryDiagnostic"];
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
-        open: (openInput) =>
-          Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
+        open: (openInput) => {
+          reportRetryDiagnostic = openInput.onRetryDiagnostic;
+          return Layer.build(CodexReplay.layerReplayWithDriver(driver)).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterOpenSessionError({
@@ -1820,7 +1824,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 Effect.provide(context),
               ),
             ),
-          ),
+          );
+        },
       };
       const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
         instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
@@ -1904,6 +1909,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         threadId,
         serverConfig,
         events,
+        reportRetryDiagnostic: reportRetryDiagnostic!,
         continuationRequests,
         commandStopWatchers,
         terminalEvents,
@@ -7351,6 +7357,143 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         "cause.errorMessage",
         `thread ${nativeThreadId} already has an active writer`,
       );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("records Codex 429 warnings separately from the protocol retry lifecycle", () =>
+    Effect.gen(function* () {
+      const scenario = "codex-diagnostic-retry";
+      const nativeThreadId = "native-diagnostic-thread";
+      const nativeTurnId = "native-diagnostic-turn";
+      const allowProtocolRetry = yield* Deferred.make<void>();
+      const allowRecovery = yield* Deferred.make<void>();
+      const transcript = makeCodexReplayTranscript({
+        scenario,
+        entries: [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Continue." }),
+          {
+            type: "emit_inbound",
+            label: "error/retry",
+            frame: {
+              method: "error",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                willRetry: true,
+                error: {
+                  message: "Reconnecting... 2/5",
+                  additionalDetails: "exceeded retry limit, last status: 429 Too Many Requests",
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                },
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "item/agentMessage/delta",
+            frame: {
+              method: "item/agentMessage/delta",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                itemId: "answer",
+                delta: "Ready.",
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            label: "turn/completed",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+              },
+            },
+          },
+        ],
+      });
+      const harness = yield* makeCodexReplayHarness(
+        transcript,
+        undefined,
+        undefined,
+        undefined,
+        ({ label }) =>
+          label === "error/retry"
+            ? Deferred.await(allowProtocolRetry)
+            : label === "item/agentMessage/delta"
+              ? Deferred.await(allowRecovery)
+              : Effect.void,
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-diagnostic-retry"),
+          text: "Continue.",
+        }),
+      );
+      const retryItems = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "error" &&
+          event.turnItem.retry !== undefined
+            ? [event.turnItem]
+            : [],
+        );
+      const diagnostic = {
+        turnId: nativeTurnId,
+        atMs: DateTime.toEpochMillis(yield* DateTime.now),
+        attempt: 1,
+        maxAttempts: 5,
+        retryDelayMs: 540_990,
+      };
+      yield* harness.reportRetryDiagnostic({ ...diagnostic, turnId: "unrelated-turn" });
+      yield* harness.reportRetryDiagnostic(diagnostic);
+      yield* harness.reportRetryDiagnostic(diagnostic);
+      yield* harness.until(() => retryItems().length >= 2);
+      const [first, second] = retryItems();
+      assert.isDefined(first);
+      assert.isDefined(second);
+      if (first === undefined || second === undefined) return;
+      assert.notStrictEqual(first.id, second.id);
+      assert.equal(first.status, "completed");
+      assert.equal(first.failure.code, "codexModelProviderRateLimited");
+      assert.equal(first.failure.class, "transport_error");
+      assert.deepStrictEqual(first.retry, { attempt: 1, maxAttempts: 5, retryDelayMs: 540_990 });
+
+      yield* TestClock.adjust("11 minutes");
+      assert.isEmpty(harness.terminalEvents());
+      yield* Deferred.succeed(allowProtocolRetry, undefined);
+      yield* harness.until(() => retryItems().length >= 3);
+      const protocol = retryItems().at(-1);
+      assert.equal(protocol?.status, "running");
+      assert.notStrictEqual(protocol?.id, first.id);
+      assert.notStrictEqual(protocol?.id, second.id);
+      assert.deepStrictEqual(protocol?.retry, { attempt: 2, maxAttempts: 5, retryDelayMs: null });
+      yield* Deferred.succeed(allowRecovery, undefined);
+      yield* harness.firstTerminal;
+      assert.deepStrictEqual(
+        retryItems().map((item) => [item.id, item.status]),
+        [
+          [first.id, "completed"],
+          [second.id, "completed"],
+          [protocol?.id, "running"],
+          [protocol?.id, "completed"],
+        ],
+      );
+      assert.equal(harness.terminalEvents()[0]?.status, "completed");
     }).pipe(
       Effect.provide(
         Layer.mergeAll(

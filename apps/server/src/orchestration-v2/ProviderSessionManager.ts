@@ -4,6 +4,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   DEFAULT_SERVER_SETTINGS,
+  isCodexRetryNotice,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -3316,6 +3317,9 @@ export const layerWithOptions = (
           readonly armed?: ProviderRetryItem;
           readonly settled?: ProviderTurnId;
         } => {
+          if (event.type === "turn_item.updated" && isCodexRetryNotice(event.turnItem)) {
+            return { event };
+          }
           noteThreadActivity(event);
           if (event.type === "turn_item.updated") {
             const item = event.turnItem;
