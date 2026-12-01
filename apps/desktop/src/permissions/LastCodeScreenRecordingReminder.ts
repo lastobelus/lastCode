@@ -36,8 +36,12 @@ export function screenRecordingReminderPending(home: string, isGranted: () => bo
 /** The installer marks a reset ready only after the replacement app has launched. */
 export function waitForScreenRecordingReminder(
   home: string,
-  isGranted: () => boolean,
+  {
+    snapShotEnabled,
+    isGranted,
+  }: { readonly snapShotEnabled: boolean; readonly isGranted: () => boolean },
 ): Promise<boolean> {
+  if (!snapShotEnabled) return Promise.resolve(false);
   const marker = screenRecordingResetMarker(home);
   const state = markerState(marker);
   if (state === null) return Promise.resolve(false);
