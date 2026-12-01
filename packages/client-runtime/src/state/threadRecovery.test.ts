@@ -1,11 +1,21 @@
 import {
   EnvironmentId,
+  MessageId,
+  NodeId,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadShellJson,
+  ProviderDriverKind,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadRecovery,
+  type OrchestrationV2TurnCapabilities,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -18,7 +28,8 @@ import {
 } from "./threadRecovery.ts";
 
 import { presentThreadShell } from "./models.ts";
-import { v2ThreadShell, v2Projection } from "./orchestrationV2TestFixtures.ts";
+import { v2Now, v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { deriveThreadQueueWorkflowState } from "./threadWorkflows.ts";
 
 const decodeThreadShell = Schema.decodeSync(OrchestrationV2ThreadShellJson);
 const decodeAppThread = Schema.decodeSync(OrchestrationV2AppThreadJson);
@@ -130,4 +141,156 @@ describe("thread recovery presentation", () => {
     expect(recoverySuppressesWorking(recovery("recovered"))).toBe(false);
     expect(threadRecoveryStatusLabel(recovery("recovered"))).toBeNull();
   });
+});
+
+describe("thread recovery queue workflow", () => {
+  it.each(["suspect", "stale", "recovering", "failed"] as const)(
+    "keeps the follow-up queued without offering steering into a %s attempt",
+    (status) => {
+      const incident = { ...recovery(status), updatedAt: v2Now };
+      const providerThreadId = ProviderThreadId.make("provider-thread");
+      const providerSessionId = ProviderSessionId.make("provider-session");
+      const queuedRunId = RunId.make("queued-run");
+      const queuedMessageId = MessageId.make("queued-message");
+      const { thread } = v2Projection;
+      const driver = ProviderDriverKind.make("codex");
+      const turns: OrchestrationV2TurnCapabilities = {
+        exposesNativeTurnId: true,
+        emitsTurnStarted: true,
+        emitsTurnCompleted: true,
+        supportsInterrupt: true,
+        supportsActiveSteering: true,
+        supportsSteeringByInterruptRestart: false,
+        supportsQueuedMessages: true,
+        terminalStatusQuality: "strong",
+      };
+      const activeRun: OrchestrationV2Run = {
+        id: incident.runId,
+        threadId: thread.id,
+        ordinal: 1,
+        providerInstanceId: thread.providerInstanceId,
+        modelSelection: thread.modelSelection,
+        providerThreadId,
+        userMessageId: MessageId.make("active-message"),
+        rootNodeId: null,
+        activeAttemptId: incident.attemptId,
+        status: "running",
+        requestedAt: v2Now,
+        startedAt: v2Now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        thread: { ...thread, activeProviderThreadId: providerThreadId, recovery: incident },
+        runs: [
+          activeRun,
+          {
+            ...activeRun,
+            id: queuedRunId,
+            ordinal: 2,
+            userMessageId: queuedMessageId,
+            providerThreadId: null,
+            activeAttemptId: null,
+            status: "queued",
+            startedAt: null,
+          },
+        ],
+        messages: [
+          {
+            id: queuedMessageId,
+            threadId: thread.id,
+            runId: queuedRunId,
+            nodeId: null,
+            role: "user",
+            text: "Continue later",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: v2Now,
+            updatedAt: v2Now,
+          },
+        ],
+        providerTurns: [
+          {
+            id: ProviderTurnId.make("provider-turn"),
+            providerThreadId,
+            nodeId: NodeId.make("root-node"),
+            runAttemptId: incident.attemptId,
+            status: "running",
+            ordinal: 1,
+            nativeTurnRef: null,
+            startedAt: v2Now,
+            completedAt: null,
+          },
+        ],
+        providerThreads: [
+          {
+            id: providerThreadId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            providerSessionId,
+            appThreadId: thread.id,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "active",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            pendingBackgroundTasks: [],
+            contextUsage: null,
+            nativeMetadata: null,
+            goal: null,
+            createdAt: v2Now,
+            updatedAt: v2Now,
+          },
+        ],
+        providerSessions: [
+          {
+            id: providerSessionId,
+            driver,
+            providerInstanceId: thread.providerInstanceId,
+            status: "running",
+            cwd: ".",
+            model: null,
+            // Queue derivation only reads the turn capabilities.
+            capabilities: { turns } as OrchestrationV2ProviderCapabilities,
+            extensionStatuses: [],
+            createdAt: v2Now,
+            updatedAt: v2Now,
+            lastError: null,
+          },
+        ],
+      };
+
+      const blocked = deriveThreadQueueWorkflowState(projection);
+      expect(blocked.canPromoteToSteer).toBe(false);
+      expect(blocked.queuedRuns).toMatchObject([
+        {
+          run: { id: queuedRunId, status: "queued" },
+          messageId: queuedMessageId,
+          text: "Continue later",
+        },
+      ]);
+      expect(
+        deriveThreadQueueWorkflowState({
+          ...projection,
+          thread: { ...projection.thread, recovery: { ...incident, status: "recovered" } },
+        }).canPromoteToSteer,
+      ).toBe(true);
+      expect(
+        deriveThreadQueueWorkflowState({
+          ...projection,
+          thread: {
+            ...projection.thread,
+            recovery: { ...incident, attemptId: RunAttemptId.make("previous-attempt") },
+          },
+        }).canPromoteToSteer,
+      ).toBe(true);
+    },
+  );
 });
