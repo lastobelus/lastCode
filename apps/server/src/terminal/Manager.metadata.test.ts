@@ -81,6 +81,10 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
 
       const firstExited = yield* Deferred.make<void>();
       const secondExited = yield* Deferred.make<void>();
+      const exitsByThread = new Map<string, Deferred.Deferred<void>>([
+        [first.threadId, firstExited],
+        [second.threadId, secondExited],
+      ]);
       const removing = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
       const closedSecond = yield* Deferred.make<void>();
@@ -100,14 +104,16 @@ it.layer(services, { excludeTestServices: true })("terminal metadata", (it) => {
           Effect.gen(function* () {
             if (event.type === "upsert") {
               const { threadId, status, pid } = event.terminal;
-              if (status === "exited" && threadId === first.threadId)
-                yield* Deferred.succeed(firstExited, undefined);
-              if (status === "exited" && threadId === second.threadId)
-                yield* Deferred.succeed(secondExited, undefined);
-              if (status === "running" && threadId === first.threadId && pid !== 9000) {
-                delivery.push("reopened");
-                yield* Deferred.succeed(reopened, undefined);
+              const exited = exitsByThread.get(threadId);
+              if (status === "exited" && exited !== undefined) {
+                yield* Deferred.succeed(exited, undefined);
+                return;
               }
+              if (status !== "running") return;
+              if (threadId !== first.threadId || pid === 9000) return;
+              delivery.push("reopened");
+              yield* Deferred.succeed(reopened, undefined);
+              return;
             }
             if (event.type !== "remove") return;
             if (event.threadId === first.threadId) {
