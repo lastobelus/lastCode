@@ -35,6 +35,7 @@ The owner runs their own build of LastCode, rebuilt on top of each upstream T3 C
 - Each upstream nightly gets a checkpoint: LastCode's carries replayed onto it, checked by CI, and published as a tag that is never rewritten.
 - Each carry replays in its own group, so a conflict or failure is charged to the work that caused it.
 - A failed checkpoint can be repaired and resumed without starting over.
+- Checkpoint CI keeps upstream assertions for shared behavior intact. LastCode-only behavior has its own tests so a carry can change or be retired without weakening upstream coverage.
 
 ### Local CI and PR gates
 
