@@ -1,8 +1,5 @@
 // @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
-import {
-  createBrowserThreadLinkNavigation,
-  matchesThreadLinkPopup,
-} from "@t3tools/shared/server/threadLinkGesture";
+import { matchesThreadLinkPopup } from "@t3tools/shared/server/threadLinkGesture";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
@@ -20,6 +17,7 @@ import {
   type DesktopBrowserPresentationInput,
   type DesktopBrowserRendererRequest,
   type PreviewViewportSetting,
+  type PreviewThreadLinkIntent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -35,6 +33,7 @@ import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { createNativeBrowserLifetime } from "./NativeBrowserLifetime.ts";
+import { createNativeThreadLinkNavigation } from "./NativeThreadLinkNavigation.ts";
 import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
@@ -238,6 +237,7 @@ interface AttachedTab {
   /** Stops waiting for the first page; set until the tab is announced. */
   stopWaiting: (() => void) | null;
   readonly restoreThreadLinks: () => Promise<void>;
+  readonly cancelThreadLink: () => void;
   threadLinkWindow: string | undefined;
 }
 
@@ -433,15 +433,22 @@ export const make = Effect.gen(function* () {
   const emit = (event: DesktopBrowserEventType, desktopHostId = "local") =>
     runFork(PubSub.publish(outbox, { desktopHostId, event }));
   let mainWindow: Electron.BrowserWindow | null = null;
-  const sendThreadLink = (key: DesktopBrowserTabKey, href: string) => {
+  const sendThreadLink = (
+    key: DesktopBrowserTabKey,
+    href: string,
+    intent?: PreviewThreadLinkIntent["intent"],
+  ) => {
     const tab = tabs.get(keyOf(key));
     if (!tab) return false;
     const renderer =
       liveHostWebContents(tab.debuggee.webContents) ??
       (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
+    const link = { threadId: key.threadId, tabId: key.tabId, href };
     renderer?.send(DESKTOP_BROWSER_EVENT_CHANNEL, {
       desktopHostId: key.desktopHostId ?? "local",
-      event: { type: "threadLink", threadId: key.threadId, tabId: key.tabId, href },
+      event: intent
+        ? { type: "threadLinkIntent", ...link, intent }
+        : { type: "threadLink", ...link },
     });
     return renderer !== undefined;
   };
@@ -1117,6 +1124,7 @@ export const make = Effect.gen(function* () {
 
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
+    tab.cancelThreadLink();
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
@@ -1363,6 +1371,7 @@ export const make = Effect.gen(function* () {
     const id = keyOf(key);
     const tab = tabs.get(id);
     if (!tab) return;
+    tab.cancelThreadLink();
     tabs.delete(id);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
@@ -1407,17 +1416,22 @@ export const make = Effect.gen(function* () {
       )
         void debuggee.webContents.loadURL(href).catch(() => undefined);
     };
-    const navigation = createBrowserThreadLinkNavigation(
-      (href, kind) => {
+    const navigation = createNativeThreadLinkNavigation(
+      (href, kind, click) => {
         if (tabs.get(id) !== tab || tab.relay !== null) return;
-        if (!sendThreadLink(key, href)) {
+        if (!sendThreadLink(key, href, click && { ...click, state: "pending" })) {
           resumeDeclined(href, kind);
           return;
         }
         if (kind === "window") tab.threadLinkWindow = href;
+        if (click) {
+          return () => {
+            if (tabs.get(id) === tab) sendThreadLink(key, href, { ...click, state: "cancelled" });
+          };
+        }
       },
-      "t3-native-thread-link-activation",
       resumeDeclined,
+      () => tabs.get(id) === tab && tab.relay === null,
     );
     const tab: AttachedTab = {
       key,
@@ -1455,11 +1469,14 @@ export const make = Effect.gen(function* () {
       screencasts: new Map(),
       remoteDownloadDirectory: null,
       threadLinkWindow: undefined,
+      cancelThreadLink: navigation.cancelPending,
       restoreThreadLinks: () =>
-        navigation.install((method, params) => debuggee.debugger.sendCommand(method, params)),
+        navigation.install((method, params, sessionId) =>
+          debuggee.debugger.sendCommand(method, params, sessionId),
+        ),
       onMessage: (_event, method, params, sessionId) => {
         if (!sessionId && method === "Page.windowOpen") tab.threadLinkWindow = undefined;
-        if (!sessionId) navigation.receive(method, params);
+        navigation.receive(method, params, sessionId);
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
@@ -2119,9 +2136,13 @@ export const make = Effect.gen(function* () {
         }
         return Effect.void;
       }
-      if (command.type === "threadLink") {
+      if (command.type === "threadLink" || command.type === "threadLinkIntent") {
         if (parseThreadLinkHref(command.href))
-          sendThreadLink({ ...command, desktopHostId }, command.href);
+          sendThreadLink(
+            { ...command, desktopHostId },
+            command.href,
+            command.type === "threadLinkIntent" ? command.intent : undefined,
+          );
         return Effect.void;
       }
       if (command.type === "profiles") {

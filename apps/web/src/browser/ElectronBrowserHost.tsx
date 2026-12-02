@@ -8,6 +8,8 @@ import {
   type DesktopPreviewBridge,
   type DesktopPreviewOpenLinkEvent,
   type EnvironmentId,
+  type DesktopBrowserEvent,
+  type PreviewThreadLinkIntent,
   type DesktopBrowserRendererRequest,
   FILL_PREVIEW_VIEWPORT,
 } from "@t3tools/contracts";
@@ -56,6 +58,7 @@ import { hostedPreviewNavigationUrl } from "@t3tools/client-runtime/preview-host
 import { stripPreviewBootstrapTokenFromUrl } from "@t3tools/shared/remote";
 import { withDesktopTab } from "./desktopTabLifetime";
 import { getDesktopBrowserHostId } from "./desktopBrowserTransport";
+import type { BrowserThreadLinkSource } from "./browserThreadLinkIntent";
 import {
   ensureDesktopBrowserTab,
   registerDesktopBrowserDemand,
@@ -192,7 +195,12 @@ export function startElectronBrowserHost(): () => void {
 export function ElectronBrowserHost({
   onThreadLink,
 }: {
-  readonly onThreadLink: (href: string, environmentId: EnvironmentId) => void;
+  readonly onThreadLink: (
+    href: string,
+    environmentId: EnvironmentId,
+    intent?: PreviewThreadLinkIntent["intent"],
+    source?: BrowserThreadLinkSource,
+  ) => void;
 }) {
   const previewByThreadKey = useActivePreviewSessions();
   const primaryEnvironmentId = useAtomValue(primaryEnvironmentIdAtom);
@@ -215,19 +223,30 @@ export function ElectronBrowserHost({
       .catch((cause) => console.error("Native browser environment binding failed", cause));
   }, [primaryEnvironmentId, hasLocalDesktopBrowser]);
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
-  const threadLinkOpened = useEffectEvent((desktopHostId: string, href: string) => {
-    const environmentId =
-      desktopHostId === "local"
-        ? primaryEnvironmentId
-        : connectedEnvironmentIds.find((id) => getDesktopBrowserHostId(id) === desktopHostId);
-    if (environmentId) onThreadLink(href, environmentId);
-  });
+  const threadLinkOpened = useEffectEvent(
+    (
+      desktopHostId: string,
+      event: Extract<DesktopBrowserEvent, { type: "threadLink" | "threadLinkIntent" }>,
+    ) => {
+      const environmentId =
+        desktopHostId === "local"
+          ? primaryEnvironmentId
+          : connectedEnvironmentIds.find((id) => getDesktopBrowserHostId(id) === desktopHostId);
+      if (environmentId)
+        onThreadLink(
+          event.href,
+          environmentId,
+          event.type === "threadLinkIntent" ? event.intent : undefined,
+          event,
+        );
+    },
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Receives native Browser link gestures from the owning desktop channel.
   useEffect(
     () =>
       window.desktopBridge?.preview?.onBrowserEvent((input) => {
-        if (input.event.type === "threadLink")
-          threadLinkOpened(input.desktopHostId, input.event.href);
+        if (input.event.type === "threadLink" || input.event.type === "threadLinkIntent")
+          threadLinkOpened(input.desktopHostId, input.event);
       }),
     [],
   );

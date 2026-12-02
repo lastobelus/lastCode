@@ -119,7 +119,11 @@ function EnvironmentRelay({ environmentId }: { environmentId: EnvironmentId }) {
   useEffect(() => {
     const bridge = window.desktopBridge!.preview!;
     const unsubscribe = bridge.onBrowserEvent((input) => {
-      if (input.event.type !== "threadLink" && input.desktopHostId === desktopHostId)
+      if (
+        input.event.type !== "threadLink" &&
+        input.event.type !== "threadLinkIntent" &&
+        input.desktopHostId === desktopHostId
+      )
         void sendEvent({ environmentId, input });
     });
     return () => {

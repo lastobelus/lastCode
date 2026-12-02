@@ -48,6 +48,8 @@ import {
   type PreviewEvent,
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
+  type PreviewThreadLink,
+  type PreviewThreadLinkIntent,
   type PreviewViewportSetting,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -372,7 +374,8 @@ export type ServerBrowserViewerOutput =
     }
   | { readonly _tag: "selectMenuClosed"; readonly id: string }
   | { readonly _tag: "popup"; readonly tabId: string }
-  | { readonly _tag: "threadLink"; readonly href: string }
+  | ({ readonly _tag: "threadLink" } & PreviewThreadLink)
+  | ({ readonly _tag: "threadLinkIntent" } & PreviewThreadLinkIntent)
   | {
       readonly _tag: "download";
       readonly id: string;
@@ -502,7 +505,7 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
-  threadLinkViewer: ViewerState | null;
+  threadLinkInput: { viewer: ViewerState; inputAt: number | undefined } | null;
   pageActivity: number;
   readonly hostingActivityId: string;
   frozen: boolean;
@@ -1800,7 +1803,7 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
-      threadLinkViewer: null,
+      threadLinkInput: null,
       pageActivity: 0,
       hostingActivityId: `server-browser-page:${tabKey(snapshot.threadId, snapshot.tabId)}:${NodeCrypto.randomUUID()}`,
       frozen: false,
@@ -1874,12 +1877,29 @@ const make = Effect.gen(function* () {
       page,
       cdp,
       desktop !== null,
-      (href) => {
+      (href, _kind, click) => {
         if (tab.closing || tab.agentOperating) return false;
-        if (tab.threadLinkViewer) tab.threadLinkViewer.push({ _tag: "threadLink", href });
-        else if (desktop && tab.nativePresented) runFork(desktopChannel.openThreadLink(tab, href));
-        else return false;
-        return true;
+        const input = tab.threadLinkInput;
+        const viewer = input?.viewer;
+        if (!viewer && !(desktop && tab.nativePresented)) return false;
+        const send = (intent?: PreviewThreadLinkIntent["intent"]) => {
+          if (viewer)
+            viewer.push(
+              intent ? { _tag: "threadLinkIntent", href, intent } : { _tag: "threadLink", href },
+            );
+          else if (intent) runFork(desktopChannel.openThreadLink(tab, href, intent));
+          else runFork(desktopChannel.openThreadLink(tab, href));
+        };
+        if (!click) {
+          send();
+          return true;
+        }
+        // A streamed click uses its app window's clock even when this browser is remote.
+        const inputAt = input ? input.inputAt : click.inputAt;
+        if (inputAt === undefined) return false;
+        const intent = { id: click.id, inputAt };
+        send({ ...intent, state: "pending" });
+        return () => send({ ...intent, state: "cancelled" });
       },
       (popup) => {
         blockedThreadPopups.add(popup);
@@ -6121,11 +6141,16 @@ const make = Effect.gen(function* () {
               });
             } else {
               const dispatch = async (input: Record<string, unknown>) => {
-                tab.threadLinkViewer = viewer;
+                const inputAt = input.threadLinkInputAt;
+                tab.threadLinkInput = {
+                  viewer,
+                  inputAt:
+                    typeof inputAt === "number" && Number.isFinite(inputAt) ? inputAt : undefined,
+                };
                 try {
                   return await dispatchViewerInput(tab, session, viewer, input);
                 } finally {
-                  tab.threadLinkViewer = null;
+                  tab.threadLinkInput = null;
                 }
               };
               const dispatchLatest = async (input: Record<string, unknown>) => {

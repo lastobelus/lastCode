@@ -139,6 +139,59 @@ it("does not open a delayed navigation after an unrelated trusted click", async 
   }
 });
 
+it("reserves one exact destination from a sandboxed click until the activating frame leaves", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const shell = "https://shell.example.test/";
+    const frame = "https://frame.example.test/";
+    await context.route(shell, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<iframe sandbox="allow-scripts allow-forms allow-popups" src="${frame}"></iframe>`,
+      }),
+    );
+    await context.route(frame, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<form onsubmit="event.preventDefault(); window.open('${href}', 't3-wait-for-thread', 'noopener')">
+          <input aria-label="Question" onkeydown="if (event.key === 'x') window.open('${href}', 't3-wait-for-thread', 'noopener')">
+          <button type="submit">Launch</button>
+        </form>`,
+      }),
+    );
+    await page.goto(shell);
+    const armed = Promise.withResolvers<{ href: string; inputAt: number | undefined }>();
+    const cancelled = Promise.withResolvers<void>();
+    const open = vi.fn((href: string, inputAt: number | undefined) => {
+      armed.resolve({ href, inputAt });
+      return cancelled.resolve;
+    });
+    await installThreadLinkNavigation(
+      page,
+      cdp,
+      false,
+      (href, _kind, click) => open(href, click?.inputAt),
+      () => {},
+    );
+    const input = page.frameLocator("iframe").getByRole("textbox", { name: "Question" });
+    const attempted = new Promise<void>((resolve) => cdp.once("Page.windowOpen", () => resolve()));
+    await input.press("x");
+    await attempted;
+    expect(open).not.toHaveBeenCalled();
+    // Enter submits the form through a browser-generated trusted click.
+    await input.press("Enter");
+    expect(await armed.promise).toEqual({ href, inputAt: expect.any(Number) });
+    expect(page.url()).toBe(shell);
+    await page.locator("iframe").evaluate((iframe) => iframe.remove());
+    await cancelled.promise;
+  } finally {
+    await browser.close();
+  }
+});
+
 it("preserves HTTP caching and lets typed or agent-loaded hosted documents load", async () => {
   let assetRequests = 0;
   const server = NodeHttp.createServer((request, response) => {

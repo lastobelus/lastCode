@@ -1,7 +1,12 @@
 import * as Schema from "effect/Schema";
 
 import { PreviewAutomationProfiles } from "./previewAutomation.ts";
-import { PreviewViewportSetting, PreviewZoomFactor, PreviewThreadLink } from "./preview.ts";
+import {
+  PreviewViewportSetting,
+  PreviewZoomFactor,
+  PreviewThreadLink,
+  PreviewThreadLinkIntent,
+} from "./preview.ts";
 
 import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
@@ -78,6 +83,11 @@ export const DESKTOP_BROWSER_DOWNLOAD_CHUNK_BYTES = 192 * 1024;
 
 export const DesktopBrowserEvent = Schema.Union([
   Schema.Struct({ type: Schema.Literal("threadLink"), ...TabKey, ...PreviewThreadLink.fields }),
+  Schema.Struct({
+    type: Schema.Literal("threadLinkIntent"),
+    ...TabKey,
+    ...PreviewThreadLinkIntent.fields,
+  }),
   Schema.Struct({
     type: Schema.Literal("dormant"),
     ...TabKey,
@@ -180,6 +190,11 @@ export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
 export const DesktopBrowserCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("threadLink"), ...TabKey, ...PreviewThreadLink.fields }),
+  Schema.Struct({
+    type: Schema.Literal("threadLinkIntent"),
+    ...TabKey,
+    ...PreviewThreadLinkIntent.fields,
+  }),
   Schema.Struct({ type: Schema.Literal("wake"), ...TabKey }),
   /** Authoritative root requests for this owner; older epochs and omitted requests are retired. */
   Schema.Struct({

@@ -11,6 +11,7 @@ import {
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationProfiles,
   type PreviewViewportSetting,
+  type PreviewThreadLinkIntent,
   type PreviewZoomFactor,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
@@ -179,7 +180,11 @@ export class DesktopBrowserChannel extends Context.Service<
       DesktopBrowserTransportError
     >;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
-    readonly openThreadLink: (key: DesktopTabKey, href: string) => Effect.Effect<void>;
+    readonly openThreadLink: (
+      key: DesktopTabKey,
+      href: string,
+      intent?: PreviewThreadLinkIntent["intent"],
+    ) => Effect.Effect<void>;
     readonly pointer: (
       key: DesktopTabKey,
       pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
@@ -501,6 +506,7 @@ const make = Effect.gen(function* () {
         return Deferred.succeed(pending.deferred, true).pipe(Effect.asVoid);
       }
       case "threadLink":
+      case "threadLinkIntent":
         return Effect.void;
       case "popupCreated": {
         // A bound child outlives its source window and may re-announce on reconnect.
@@ -1417,9 +1423,10 @@ const make = Effect.gen(function* () {
         { discard: true },
       );
     }),
-    openThreadLink: Effect.fn("DesktopBrowserChannel.openThreadLink")(function (key, href) {
+    openThreadLink: Effect.fn("DesktopBrowserChannel.openThreadLink")(function (key, href, intent) {
+      const link = { threadId: key.threadId, tabId: key.tabId, href };
       return command(
-        { type: "threadLink", threadId: key.threadId, tabId: key.tabId, href },
+        intent ? { type: "threadLinkIntent", ...link, intent } : { type: "threadLink", ...link },
         key.desktopHostId,
       );
     }),

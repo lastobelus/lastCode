@@ -3,13 +3,17 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PreviewThreadLinkIntent,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+const decodeThreadLinkIntent = Schema.decodeUnknownOption(PreviewThreadLinkIntent);
 
 export interface PreviewStreamViewport {
   readonly width: number;
@@ -84,6 +88,7 @@ export type PreviewStreamInput =
       readonly buttons: number;
       readonly clickCount: number;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | {
       readonly type: "wheel";
@@ -103,6 +108,7 @@ export type PreviewStreamInput =
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
@@ -233,6 +239,7 @@ export interface PreviewStreamEvents {
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
   readonly onThreadLink?: (href: string) => void;
+  readonly onThreadLinkIntent?: (link: PreviewThreadLinkIntent) => void;
   readonly onPopup?: (tabId: string) => void;
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
@@ -375,6 +382,9 @@ export function createPreviewStreamClient(
         events.onPointer?.({ phase, x, y, sequence });
       } else if (type === "threadLink" && typeof href === "string" && parseThreadLinkHref(href)) {
         events.onThreadLink?.(href);
+      } else if (type === "threadLinkIntent") {
+        const link = Option.getOrNull(decodeThreadLinkIntent(message));
+        if (link && parseThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {

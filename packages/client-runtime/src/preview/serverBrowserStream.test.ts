@@ -69,12 +69,14 @@ describe("preview stream control", () => {
 
   it("forwards only recognized thread links from the authenticated Browser stream", () => {
     const onThreadLink = vi.fn();
+    const onThreadLinkIntent = vi.fn();
     const client = createPreviewStreamClient(target, {
       onFrame: vi.fn(),
       onViewport: vi.fn(),
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
       onThreadLink,
+      onThreadLinkIntent,
     });
     for (const href of ["https://app.t3.codes/settings", "t3-thread://v2/environment/%ZZ", 42])
       FakeSocket.current.message(JSON.stringify({ type: "threadLink", href }));
@@ -83,6 +85,15 @@ describe("preview stream control", () => {
       JSON.stringify({ type: "threadLink", href: "t3-thread://v2/linked/thread" }),
     );
     expect(onThreadLink).toHaveBeenCalledExactlyOnceWith("t3-thread://v2/linked/thread");
+    const href = "t3-thread://v2/linked/new-thread";
+    FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href }));
+    expect(onThreadLinkIntent).not.toHaveBeenCalled();
+    for (const state of ["pending", "cancelled"]) {
+      const intent = { id: "click", inputAt: 40, state };
+      FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href, intent }));
+      expect(onThreadLinkIntent).toHaveBeenLastCalledWith({ href, intent });
+    }
+    expect(onThreadLink).toHaveBeenCalledTimes(1);
     client.stop();
   });
 
