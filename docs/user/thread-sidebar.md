@@ -2,6 +2,19 @@
 
 Use a separate thread for each task. Choose **New worktree** when a task needs its own Git branch and working directory; threads sharing a checkout share its branch, so T3 Code blocks branch switches while one is running.
 
+## Organize with tags
+
+Use **+Tag** below a thread's title, or right-click its sidebar row and choose **Tags…**.
+On mobile, tap the tag button in the header. Search matches partial spellings. Paths such as
+`work/client` let you filter by `work` and include its nested tags, even when no
+thread has `work` itself. Adding or removing a tag changes only that exact tag.
+
+Use the sidebar's tag filter to find matching threads across projects. Suggestions
+come from unarchived threads, including settled ones; **Archived only** searches
+the archive instead on web and desktop. Tags stay
+independent of thread placement, annotations and work status. **Settings → LastCode**
+has separate controls for the header and sidebar UI; hiding either keeps the tags.
+
 ## Pause before going offline
 
 Enable **Environment pause button** in **Settings → LastCode** for each environment

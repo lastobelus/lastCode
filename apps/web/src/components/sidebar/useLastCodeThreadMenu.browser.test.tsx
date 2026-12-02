@@ -114,6 +114,7 @@ vi.mock("../../state/use-orchestration-command", () => ({
 }));
 vi.mock("../../state/previewHosting", () => ({ useStopThreadProcesses: () => mocks.stop }));
 vi.mock("~/hooks/useSettings", () => ({
+  getClientSettings: () => mocks.settings,
   useClientSettings: (select: (settings: typeof mocks.settings) => unknown) =>
     select(mocks.settings),
 }));

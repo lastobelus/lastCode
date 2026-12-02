@@ -266,6 +266,7 @@ it("reads shape preferences only in the LastCode hover path, leaving shared and 
             creatorDescription: null,
             subagentLabel: null,
             relationshipDescription: null,
+            hoverHeading: null,
             relationshipLabel: null,
             relationshipUnavailableLabel: null,
           }}
@@ -426,4 +427,50 @@ it.each([
   } finally {
     document.documentElement.classList.toggle("dark", wasDark);
   }
+});
+
+it("heads the title with its parent or subagent label and lists tags in light monospace", async () => {
+  using _state = setup();
+  const content = (heading: { label: string; kind: "parent" | "subagent" } | null) => (
+    <SidebarThreadHoverContent
+      thread={{ ...thread, source: { ...thread.source, tags: ["research/ui", "experiment"] } }}
+      heading={heading}
+      projectTitle={null}
+      projectCwd={null}
+      projectFaviconPath={null}
+      environmentLabel={null}
+      providerEntry={null}
+      showInstanceBadge={false}
+      modelInstanceId="codex"
+      modelLabel="Codex"
+      branchMismatch={null}
+      terminalStatus={null}
+      terminalProcessCount={0}
+    />
+  );
+  await using screen = await render(content({ label: "Organizer", kind: "parent" }));
+  const titleRow = () =>
+    [...screen.container.querySelectorAll("div")].find(
+      (element) => element.textContent === thread.title && element.children.length === 0,
+    )?.parentElement;
+  await vi.waitFor(() => {
+    const heading = screen.container.querySelector('[data-hover-heading="parent"]');
+    expect(heading?.textContent).toBe("Organizer");
+    expect(heading?.nextElementSibling).toBe(titleRow());
+    expect(titleRow()?.querySelector("svg")).not.toBeNull();
+    const tags = page.getByRole("list", { name: "Tags" }).element();
+    expect([...tags.querySelectorAll("li")].map((tag) => tag.textContent)).toEqual([
+      "research/ui",
+      "experiment",
+    ]);
+    expect(getComputedStyle(tags).fontWeight).toBe("300");
+    expect(mocks.settingRead).toHaveBeenCalledWith("lastcodeThreadTagsSidebarEnabled");
+  });
+  await screen.rerender(content({ label: "Subagent · Running", kind: "subagent" }));
+  await vi.waitFor(() => {
+    expect(screen.container.querySelector('[data-hover-heading="subagent"]')?.textContent).toBe(
+      "Subagent · Running",
+    );
+    expect(titleRow()?.querySelector("svg")).toBeNull();
+  });
 });

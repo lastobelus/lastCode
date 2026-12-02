@@ -115,6 +115,7 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
+import { showThreadMenuWithTags } from "../lastcode/thread-tags/sidebarThreadTagMenu";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
@@ -2868,7 +2869,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const handoffs = readThreadHandoffs(threadRef);
         const handoffDescriptors = handoffs.slice(0, handoffsMenuLimit).map(describeHandoff);
         const clicked = await settlePromise(() =>
-          api.contextMenu.show(
+          showThreadMenuWithTags(
+            api,
+            thread,
             withThreadReadPermissions(
               mergeWorktreeSuspensionMenuItems(
                 buildThreadActionMenuItems({

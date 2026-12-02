@@ -169,6 +169,13 @@ export function lastcodeSidebarCreatorDetails(
       ? resolve(msg("Creator: {title}", { title }))
       : (unavailableLabel ??
         (lastcodeSidebarIsAgentCreated(thread) ? resolve(msg("Creator unknown")) : null)),
+    parentLabel:
+      title ??
+      (ref
+        ? resolve(msg("Unavailable thread ({id})", { id: ref.threadId }))
+        : lastcodeSidebarIsAgentCreated(thread)
+          ? resolve(msg("Creator unknown"))
+          : null),
     unavailableLabel: thread.creatorGrouping === "grouped" ? unavailableLabel : null,
     groupingEligible:
       eligible && (!knownGroupingCreator || knownGroupingCreator.projectId === thread.projectId),

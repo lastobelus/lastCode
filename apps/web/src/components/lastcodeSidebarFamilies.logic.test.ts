@@ -731,6 +731,7 @@ describe("legacy sidebar creator grouping", () => {
     expect(lastcodeSidebarCreatorGroupingEligible(independent)).toBe(true);
     expect(lastcodeSidebarCreatorDetails(independent, thread("creator"))).toEqual({
       description: "Creator: creator",
+      parentLabel: "creator",
       unavailableLabel: null,
       groupingEligible: true,
       canOpen: true,
@@ -793,6 +794,7 @@ describe("legacy sidebar creator grouping", () => {
     const remoteDetails = lastcodeSidebarCreatorDetails(remote, creator);
     expect(remoteDetails.description).toBe("Creator unavailable (creator)");
     expect(remoteDetails.unavailableLabel).toBe("Creator unavailable (creator)");
+    expect(remoteDetails.parentLabel).toBe("Unavailable thread (creator)");
     expect(remoteDetails.canOpen).toBe(false);
   });
 
@@ -811,6 +813,7 @@ describe("legacy sidebar creator grouping", () => {
       expect(result.renderedRows[0]?.creatorGroupingWarning).toBeNull();
       expect(lastcodeSidebarCreatorDetails(child, creator)).toEqual({
         description: "Creator: creator",
+        parentLabel: "creator",
         unavailableLabel: null,
         groupingEligible: false,
         canOpen: true,
@@ -831,6 +834,7 @@ describe("legacy sidebar creator grouping", () => {
       expect(result.renderedRows[0]?.depth).toBe(0);
       expect(lastcodeSidebarCreatorDetails(child, creator)).toEqual({
         description: "Creator unavailable (creator)",
+        parentLabel: "Unavailable thread (creator)",
         unavailableLabel: "Creator unavailable (creator)",
         groupingEligible: true,
         canOpen: false,

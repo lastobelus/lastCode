@@ -3,6 +3,7 @@ import { msg, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowRightLeftIcon,
   CircleAlertIcon,
+  CornerDownRightIcon,
   FolderGit2Icon,
   GitBranchIcon,
   TerminalIcon,
@@ -30,6 +31,7 @@ import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useThreadPreviewLeases } from "../../state/previewHosting";
 import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { threadTerminalProcessLabels } from "./threadTerminalPresentation";
+import { HoverTags } from "../../lastcode/thread-tags/HoverTags";
 
 type SidebarHoverProviderEntry = Pick<
   ProviderInstanceEntry,
@@ -38,6 +40,8 @@ type SidebarHoverProviderEntry = Pick<
 
 export interface SidebarThreadHoverContentProps {
   thread: SidebarThreadSummary;
+  /** A parent heading marks the title as its child; a subagent heading only labels it. */
+  heading?: { label: string; kind: "parent" | "subagent" } | null | undefined;
   threadStatus?: ThreadStatusPill | null | undefined;
   renderStatusGlyph?: (status: ThreadStatusPill) => ReactNode;
   projectTitle: string | null;
@@ -119,8 +123,26 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
       )}
     >
       <div className="flex min-w-0 flex-col gap-2">
-        <div className="min-w-0 truncate text-xs leading-tight font-medium text-foreground">
-          {props.thread.title}
+        <div className="grid min-w-0 gap-1 text-xs leading-tight">
+          {props.heading ? (
+            <div
+              data-hover-heading={props.heading.kind}
+              className={cn(
+                "min-w-0 truncate",
+                props.heading.kind === "parent"
+                  ? "font-medium text-muted-foreground"
+                  : "text-sidebar-muted-foreground",
+              )}
+            >
+              {props.heading.label}
+            </div>
+          ) : null}
+          <div className="flex min-w-0 items-center gap-1">
+            {props.heading?.kind === "parent" ? (
+              <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            ) : null}
+            <div className="min-w-0 truncate font-medium text-foreground">{props.thread.title}</div>
+          </div>
         </div>
         {props.thread.persistent ? (
           <div className="text-xs text-muted-foreground">
@@ -134,6 +156,7 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
         tabIndex={0}
         className="grid min-h-0 gap-1.5 overflow-y-auto overscroll-contain pl-0.5 text-xs text-muted-foreground"
       >
+        {props.thread.source.tags?.length ? <HoverTags tags={props.thread.source.tags} /> : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             <ProjectFavicon

@@ -29,6 +29,7 @@ import { useWorktreeSuspensionActions } from "../../hooks/useWorktreeSuspensionA
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useSidebar } from "../ui/sidebar";
 import { readLocalApi } from "../../localApi";
+import { showThreadMenuWithTags } from "../../lastcode/thread-tags/sidebarThreadTagMenu";
 import { readThreadShell } from "../../state/entities";
 import { useStopThreadProcesses } from "../../state/previewHosting";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -132,7 +133,9 @@ export function useLastCodeThreadMenu(
       hasStoppableProcesses,
       ownership,
     );
-    const clicked = await api.contextMenu.show(
+    const clicked = await showThreadMenuWithTags(
+      api,
+      thread,
       withThreadReadPermissions(
         [
           ...mergeWorktreeSuspensionMenuItems(target.items, workspaceActions.menuItems(thread)),
