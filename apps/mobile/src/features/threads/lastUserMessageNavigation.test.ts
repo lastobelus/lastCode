@@ -116,6 +116,38 @@ describe("native last user message geometry", () => {
     );
   });
 
+  it("uses the offscreen direction when measured rows are separated by an unloaded gap", () => {
+    const rows = [
+      { key: "earlier", position: 0, measuredSize: 160 },
+      { key: "seam", position: 160, measuredSize: 40 },
+      { key: "later", position: 200, measuredSize: 120 },
+    ];
+    const input = {
+      viewport: { top: 0, bottom: 100 },
+      gapRowKeys: ["seam"],
+    };
+    const upward: Input = {
+      ...input,
+      state: listGeometry(rows, 2, 2),
+      anchor: { key: "later", offset: 0 },
+      destination: { kind: "row", key: "earlier", bounds: { y: 80, height: 80 } },
+    };
+    const downward: Input = {
+      ...input,
+      state: listGeometry(rows, 0, 0),
+      anchor: { key: "earlier", offset: 60 },
+      destination: { kind: "row", key: "later", bounds: { y: 0, height: 120 } },
+    };
+
+    expect(nativeLastUserMessageDirection(upward)).toBe("up");
+    expect(nativeLastUserMessageDirection(downward)).toBe("down");
+    expect(nativeLastUserMessageDirection({ ...upward, gapRowKeys: [] })).toBeNull();
+    expect(nativeLastUserMessageDirection({ ...downward, gapRowKeys: [] })).toBeNull();
+    expect(
+      nativeLastUserMessageDirection({ ...downward, viewport: { top: 0, bottom: 160 } }),
+    ).toBeNull();
+  });
+
   it("aligns within iOS's native inset or Android's in-flow header and clamps at the end", () => {
     const geometry = { topInset: 56, messageY: 44, rowOffsetInViewport: 200, distanceFromEnd: 240 };
     expect(lastUserMessageViewOffset({ ...geometry, nativeTopInset: true })).toBe(-40);

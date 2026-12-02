@@ -1,5 +1,6 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
 import {
+  crossesHistoryGap,
   resolveLastUserMessageDirection,
   type LastUserMessageDirection,
 } from "@t3tools/client-runtime/state/last-user-message";
@@ -26,6 +27,7 @@ export function nativeLastUserMessageDirection(input: {
   >;
   readonly viewport: ReturnType<typeof lastUserMessageViewport>;
   readonly anchor: ListAnchor;
+  readonly gapRowKeys?: Iterable<string | null>;
   readonly destination:
     | {
         readonly kind: "row";
@@ -80,7 +82,10 @@ export function nativeLastUserMessageDirection(input: {
     viewportBottom,
     targetTop,
     targetBottom,
-    distanceMeasured: hasBounds && measuredBetween(state, index, edgeIndex),
+    distanceMeasured:
+      hasBounds &&
+      !crossesHistoryGap(input.gapRowKeys ?? [], state.indexByKey, index, edgeIndex) &&
+      measuredBetween(state, index, edgeIndex),
     offscreenDirection,
   });
 }

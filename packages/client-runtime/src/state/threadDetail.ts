@@ -3,7 +3,6 @@ import {
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2LastUserMessageTarget,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -51,7 +50,6 @@ const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItem
 const EMPTY_THREAD_STRUCTURE_TURN_ITEMS: ReadonlyArray<ThreadStructureVisibleTurnItem> =
   Object.freeze([]);
 const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Object.freeze([]);
-const EMPTY_LAST_USER_MESSAGE_TARGET = Atom.make<OrchestrationV2LastUserMessageTarget | null>(null);
 
 /**
  * Changes when the agent may have changed the workspace, so file views and host images refresh.
@@ -296,10 +294,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
-  lastUserMessageTargetAtom: (
-    ref: ScopedThreadRef,
-  ) => Atom.Atom<OrchestrationV2LastUserMessageTarget | null> = () =>
-    EMPTY_LAST_USER_MESSAGE_TARGET,
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -646,7 +640,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
   );
 
   return {
-    lastUserMessageTargetAtom,
     actionResumeContextAtom: (ref: ScopedThreadRef) =>
       actionResumeContextAtomFamily(threadKey(ref)),
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),

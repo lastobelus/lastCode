@@ -1,3 +1,4 @@
+import { RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   lastUserMessageHistoryRange,
@@ -76,5 +77,24 @@ describe("last user message", () => {
         { hasMoreHistory: false },
       ),
     ).toBeNull();
+  });
+
+  it("checks the server when a gap can hide the question behind a loaded answer", () => {
+    const runId = RunId.make("answer-run");
+    const start = v2MessageRow("run-start", 10);
+    const answer = v2MessageRow("async-answer:request", 21);
+    if (answer.item.type !== "user_message") throw new Error("Expected user message fixture");
+    const project = {
+      visibleTurnItems: [
+        { ...start, item: { ...start.item, runId } },
+        { ...answer, item: { ...answer.item, runId, inputIntent: "steer" as const } },
+      ],
+      runtimeRequests: [],
+    };
+
+    expect(loadedLastUserMessage(project, { hasMoreHistory: false, gaps })).toBeUndefined();
+    expect(loadedLastUserMessage(project, { hasMoreHistory: true })).toMatchObject({
+      messageId: "async-answer:request",
+    });
   });
 });

@@ -120,7 +120,13 @@ export function useNativeLastUserMessage(input: {
                 ? { kind: "top" as const }
                 : null;
         if (destination)
-          direction = nativeLastUserMessageDirection({ state, viewport, anchor, destination });
+          direction = nativeLastUserMessageDirection({
+            state,
+            viewport,
+            anchor,
+            destination,
+            gapRowKeys: input.historyGapRows.keys(),
+          });
       }
     }
     if (
