@@ -458,18 +458,10 @@ const correlateSnapshotWithSource = (
       ),
     );
   }
-  return source.orchestrationCapabilities.pipe(
-    Effect.map((capabilities) => ({
-      ...snapshot,
-      threadCapabilities: capabilities.threads,
-      turnCapabilities: capabilities.turns,
-    })),
+  return source.threadCapabilities.pipe(
+    Effect.map((threadCapabilities) => ({ ...snapshot, threadCapabilities })),
     Effect.catch(() => {
-      const {
-        threadCapabilities: _staleThreadCapabilities,
-        turnCapabilities: _staleTurnCapabilities,
-        ...withoutCapabilities
-      } = snapshot;
+      const { threadCapabilities: _staleCapabilities, ...withoutCapabilities } = snapshot;
       return Effect.succeed(withoutCapabilities);
     }),
   );
@@ -483,7 +475,9 @@ const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
 const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
   instanceId: instance.instanceId,
   driverKind: instance.driverKind,
-  orchestrationCapabilities: instance.orchestrationAdapter.getCapabilities(),
+  threadCapabilities: instance.orchestrationAdapter
+    .getCapabilities()
+    .pipe(Effect.map((capabilities) => capabilities.threads)),
   getSnapshot: instance.snapshot.getSnapshot,
   refresh: instance.snapshot.refresh,
   streamChanges: instance.snapshot.streamChanges,

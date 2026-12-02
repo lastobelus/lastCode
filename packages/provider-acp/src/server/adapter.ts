@@ -981,7 +981,6 @@ export const AcpProviderCapabilitiesV2 = {
     supportsInterrupt: true,
     supportsNativeResume: false,
     supportsActiveSteering: false,
-    steerRequiresModelSwitchInSession: true,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",

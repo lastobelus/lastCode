@@ -31,7 +31,6 @@ import {
   restoreAttachmentOnlyBootstrapPrompt,
   stripAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { Atom } from "effect/reactivity";
 import type { RefObject } from "react";
 import { useAssetUrls } from "../../assets/assetUrls";
@@ -113,12 +112,6 @@ interface QueuedRunEditContent {
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
   record.kind === "thread" || record.kind === "environment";
 
-type SavedQueuedEdit = {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly modelSelection: ModelSelection | undefined;
-};
-
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
   readonly draftTarget: ComposerThreadTarget;
@@ -127,7 +120,7 @@ async function submitQueuedRunEdit(input: {
   readonly modelSelection?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
-}): Promise<SavedQueuedEdit | string> {
+}): Promise<string | null> {
   const { environmentId, draftTarget, editing, content } = input;
   const editText = content.prompt.trim();
   const newAttachments = [...content.images, ...content.files];
@@ -184,13 +177,12 @@ async function submitQueuedRunEdit(input: {
           attachmentId: uploads[editing.existingAttachments.length + index]?.id ?? attachment.id,
         })),
       })?.records ?? [];
-    const text = restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0);
     const result = await input.editQueuedRun({
       environmentId,
       input: {
         threadId: editing.threadId,
         runId: editing.runId,
-        text,
+        text: restoreAttachmentOnlyBootstrapPrompt(editText, uploads.length > 0),
         ...(input.modelSelection ? { modelSelection: input.modelSelection } : {}),
         edit: {
           messageId: editing.messageId,
@@ -208,9 +200,7 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure"
-      ? m(msg("Could not save the edited queued message."))
-      : { text, attachments: uploads, modelSelection: input.modelSelection };
+    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -462,40 +452,13 @@ export function useQueuedRunEdit(input: {
     });
   });
 
-  const steerSavedRun = async (edited: EditingQueuedRun, saved: SavedQueuedEdit) => {
+  // The same move as the queued row's "Send now" while a turn runs.
+  const steerSavedRun = async (edited: EditingQueuedRun) => {
     const projection = appAtomRegistry.get(
       environmentThreadDetails.quietThreadAtom({ environmentId, threadId: edited.threadId }),
     )?.projection;
     if (!projection) return;
-    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
-    // The edit acknowledgement can arrive before the independent thread stream.
-    const workflow = deriveThreadQueueWorkflowState(
-      {
-        ...projection,
-        runs: projection.runs.map((run) => {
-          if (run.id !== edited.runId) return run;
-          const { steerWhenReadyRunId: _, ...withoutDeferredSteer } = run;
-          return {
-            ...(isSlashCommand(saved) ? withoutDeferredSteer : run),
-            ...(saved.modelSelection && {
-              modelSelection: saved.modelSelection,
-              providerInstanceId: saved.modelSelection.instanceId,
-            }),
-          };
-        }),
-        messages: projection.messages.map((message) => {
-          if (message.id !== edited.messageId) return message;
-          const { followsThreadSelection: _, ...pinned } = message;
-          return {
-            ...(saved.modelSelection ? pinned : message),
-            text: saved.text,
-            attachments: saved.attachments,
-          };
-        }),
-      },
-      undefined,
-      config,
-    );
+    const workflow = deriveThreadQueueWorkflowState(projection);
     const queued = workflow.queuedRuns.find(({ run }) => run.id === edited.runId);
     if (
       queued === undefined ||
@@ -561,7 +524,7 @@ export function useQueuedRunEdit(input: {
         draftBeforeSave,
         useComposerDraftStore.getState().getComposerDraft(draftTarget),
       );
-    const saved = await submitQueuedRunEdit({
+    const error = await submitQueuedRunEdit({
       environmentId,
       draftTarget,
       editing,
@@ -572,7 +535,6 @@ export function useQueuedRunEdit(input: {
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
     });
-    const error = typeof saved === "string" ? saved : null;
     const changedAfterSave = error === null && draftChanged();
     setThreadError(
       editing.threadId,
@@ -602,7 +564,8 @@ export function useQueuedRunEdit(input: {
       }
       return;
     }
-    if (typeof saved === "string" || changedAfterSave) return;
+    if (error !== null) return;
+    if (changedAfterSave) return;
     releaseDraftAttachments(newAttachments);
     clearEditDraft(editing.runId);
     if (currentRouteThreadKeyRef.current === editKey) {
@@ -613,7 +576,7 @@ export function useQueuedRunEdit(input: {
     // A plain submit means "Update queued message"; only the opposite-action shortcut or
     // modifier-click asks to steer, as it does for a new follow-up.
     if (submission?.submissionIntent === "alternate" && submission.dispatchMode === "steer") {
-      await steerSavedRun(editing, saved);
+      await steerSavedRun(editing);
     }
   };
 

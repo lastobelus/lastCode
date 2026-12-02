@@ -425,8 +425,6 @@ export const OrchestrationV2TurnCapabilities = Schema.Struct({
   activeSteeringInterruptsTools: Schema.optional(Schema.Boolean),
   // Some take text only, so a steer with attachments restarts the turn instead.
   activeSteeringAcceptsAttachments: Schema.optional(Schema.Boolean),
-  // A queued model change requires the live session to negotiate model switching.
-  steerRequiresModelSwitchInSession: Schema.optionalKey(Schema.Boolean),
   // Only where a steer leaves a running automatic compaction intact; otherwise clients queue.
   activeSteeringDuringCompaction: Schema.optional(Schema.Boolean),
   supportsSteeringByInterruptRestart: Schema.Boolean,

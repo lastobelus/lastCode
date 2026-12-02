@@ -14507,9 +14507,7 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "08037b18bd65a4fa": "Skicka nu",
-  "9c9cd26db75cd251": "Styr nu",
   "f58388b3e5f5c6c7": "Hoppa över komprimering och skicka",
-  "430aae927dc8548a": "Styr efter start",
   "026ac8a18e5f187d": "Pågående tur behöver inmatning",
   "dac1904d4d51fcb4": "Pågående tur startar",
   "e8263ccd0e2a8628": "Pågående tur körs",
@@ -14519,10 +14517,9 @@
   "f3080a7959d8d22c": "Väntar på start",
   "ab9c6f4112c6b30c": "Nyss köad",
   "95ee894862272372": "Köad i {duration}",
-  "28b23031ed32851d": "Styrning begärd",
   "98f39fa80365b32e": "Tillämpa mål (kan stoppa turen)",
   "425ab15036aec8a4": "Flytta det här kommandot först i kön",
   "022ddaf3d061ccfe": "Flytta kommandot först",
-  "0489117cabb470ff": "Starta om turen",
-  "3530f7f7cd38452c": "Starta om efter uppstart"
+  "1eb4a7de1d4d818e": "Begär sändning efter uppstart",
+  "e0a20f1b3fa512f6": "Sändning begärd"
 }

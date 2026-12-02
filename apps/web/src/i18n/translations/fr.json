@@ -14498,9 +14498,7 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "08037b18bd65a4fa": "Envoyer maintenant",
-  "9c9cd26db75cd251": "Intervenir maintenant",
   "f58388b3e5f5c6c7": "Ignorer la compression et envoyer",
-  "430aae927dc8548a": "Intervenir après le démarrage",
   "026ac8a18e5f187d": "Le tour en cours attend une réponse",
   "dac1904d4d51fcb4": "Démarrage du tour en cours",
   "e8263ccd0e2a8628": "Tour en cours",
@@ -14510,10 +14508,9 @@
   "f3080a7959d8d22c": "En attente de démarrage",
   "ab9c6f4112c6b30c": "Vient d’être mis en file",
   "95ee894862272372": "En file d’attente depuis {duration}",
-  "28b23031ed32851d": "Intervention demandée",
   "98f39fa80365b32e": "Appliquer l’objectif (peut arrêter le tour)",
   "425ab15036aec8a4": "Placer cette commande en tête de la file d’attente",
   "022ddaf3d061ccfe": "Placer la commande en tête",
-  "0489117cabb470ff": "Redémarrer le tour",
-  "3530f7f7cd38452c": "Redémarrer après le démarrage"
+  "1eb4a7de1d4d818e": "Demander l’envoi après le démarrage",
+  "e0a20f1b3fa512f6": "Envoi demandé"
 }

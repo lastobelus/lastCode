@@ -1,11 +1,39 @@
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
-import type { QueueWaitReason } from "@t3tools/contracts";
+import { parseGoalCommand, type QueueWaitReason } from "@t3tools/contracts";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
-import type { QueueSendAction } from "./lastcodeQueueActions.ts";
-export type { QueueSendAction } from "./lastcodeQueueActions.ts";
 import type { QueuedThreadRun } from "./threadWorkflows.ts";
+
+export type QueueSendAction =
+  | "start"
+  | "skip-compaction"
+  | "move-command"
+  | "apply-goal"
+  | "request-delivery"
+  | "steer";
+
+export function queueAction(
+  run: QueuedThreadRun["run"],
+  message: QueuedThreadRun["message"],
+  availability: {
+    readonly canSendNow: boolean;
+    readonly canPromoteToSteer: boolean;
+    readonly promoteSkipsCompaction: boolean;
+    readonly startup: boolean;
+  },
+): QueueSendAction | null {
+  if (!message) return null;
+  if (availability.canSendNow) return "start";
+  if (!availability.canPromoteToSteer) return null;
+  if (availability.promoteSkipsCompaction) return "skip-compaction";
+  if (run.freshContext === true || run.outputSchema !== undefined) return null;
+  if (parseGoalCommand(message) !== null) return "apply-goal";
+  if (isSlashCommand({ text: message.text, attachments: message.attachments ?? [] }))
+    return "move-command";
+  return availability.startup ? "request-delivery" : "steer";
+}
 
 export function queuedRunSendAction(
   entry: QueuedThreadRun,
@@ -18,21 +46,16 @@ export function queuedRunSendAction(
 export function queuedRunSendLabel(action: QueueSendAction, resolve: MFunctionType = mFallback) {
   switch (action) {
     case "start":
-      return resolve(msg("Send now"));
     case "steer":
-      return resolve(msg("Steer now"));
+      return resolve(msg("Send now"));
     case "skip-compaction":
       return resolve(msg("Skip compaction and send"));
     case "move-command":
       return resolve(msg("Move command to front"));
-    case "restart":
-      return resolve(msg("Restart turn"));
-    case "restart-when-ready":
-      return resolve(msg("Restart after startup"));
     case "apply-goal":
       return resolve(msg("Apply goal (may stop turn)"));
-    case "steer-when-ready":
-      return resolve(msg("Steer after startup"));
+    case "request-delivery":
+      return resolve(msg("Request send after startup"));
   }
 }
 
@@ -68,6 +91,6 @@ export function queueAgeLabel(
     : resolve(msg("Queued for {duration}", { duration: formatDuration(seconds * 1_000, resolve) }));
 }
 
-export function queuedSteerScheduledLabel(resolve: MFunctionType = mFallback) {
-  return resolve(msg("Steer requested"));
+export function queuedDeliveryRequestedLabel(resolve: MFunctionType = mFallback) {
+  return resolve(msg("Delivery requested"));
 }

@@ -1,7 +1,7 @@
 import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
   queueAgeLabel,
-  queuedSteerScheduledLabel,
+  queuedDeliveryRequestedLabel,
   queueWaitLabel,
 } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import type { EnvironmentId, QueueWaitReason } from "@t3tools/contracts";
@@ -33,7 +33,7 @@ export function LastCodeQueuedRunStatus(props: {
       </Text>
       <Text className="text-2xs text-foreground-muted">{queueWaitLabel(props.reason, m)}</Text>
       {props.steerScheduled ? (
-        <Text className="text-2xs text-foreground-muted">{queuedSteerScheduledLabel(m)}</Text>
+        <Text className="text-2xs text-foreground-muted">{queuedDeliveryRequestedLabel(m)}</Text>
       ) : null}
     </>
   );

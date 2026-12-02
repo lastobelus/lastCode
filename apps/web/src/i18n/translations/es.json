@@ -14493,9 +14493,7 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "08037b18bd65a4fa": "Enviar ahora",
-  "9c9cd26db75cd251": "Intervenir ahora",
   "f58388b3e5f5c6c7": "Omitir compactación y enviar",
-  "430aae927dc8548a": "Intervenir después del inicio",
   "026ac8a18e5f187d": "El turno actual necesita una respuesta",
   "dac1904d4d51fcb4": "El turno actual está iniciándose",
   "e8263ccd0e2a8628": "El turno actual está en curso",
@@ -14505,10 +14503,9 @@
   "f3080a7959d8d22c": "Esperando para empezar",
   "ab9c6f4112c6b30c": "Recién añadido a la cola",
   "95ee894862272372": "En cola desde hace {duration}",
-  "28b23031ed32851d": "Intervención solicitada",
   "98f39fa80365b32e": "Aplicar objetivo (puede detener el turno)",
   "425ab15036aec8a4": "Mover este comando al principio de la cola",
   "022ddaf3d061ccfe": "Mover comando al principio",
-  "0489117cabb470ff": "Reiniciar turno",
-  "3530f7f7cd38452c": "Reiniciar tras el inicio"
+  "1eb4a7de1d4d818e": "Solicitar envío tras el inicio",
+  "e0a20f1b3fa512f6": "Entrega solicitada"
 }

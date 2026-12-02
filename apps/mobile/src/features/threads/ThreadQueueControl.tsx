@@ -355,8 +355,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
+                    accessible
                     accessibilityRole="button"
-                    accessibilityLabel={title}
                     accessibilityHint={
                       controls.canEdit
                         ? gt("Opens this message in the composer for editing")

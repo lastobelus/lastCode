@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -41,7 +40,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
-import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -124,8 +122,7 @@ export function QueuedRunsControl({
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
-  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
-  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages, config) : null;
+  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   const queuedImageAttachmentResources = queuedImageResources(queued);

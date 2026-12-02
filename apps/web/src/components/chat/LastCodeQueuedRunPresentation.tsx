@@ -2,7 +2,7 @@ import { toServerClock } from "@t3tools/client-runtime/clock";
 import {
   queueAgeLabel,
   queuedRunSendLabel,
-  queuedSteerScheduledLabel,
+  queuedDeliveryRequestedLabel,
   queueWaitLabel,
   type QueueSendAction,
 } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
@@ -36,7 +36,7 @@ export function LastCodeQueuedRunStatus(props: {
       />
       <span aria-hidden>·</span>
       <span>{queueWaitLabel(props.reason, messages)}</span>
-      {props.steerScheduled ? <span>{queuedSteerScheduledLabel(messages)}</span> : null}
+      {props.steerScheduled ? <span>{queuedDeliveryRequestedLabel(messages)}</span> : null}
     </div>
   );
 }

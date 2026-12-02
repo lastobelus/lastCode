@@ -1,4 +1,3 @@
-import type { ThreadQueueConfig } from "./lastcodeQueueActions.ts";
 import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -295,9 +294,6 @@ export function createEnvironmentThreadDetailAtoms<E>(
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
-  queueConfigAtom?: (
-    environmentId: ScopedThreadRef["environmentId"],
-  ) => Atom.Atom<ThreadQueueConfig | null>,
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -448,20 +444,14 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
-    const configAtom = queueConfigAtom?.(parseThreadKey(key).environmentId);
-    let previousConfig: ThreadQueueConfig | null = null;
     let previous: EnvironmentThreadStructure | null = null;
     let value: ThreadQueueWorkflowState | null = null;
     return Atom.make((get) => {
       const structure = get(quietThreadAtomFamily(key));
-      const config = configAtom === undefined ? null : get(configAtom);
-      if (structure !== previous || config !== previousConfig) {
-        previousConfig = config;
+      if (structure !== previous) {
         previous = structure;
         const next =
-          structure === null
-            ? null
-            : deriveThreadQueueWorkflowState(structure.projection, undefined, config);
+          structure === null ? null : deriveThreadQueueWorkflowState(structure.projection);
         if (next === null || value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       }
       return value;

@@ -44,15 +44,7 @@ interface RunStatus {
   readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
   readonly activeAttemptId?: string;
   readonly userMessageId?: MessageId;
-  readonly providerInstanceId?: ProviderInstanceId;
 }
-
-const savedMessage = {
-  id: MessageId.make("message-1"),
-  text: "changed",
-  attachments: [],
-};
-const steeringProvider = ProviderInstanceId.make("claudeAgent");
 
 const mocks = await vi.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
@@ -105,13 +97,12 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [savedMessage],
+              messages: [{ id: MessageId.make("message-1"), text: "changed", attachments: [] }],
               turnItems: [],
               providerThreads: [],
               providerSessions: [
                 {
                   id: "session",
-                  providerInstanceId: steeringProvider,
                   status: "running",
                   capabilities: { turns: { supportsActiveSteering: true } },
                 },
@@ -422,32 +413,12 @@ describe("useQueuedRunEdit", () => {
       mocks.promoteQueuedRun.mockResolvedValue({ _tag: "Success" });
       const activeRun = RunId.make("run-active");
       appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
-        {
-          id: activeRun,
-          status: "running",
-          activeAttemptId: "attempt-1",
-          providerInstanceId: steeringProvider,
-        },
-        {
-          id: RUN,
-          status: "queued",
-          userMessageId: savedMessage.id,
-          // The thread stream still has the old provider after the edit RPC acknowledges.
-          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-        },
+        { id: activeRun, status: "running", activeAttemptId: "attempt-1" },
+        { id: RUN, status: "queued", userMessageId: MessageId.make("message-1") },
       ]);
       await using _screen = await render(view(THREAD_A, "queued", hook));
       await beginChangedEdit(hook);
-      await act(() =>
-        requireHook(hook).saveEdit(
-          {
-            ...savedContent("changed"),
-            modelSelection: { instanceId: steeringProvider, model: "test-model" },
-          },
-          () => {},
-          submission,
-        ),
-      );
+      await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}, submission));
       expect(mocks.editQueuedRun).toHaveBeenCalledOnce();
       if (!submission.steers) {
         expect(mocks.promoteQueuedRun).not.toHaveBeenCalled();

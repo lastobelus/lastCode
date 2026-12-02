@@ -1,9 +1,4 @@
 import {
-  deriveQueueRowActions,
-  type QueueSendAction,
-  type ThreadQueueConfig,
-} from "./lastcodeQueueActions.ts";
-import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
@@ -13,6 +8,7 @@ import {
 import {
   activeQueueRun,
   currentQueueWait,
+  queueTargetIsStarting,
   supportsQueueSteering,
 } from "@t3tools/shared/lastcodeQueueWait";
 import { copySorted } from "@t3tools/shared/Array";
@@ -21,6 +17,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { MFunctionType } from "gt-i18n/types";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
+import { queueAction, type QueueSendAction } from "./lastcodeQueuePresentation.ts";
 import type { ThreadStructure } from "./models.ts";
 import { recoveryQueuesFollowUps } from "./threadRecovery.ts";
 
@@ -194,7 +191,6 @@ export function getUserQueuedThreadRuns(
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: MFunctionType = mFallback,
-  config?: ThreadQueueConfig | null,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection);
@@ -214,24 +210,25 @@ export function deriveThreadQueueWorkflowState(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
-  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const stopRequested = runStopRequested(projection, activeRun?.id);
+  const startup = queueTargetIsStarting(activeRun, projection.providerTurns);
+  const threadOpen = projection.thread.archivedAt == null && projection.thread.deletedAt == null;
+  const availability = {
+    startup,
+    canSendNow: threadOpen && activeRun === null,
+    canPromoteToSteer:
+      threadOpen &&
+      !recoveryForcesQueue &&
+      (promoteSkipsCompaction
+        ? !stopRequested && activeRun?.status !== "waiting"
+        : (startup && (capabilities === undefined || canSteer)) ||
+          (hasSteerableProviderTurn && canSteer)),
+    promoteSkipsCompaction,
+  };
   const userRuns = getUserQueuedThreadRuns(projection);
-  const rowActions = deriveQueueRowActions(projection, {
-    activeRun,
-    activeMessage,
-    attachedSession:
-      session?.providerInstanceId === activeRun?.providerInstanceId
-        ? (session ?? undefined)
-        : undefined,
-    hasLiveProviderTurn: hasSteerableProviderTurn,
-    skipCompaction: promoteSkipsCompaction,
-    stopping: stopRequested,
-    recovering: recoveryForcesQueue,
-    config,
-  });
   const waitReason =
     userRuns.length > 0
-      ? currentQueueWait(activeRun, projection, rowActions.turns)
+      ? currentQueueWait(activeRun, projection, capabilities)
       : "waiting_for_turn";
   const queuedRuns = copySorted(
     userRuns,
@@ -246,8 +243,11 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      sendAction: rowActions.action(run, message),
-      steerScheduled: rowActions.steerScheduled(run),
+      sendAction: queueAction(run, message, availability),
+      steerScheduled:
+        startup &&
+        run.steerWhenReadyRunId !== undefined &&
+        run.steerWhenReadyRunId === activeRun?.id,
       waitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       ...(message?.context ? { context: message.context } : {}),
@@ -259,15 +259,8 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow: rowActions.canStart,
-    canPromoteToSteer:
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null &&
-      !recoveryForcesQueue &&
-      (promoteSkipsCompaction ||
-        ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-          (capabilities === undefined || canSteer)) ||
-        (hasSteerableProviderTurn && canSteer)),
+    canSendNow: availability.canSendNow,
+    canPromoteToSteer: availability.canPromoteToSteer,
     promoteSkipsCompaction,
   };
 }

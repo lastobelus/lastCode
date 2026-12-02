@@ -1,4 +1,3 @@
-import { worktreeSetupPending } from "@t3tools/shared/lastcodeQueueWait";
 import { makeLastCodeArchivePlanner } from "./LastCodeArchivePlanner.ts";
 import { makeThreadFamilyDeletion } from "./LastCodeThreadFamilyDeletion.ts";
 import { ArchiveTemporaryProjects } from "./LastCodeArchiveTemporaryProjects.ts";
@@ -1362,6 +1361,24 @@ function delegatedTaskTerminalStatus(
     case "waiting":
       return null;
   }
+}
+
+/**
+ * Failed worktree setup keeps the queue held so queued messages cannot start in the project checkout.
+ * A run that started had its worktree, so ending it later is not a failed setup.
+ */
+function worktreeSetupPending(
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+): boolean {
+  return (
+    projection.thread.worktreePath === null &&
+    projection.runs.some(
+      (run) =>
+        (run.status === "failed" || run.status === "interrupted") &&
+        run.startedAt === null &&
+        run.workspacePreparation?.type === "worktree",
+    )
+  );
 }
 
 // Delegated completions, monitor notifications and queued messages that name no model never choose a

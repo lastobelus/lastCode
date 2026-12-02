@@ -450,7 +450,7 @@ it("tells the user why steering was rejected", async () => {
     </ToastProvider>,
   );
 
-  await page.getByRole("button", { name: "Steer now" }).click();
+  await page.getByRole("button", { name: "Send now" }).click();
   await vi.waitFor(() => expect(page.getByText(reason).element()).toBeVisible());
 });
 
@@ -503,7 +503,7 @@ it.each(["editing", "read-only"] as const)("keeps a %s queue row from sending", 
   });
 
   await expect.element(page.getByText("Current turn running", { exact: true })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Steer now" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
   expect(ref.current?.steerNext(false)).toBe(false);
   expect(state.commandCalls).toBe(0);
 });

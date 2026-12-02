@@ -1,6 +1,5 @@
 import {
   latestProviderTurnForAttempt,
-  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
@@ -51,22 +50,6 @@ export function queueTargetIsStarting(
       !providerTurns.some(
         (turn) => turn.runAttemptId === run.activeAttemptId && turn.id !== latest.id,
       ))
-  );
-}
-
-/** Failed setup must not start a queued message in the project checkout. */
-export function worktreeSetupPending(projection: {
-  readonly thread: Pick<OrchestrationV2AppThread, "worktreePath">;
-  readonly runs: ReadonlyArray<OrchestrationV2Run>;
-}): boolean {
-  return (
-    projection.thread.worktreePath === null &&
-    projection.runs.some(
-      (run) =>
-        (run.status === "failed" || run.status === "interrupted") &&
-        run.startedAt === null &&
-        run.workspacePreparation?.type === "worktree",
-    )
   );
 }
 

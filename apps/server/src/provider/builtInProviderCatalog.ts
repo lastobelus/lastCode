@@ -2,7 +2,7 @@ import type {
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProvider,
-  OrchestrationV2ProviderCapabilities,
+  OrchestrationV2ThreadCapabilities,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 import type { ProviderAdapterV2Error } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -12,8 +12,8 @@ import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapsh
 export type ProviderSnapshotSource = {
   readonly instanceId: ProviderInstanceId;
   readonly driverKind: ProviderDriverKind;
-  readonly orchestrationCapabilities: Effect.Effect<
-    OrchestrationV2ProviderCapabilities,
+  readonly threadCapabilities: Effect.Effect<
+    OrchestrationV2ThreadCapabilities,
     ProviderAdapterV2Error
   >;
   readonly getSnapshot: ManagedServerProvider["getSnapshot"];

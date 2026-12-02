@@ -6224,7 +6224,6 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "f58388b3e5f5c6c7": "Komprimierung überspringen und senden",
-  "430aae927dc8548a": "Nach dem Start eingreifen",
   "026ac8a18e5f187d": "Aktueller Durchlauf benötigt eine Eingabe",
   "9c353040cc3010c4": "Worktree wird vorbereitet",
   "dac1904d4d51fcb4": "Aktueller Durchlauf startet",
@@ -6235,9 +6234,9 @@
   "f3080a7959d8d22c": "Wartet auf Start",
   "ab9c6f4112c6b30c": "Gerade eingereiht",
   "95ee894862272372": "Seit {duration} in der Warteschlange",
-  "28b23031ed32851d": "Eingriff angefordert",
   "1739ff50116df883": "{action}, Nachricht {number} in der Warteschlange",
   "98f39fa80365b32e": "Ziel anwenden (kann den Durchlauf stoppen)",
   "022ddaf3d061ccfe": "Befehl nach vorne verschieben",
-  "3530f7f7cd38452c": "Nach dem Start neu starten"
+  "1eb4a7de1d4d818e": "Senden nach dem Start anfordern",
+  "e0a20f1b3fa512f6": "Zustellung angefordert"
 }

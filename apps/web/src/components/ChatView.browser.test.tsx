@@ -43,7 +43,6 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
-  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -1447,28 +1446,7 @@ it("the alternate steer shortcut sends the first queued message from an empty co
       updatedAt: item.updatedAt,
     })),
   };
-  using _environment = installFakeEnvironment([thread], {
-    acceptCommands: true,
-    providers: [
-      {
-        ...CODEX_PROVIDER,
-        turnCapabilities: {
-          exposesNativeTurnId: true,
-          emitsTurnStarted: true,
-          emitsTurnCompleted: true,
-          supportsInterrupt: true,
-          supportsActiveSteering: true,
-          supportsSteeringByInterruptRestart: true,
-          supportsQueuedMessages: true,
-          terminalStatusQuality: "strong",
-        },
-      },
-    ],
-  });
-  // Earlier fixtures keep their config stream alive after unmount.
-  appAtomRegistry.refresh(
-    serverEnvironment.configProjection({ environmentId: ENVIRONMENT_ID, input: {} }),
-  );
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     followUpBehavior: "queue",
@@ -1483,7 +1461,7 @@ it("the alternate steer shortcut sends the first queued message from an empty co
     router: false,
   });
   await expect
-    .element(page.getByRole("button", { name: "Steer after startup" }).first())
+    .element(page.getByRole("button", { name: "Request send after startup" }).first())
     .toBeEnabled();
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
