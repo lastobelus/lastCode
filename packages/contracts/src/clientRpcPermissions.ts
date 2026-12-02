@@ -134,6 +134,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.peerLinksAnswerRequest]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairClient]: AuthAccessWriteScope,
   [WS_METHODS.peerLinksPairLink]: AuthAccessWriteScope,
+  [WS_METHODS.serverGetOwnerActivity]: AuthAccessWriteScope,
+  [WS_METHODS.serverConfigureOwnerActivity]: AuthAccessWriteScope,
+  [WS_METHODS.serverListOwnerRestarts]: AuthAccessWriteScope,
+  [WS_METHODS.serverArmOwnerRestart]: AuthAccessWriteScope,
+  [WS_METHODS.serverUpdateOwnerRestart]: AuthAccessWriteScope,
   // Moving a thread ends its work here and starts it on the linked environment.
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
@@ -228,6 +233,22 @@ export function clientRpcRequiredScopes(
     return [AuthAccessWriteScope, ...held];
   }
   if (method === WS_METHODS.guestShareCreate) {
+    return [AuthAccessWriteScope, AuthOrchestrationReadScope];
+  }
+  if (
+    method === WS_METHODS.serverArmOwnerRestart ||
+    (method === WS_METHODS.serverUpdateOwnerRestart &&
+      typeof input === "object" &&
+      input !== null &&
+      "action" in input &&
+      input.action === "approve")
+  ) {
+    return [AuthAccessWriteScope, AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+  }
+  if (
+    method === WS_METHODS.serverListOwnerRestarts ||
+    method === WS_METHODS.serverUpdateOwnerRestart
+  ) {
     return [AuthAccessWriteScope, AuthOrchestrationReadScope];
   }
   // Checking a secret source resolves a caller-named reference and applies it to providers.

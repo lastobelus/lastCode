@@ -120,7 +120,7 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
-  readonly cliSenderThreadId?: ThreadId;
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 const serverAuthInternalErrorContext = {
@@ -605,7 +605,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly subject?: string;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly label?: string;
-      readonly cliSenderThreadId?: ThreadId;
+      readonly cliSenderThreadId?: ThreadId | null;
     }) => Effect.Effect<IssuedBearerSession, ServerAuthInternalError>;
     readonly listSessions: () => Effect.Effect<
       ReadonlyArray<AuthClientSession>,

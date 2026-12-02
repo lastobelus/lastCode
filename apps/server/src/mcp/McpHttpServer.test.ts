@@ -57,6 +57,7 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
+import * as OwnerActivity from "../background/OwnerActivity.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as PreviewManager from "../preview/Manager.ts";
@@ -3114,6 +3115,7 @@ it.effect(
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      let ownerActivityEnabled = false;
       const scopeFor = (token: string): McpInvocationContext.McpThreadInvocationScope => ({
         environmentId,
         requestNamespace: token,
@@ -3168,6 +3170,10 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         oversizedTool,
         smallBudgetTool,
         disabledTool,
+        tool("owner_activity_probe", "Checks owner activity opt-in.").annotate(
+          McpSchema.EnabledWhen,
+          McpInvocationContext.hiddenUnlessOwnerActivityEnabled,
+        ),
       );
       const reads = McpToolAccess.reads(() => Effect.succeed({ ok: true }));
       const pngBytes = new Uint8Array([
@@ -3184,12 +3190,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               oversized_budget_tool: reads,
               small_budget_tool: reads,
               disabled_secret: reads,
+              owner_activity_probe: reads,
             }),
           ),
           McpHttpServer.layerDeviceToolkit,
           McpHttpServer.layerToolSearch,
         ),
       ).pipe(
+        Layer.provide(
+          Layer.mock(OwnerActivity.OwnerActivity)({
+            collectionGeneration: () => Effect.sync(() => (ownerActivityEnabled ? 1 : null)),
+          }),
+        ),
         Layer.provide(deviceProjectConsentLayer),
         Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
         Layer.provide(
@@ -3403,6 +3415,18 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
         arguments: {},
       });
       expect(blockedDisabled.error?.message).toContain("Tool 'disabled_secret' not found");
+
+      ownerActivityEnabled = true;
+      expect(yield* other.listed).toContain("owner_activity_probe");
+      expect(
+        (yield* proxying.call("tool_search", { query: "owner_activity_probe" })).result
+          ?.structuredContent,
+      ).toMatchObject({ tools: [{ name: "owner_activity_probe" }] });
+      ownerActivityEnabled = false;
+      expect(yield* other.listed).not.toContain("owner_activity_probe");
+      expect((yield* other.call("owner_activity_probe", {})).error?.message).toContain(
+        "Tool 'owner_activity_probe' not found",
+      );
       const badArgs = yield* proxying.call("tool_call", {
         name: "preview_open",
         arguments: { url: 123 },

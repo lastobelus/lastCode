@@ -200,6 +200,14 @@ output line.
 
 Enable **Settings → Source control & issues → Automatically pull** to fast-forward clean default-branch checkouts from their configured upstream. Skips checkouts with local changes, untracked files, local commits, other branches, or no upstream.
 
+## Restart a thread after inactivity
+
+In web or desktop **Settings → LastCode**, select one environment and turn on **Track your activity**. Input in reporting LastCode apps counts across that environment. The history stays on the environment and adds no analytics events.
+
+Choose the source thread, the apps that must stay connected, and the prompt for the new thread. The restart uses the source thread's workspace. LastCode waits at least 30 minutes after scheduling and needs a full 30 minutes of reported inactivity. Missing reports keep the restart waiting. Some native surfaces can report interaction without being able to confirm inactivity.
+
+A reply in the source thread cancels the restart. You can also cancel it or explicitly approve it from Settings. If a required app reloads and gets a new entry, cancel the old request and schedule a new one. Clearing activity history or turning tracking off cancels pending restarts.
+
 ## Scheduled tasks and webhooks
 
 Create and manage scheduled tasks in **Settings → Scheduled tasks** (web, desktop, and mobile).

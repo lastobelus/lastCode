@@ -1,5 +1,6 @@
 import {
   OptionalCapacitySnapshot,
+  EnvironmentId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestrationV2StopWorkflowInput,
@@ -201,6 +202,25 @@ const ListScheduledTasksTool = Tool.make("list_scheduled_tasks", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const OwnerActivityTool = Tool.make("t3_owner_activity", {
+  description:
+    "Read the local environment's last observed owner interaction and current client coverage. Unknown coverage requires waiting. This result never authorizes a restart.",
+  parameters: Tool.EmptyParams,
+  success: Schema.Struct({
+    environmentId: EnvironmentId,
+    lastActivityMs: Schema.NullOr(Schema.Int),
+    coverage: Schema.Literals(["disabled", "unknown", "reporting"]),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read owner activity")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessOwnerActivityEnabled);
+
 const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
   description:
     "Delete one scheduled task by `scheduledTaskId`. It stops at once. To pause instead, use `schedule_task` with `enabled=false`.",
@@ -395,6 +415,7 @@ export const OrchestratorToolkit = Toolkit.make(
   BackgroundWaitTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
+  OwnerActivityTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
   CreateThreadsTool,

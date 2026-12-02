@@ -444,7 +444,8 @@ export interface EnvironmentSessionPrincipalShape {
   readonly scopes: ReadonlySet<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
-  readonly cliSenderThreadId?: ThreadId;
+  /** Null identifies a signed local CLI send without an agent thread. */
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 export class EnvironmentAuthenticatedPrincipal extends Context.Service<

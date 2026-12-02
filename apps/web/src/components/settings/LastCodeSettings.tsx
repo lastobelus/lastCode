@@ -11,6 +11,7 @@ import { LastCodePageScrollSettings } from "./LastCodePageScrollSettings";
 import { LastCodeSidebarSettings } from "./LastCodeSidebarSettings";
 import { LastCodeImportSettings } from "./LastCodeImportSettings";
 import { LastCodeLocalUpdatesSettings } from "./LastCodeLocalUpdatesSettings";
+import { LastCodeOwnerActivitySettings } from "./LastCodeOwnerActivitySettings";
 import { LastCodeEnvironmentPauseSettings } from "./LastCodeEnvironmentPauseSettings";
 import { LastCodeEnvironmentIconSettings } from "./LastCodeEnvironmentIconSettings";
 import { LocalCiSettingsSection } from "./LocalCiSettings";
@@ -37,6 +38,7 @@ export function LastCodeSettingsPanel() {
       </SettingsSection>
       <LastCodeLocalUpdatesSettings />
       <LastCodeEnvironmentPauseSettings />
+      <LastCodeOwnerActivitySettings />
       <LastCodePullRequestWatchSettings />
       <LocalCiSettingsSection />
       <SettingsSection title={gt("Appearance")} icon={<PaletteIcon className="size-5" />}>

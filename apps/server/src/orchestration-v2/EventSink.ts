@@ -45,6 +45,7 @@ import { mergeProviderBackgroundRoster } from "./LastCodeProviderBackgroundRoste
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { cancelRestartsOnOwnerReply, OwnerRestartCommit } from "./OwnerRestartCommit.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -1060,7 +1061,14 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
-      const result = yield* commitThenPublish(
+      const candidate = yield* OwnerRestartCommit;
+      const restart =
+        input.commandType === "thread.create" &&
+        candidate?.commandId === input.commandId &&
+        candidate.threadId === input.threadId
+          ? candidate
+          : undefined;
+      const commit = commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
           const reserved = yield* commandReceipts.insertIfAbsent({
@@ -1075,6 +1083,46 @@ const layerBase: Layer.Layer<
           if (!reserved) {
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
+          }
+
+          if (restart !== undefined) {
+            const startsProvider = input.effects.some(
+              ({ threadId, request }) =>
+                threadId === input.threadId &&
+                request.type === "provider-turn.start" &&
+                input.events.some(
+                  ({ threadId, type, payload }) =>
+                    threadId === input.threadId &&
+                    type === "run.created" &&
+                    payload.id === request.runId &&
+                    payload.status === "starting",
+                ),
+            );
+            if (!startsProvider) {
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "An owner restart must start its first run with the new conversation.",
+              });
+            }
+            const allowed = yield* restart.consume.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventSinkWriteError({
+                    commandId: input.commandId,
+                    eventCount: input.events.length,
+                    cause,
+                  }),
+              ),
+            );
+            if (!allowed) {
+              // Roll back the tentative command receipt so another quiet window can retry.
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "The owner restart is no longer eligible.",
+              });
+            }
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
@@ -1118,6 +1166,7 @@ const layerBase: Layer.Layer<
               ? admitted
               : yield* updateDelegatedCompletionOnly(admitted, (id) => id === runId),
           );
+          yield* cancelRestartsOnOwnerReply(sql, input, normalized);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
@@ -1172,6 +1221,8 @@ const layerBase: Layer.Layer<
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
       );
+      // Settings writes must stay serialized until the restart's database commit.
+      const result = yield* restart === undefined ? commit : restart.withProviderPolicy(commit);
       return {
         receipt: result.receipt,
         storedEvents: result.storedEvents,

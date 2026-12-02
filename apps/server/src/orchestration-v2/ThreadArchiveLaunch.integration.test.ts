@@ -4,24 +4,43 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FileSystem from "effect/FileSystem";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  AuthSessionId,
   CommandId,
+  EventId,
   MessageId,
+  NodeId,
+  RuntimeRequestId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
   ThreadId,
+  TurnItemId,
+  UpdateDrainAdmissionError,
+  UpdateDrainRequestId,
+  UpdateDrainTargetVersion,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Tracer from "effect/Tracer";
+import * as TestClock from "effect/testing/TestClock";
+import * as OwnerActivity from "../background/OwnerActivity.ts";
+import * as OwnerRestarts from "../background/OwnerRestarts.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as FeedbackStore from "../feedback/FeedbackStore.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -36,6 +55,7 @@ import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { withOwnerReply } from "./OwnerRestartCommit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -352,6 +372,468 @@ function launchInput(input: {
     creationSource: "web" as const,
   };
 }
+
+it.effect.each([
+  "interaction",
+  "disconnect",
+  "reply",
+  "agent reply",
+  "approval answer",
+  "secret decline",
+  "feedback decline",
+  "automatic card close",
+  "approved activity",
+  "first approved activity",
+  "project move",
+  "extra workspace",
+  "permission change",
+  "provider disabled",
+  "update drain",
+  "unknown coverage approval",
+  "clear",
+  "cancel",
+  "outbox failure",
+] as const)("keeps an owner restart safe when %s wins after the scheduler check", (change) => {
+  const harness = makeHarness();
+  let tick = Effect.void;
+  const scheduler = Scheduler.Scheduler.of({
+    register: <E, R>(_name: string, work: Effect.Effect<void, E, R>) =>
+      Effect.context<R>().pipe(
+        Effect.map((context) => {
+          tick = Effect.provideContext(work, context).pipe(Effect.orDie);
+        }),
+      ),
+  });
+  const layerActivity = OwnerActivity.layer.pipe(
+    Layer.provideMerge(Layer.merge(harness.layer, NodeCrypto.layer)),
+  );
+  const layer = OwnerRestarts.layer.pipe(
+    Layer.provide(Layer.succeed(Scheduler.Scheduler, scheduler)),
+    Layer.provideMerge(layerActivity),
+  );
+  return Effect.gen(function* () {
+    const activity = yield* OwnerActivity.OwnerActivity;
+    const restarts = yield* OwnerRestarts.OwnerRestarts;
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projects = yield* ProjectStore.make;
+    const projectEvent = {
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: project.createdAt,
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+    } as const;
+    yield* projects.apply({
+      ...projectEvent,
+      sequence: 1,
+      eventId: EventId.make("restart-project-created"),
+      type: "project.created",
+      payload: {
+        projectId,
+        title: project.title,
+        workspaceRoot: project.workspaceRoot,
+        defaultModelSelection: modelSelection,
+        scripts: [],
+        createdAt: project.createdAt,
+        updatedAt: project.updatedAt,
+      },
+    });
+    const toolOverrides = { mcpServers: { "example-tool": false } };
+    const linkOrigin = {
+      sessionId: "example-link",
+      label: "Example",
+      access: "read-only" as const,
+    };
+    const sourceInput = launchInput({
+      command: "ask",
+      thread: "asking-thread",
+      ...(["secret decline", "feedback decline", "automatic card close"].includes(change)
+        ? { message: "Create a test card." }
+        : {}),
+    });
+    const source =
+      change === "unknown coverage approval"
+        ? yield* threads
+            .dispatch({
+              type: "thread.create",
+              commandId: sourceInput.commandId,
+              threadId: sourceInput.threadId,
+              projectId,
+              title: sourceInput.title,
+              modelSelection,
+              runtimeMode: "approval-required",
+              interactionMode: "plan",
+              branch: null,
+              worktreePath: null,
+              toolOverrides,
+              linkOrigin,
+              createdBy: "agent",
+              creationSource: "mcp",
+            })
+            .pipe(Effect.as({ threadId: sourceInput.threadId }))
+        : yield* launches.launch(sourceInput);
+    const { generation } = yield* activity.configure({ action: "enable" });
+    const session = AuthSessionId.make("owner-session");
+    const report = (id: string, interactionSequence = 0) =>
+      activity.report(session, id, {
+        clientId: id,
+        clientKind: "web",
+        visible: true,
+        focused: true,
+        recentlyInteracted: false,
+        scopes: [],
+        observedAt: DateTime.makeUnsafe(0),
+        ownerActivity: {
+          instanceId: id,
+          generation,
+          interactionSequence,
+          ...(change === "unknown coverage approval" ? { coverageUnknown: true } : {}),
+        },
+      });
+    const coverQuietInterval = Effect.gen(function* () {
+      for (let i = 0; i < 72; i++) {
+        yield* TestClock.adjust("25 seconds");
+        yield* report("required-client");
+      }
+    });
+    yield* report("required-client");
+    yield* report("other-client");
+    const wait = yield* restarts.arm({
+      sourceThreadId: source.threadId,
+      title: "Fresh implementation",
+      prompt: "Implement the agreed plan.",
+      requiredInstances: ["required-client"],
+    });
+    const launchCommandId = CommandId.make(`owner-restart:${wait.id}`);
+    yield* tick;
+    assert.isNull(yield* threads.getThreadShell(wait.targetThreadId));
+    assert.equal(wait.prompt, "Implement the agreed plan.");
+    const afterApproval = change === "approved activity" || change === "first approved activity";
+    if (!afterApproval && change !== "unknown coverage approval") {
+      yield* coverQuietInterval;
+    }
+    const actualLaunch = threads.dispatchLaunch;
+    const sink = yield* EventSink.EventSinkV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const interrupt = Effect.gen(function* () {
+      switch (change) {
+        case "interaction":
+          return yield* report("other-client", 1);
+        case "disconnect":
+          return yield* activity.disconnect("required-client");
+        case "reply":
+        case "agent reply": {
+          const command = {
+            type: "message.dispatch",
+            commandId: CommandId.make("test-reply"),
+            messageId: MessageId.make("test-reply"),
+            threadId: source.threadId,
+            text: "Please wait.",
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+            attachments: [],
+          } as const;
+          yield* threads.dispatch(command).pipe(withOwnerReply(command, change === "reply"));
+          if (change === "reply") {
+            assert.equal((yield* restarts.list())[0]?.state, "cancelled");
+            yield* sql`
+              DELETE FROM orchestration_events WHERE command_id = ${command.commandId}
+            `;
+          }
+          return;
+        }
+        case "approval answer": {
+          const now = yield* DateTime.now;
+          const command = {
+            type: "runtime-request.respond",
+            commandId: CommandId.make("approval-response"),
+            threadId: source.threadId,
+            requestId: RuntimeRequestId.make("tool-approval"),
+            decision: "accept",
+          } as const;
+          yield* sink
+            .commitCommand({
+              commandId: command.commandId,
+              threadId: command.threadId,
+              commandType: command.type,
+              acceptedAt: now,
+              effects: [],
+              events: [
+                {
+                  id: EventId.make("approval-resolved"),
+                  type: "runtime-request.updated",
+                  threadId: source.threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: command.requestId,
+                    nodeId: NodeId.make("approval-test-node"),
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "command",
+                    status: "resolved",
+                    responseCapability: { type: "not_resumable", reason: "Resolved" },
+                    createdAt: now,
+                    resolvedAt: now,
+                    decision: command.decision,
+                  },
+                },
+              ],
+            })
+            .pipe(withOwnerReply(command, true));
+          return;
+        }
+        case "secret decline":
+        case "automatic card close": {
+          const { runs } = yield* threads.getThreadRecords(source.threadId, ["runs"]);
+          const run = runs[0]!;
+          const card = {
+            type: "secret_request.record",
+            threadId: source.threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId!,
+            turnItemId: TurnItemId.make("restart-secret-card"),
+            label: "Fixture credential",
+            reason: "Test credential request",
+          } as const;
+          yield* threads.dispatch({
+            ...card,
+            commandId: CommandId.make("restart-secret-card-open"),
+            secretStatus: "pending",
+          });
+          if (change === "automatic card close") {
+            yield* threads.dispatch({
+              ...card,
+              commandId: CommandId.make("restart-secret-card-close"),
+              secretStatus: "cancelled",
+            });
+            return;
+          }
+          yield* Effect.gen(function* () {
+            const secrets = yield* SecretRequests.SecretRequests;
+            yield* secrets.answer(
+              {
+                threadId: source.threadId,
+                turnItemId: card.turnItemId,
+                answer: { type: "decline" },
+              },
+              true,
+            );
+          }).pipe(
+            Effect.provide(
+              SecretRequests.layer.pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    Layer.succeed(ThreadManagement.ThreadManagementService, threads),
+                    Layer.mock(SecretResolver.SecretResolver)({}),
+                    Layer.succeed(ServerSecretStore.ServerSecretStore, {
+                      get: () => Effect.succeedNone,
+                      set: () => Effect.die("Declining a card must not save a secret"),
+                      create: () => Effect.die("Declining a card must not create a secret"),
+                      getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes)),
+                      remove: () => Effect.die("Declining a card must not remove a secret"),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+        case "feedback decline": {
+          const { runs } = yield* threads.getThreadRecords(source.threadId, ["runs"]);
+          const run = runs[0]!;
+          yield* Effect.gen(function* () {
+            const feedback = yield* FeedbackStore.FeedbackStore;
+            yield* feedback.showCard({
+              reportId: "restart-feedback",
+              threadId: source.threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              preview: {
+                kind: "other",
+                subject: "Fixture report",
+                expected: "",
+                actual: "",
+                workaround: "",
+                trace: null,
+              },
+              conversationTrace: null,
+            });
+            yield* feedback.answer(
+              {
+                threadId: source.threadId,
+                turnItemId: TurnItemId.make("turn-item:feedback-request:restart-feedback"),
+                answer: "decline",
+              },
+              true,
+            );
+          }).pipe(
+            Effect.provide(
+              FeedbackStore.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.succeed(SqlClient.SqlClient, sql),
+                    Layer.succeed(ServerSettings.ServerSettingsService, settings),
+                    Layer.succeed(ThreadManagement.ThreadManagementService, threads),
+                    Layer.mock(AnalyticsService.AnalyticsService)({}),
+                    ProviderRegistryMock.layer(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+        case "approved activity":
+          return yield* report("other-client", 1);
+        case "first approved activity":
+          return yield* report("new-client", 1);
+        case "project move":
+        case "extra workspace":
+          yield* projects.apply({
+            ...projectEvent,
+            sequence: 2,
+            eventId: EventId.make("restart-project-moved"),
+            type: "project.meta-updated",
+            payload: {
+              projectId,
+              ...(change === "project move"
+                ? { workspaceRoot: "/moved-repo" }
+                : { trackedFolders: [{ path: "/extra-workspace", name: "Extra workspace" }] }),
+              updatedAt: project.updatedAt,
+            },
+          });
+          return;
+        case "permission change":
+          yield* threads.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("tighten-source-permissions"),
+            threadId: source.threadId,
+            runtimeMode: "approval-required",
+          });
+          return;
+        case "update drain":
+        case "unknown coverage approval":
+        case "provider disabled":
+          return;
+        case "clear":
+          return yield* activity.configure({ action: "clear" }).pipe(Effect.asVoid);
+        case "cancel":
+          return yield* restarts.update({ id: wait.id, action: "cancel" }).pipe(Effect.asVoid);
+        case "outbox failure":
+          yield* sql`
+                CREATE TRIGGER fail_restart_outbox BEFORE INSERT ON orchestration_v2_effect_outbox
+                WHEN NEW.effect_type = 'provider-turn.start'
+                BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END
+            `;
+          return;
+      }
+    });
+    const spy = vi.spyOn(threads, "dispatchLaunch");
+    const commit = change === "provider disabled" ? vi.spyOn(sink, "commitCommand") : undefined;
+    const actualCommit = sink.commitCommand;
+    commit?.mockImplementationOnce((input) =>
+      settings
+        .updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+          },
+        })
+        .pipe(Effect.orDie, Effect.andThen(actualCommit(input))),
+    );
+    if (change === "update drain") {
+      spy.mockImplementationOnce(({ claim }) =>
+        Effect.fail(
+          new Orchestrator.OrchestratorDispatchError({
+            commandId: claim.commandId,
+            commandType: claim.type,
+            cause: new UpdateDrainAdmissionError({
+              reason: "update_draining",
+              requestId: UpdateDrainRequestId.make("update-test"),
+              targetVersion: UpdateDrainTargetVersion.make("v1.2.3"),
+              message: "The update is draining.",
+            }),
+          }),
+        ),
+      );
+    } else {
+      spy.mockImplementationOnce((input) =>
+        interrupt.pipe(Effect.orDie, Effect.andThen(actualLaunch(input))),
+      );
+    }
+    if (afterApproval || change === "unknown coverage approval") {
+      yield* restarts.update({ id: wait.id, action: "approve" });
+    } else {
+      yield* tick;
+    }
+    spy.mockRestore();
+    commit?.mockRestore();
+    if (
+      change !== "unknown coverage approval" &&
+      change !== "agent reply" &&
+      change !== "automatic card close"
+    ) {
+      assert.isNull(yield* threads.getThreadShell(wait.targetThreadId));
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(launchCommandId)));
+      assert.deepEqual(yield* outbox.listByCommandId(launchCommandId), []);
+    }
+
+    if (change === "interaction" || change === "disconnect" || afterApproval) {
+      yield* report("required-client");
+      yield* tick;
+      assert.isNull(yield* threads.getThreadShell(wait.targetThreadId));
+      assert.equal((yield* restarts.list())[0]?.state, "waiting");
+      yield* coverQuietInterval;
+    }
+    yield* tick;
+    yield* tick;
+
+    if (
+      [
+        "interaction",
+        "disconnect",
+        "approved activity",
+        "first approved activity",
+        "update drain",
+        "unknown coverage approval",
+        "agent reply",
+        "automatic card close",
+      ].includes(change)
+    ) {
+      const target = yield* threads.getThreadProjection(wait.targetThreadId);
+      assert.equal(target.thread.creatorThreadId, source.threadId);
+      assert.equal(target.runs.length, 1);
+      if (change === "unknown coverage approval") {
+        assert.equal(target.thread.runtimeMode, "approval-required");
+        assert.equal(target.thread.interactionMode, "plan");
+        assert.deepEqual(target.thread.toolOverrides, toolOverrides);
+        assert.deepEqual(target.thread.linkOrigin, linkOrigin);
+      }
+      assert.equal(target.messages[0]?.text, "Implement the agreed plan.");
+      const effects = yield* outbox.listByCommandId(launchCommandId);
+      assert.deepEqual(
+        effects.map(({ request }) => request.type),
+        ["provider-turn.start"],
+      );
+      assert.equal((yield* restarts.list())[0]?.state, "launched");
+    } else {
+      assert.equal(
+        (yield* restarts.list())[0]?.state,
+        change === "outbox failure" || change === "provider disabled" ? "failed" : "cancelled",
+      );
+    }
+    assert.isUndefined((yield* restarts.list())[0]?.prompt);
+  }).pipe(Effect.provide(layer));
+});
 
 // These recovery fixtures retain the separate claim/message boundary of an interrupted launch.
 function useSeparateInitialMessage(threads: ThreadManagement.ThreadManagementService["Service"]) {

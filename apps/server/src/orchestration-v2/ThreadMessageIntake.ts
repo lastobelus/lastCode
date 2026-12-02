@@ -18,6 +18,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import { withOwnerReply } from "./OwnerRestartCommit.ts";
 import {
   ThreadReadAuthorization,
   questionAnswerAuthorizationId,
@@ -91,7 +92,10 @@ function adoptsWorkspace(command: OrchestrationV2Command): boolean {
   }
 }
 
-type DispatchSender = { readonly managesProviders: boolean };
+type DispatchSender = {
+  readonly managesProviders: boolean;
+  readonly owner?: boolean;
+};
 
 export const dispatchUserCommand = Effect.fn("ThreadMessageIntake.dispatchUserCommand")(function* (
   command: OrchestrationV2Command,
@@ -101,7 +105,7 @@ export const dispatchUserCommand = Effect.fn("ThreadMessageIntake.dispatchUserCo
     command,
     sender,
     adoptsWorkspace(command) ? { workspaceUserAdopted: true } : undefined,
-  );
+  ).pipe(withOwnerReply(command, sender?.owner === true));
 });
 
 const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")(function* (

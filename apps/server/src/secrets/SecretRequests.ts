@@ -29,6 +29,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import { withOwnerReply } from "../orchestration-v2/OwnerRestartCommit.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
 const SECRET_REF_PREFIX = "secret-ref:";
@@ -72,7 +73,10 @@ function answerValues(
 export class SecretRequests extends Context.Service<
   SecretRequests,
   {
-    readonly answer: (input: SecretRequestAnswerInput) => Effect.Effect<void, SecretRequestError>;
+    readonly answer: (
+      input: SecretRequestAnswerInput,
+      owner?: boolean,
+    ) => Effect.Effect<void, SecretRequestError>;
     readonly savedRef: (input: {
       readonly threadId: ThreadId;
       readonly turnItemId: string;
@@ -156,6 +160,7 @@ const make = Effect.gen(function* () {
   const answerLock = yield* Semaphore.make(1);
   const answer: SecretRequests["Service"]["answer"] = Effect.fn("SecretRequests.answer")(function* (
     input,
+    owner = false,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
@@ -212,29 +217,29 @@ const make = Effect.gen(function* () {
       ).pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
     }
     const secretStatus = values === undefined ? "declined" : "saved";
-    yield* threadManagement
-      .dispatch({
-        type: "secret_request.record",
-        commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
-        threadId: input.threadId,
-        runId: item.runId,
-        nodeId: item.nodeId,
-        turnItemId: item.id,
-        label: item.label,
-        reason: item.reason,
-        ...(item.url === undefined ? {} : { url: item.url }),
-        ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
-        ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
-        ...(item.fields === undefined ? {} : { fields: item.fields }),
-        secretStatus,
-      })
-      .pipe(
-        Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
-        // Clear failed saves so the pending card can be answered again.
-        Effect.tapError(() =>
-          values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
-        ),
-      );
+    const command = {
+      type: "secret_request.record",
+      commandId: CommandId.make(`secret-request:${item.id}:${secretStatus}`),
+      threadId: input.threadId,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      turnItemId: item.id,
+      label: item.label,
+      reason: item.reason,
+      ...(item.url === undefined ? {} : { url: item.url }),
+      ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+      ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+      ...(item.fields === undefined ? {} : { fields: item.fields }),
+      secretStatus,
+    } as const;
+    yield* threadManagement.dispatch(command).pipe(
+      withOwnerReply(command, owner),
+      Effect.mapError((cause) => new SecretRequestError({ reason: "record_failed", cause })),
+      // Clear failed saves so the pending card can be answered again.
+      Effect.tapError(() =>
+        values !== undefined ? removeAnswered(input.threadId, item) : Effect.void,
+      ),
+    );
     if (values === undefined) return;
     // The wait may have closed the card; delete unrecorded answers because no one receives their refs.
     const recorded = yield* threadManagement

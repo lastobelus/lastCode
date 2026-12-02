@@ -4,6 +4,8 @@ import * as EnvironmentPause from "../environment/EnvironmentPause.ts";
 import * as EnvironmentPauseStore from "../environment/EnvironmentPauseStore.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as OwnerActivity from "../background/OwnerActivity.ts";
+import * as OwnerRestarts from "../background/OwnerRestarts.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectRootGuard from "../vcs/ProjectRootGuard.ts";
@@ -596,6 +598,8 @@ export const layerProduction = Layer.mergeAll(
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
+  OwnerRestarts.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+  OwnerActivity.layerRetention,
   layerWorkflowsProvided,
   layerScratchThreadPromotionProvided,
   layerSecretRequestsProvided,
@@ -622,6 +626,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provide(Layer.effect(ArchiveTemporaryProjects, ProjectService.ProjectService)),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
+  Layer.provideMerge(OwnerActivity.layer),
   Layer.provideMerge(EnvironmentPauseStore.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

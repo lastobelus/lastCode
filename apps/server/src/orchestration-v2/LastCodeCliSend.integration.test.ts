@@ -21,6 +21,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Etag from "effect/http/Etag";
 import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
@@ -196,7 +197,18 @@ it.live("persists CLI send provenance and protects only human input in a family 
     const humanSession = yield* auth.issueSession({
       scopes,
       subject: "cli-sender:sender",
+      cliSenderThreadId: null,
     });
+    const sql = Context.get(services, SqlClient.SqlClient);
+    yield* sql`
+      INSERT INTO owner_restarts VALUES (
+        'cli-restart', ${targetThreadId}, 'replacement-thread', 'project', 'Replacement',
+        'Resume the task', '{}', '[]', 0, NULL, 1, 'waiting'
+      )
+    `;
+    const restartState = sql`
+      SELECT state, prompt FROM owner_restarts WHERE id = 'cli-restart'
+    `;
     const sessions = Context.get(services, SessionStore.SessionStore);
     const ticket = yield* sessions.issueWebSocketToken(agentSession.sessionId);
     expect(yield* sessions.verifyWebSocketToken(ticket.token)).not.toHaveProperty(
@@ -236,6 +248,7 @@ it.live("persists CLI send provenance and protects only human input in a family 
     const response = yield* send(agentSession.token, messageId, targetThreadId);
     const firstReceipt = yield* Effect.promise(() => response.text());
     expect(response.status, firstReceipt).toBe(200);
+    expect(yield* restartState).toEqual([{ state: "waiting", prompt: "Resume the task" }]);
     const projections = Context.get(services, ProjectionStore.ProjectionStoreV2);
     const threads = Context.get(services, ThreadManagementService.ThreadManagementService);
     const projection = yield* projections.getThreadProjection(targetThreadId);
@@ -278,6 +291,7 @@ it.live("persists CLI send provenance and protects only human input in a family 
     const humanMessageId = MessageId.make("human-message");
     const humanResponse = yield* send(humanSession.token, humanMessageId, targetThreadId);
     expect(humanResponse.status, yield* Effect.promise(() => humanResponse.text())).toBe(200);
+    expect(yield* restartState).toEqual([{ state: "cancelled", prompt: "" }]);
     const humanProjection = yield* projections.getThreadProjection(targetThreadId);
     const humanMessage = humanProjection.messages.find(({ id }) => id === humanMessageId);
     expect(humanMessage).toMatchObject({ createdBy: "user", creationSource: "server" });

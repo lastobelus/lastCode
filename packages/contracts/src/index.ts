@@ -6,6 +6,7 @@ export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
 export * from "./background.ts";
+export * from "./ownerRestart.ts";
 export * from "./actionResume.ts";
 export * from "./updateDrain.ts";
 export * from "./acpRegistry.ts";

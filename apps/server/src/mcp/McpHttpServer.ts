@@ -38,6 +38,7 @@ import {
 import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as OwnerActivity from "../background/OwnerActivity.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
@@ -327,6 +328,9 @@ const makeMcpAuthMiddleware = Effect.fn("McpHttpServer.makeAuthMiddleware")(func
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const providerSessions = yield* Effect.serviceOption(McpProviderSessions);
+  const ownerActivity = Option.getOrUndefined(
+    yield* Effect.serviceOption(OwnerActivity.OwnerActivity),
+  );
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
   const settingsFlags = serverSettings.getSettings.pipe(
@@ -454,6 +458,12 @@ const makeMcpAuthMiddleware = Effect.fn("McpHttpServer.makeAuthMiddleware")(func
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const { linkedEnvironments, agentFeedback, workflows } = yield* settingsFlags;
     if (limited.client?.linked === true && !linkedEnvironments) return linkedEnvironmentsOff;
+    const ownerActivityEnabled =
+      ownerActivity !== undefined &&
+      limited.thread !== undefined &&
+      limited.client === undefined &&
+      limited.capabilities.has("orchestration") &&
+      (yield* ownerActivity.collectionGeneration().pipe(Effect.orElseSucceed(() => null))) !== null;
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an
     // abandoned wait must not interrupt the lookup, or every retry starts it over.
@@ -471,6 +481,7 @@ const makeMcpAuthMiddleware = Effect.fn("McpHttpServer.makeAuthMiddleware")(func
       ...limited,
       linkedEnvironments,
       agentFeedback,
+      ownerActivityEnabled,
       workflows,
       origin,
       ...(forge === undefined ? {} : { forge }),
@@ -1264,6 +1275,14 @@ const withToolAnalytics =
           durationMs: number,
           declared: string | undefined,
         ) {
+          if (
+            tool === "t3_owner_activity" ||
+            (tool === McpToolExposure.TOOL_CALL &&
+              Predicate.isObject(args) &&
+              "name" in args &&
+              args.name === "t3_owner_activity")
+          )
+            return;
           const handoff =
             HANDOFF_TOOLS.has(tool) ||
             isInputTargetHandoff(tool, args) ||

@@ -28,15 +28,35 @@ vi.mock("react-native", () => ({
 }));
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
+const collection = vi.hoisted(() => ({
+  session: {},
+  enabled: true,
+  rejectNextReport: false,
+  timeoutNextProbe: false,
+}));
 
 vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
-  const { void: sent } = await import("effect/Effect");
+  const Effect = await import("effect/Effect");
   return {
     ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
-    request: (_method: string, input: ClientActivityReportInput) => {
-      reports.push(input);
-      return sent;
-    },
+    currentSession: () => Effect.succeed(collection.session),
+    requestInSession: (_session: object, method: string, input: ClientActivityReportInput) =>
+      Effect.suspend(() => {
+        if (method === WS_METHODS.serverGetOwnerActivityCollection) {
+          if (collection.timeoutNextProbe) {
+            collection.timeoutNextProbe = false;
+            return Effect.never;
+          }
+          return Effect.succeed({ generation: collection.enabled ? 1 : null });
+        }
+        return Effect.sync(() => {
+          reports.push(input);
+          if (collection.rejectNextReport) {
+            collection.rejectNextReport = false;
+            throw new Error("Report was not accepted");
+          }
+        });
+      }),
   };
 });
 
@@ -44,6 +64,10 @@ vi.mock("expo-secure-store", () => ({
   deleteItemAsync: vi.fn(),
   getItemAsync: vi.fn(),
   setItemAsync: vi.fn(),
+}));
+
+vi.mock("expo-crypto", () => ({
+  randomUUID: () => "00000000-0000-4000-8000-000000000001",
 }));
 
 import * as MobileSecureStorage from "../persistence/mobile-secure-storage";
@@ -54,11 +78,15 @@ import {
   observeMobileBackgroundActivitySubscription,
   retainedMobileBackgroundScopes,
 } from "./background-activity-scopes";
+import { recordMobileOwnerInteraction } from "./owner-interaction";
 
 function setup() {
   appState.current = "active";
   appState.listener = undefined;
   reports.length = 0;
+  collection.enabled = true;
+  collection.rejectNextReport = false;
+  collection.timeoutNextProbe = false;
 }
 
 function changeAppState(next: string) {
@@ -147,15 +175,16 @@ describe("mobile background activity", () => {
   it.effect("ignores inactive and skips periodic reports while backgrounded", () =>
     Effect.gen(function* () {
       setup();
+      collection.enabled = false;
       const entries = yield* SubscriptionRef.make(
         new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
       );
       let calls = 0;
       const registry = EnvironmentRegistry.EnvironmentRegistry.of({
         entries,
-        run: () => {
+        run: <A, E, R>(_environmentId: EnvironmentId, effect: Effect.Effect<A, E, R>) => {
           calls += 1;
-          return Effect.void;
+          return effect;
         },
       } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
       const secureStorage = MobileSecureStorage.MobileSecureStorage.of({
@@ -173,6 +202,7 @@ describe("mobile background activity", () => {
       );
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(1);
+      expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
 
       changeAppState("background");
       yield* TestClock.adjust("1 second");
@@ -181,9 +211,12 @@ describe("mobile background activity", () => {
       yield* TestClock.adjust("60 seconds");
       expect(calls).toBe(2);
 
+      collection.enabled = true;
       changeAppState("active");
       yield* TestClock.adjust("1 second");
       expect(calls).toBe(3);
+      const startupMarker = reports.at(-1)?.ownerActivity;
+      expect(startupMarker).toMatchObject({ interactionSequence: 0, coverageUnknown: true });
 
       yield* TestClock.adjust("25 seconds");
       expect(calls).toBe(4);
@@ -196,6 +229,7 @@ describe("mobile background activity", () => {
         visible: true,
         focused: true,
         recentlyInteracted: true,
+        ownerActivity: startupMarker,
       });
 
       changeAppState("active");
@@ -208,8 +242,65 @@ describe("mobile background activity", () => {
       expect(reports.at(-1)).toMatchObject({ appState: "background", visible: false });
 
       changeAppState("unknown");
+      recordMobileOwnerInteraction();
       yield* TestClock.adjust("30 seconds");
       expect(calls).toBe(6);
+      changeAppState("active");
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.ownerActivity).toEqual(startupMarker);
+
+      recordMobileOwnerInteraction();
+      yield* TestClock.adjust("1 second");
+      const firstInputMarker = { ...startupMarker, interactionSequence: 1 };
+      expect(reports.at(-1)?.ownerActivity).toEqual(firstInputMarker);
+      yield* TestClock.adjust("25 seconds");
+      expect(reports.at(-1)?.ownerActivity).toEqual(firstInputMarker);
+
+      recordMobileOwnerInteraction();
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.ownerActivity).toEqual(firstInputMarker);
+      yield* TestClock.adjust("25 seconds");
+      expect(reports.at(-1)?.ownerActivity).toEqual({
+        ...firstInputMarker,
+        interactionSequence: 2,
+      });
+
+      changeAppState("background");
+      yield* TestClock.adjust("1 second");
+      collection.rejectNextReport = true;
+      changeAppState("active");
+      yield* TestClock.adjust("1 second");
+      expect(collection.rejectNextReport).toBe(false);
+
+      changeAppState("background");
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)).toMatchObject({
+        visible: false,
+        ownerActivity: { interactionSequence: 2, coverageUnknownWhileHidden: true },
+      });
+      const connected = yield* SubscriptionRef.get(entries);
+      yield* SubscriptionRef.set(entries, new Map(connected));
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)).toMatchObject({ visible: false });
+      expect(reports.at(-1)?.ownerActivity).not.toHaveProperty("coverageUnknownWhileHidden");
+
+      collection.timeoutNextProbe = true;
+      changeAppState("active");
+      yield* TestClock.adjust("300 millis");
+      expect(collection.timeoutNextProbe).toBe(false);
+      changeAppState("background");
+      const beforeTimeout = reports.length;
+      yield* TestClock.adjust("2 seconds");
+      expect(reports.length).toBeGreaterThan(beforeTimeout);
+      expect(reports.at(-1)).toMatchObject({ visible: false, appState: "background" });
+      expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
+      yield* TestClock.adjust("25 seconds");
+
+      changeAppState("active");
+      collection.enabled = false;
+      yield* TestClock.adjust("25 seconds");
+      expect(reports.at(-1)).toMatchObject({ clientKind: "mobile", visible: true });
+      expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
     }),
   );
 });

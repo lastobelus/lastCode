@@ -63,6 +63,12 @@ describe("check:changed", () => {
     assert.deepStrictEqual(crossFileTests(["packages/shared/src/String.ts"]), []);
   });
 
+  it("checks the pre-preview migration ledger when the registry changes", () => {
+    assert.deepStrictEqual(crossFileTests(["apps/server/src/persistence/Migrations.ts"]), [
+      "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
+    ]);
+  });
+
   it("checks real orchestration intake when reference authority or projection changes", () => {
     const expected = [
       "apps/server/src/orchestration-v2/runtimeLayer.test.ts",

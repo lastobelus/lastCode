@@ -1,4 +1,5 @@
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -222,7 +223,13 @@ export const layer = HttpApiBuilder.group(
                   }),
                   session.cliSenderThreadId,
                 ),
-                { managesProviders: session.scopes.has(AuthProvidersManageScope) },
+                {
+                  managesProviders: session.scopes.has(AuthProvidersManageScope),
+                  owner:
+                    session.cliSenderThreadId === null ||
+                    (session.cliSenderThreadId === undefined &&
+                      session.scopes.has(AuthAccessWriteScope)),
+                },
               ).pipe(Effect.provide(intakeContext)),
             )
             .pipe(
