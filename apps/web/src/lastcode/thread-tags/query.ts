@@ -2,9 +2,10 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { hiddenThreadKeys } from "@t3tools/shared/threadTags";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
-import { environmentThreadShells } from "../../state/threads";
+import { environmentSnapshotAtom } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
 import { tagMatches } from "./state";
 
@@ -17,26 +18,36 @@ const tagResultPages = Atom.family((key: string) => {
   return Atom.make((get) => {
     let loading = false;
     let failed = false;
-    const hidingAnywhere = get(environmentThreadShells.anyEnvironmentHidingAtom);
-    const hidden = get(environmentThreadShells.hiddenThreadKeysAtom);
-    const loadedKeys = hidingAnywhere
-      ? get(environmentThreadShells.threadRefsAtom).map(threadKey)
+    const settings = target.environmentIds.map((environmentId) => ({
+      environmentId,
+      hiddenTags: get(serverEnvironment.hiddenThreadTagsAtom(environmentId)),
+    }));
+    const hidingAnywhere = settings.some(({ hiddenTags }) => hiddenTags !== null);
+    // The family registry includes these query pages, so use the shell stream before rows merge.
+    const liveShells = hidingAnywhere
+      ? settings.map((setting) => ({
+          ...setting,
+          threads: get(environmentSnapshotAtom(setting.environmentId))?.threads ?? [],
+        }))
       : [];
-    const environments = target.environmentIds.map((environmentId) => {
+    const hidden = hiddenThreadKeys(liveShells);
+    const hiddenKeys = [...hidden];
+    const loadedKeys = liveShells.flatMap(({ environmentId, threads }) =>
+      threads.map(({ id }) => threadKey({ environmentId, threadId: id })),
+    );
+    const environments = settings.map(({ environmentId, hiddenTags }) => {
       const threads: OrchestrationV2ThreadShell[] = [];
       const reads: { snapshotSequence: number; threads: readonly OrchestrationV2ThreadShell[] }[] =
         [];
-      const hiddenTags = get(serverEnvironment.hiddenThreadTagsAtom(environmentId));
-      const uiVisibility =
-        hidingAnywhere || hiddenTags !== null
-          ? {
-              environmentId,
-              hiddenTags,
-              hiddenThreadKeys: [...hidden],
-              loadedThreadKeys: loadedKeys,
-              hidingAnywhere,
-            }
-          : undefined;
+      const uiVisibility = hidingAnywhere
+        ? {
+            environmentId,
+            hiddenTags,
+            hiddenThreadKeys: hiddenKeys,
+            loadedThreadKeys: loadedKeys,
+            hidingAnywhere,
+          }
+        : undefined;
       let cursor = 0;
       while (true) {
         const result = get(

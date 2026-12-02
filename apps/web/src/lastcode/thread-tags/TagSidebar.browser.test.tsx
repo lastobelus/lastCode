@@ -1,6 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import type { ThreadTagQueryInput, ThreadTagQueryResult } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ShellSnapshot,
+  ThreadTagQueryInput,
+  ThreadTagQueryResult,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
@@ -9,6 +14,7 @@ import { act, render } from "../../../test/render";
 import { SidebarProvider } from "../../components/ui/sidebar";
 import { tagMatches, useTagFilterStore } from "./state";
 import { TagSidebarResults } from "./TagSidebar";
+import { tagResultShells } from "./query";
 
 const archiveActions = vi.hoisted(() => ({ unarchiveThread: vi.fn(), loadArchive: vi.fn() }));
 vi.mock("../../hooks/useThreadActions", () => ({
@@ -69,17 +75,77 @@ vi.mock("../../hooks/useSettings", () => ({
 }));
 vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { serverEnvironment: { hiddenThreadTagsAtom: Atom.family(() => Atom.make(null)) } };
+  return {
+    serverEnvironment: {
+      hiddenThreadTagsAtom: Atom.family((_id: EnvironmentId) =>
+        Atom.make<readonly string[] | null>(null),
+      ),
+    },
+  };
+});
+vi.mock("../../state/shell", async () => {
+  const { Atom, AsyncResult } = await import("effect/reactivity");
+  const Option = await import("effect/Option");
+  const { EMPTY_SHELL_STATE, createEnvironmentSnapshotAtom } =
+    await import("@t3tools/client-runtime/state/shell");
+  const snapshot = Atom.family((_id: EnvironmentId) =>
+    Atom.make<OrchestrationV2ShellSnapshot | null>(null),
+  );
+  const stateAtom = Atom.family((id: EnvironmentId) =>
+    Atom.map(snapshot(id), (value) =>
+      AsyncResult.success({ ...EMPTY_SHELL_STATE, snapshot: Option.fromNullishOr(value) }),
+    ),
+  );
+  return {
+    snapshot,
+    environmentShell: { stateAtom },
+    environmentSnapshotAtom: createEnvironmentSnapshotAtom(stateAtom),
+  };
 });
 vi.mock("../../state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
+  const { EnvironmentId } = await import("@t3tools/contracts");
+  const { createEnvironmentThreadShellAtoms, createThreadFamilyAtoms } =
+    await import("@t3tools/client-runtime/state/threads");
+  const { EnvironmentRegistry, PrimaryConnectionTarget } =
+    await import("@t3tools/client-runtime/connection");
+  const Layer = await import("effect/Layer");
+  const Option = await import("effect/Option");
+  const { environmentShell } = await import("../../state/shell");
+  const { serverEnvironment } = await import("../../state/server");
+  const runtime = Atom.runtime(
+    Layer.succeed(
+      EnvironmentRegistry.EnvironmentRegistry,
+      {} as (typeof EnvironmentRegistry.EnvironmentRegistry)["Service"],
+    ),
+  );
+  const threadFamilies = createThreadFamilyAtoms(runtime, environmentShell.stateAtom);
+  const entries = new Map(
+    ["local", "remote"].map((id) => {
+      const environmentId = EnvironmentId.make(id);
+      return [
+        environmentId,
+        {
+          target: new PrimaryConnectionTarget({
+            environmentId,
+            label: id,
+            httpBaseUrl: "https://example.test",
+            wsBaseUrl: "wss://example.test",
+          }),
+          enabled: true,
+          profile: Option.none(),
+        },
+      ];
+    }),
+  );
   return {
-    threadFamilies: { mountRows: () => () => {} },
-    environmentThreadShells: {
-      hiddenThreadKeysAtom: Atom.make(new Set<string>()),
-      threadRefsAtom: Atom.make([]),
-      anyEnvironmentHidingAtom: Atom.make(false),
-    },
+    threadFamilies,
+    environmentThreadShells: createEnvironmentThreadShellAtoms({
+      catalogValueAtom: Atom.make({ isReady: true, entries }),
+      connectionPhaseAtom: () => Atom.make("connected" as const),
+      snapshotAtom: threadFamilies.snapshotAtom,
+      hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+    }),
   };
 });
 vi.mock("./state", async () => {
@@ -88,6 +154,9 @@ vi.mock("./state", async () => {
   const { EnvironmentId, ThreadId } = await import("@t3tools/contracts");
   const { makeThreadFixture } = await import("../../test-fixtures");
   const { hiddenThreadKeys } = await import("@t3tools/shared/threadTags");
+  const emptyPage = Atom.make(
+    AsyncResult.success({ snapshotSequence: 0, threads: [], nextCursor: null }),
+  );
   const pages = Atom.family((key: string) => {
     const { archived, cursor = 0, uiVisibility } = JSON.parse(key) as ThreadTagQueryInput;
     const title = archived
@@ -170,8 +239,9 @@ vi.mock("./state", async () => {
       select: (tag) => set({ tag }),
       setArchived: (archived) => set({ archived }),
     })),
-    useTagEnvironmentIds: () => [EnvironmentId.make("local")],
-    tagMatches: ({ input }: { input: unknown }) => pages(JSON.stringify(input)),
+    useTagEnvironmentIds: () => [EnvironmentId.make("local"), EnvironmentId.make("remote")],
+    tagMatches: ({ environmentId, input }: { environmentId: EnvironmentId; input: unknown }) =>
+      environmentId === "local" ? pages(JSON.stringify(input)) : emptyPage,
   };
 });
 
@@ -299,9 +369,14 @@ it("withholds previously visible archived results while a privacy refresh is pen
   useTagFilterStore.setState({ tag: "Work", archived: true });
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const { environmentThreadShells } = await import("../../state/threads");
+  const { serverEnvironment } = await import("../../state/server");
   const { EnvironmentId } = await import("@t3tools/contracts");
-  registry.set(environmentThreadShells.anyEnvironmentHidingAtom as Atom.Writable<boolean>, true);
+  registry.set(
+    serverEnvironment.hiddenThreadTagsAtom(EnvironmentId.make("remote")) as Atom.Writable<
+      readonly string[] | null
+    >,
+    ["private"],
+  );
   const environmentId = EnvironmentId.make("local");
   const page = tagMatches({
     environmentId,
@@ -343,43 +418,49 @@ it("withholds previously visible archived results while a privacy refresh is pen
   await expect.element(screen.getByRole("alert")).toBeVisible();
 });
 
-it("applies real privacy keys to tagged results", async () => {
+it("loads tagged rows into the sidebar without reading them back into the privacy query", async () => {
   useTagFilterStore.setState({ tag: "Work", archived: false });
   const registry = AtomRegistry.make();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const { serverEnvironment } = await import("../../state/server");
-  const { environmentThreadShells } = await import("../../state/threads");
+  const { threadFamilies } = await import("../../state/threads");
+  const { snapshot: rawSnapshot } = await vi.importMock<{
+    snapshot: (id: EnvironmentId) => Atom.Writable<OrchestrationV2ShellSnapshot | null>;
+  }>("../../state/shell");
   const { EnvironmentId, ThreadId } = await import("@t3tools/contracts");
   const { makeThreadFixture } = await import("../../test-fixtures");
-  const { hiddenThreadKeys } = await import("@t3tools/shared/threadTags");
+  const local = EnvironmentId.make("local");
+  const remote = EnvironmentId.make("remote");
+  const snapshot = (
+    threads: OrchestrationV2ShellSnapshot["threads"],
+  ): OrchestrationV2ShellSnapshot => ({
+    schemaVersion: 1,
+    snapshotSequence: 0,
+    projects: [],
+    threads,
+    archivedThreads: [],
+  });
   registry.set(
-    environmentThreadShells.threadRefsAtom as Atom.Writable<
-      readonly import("@t3tools/contracts").ScopedThreadRef[]
-    >,
-    [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("visible-parent") }],
-  );
-  registry.set(
-    environmentThreadShells.hiddenThreadKeysAtom as Atom.Writable<ReadonlySet<string>>,
-    hiddenThreadKeys([
-      {
-        environmentId: EnvironmentId.make("local"),
-        threads: [
-          {
-            ...makeThreadFixture({ id: ThreadId.make("private-parent") }).source,
-            tags: ["private"],
-          },
-        ],
-        hiddenTags: ["private"],
-      },
+    rawSnapshot(local),
+    snapshot([
+      { ...makeThreadFixture({ id: ThreadId.make("private-parent") }).source, tags: ["private"] },
     ]),
   );
   registry.set(
-    serverEnvironment.hiddenThreadTagsAtom(EnvironmentId.make("local")) as Atom.Writable<
-      readonly string[] | null
-    >,
+    rawSnapshot(remote),
+    snapshot([makeThreadFixture({ id: ThreadId.make("visible-parent") }).source]),
+  );
+  registry.set(
+    serverEnvironment.hiddenThreadTagsAtom(local) as Atom.Writable<readonly string[] | null>,
     ["private"],
   );
-  registry.set(environmentThreadShells.anyEnvironmentHidingAtom as Atom.Writable<boolean>, true);
+  const queryKey = JSON.stringify({
+    environmentIds: [local, remote],
+    tag: "Work",
+    archived: false,
+  });
+  const read = tagResultShells(JSON.stringify({ queryKey, environmentId: local }));
+  using _rows = { [Symbol.dispose]: threadFamilies.mountRows(registry, local, "tag-rows", read) };
   await using screen = await render(
     <RegistryContext.Provider value={registry}>
       <SidebarProvider>
@@ -391,4 +472,7 @@ it("applies real privacy keys to tagged results", async () => {
   await expect.element(screen.getByText("Second active page")).toBeVisible();
   await expect.element(screen.getByText("Private tagged thread")).not.toBeInTheDocument();
   await expect.element(screen.getByText("Visible delegated child")).toBeVisible();
+  expect(registry.get(threadFamilies.snapshotAtom(local))?.threads.map(({ id }) => id)).toContain(
+    "zz-visible-child",
+  );
 });
