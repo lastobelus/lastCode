@@ -21,7 +21,8 @@ import {
 } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
-import { msg } from "gt-react";
+import * as Struct from "effect/Struct";
+import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -56,7 +57,7 @@ export function rememberEnabledProjectGroupingMode(mode: SidebarProjectGroupingM
   } catch {}
 }
 
-export function hasChangedBackgroundActivitySettings(
+function hasChangedBackgroundActivitySettings(
   settings: Pick<
     UnifiedSettings,
     | "backgroundActivity"
@@ -79,56 +80,14 @@ export function hasChangedBackgroundActivitySettings(
   );
 }
 
-type TypographySettings = Pick<
-  UnifiedSettings,
-  | "fontFamilySans"
-  | "fontFamilyComposer"
-  | "fontFamilyCode"
-  | "fontFamilyTerminal"
-  | "fontSizeInterface"
-  | "fontSizePrompt"
-  | "fontSizeCode"
-  | "fontSizeTerminal"
->;
-
-export function getChangedTypographySettingLabels(
-  settings: TypographySettings,
-  resolve: MessageResolver = m,
-): string[] {
-  return [
-    ...(settings.fontFamilySans !== DEFAULT_UNIFIED_SETTINGS.fontFamilySans ||
-    settings.fontSizeInterface !== DEFAULT_UNIFIED_SETTINGS.fontSizeInterface
-      ? [resolve(msg("Interface font"))]
-      : []),
-    ...(settings.fontFamilyComposer !== DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer ||
-    settings.fontSizePrompt !== DEFAULT_UNIFIED_SETTINGS.fontSizePrompt
-      ? [resolve(msg("Prompt font"))]
-      : []),
-    ...(settings.fontFamilyCode !== DEFAULT_UNIFIED_SETTINGS.fontFamilyCode ||
-    settings.fontSizeCode !== DEFAULT_UNIFIED_SETTINGS.fontSizeCode
-      ? [resolve(msg("Code font"))]
-      : []),
-    ...(settings.fontFamilyTerminal !== DEFAULT_UNIFIED_SETTINGS.fontFamilyTerminal ||
-    settings.fontSizeTerminal !== DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal
-      ? [resolve(msg("Terminal font"))]
-      : []),
-  ];
+export function hasChangedTextGenerationModelSelection(
+  settings: Pick<UnifiedSettings, "textGenerationModelSelection">,
+): boolean {
+  return !Equal.equals(
+    settings.textGenerationModelSelection ?? null,
+    DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
+  );
 }
-
-export type BrowserDefaultSettings = Pick<
-  UnifiedSettings,
-  | "browserDefaultViewport"
-  | "browserDefaultZoomFactor"
-  | "browserDefaultAppearance"
-  | "browserRecordingFrameRate"
-  | "browserRecordingShowKeyPresses"
-  | "browserRecordingShowMousePresses"
-  | "browserLinkTarget"
-  | "browserSearchEngine"
-  | "browserCustomSearchUrl"
-  | "browserAutoShowFloatingPreview"
-  | "pullRequestLinksOpenInApp"
->;
 
 function isSamePreviewViewport(
   left: PreviewViewportSetting,
@@ -142,43 +101,133 @@ function isSamePreviewViewport(
     : true;
 }
 
-export function getChangedBrowserSettingLabels(
-  settings: BrowserDefaultSettings,
+type RestorableSetting = readonly [
+  label: string | Msg,
+  keys: readonly (keyof UnifiedSettings)[],
+  hasChanged?: (settings: UnifiedSettings) => boolean,
+];
+
+const restorableSettings = [
+  [msg("Contrast"), ["appearanceContrast"]],
+  [msg("Glass opacity"), ["glassOpacity"]],
+  [msg("Diff colors"), ["diffColorScheme"]],
+  [msg("Chat width"), ["chatWidth"]],
+  [msg("HTML preview width"), ["htmlPreviewWidth"]],
+  [msg("Effort display"), ["effortDisplay"]],
+  [msg("Render math"), ["mathRenderingEnabled"]],
+  [msg("Panel animations"), ["panelAnimationDurationMs"]],
+  [msg("Environment identification"), ["environmentIdentificationMode"]],
+  [msg("Language"), ["language"]],
+  [msg("Time format"), ["timestampFormat"]],
+  [msg("Thread notifications"), ["notificationMode"]],
+  [msg("In-app notifications"), ["inAppNotificationsEnabled"]],
+  [msg("Finished thread alerts"), ["finishedThreadAlerts"]],
+  [msg("Project Grouping"), ["sidebarProjectGroupingMode"]],
+  [msg("Project order"), ["sidebarProjectSortOrder"]],
+  [msg("Working section"), ["sidebarWorkingShelfEnabled"]],
+  [msg("Auto-settle inactive threads"), ["sidebarAutoSettleAfterDays"]],
+  [msg("Keep threads with a PR"), ["sidebarAutoSettleKeepPullRequests"]],
+  [msg("Auto-settle merged threads"), ["sidebarAutoSettleOnMerge"]],
+  [msg("Resume after usage limits"), ["autoResumeLimitedThreads"]],
+  [msg("Snooze until limits reset"), ["snoozeLimitedThreads"]],
+  [
+    msg("Snooze options"),
+    ["snoozePresets"],
+    ({ snoozePresets }) => !Equal.equals(snoozePresets, DEFAULT_UNIFIED_SETTINGS.snoozePresets),
+  ],
+  [msg("Word wrap"), ["wordWrap"]],
+  [msg("Composer context"), ["persistComposerContextStrip"]],
+  [msg("Interface font"), ["fontFamilySans", "fontSizeInterface"]],
+  [msg("Prompt font"), ["fontFamilyComposer", "fontSizePrompt"]],
+  [msg("Code font"), ["fontFamilyCode", "fontSizeCode"]],
+  [msg("Terminal font"), ["fontFamilyTerminal", "fontSizeTerminal"]],
+  [msg("Default diff file state"), ["diffFilesCollapsed"]],
+  [msg("Diff whitespace changes"), ["diffIgnoreWhitespace"]],
+  [msg("Diff layout"), ["diffLayout"]],
+  [msg("Open pull requests and changes panels proactively"), ["proactivePanelsEnabled"]],
+  [msg("Show skills in slash menu"), ["showSkillsInSlashMenu"]],
+  [msg("Rich text composer"), ["composerRichTextEnabled"]],
+  [msg("Send shortcut"), ["sendShortcut"]],
+  [msg("Follow-up behavior"), ["followUpBehavior"]],
+  [msg("Open subagents and side chats in"), ["sideThreadOpenTarget"]],
+  [msg("Tool calls in chat"), ["toolCallVisibility"]],
+  [msg("Screen reader announcements"), ["screenReaderAnnouncements"]],
+  [msg("Screen reader window title"), ["screenReaderWindowTitle"]],
+  [msg("Response streaming"), ["responseStreamingMode"]],
+  [msg("Provider update checks"), ["enableProviderUpdateChecks"]],
+  [msg("Continue threads after restarts"), ["continueThreadsAfterServerUpdate"]],
+  [
+    msg("Background activity"),
+    [
+      "backgroundActivity",
+      "backgroundActivityProfile",
+      "automaticGitFetchInterval",
+      "providerHealthRefreshInterval",
+    ],
+    hasChangedBackgroundActivitySettings,
+  ],
+  [msg("Keep awake while agents work"), ["keepAwakeWhileAgentsWork"]],
+  [msg("New thread mode"), ["defaultThreadEnvMode"]],
+  [msg("New worktrees start from remote"), ["newWorktreesStartFromOrigin"]],
+  [msg("Add project base directory"), ["addProjectBaseDirectory"]],
+  [msg("Clone into host folders"), ["ghqCloneLayout"]],
+  [msg("Unpin confirmation"), ["confirmThreadUnpin"]],
+  [msg("Archive confirmation"), ["confirmThreadArchive"]],
+  [msg("Terminal close confirmation"), ["confirmTerminalClose"]],
+  [msg("Delete confirmation"), ["confirmThreadDelete"]],
+  [msg("Quit shortcut"), ["confirmQuit"]],
+  [
+    msg("Text generation model"),
+    ["textGenerationModelSelection"],
+    hasChangedTextGenerationModelSelection,
+  ],
+  [msg("Thread title instructions"), ["threadTitleInstructions"]],
+  [
+    msg("Browser viewport"),
+    ["browserDefaultViewport"],
+    ({ browserDefaultViewport }) =>
+      !isSamePreviewViewport(
+        browserDefaultViewport,
+        DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
+      ),
+  ],
+  [msg("Browser zoom"), ["browserDefaultZoomFactor"]],
+  [msg("Browser appearance"), ["browserDefaultAppearance"]],
+  [msg("Recording frame rate"), ["browserRecordingFrameRate"]],
+  [
+    msg("Recording key presses"),
+    ["browserRecordingShowKeyPresses"],
+    ({ browserRecordingShowKeyPresses }) => browserRecordingShowKeyPresses,
+  ],
+  [
+    msg("Recording mouse presses"),
+    ["browserRecordingShowMousePresses"],
+    ({ browserRecordingShowMousePresses }) => browserRecordingShowMousePresses,
+  ],
+  [msg("Open links in"), ["browserLinkTarget"]],
+  [msg("Search engine"), ["browserSearchEngine", "browserCustomSearchUrl"]],
+  [msg("Floating preview"), ["browserAutoShowFloatingPreview"]],
+  [msg("Open pull requests in T3 Code"), ["pullRequestLinksOpenInApp"]],
+  [msg("Agent browser access"), ["enableAgentBrowserAccess"]],
+] as const satisfies readonly RestorableSetting[];
+
+type RestorableSettingKey = (typeof restorableSettings)[number][1][number];
+const restorableSettingKeys = restorableSettings.flatMap<RestorableSettingKey>(([, keys]) => keys);
+
+export function buildRestoreDefaultsPatch() {
+  return Struct.pick(DEFAULT_UNIFIED_SETTINGS, restorableSettingKeys);
+}
+
+export function getChangedRestorableSettingLabels(
+  settings: UnifiedSettings,
   resolve: MessageResolver = m,
 ): string[] {
-  return [
-    ...(isSamePreviewViewport(
-      settings.browserDefaultViewport,
-      DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
-    )
-      ? []
-      : [resolve(msg("Browser viewport"))]),
-    ...(settings.browserDefaultZoomFactor !== DEFAULT_UNIFIED_SETTINGS.browserDefaultZoomFactor
-      ? [resolve(msg("Browser zoom"))]
-      : []),
-    ...(settings.browserDefaultAppearance !== DEFAULT_UNIFIED_SETTINGS.browserDefaultAppearance
-      ? [resolve(msg("Browser appearance"))]
-      : []),
-    ...(settings.browserRecordingFrameRate !== DEFAULT_UNIFIED_SETTINGS.browserRecordingFrameRate
-      ? [resolve(msg("Recording frame rate"))]
-      : []),
-    ...(settings.browserRecordingShowKeyPresses ? [resolve(msg("Recording key presses"))] : []),
-    ...(settings.browserRecordingShowMousePresses ? [resolve(msg("Recording mouse presses"))] : []),
-    ...(settings.browserLinkTarget !== DEFAULT_UNIFIED_SETTINGS.browserLinkTarget
-      ? [resolve(msg("Open links in"))]
-      : []),
-    ...(settings.browserSearchEngine !== DEFAULT_UNIFIED_SETTINGS.browserSearchEngine ||
-    settings.browserCustomSearchUrl !== DEFAULT_UNIFIED_SETTINGS.browserCustomSearchUrl
-      ? [resolve(msg("Search engine"))]
-      : []),
-    ...(settings.browserAutoShowFloatingPreview !==
-    DEFAULT_UNIFIED_SETTINGS.browserAutoShowFloatingPreview
-      ? [resolve(msg("Floating preview"))]
-      : []),
-    ...(settings.pullRequestLinksOpenInApp !== DEFAULT_UNIFIED_SETTINGS.pullRequestLinksOpenInApp
-      ? [resolve(msg("Open pull requests in T3 Code"))]
-      : []),
-  ];
+  return restorableSettings.flatMap(([label, keys, hasChanged]: RestorableSetting) => {
+    const changed = hasChanged
+      ? hasChanged(settings)
+      : keys.some((key) => settings[key] !== DEFAULT_UNIFIED_SETTINGS[key]);
+    return changed ? [resolve(label)] : [];
+  });
 }
 
 export function resolveBackgroundActivityProfileOption(
