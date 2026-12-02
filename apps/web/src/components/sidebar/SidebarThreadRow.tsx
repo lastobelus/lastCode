@@ -1,6 +1,9 @@
+import { useSidebarRowCheckout } from "./useSidebarRowCheckout";
+import { SidebarRowTitle, ThreadRenameInput } from "./SidebarRowTitle";
+import { sidebarRowStatusPresentation } from "./sidebarRowStatusPresentation";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { presentThreadArchive } from "@t3tools/client-runtime/state/thread-archive";
 import {
@@ -12,16 +15,11 @@ import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
-import { useDeadlinePassed } from "~/hooks/useDeadline";
+import { useSidebarRowTriage } from "./useSidebarRowTriage";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import {
-  canSnooze,
-  hasQueuedTurnStart,
-  QUEUED_TURN_START_GRACE_MS,
-} from "@t3tools/client-runtime/state/thread-settled";
 import {
   resolveSettledThreadTimestamp,
   resolveThreadActivityTimestamp,
@@ -70,7 +68,6 @@ import {
   Fragment,
   memo,
   useEffect,
-  useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -88,10 +85,8 @@ import { useUiStateStore } from "../../uiStateStore";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useNowSecond } from "../../hooks/useNowSecond";
-import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
 import {
   readEnvironmentScope,
@@ -102,7 +97,6 @@ import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
-import { textDirection } from "~/textDirection";
 import {
   animateSidebarLayoutChanges,
   hasUnseenCompletion,
@@ -113,12 +107,9 @@ import {
   resolveThreadLastVisitedAt,
   shouldRecedeSidebarThread,
   resolveWorkingStartedAt,
-  useRetainedValue,
-  withoutRemovedCheckout,
   useSidebarRowSubscriptionLease,
   setFileDragActive,
 } from "../Sidebar.logic";
-import { resolveLocalCheckoutBranchMismatch } from "../BranchToolbar.logic";
 import {
   LINKED_ITEMS_PREVIEW_LIMIT,
   LinkedItemsOverflow,
@@ -607,48 +598,6 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
 };
 
-// Mounted only while renaming, so each rename starts uncommitted.
-function ThreadRenameInput(props: {
-  title: string;
-  onTitleChange: (title: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-}) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
-  const settledRef = useRef(false);
-  const gt = useGT();
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCommit();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCancel();
-    }
-  };
-  return (
-    <input
-      autoFocus
-      value={props.title}
-      dir="auto"
-      aria-label={gt`Thread title`}
-      onChange={(event) => props.onTitleChange(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
-      onKeyDown={handleKeyDown}
-      onBlur={() => {
-        if (!settledRef.current) props.onCommit();
-      }}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className="-mx-1 min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground"
-    />
-  );
-}
-
 /** Lines joined into one keep a spacer only where it separates two items. */
 function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
   return tokens.filter(
@@ -775,7 +724,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     });
   };
 
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
   const linkedPullRequestStatus = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -784,24 +732,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     thread.branchPullRequest,
     thread.projectId,
   );
-  const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
-      ? { environmentId: thread.environmentId, cwd: gitCwd }
-      : null;
-  const gitStatus = useEnvironmentQuery(
-    branchTarget === null
-      ? null
-      : vcsEnvironment.branch({
-          environmentId: branchTarget.environmentId,
-          input: { cwd: branchTarget.cwd },
-        }),
+  const { checkoutThread, branchMismatch } = useSidebarRowCheckout(
+    thread,
+    props.project,
+    leaseLiveStatus,
   );
-  useAtomMount(vcsBranchRevalidation(branchTarget));
-  const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
-    gitStatus.data,
-  );
-  const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
   const pr = linkedPullRequestStatus?.pr ?? null;
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const currentLinkedPr = supportsMultiplePullRequests
@@ -825,111 +760,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
-  const topStatus = (() => {
-    if (archiveStatus)
-      return {
-        label: archiveStatus.label,
-        icon:
-          archiveStatus.status === "archive-failed" ? ("failed" as const) : ("waiting" as const),
-        className:
-          archiveStatus.status === "archive-failed" ? "text-warning" : "text-muted-foreground",
-      };
-    if (status === "cleanup-deleting" || status === "cleanup-queued")
-      return {
-        label: status === "cleanup-queued" ? gt`Deleting (Queued)` : gt`Deleting`,
-        icon: "cleanup" as const,
-        className: "text-orange-700 dark:text-orange-300",
-      };
-    if (status === "cleanup-failed")
-      return {
-        label: gt`Cleanup failed`,
-        icon: "failed" as const,
-        className: "text-error-foreground",
-      };
-    if (status === "not-responding" || status === "needs-repair")
-      return {
-        label: status === "needs-repair" ? gt`Needs repair` : gt`Not responding`,
-        icon: "failed" as const,
-        className: "text-warning-foreground",
-      };
-    if (status === "approval")
-      return {
-        label: gt({ context: "thread status: needs approval" })`Approval`,
-        icon: "approval" as const,
-        className: "text-warning-foreground",
-      };
-    if (status === "input")
-      return {
-        label: gt({ context: "thread status: needs user input" })`Input`,
-        icon: "input" as const,
-        className: "text-indigo-600 dark:text-indigo-300",
-      };
-    if (status === "request")
-      return {
-        label: gt({ context: "thread status: guest request" })`Request`,
-        icon: "request" as const,
-        className: "text-guest-foreground",
-      };
-    if (status === "question")
-      return {
-        label: gt`Question`,
-        icon: "question" as const,
-        className: "text-violet-600 dark:text-violet-300",
-      };
-    if (status === "connecting" || status === "reconnecting" || status === "offline")
-      return {
-        label:
-          status === "connecting"
-            ? gt`Connecting`
-            : status === "reconnecting"
-              ? gt`Reconnecting`
-              : gt`Offline`,
-        icon: "connection" as const,
-        className: "text-muted-foreground",
-      };
-    if (status === "preparing" || status === "working")
-      return {
-        label:
-          status === "preparing"
-            ? gt`Setting up`
-            : thread.goal?.status === "active"
-              ? gt({ context: "thread status: working on a goal" })`Goal`
-              : gt({ context: "thread status" })`Working`,
-        icon: "working" as const,
-        className: cn("text-info-foreground", !props.isActive && "opacity-75"),
-      };
-    if (status === "waiting")
-      return {
-        label: gt({ context: "thread status" })`Waiting`,
-        icon: "waiting" as const,
-        className: "text-muted-foreground",
-      };
-    if (status === "limited")
-      return {
-        label: gt({ context: "thread status: usage limited" })`Limited`,
-        icon: "failed" as const,
-        className: "text-warning-foreground",
-      };
-    if (status === "failed")
-      return {
-        label: gt({ context: "thread status" })`Failed`,
-        icon: "failed" as const,
-        className: "text-error-foreground",
-      };
-    if (isWoke)
-      return {
-        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-        icon: "woke" as const,
-        className: "text-warning-foreground",
-      };
-    return isUnread
-      ? {
-          label: isRevealUnread ? gt`Unread` : gt({ context: "thread status" })`Done`,
-          icon: "done" as const,
-          className: "text-success-foreground",
-        }
-      : null;
-  })();
+  const topStatus = sidebarRowStatusPresentation({
+    messages,
+    status,
+    archiveStatus,
+    activeGoal: thread.goal?.status === "active",
+    isActive: props.isActive,
+    isUnread,
+    isWoke,
+    isRevealUnread,
+  });
   const actionIsPrimary =
     archiveStatus === null &&
     actionPresentation !== null &&
@@ -946,12 +786,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     cleanup === null;
   const isWokeStatus = topStatus?.icon === "woke";
 
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
 
   const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
@@ -982,7 +816,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     if (!url) return;
     const showInRightPanel = targetUrl !== undefined || readOpensPullRequestsInRightPanel();
     const openedInRightPanel = openPrLink(event, url, showInRightPanel ? threadRef : undefined);
-    if (openedInRightPanel && showInRightPanel && !props.isRouteThread) {
+    const activateAfterOpening = openedInRightPanel && showInRightPanel && !props.isRouteThread;
+    if (activateAfterOpening) {
       onThreadActivate(threadRef);
     }
   };
@@ -1044,10 +879,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const handleKeyDown = (event: ReactKeyboardEvent) => {
     if (event.target !== event.currentTarget) return;
+    const renameRequested = event.key === "F2" && cleanup === null && !isRenaming;
     if (
-      event.key === "F2" &&
-      cleanup === null &&
-      !isRenaming &&
+      renameRequested &&
       readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
     ) {
       event.preventDefault();
@@ -1065,16 +899,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (cleanup !== null) return;
-    if (
-      !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) ||
-      isRenaming ||
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey
-    ) {
-      return;
-    }
+    const canRename =
+      readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) && !isRenaming;
+    const hasModifier = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+    if (!canRename || hasModifier) return;
     if ((event.target as HTMLElement).closest("button, a, input")) return;
     event.preventDefault();
     onStartRename(threadRef, thread.title);
@@ -1117,41 +945,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const handleSnoozePreset = (preset: Pick<SnoozePreset, "snoozedUntil">) => {
     onSnooze(threadRef, preset);
   };
-  const [snoozeMenuOpenRaw, setSnoozeMenuOpen] = useState(false);
-  // The React Compiler caches render results on their inputs, so a clock read
-  // here would stay frozen until `thread` changes and a queued-turn gate would
-  // never reopen. The gate's clock is state, reset with the thread.
-  const [snoozeGateClock, setSnoozeGateClock] = useState(() => ({
-    thread,
-    now: new Date().toISOString(),
-  }));
-  if (snoozeGateClock.thread !== thread) {
-    // oxlint-disable-next-line react/purity -- Reseeds the snooze gate clock only in the render-phase adjustment that runs when the thread changes.
-    setSnoozeGateClock({ thread, now: new Date().toISOString() });
-  }
-  const snoozeGateNow = snoozeGateClock.now;
-  const snoozeGateExpiryMs = hasQueuedTurnStart(thread, { now: snoozeGateNow })
-    ? Date.parse(thread.latestUserMessageAt ?? "") + QUEUED_TURN_START_GRACE_MS
-    : Number.NaN;
-  // A gate still closed past its expiry is held by runtime status, not time,
-  // so no clock tick can open it.
-  const snoozeGateOpensAt =
-    Number.isFinite(snoozeGateExpiryMs) && snoozeGateExpiryMs > Date.parse(snoozeGateNow)
-      ? snoozeGateExpiryMs + 50
-      : null;
-  const snoozeGateOpened = useDeadlinePassed(snoozeGateOpensAt);
-  if (snoozeGateOpened && snoozeGateOpensAt !== null) {
-    setSnoozeGateClock({ thread, now: new Date(snoozeGateOpensAt).toISOString() });
-  }
   const canTriageRow = canTriageThread && cleanup === null && archiveStatus === null;
-  const showWakeButton = canTriageRow && props.snoozeSupported;
-  const showSnoozeButton = showWakeButton && canSnooze(thread, { now: snoozeGateNow });
-  const showSettleButton = canTriageRow && props.settlementSupported;
+  const { showWakeButton, showSnoozeButton, showSettleButton, snoozeMenuOpen, setSnoozeMenuOpen } =
+    useSidebarRowTriage(thread, canTriageRow, props);
   const showHoverActions =
     archiveStatus === null && (showSettleButton || showSnoozeButton || hasUnsentDraft);
-  // Closing here, not just masking, keeps the menu from reopening when the button returns.
-  if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
-  const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const rowSurfaceClassName = cn(
     "group/sidebar-row relative w-full cursor-pointer overflow-hidden rounded-md text-left outline-none select-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
@@ -1242,51 +1040,18 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         onCancel={onCancelRename}
       />
     ) : (
-      <span
-        className={cn(
-          "flex min-w-0 items-center gap-1 text-start text-sm transition-opacity motion-reduce:transition-none",
-          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-          shouldRecede ? "font-normal" : "font-medium",
-          isRegeneratingTitle
-            ? "text-muted-foreground"
-            : variant !== "slim"
-              ? shouldRecede
-                ? "text-foreground/75 group-hover/sidebar-row:text-foreground group-focus-visible/sidebar-row:text-foreground"
-                : status === "failed" && !isUnread && !isWoke
-                  ? "text-foreground/95"
-                  : "text-foreground"
-              : cn(
-                  "group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                  shouldRecede
-                    ? "text-secondary-label"
-                    : props.isActive || isWoke || status === "input" || status === "request"
-                      ? "text-foreground"
-                      : isUnread
-                        ? "text-muted-foreground"
-                        : "text-secondary-label/70",
-                ),
-          thread.persistent && "italic",
-        )}
-        dir={textDirection(thread.title)}
-      >
-        {thread.persistent ? (
-          <MessageSquareLockIcon aria-hidden className="size-3.5 shrink-0" />
-        ) : null}
-        <span
-          ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-          className={cn(
-            "relative min-w-0",
-            titleWraps && !isRegeneratingTitle
-              ? "line-clamp-2 break-words whitespace-normal"
-              : "truncate",
-          )}
-        >
-          {thread.title}
-          {isRegeneratingTitle ? (
-            <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-          ) : null}
-        </span>
-      </span>
+      <SidebarRowTitle
+        thread={thread}
+        variant={variant}
+        status={status}
+        isUnread={isUnread}
+        isWoke={isWoke}
+        isActive={props.isActive}
+        titleWraps={titleWraps}
+        titleStretches={titleStretches}
+        shouldRecede={shouldRecede}
+        isRegeneratingTitle={isRegeneratingTitle}
+      />
     );
 
   const prBadgeShape = useSharedThreadPullRequestBadge(
@@ -2372,31 +2137,11 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     props.configuredEnvironmentIconColor,
     props.environmentKnown,
   );
-  const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
-  const branchTarget =
-    leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null
-      ? { environmentId: thread.environmentId, cwd: gitCwd }
-      : null;
-  const gitStatus = useEnvironmentQuery(
-    branchTarget === null
-      ? null
-      : vcsEnvironment.branch({
-          environmentId: branchTarget.environmentId,
-          input: { cwd: branchTarget.cwd },
-        }),
+  const { checkoutThread, branchMismatch } = useSidebarRowCheckout(
+    thread,
+    props.project,
+    leaseLiveStatus,
   );
-  useAtomMount(vcsBranchRevalidation(branchTarget));
-  const visibleGitStatus = useRetainedValue(
-    JSON.stringify([thread.environmentId, gitCwd]),
-    gitStatus.data,
-  );
-  const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
-  const branchMismatch = resolveLocalCheckoutBranchMismatch({
-    effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
-    activeWorktreePath: thread.worktreePath,
-    activeThreadBranch: thread.branch,
-    currentGitBranch: visibleGitStatus?.refName ?? null,
-  });
   const modelInstanceId = thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
   const providerEntry = props.providerEntryByInstanceId.get(modelInstanceId) ?? null;
   const showInstanceBadge =
