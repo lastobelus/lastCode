@@ -1366,6 +1366,83 @@ const gitIdentity = async (source: string, purpose: "capture" | "activity" = "ca
   };
 };
 
+const validateSnapshotMetadata = (snapshot: WorktreeSuspensionSnapshot) => {
+  let metadataBytes = 0;
+  if (snapshot.attributes !== undefined) {
+    if (!Array.isArray(snapshot.attributes) || snapshot.attributes.length > MAX_ATTRIBUTES)
+      refuse("the saved extended attributes exceed the record limit");
+    const paths = new Set(["", ...snapshot.entries.map((entry) => entry.path)]);
+    const keys = new Set<string>();
+    for (const item of snapshot.attributes) {
+      if (
+        item === null ||
+        typeof item !== "object" ||
+        typeof item.name !== "string" ||
+        !paths.has(item.path) ||
+        !supportedAttribute(item.name) ||
+        typeof item.hex !== "string" ||
+        !/^(?:[a-f0-9]{2})*$/u.test(item.hex) ||
+        item.hex.length > MAX_ATTRIBUTE_BYTES * 2
+      )
+        refuse("the saved extended attributes are invalid");
+      const key = JSON.stringify([item.path, item.name]);
+      if (keys.has(key)) refuse("the saved extended attributes are duplicated");
+      keys.add(key);
+      metadataBytes +=
+        item.hex.length / 2 + Buffer.byteLength(item.path) + Buffer.byteLength(item.name);
+      if (metadataBytes > MAX_METADATA_BYTES)
+        refuse("the saved extended attributes exceed the byte limit");
+    }
+  }
+  if (snapshot.hiddenPaths !== undefined) {
+    const paths = new Set(["", ...snapshot.entries.map((entry) => entry.path)]);
+    if (
+      !Array.isArray(snapshot.hiddenPaths) ||
+      snapshot.hiddenPaths.length > paths.size ||
+      new Set(snapshot.hiddenPaths).size !== snapshot.hiddenPaths.length ||
+      snapshot.hiddenPaths.some((name) => typeof name !== "string" || !paths.has(name))
+    )
+      refuse("the saved filesystem flags are invalid");
+    for (const name of snapshot.hiddenPaths) metadataBytes += Buffer.byteLength(name);
+    if (metadataBytes > MAX_METADATA_BYTES) refuse("the saved filesystem flags are invalid");
+  }
+  if (snapshot.version === 3 || (snapshot.version === 4 && snapshot.hardlinks !== undefined)) {
+    if (!Array.isArray(snapshot.hardlinks) || snapshot.hardlinks.length > snapshot.entries.length)
+      refuse("the saved hardlinks are invalid");
+    const entries = new Map(snapshot.entries.map((entry, index) => [entry.path, { entry, index }]));
+    const aliases = new Set<string>();
+    for (const link of snapshot.hardlinks) {
+      if (
+        link === null ||
+        typeof link !== "object" ||
+        typeof link.path !== "string" ||
+        typeof link.target !== "string"
+      )
+        refuse("the saved hardlinks are invalid");
+      const alias = entries.get(link.path);
+      const target = entries.get(link.target);
+      if (
+        alias === undefined ||
+        target === undefined ||
+        alias.index <= target.index ||
+        alias.entry.kind !== "file" ||
+        target.entry.kind !== "file" ||
+        alias.entry.hash !== target.entry.hash ||
+        alias.entry.size !== target.entry.size ||
+        alias.entry.mode !== target.entry.mode ||
+        aliases.has(link.path)
+      )
+        refuse("the saved hardlinks are invalid");
+      aliases.add(link.path);
+      metadataBytes += Buffer.byteLength(link.path) + Buffer.byteLength(link.target);
+    }
+    if (snapshot.hardlinks.some((link) => aliases.has(link.target)))
+      refuse("the saved hardlinks are chained");
+    if (metadataBytes > MAX_METADATA_BYTES)
+      refuse("the saved hardlinks exceed the metadata byte limit");
+  }
+};
+
 const assertSnapshot = (value: unknown, id: string): WorktreeSuspensionSnapshot => {
   if (typeof value !== "object" || value === null)
     return refuse("the snapshot manifest is invalid");
@@ -1409,90 +1486,7 @@ const assertSnapshot = (value: unknown, id: string): WorktreeSuspensionSnapshot 
     if (entry.kind === "symlink" && typeof entry.target !== "string")
       refuse("the snapshot symlink is invalid");
   }
-  if (snapshot.attributes !== undefined) {
-    if (!Array.isArray(snapshot.attributes) || snapshot.attributes.length > MAX_ATTRIBUTES)
-      refuse("the saved extended attributes exceed the record limit");
-    const paths = new Set(["", ...snapshot.entries.map((entry) => entry.path)]);
-    const keys = new Set<string>();
-    let bytes = 0;
-    for (const item of snapshot.attributes) {
-      if (
-        item === null ||
-        typeof item !== "object" ||
-        typeof item.name !== "string" ||
-        !paths.has(item.path) ||
-        !supportedAttribute(item.name) ||
-        typeof item.hex !== "string" ||
-        !/^(?:[a-f0-9]{2})*$/u.test(item.hex) ||
-        item.hex.length > MAX_ATTRIBUTE_BYTES * 2
-      )
-        refuse("the saved extended attributes are invalid");
-      const key = JSON.stringify([item.path, item.name]);
-      if (keys.has(key)) refuse("the saved extended attributes are duplicated");
-      keys.add(key);
-      bytes += item.hex.length / 2 + Buffer.byteLength(item.path) + Buffer.byteLength(item.name);
-      if (bytes > MAX_METADATA_BYTES) refuse("the saved extended attributes exceed the byte limit");
-    }
-  }
-  if (snapshot.hiddenPaths !== undefined) {
-    const paths = new Set(["", ...snapshot.entries.map((entry) => entry.path)]);
-    if (
-      !Array.isArray(snapshot.hiddenPaths) ||
-      snapshot.hiddenPaths.length > paths.size ||
-      new Set(snapshot.hiddenPaths).size !== snapshot.hiddenPaths.length ||
-      snapshot.hiddenPaths.some((name) => typeof name !== "string" || !paths.has(name)) ||
-      snapshot.hiddenPaths.reduce((sum, name) => sum + Buffer.byteLength(name), 0) +
-        (snapshot.attributes ?? []).reduce(
-          (sum, item) =>
-            sum + item.hex.length / 2 + Buffer.byteLength(item.path) + Buffer.byteLength(item.name),
-          0,
-        ) >
-        MAX_METADATA_BYTES
-    )
-      refuse("the saved filesystem flags are invalid");
-  }
-  if (snapshot.version === 3 || (snapshot.version === 4 && snapshot.hardlinks !== undefined)) {
-    if (!Array.isArray(snapshot.hardlinks) || snapshot.hardlinks.length > snapshot.entries.length)
-      refuse("the saved hardlinks are invalid");
-    const entries = new Map(snapshot.entries.map((entry, index) => [entry.path, { entry, index }]));
-    const aliases = new Set<string>();
-    let bytes = 0;
-    for (const link of snapshot.hardlinks) {
-      if (
-        link === null ||
-        typeof link !== "object" ||
-        typeof link.path !== "string" ||
-        typeof link.target !== "string"
-      )
-        refuse("the saved hardlinks are invalid");
-      const alias = entries.get(link.path);
-      const target = entries.get(link.target);
-      if (
-        alias === undefined ||
-        target === undefined ||
-        alias.index <= target.index ||
-        alias.entry.kind !== "file" ||
-        target.entry.kind !== "file" ||
-        alias.entry.hash !== target.entry.hash ||
-        alias.entry.size !== target.entry.size ||
-        alias.entry.mode !== target.entry.mode ||
-        aliases.has(link.path)
-      )
-        refuse("the saved hardlinks are invalid");
-      aliases.add(link.path);
-      bytes += Buffer.byteLength(link.path) + Buffer.byteLength(link.target);
-    }
-    if (snapshot.hardlinks.some((link) => aliases.has(link.target)))
-      refuse("the saved hardlinks are chained");
-    bytes +=
-      (snapshot.hiddenPaths ?? []).reduce((sum, name) => sum + Buffer.byteLength(name), 0) +
-      (snapshot.attributes ?? []).reduce(
-        (sum, item) =>
-          sum + item.hex.length / 2 + Buffer.byteLength(item.path) + Buffer.byteLength(item.name),
-        0,
-      );
-    if (bytes > MAX_METADATA_BYTES) refuse("the saved hardlinks exceed the metadata byte limit");
-  }
+  validateSnapshotMetadata(snapshot);
   if (snapshot.version === 4) {
     if (
       snapshot.head !== null ||

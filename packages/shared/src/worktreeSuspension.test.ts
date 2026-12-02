@@ -1868,6 +1868,41 @@ it.each(["external", "split"])(
   },
 );
 
+it("shares the saved metadata byte limit across attributes, hidden paths, and hardlinks", async () => {
+  await using test = await scratchFixture();
+  const snapshot = await test.capture();
+  const manifest = NodePath.join(test.storeRoot, snapshot.id, "manifest.json");
+  // At the root, each attribute contributes just its name and decoded value.
+  // Together these 64 records fill the 4 MiB limit exactly.
+  const attributes = Array.from({ length: 64 }, (_, index) => {
+    const name = `com.apple.metadata:fixture${index}`;
+    return { path: "", name, hex: "00".repeat(64 * 1024 - Buffer.byteLength(name)) };
+  });
+  const hiddenPaths = ["empty"];
+  const hardlinks = [{ path: "private", target: "alias" }];
+  const writeManifest = () =>
+    NodeFSP.writeFile(
+      manifest,
+      JSON.stringify({ ...snapshot, attributes, hiddenPaths, hardlinks }),
+    );
+
+  await writeManifest();
+  await expect(test.store.read(snapshot.id)).rejects.toThrow(
+    "the saved filesystem flags are invalid",
+  );
+
+  const first = attributes[0]!;
+  first.hex = first.hex.slice(Buffer.byteLength("empty") * 2);
+  await writeManifest();
+  await expect(test.store.read(snapshot.id)).rejects.toThrow(
+    "the saved hardlinks exceed the metadata byte limit",
+  );
+
+  first.hex = first.hex.slice((Buffer.byteLength("private") + Buffer.byteLength("alias")) * 2);
+  await writeManifest();
+  await expect(test.store.read(snapshot.id)).resolves.toMatchObject({ hiddenPaths, hardlinks });
+});
+
 it("rejects hardlink metadata on version 2 snapshots", async () => {
   await using test = await fixture();
   const snapshot = await test.store.capture({
