@@ -156,23 +156,33 @@ it("reserves one exact destination from a sandboxed click until the activating f
     await context.route(frame, (route) =>
       route.fulfill({
         contentType: "text/html",
-        body: `<button onclick="window.open('${href}', 't3-wait-for-thread', 'noopener')">Launch</button>`,
+        body: `<form onsubmit="event.preventDefault(); window.open('${href}', 't3-wait-for-thread', 'noopener')">
+          <input aria-label="Question" onkeydown="if (event.key === 'x') window.open('${href}', 't3-wait-for-thread', 'noopener')">
+          <button type="submit">Launch</button>
+        </form>`,
       }),
     );
     await page.goto(shell);
     const armed = Promise.withResolvers<{ href: string; inputAt: number | undefined }>();
     const cancelled = Promise.withResolvers<void>();
+    const open = vi.fn((href: string, inputAt: number | undefined) => {
+      armed.resolve({ href, inputAt });
+      return cancelled.resolve;
+    });
     await installThreadLinkNavigation(
       page,
       cdp,
       false,
-      (href, _kind, click) => {
-        armed.resolve({ href, inputAt: click?.inputAt });
-        return cancelled.resolve;
-      },
+      (href, _kind, click) => open(href, click?.inputAt),
       () => {},
     );
-    await page.frameLocator("iframe").getByRole("button", { name: "Launch" }).click();
+    const input = page.frameLocator("iframe").getByRole("textbox", { name: "Question" });
+    const attempted = new Promise<void>((resolve) => cdp.once("Page.windowOpen", () => resolve()));
+    await input.press("x");
+    await attempted;
+    expect(open).not.toHaveBeenCalled();
+    // Enter submits the form through a browser-generated trusted click.
+    await input.press("Enter");
     expect(await armed.promise).toEqual({ href, inputAt: expect.any(Number) });
     expect(page.url()).toBe(shell);
     await page.locator("iframe").evaluate((iframe) => iframe.remove());

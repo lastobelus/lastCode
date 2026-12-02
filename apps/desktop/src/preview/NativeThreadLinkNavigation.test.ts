@@ -30,7 +30,7 @@ it("cancels a frame's pending thread open when the parent leaves its document", 
   );
   navigation.receive(
     "Runtime.bindingCalled",
-    { executionContextId: 1, name: "t3ThreadLinkGesture", payload: "active:123" },
+    { executionContextId: 1, name: "t3ThreadLinkGesture", payload: "click:123" },
     "frame-session",
   );
   const href = "t3-thread://v2/example-environment/exact-thread";

@@ -61,7 +61,9 @@ export function createBrowserThreadLinkNavigation(
         for (const name of ["click", "auxclick", "keydown"]) {
           addEventListener(name, (event) => {
             if (!event.isTrusted || !navigator.userActivation.isActive) return;
-            t3ThreadLinkGesture("active:" + (performance.timeOrigin + event.timeStamp));
+            t3ThreadLinkGesture(name === "click"
+              ? "click:" + (performance.timeOrigin + event.timeStamp)
+              : "active");
             setTimeout(() => t3ThreadLinkGesture("inactive"), 0);
           }, true);
         }}`,
@@ -95,9 +97,9 @@ export function createBrowserThreadLinkNavigation(
         };
         const frameId = contexts.get(executionContextId);
         if (name !== "t3ThreadLinkGesture" || frameId === undefined) return;
-        if (payload.startsWith("active:") || payload === "active") {
+        if (payload.startsWith("click:") || payload === "active") {
           cancelPending();
-          const inputAt = Number(payload.slice("active:".length));
+          const inputAt = Number(payload.slice("click:".length));
           activeFrames.set(frameId, inputAt > 0 && Number.isFinite(inputAt) ? inputAt : undefined);
           return "activation";
         } else activeFrames.delete(frameId);
