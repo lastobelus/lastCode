@@ -1,3 +1,4 @@
+import { QueueWaitReason } from "./lastcodeQueueWait.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -557,6 +558,12 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
   requestedAt: IsoDateTime,
+  queueWaitReason: Schema.optional(
+    QueueWaitReason.annotate({
+      description:
+        "Current reason a queued run is waiting. Measure its age from requestedAt. The reason may change while it waits.",
+    }),
+  ),
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
 });
