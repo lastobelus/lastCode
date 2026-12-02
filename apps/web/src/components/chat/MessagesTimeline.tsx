@@ -85,6 +85,11 @@ import { AssistantSelectionToolbar } from "./AssistantSelectionToolbar";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
+import {
+  LastUserMessageJumpButton,
+  useLastUserMessageJump,
+  type LastUserMessageJumpOptions,
+} from "./LastUserMessageJump";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
@@ -364,6 +369,7 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  lastUserMessageJump?: LastUserMessageJumpOptions | null;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -469,6 +475,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  lastUserMessageJump = null,
 }: MessagesTimelineProps) {
   const gt = useGT();
   const canvas = useChatCanvas();
@@ -851,6 +858,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewport: timelineViewportElement,
     onManualNavigation: navigateTimeline,
   });
+  const userJump = useLastUserMessageJump({
+    options: findOpen || citationPositioning ? null : lastUserMessageJump,
+    rows,
+    threadKey: listIdentityKey,
+    ready: !restoringThreadPosition && settlingListIdentity === null,
+    listRef,
+    viewportRef,
+    viewportElement: timelineViewportElement,
+  });
   const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {
     onCitationListLoad();
@@ -875,6 +891,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(userJump.pin === null ? [] : [userJump.pin]),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -919,6 +936,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const refreshMinimap = useStableCallback(() => {
+    userJump.refresh();
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     if (!state || minimapItems.length === 0) {
@@ -1044,7 +1062,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
+    if (isAtEnd !== undefined && !citationPositioning && !userJump.positioning) {
       onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
@@ -1253,6 +1271,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       !anchoredEndSpace &&
       !findActive &&
       !citationPositioning &&
+      !userJump.positioning &&
       !restoringThreadPosition,
   );
   // Stable so the list attaches once per mount, not on every render.
@@ -1493,6 +1512,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
               maintainScrollAtEnd={
                 citationPositioning ||
+                userJump.positioning ||
                 (restoringThreadPosition && rememberedPosition?.atEnd === false) ||
                 anchoredEndSpace ||
                 !liveFollowEnabled ||
@@ -1505,7 +1525,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                findActive ||
+                citationPositioning ||
+                userJump.pin !== null ||
+                restoringThreadPosition
                   ? false
                   : maintainVisibleContentPosition
               }
@@ -1525,6 +1548,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            {userJump.button === null ? null : (
+              <LastUserMessageJumpButton
+                position={userJump.button}
+                busy={userJump.positioning}
+                onActivate={userJump.activate}
+              />
+            )}
             <TimelineMinimap
               annotation={annotation}
               threadRef={parseScopedThreadKey(routeThreadKey)}
@@ -1741,6 +1771,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
+      tabIndex={row.kind === "message" && row.message.role === "user" ? -1 : undefined}
     >
       {isWorkLogRow ? (
         <WorkLogBlock

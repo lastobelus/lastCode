@@ -1,10 +1,15 @@
 import type { LegendListRef } from "@legendapp/list/react-native";
 import type { HandoffEndpoints } from "@t3tools/client-runtime/handoff";
-import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
+import type { LastUserMessageDirection } from "@t3tools/client-runtime/state/last-user-message";
+import type {
+  ThreadHistoryGapSeam,
+  ThreadHistoryMeta,
+} from "@t3tools/client-runtime/state/threads";
 import type {
   AssistantCitation,
   EnvironmentId,
   MessageId,
+  OrchestrationV2LastUserMessageTarget,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -19,6 +24,7 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
+import type { LastUserMessageJump } from "./useLastUserMessageJump";
 
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
@@ -27,6 +33,10 @@ export interface ThreadFeedHistoryControls {
   readonly onLoadEarlier: () => void;
   /** Loads the entry: the history down to it, or the page around it when it is far back. */
   readonly onLoadThrough: (entryId: string) => void;
+  readonly lastUserMessageHistory?: Pick<ThreadHistoryMeta, "gaps" | "topSeam">;
+  readonly onLoadLastUserMessage?: (
+    target: OrchestrationV2LastUserMessageTarget,
+  ) => Promise<boolean>;
   readonly gaps: ReadonlyArray<ThreadHistoryGapSeam>;
   readonly onLoadGap: (seamItemId: string) => Promise<unknown>;
 }
@@ -59,6 +69,18 @@ export interface ThreadFeedProps {
   /** A message to scroll to once it is in the feed; see `onJumpedToMessage`. */
   readonly jumpToMessageId?: MessageId | null;
   readonly onJumpedToMessage?: () => void;
+  readonly lastUserMessage?: {
+    readonly target: OrchestrationV2LastUserMessageTarget | null;
+    readonly jump: LastUserMessageJump | null;
+    readonly onDirectionChange: (
+      sourceItemId: string,
+      direction: LastUserMessageDirection | null,
+    ) => void;
+    readonly onCancel: () => void;
+    readonly keyboardInset: number;
+    readonly bottomInset: number;
+    readonly popoverInset?: SharedValue<number>;
+  };
   readonly contentInsetEndAdjustment: SharedValue<number>;
   readonly keyboardOffset: number;
   readonly sendingWithKeyboard?: boolean;

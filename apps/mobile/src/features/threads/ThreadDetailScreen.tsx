@@ -225,6 +225,7 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { useLastUserMessageJump } from "./useLastUserMessageJump";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -1216,7 +1217,30 @@ function ThreadDetailBody(
   const composerPopoverHeight = useSharedValue(0);
   const { freeze, scrollMessageToEnd } = useKeyboardScrollToEnd({ listRef });
   const reduceMotion = useReducedMotion();
-  const floatingCoverageTarget = showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
+  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
+  const lastUserMessage = useLastUserMessageJump({
+    enabled:
+      props.showContent !== false &&
+      !props.draftMode &&
+      !composerSlotHidden &&
+      !isProviderSubagent &&
+      !usageLimitsOpen &&
+      props.activePendingApproval === null &&
+      contentPresentationKind === "ready",
+    threadRef: props.selectedThreadDetailRef,
+    threadKey: selectedThreadKey,
+    paletteMessageId: jumpMessageId,
+    feed: selectedThreadFeed,
+    history: historyForJump,
+    listRef,
+  });
+  const showFloatingBand =
+    showFloatingStatus ||
+    (!questionInFlow &&
+      (showScrollToEndButton ||
+        lastUserMessage.direction !== null ||
+        lastUserMessage.jump !== null));
+  const floatingCoverageTarget = showFloatingBand ? FLOATING_WORKING_CONTROL_COVERAGE : 0;
   const floatingControlCoverage = useDerivedValue(
     () => withTiming(floatingCoverageTarget, { duration: 180, reduceMotion: ReduceMotion.System }),
     [floatingCoverageTarget],
@@ -1503,13 +1527,13 @@ function ThreadDetailBody(
   };
 
   const handleScrollToEnd = () => {
+    lastUserMessage.cancel();
     void Haptics.selectionAsync();
     void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
       freeze.set(false);
     });
   };
 
-  const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
   const { themeAppearance } = useAppearancePreferences();
   const isDarkMode = themeAppearance === "dark";
 
@@ -1624,6 +1648,17 @@ function ThreadDetailBody(
                   anchorMessageId={anchorMessageId}
                   jumpToMessageId={jumpMessageLoaded ? jumpMessageId : null}
                   onJumpedToMessage={() => finishThreadMessageJump(selectedThreadKey)}
+                  lastUserMessage={{
+                    target: lastUserMessage.target,
+                    jump: lastUserMessage.jump,
+                    onDirectionChange: lastUserMessage.recordDirection,
+                    onCancel: lastUserMessage.cancel,
+                    keyboardInset: keyboardStickyEnabled
+                      ? Math.max(0, liveKeyboardHeight - composerKeyboardOffset)
+                      : 0,
+                    bottomInset: questionInFlow ? 0 : controlInsets.bottom,
+                    popoverInset: composerPopoverLift,
+                  }}
                   contentInsetEndAdjustment={combinedContentInsetEndAdjustment}
                   keyboardOffset={composerKeyboardOffset}
                   sendingWithKeyboard={sendingWithKeyboard}
@@ -1632,7 +1667,7 @@ function ThreadDetailBody(
                     questionInFlow
                       ? 0
                       : estimatedOverlayHeight +
-                        (showFloatingStatus ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
+                        (showFloatingBand ? FLOATING_WORKING_CONTROL_COVERAGE : FEED_END_GAP)
                   }
                   contentMaxWidth={contentMaxWidth}
                   historyControls={props.historyControls}
@@ -1745,6 +1780,8 @@ function ThreadDetailBody(
                     }
                     showScrollToEnd={showScrollToEndButton}
                     onScrollToEnd={handleScrollToEnd}
+                    lastUserMessageDirection={lastUserMessage.direction}
+                    onLastUserMessagePress={lastUserMessage.start}
                     agents={agentsSegment}
                     onOpenAgents={() => {
                       Keyboard.dismiss();

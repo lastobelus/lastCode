@@ -10,6 +10,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { makeThreadFind } from "./ThreadFind.ts";
+import { readLastUserMessageTarget } from "./LastUserMessageTarget.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import { truncatedCommandNotificationPrefix } from "@t3tools/shared/toolActivity";
 import type {
@@ -17,6 +18,7 @@ import type {
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2LastUserMessageTarget,
 } from "@t3tools/contracts";
 import {
   latestRootProviderFailure,
@@ -605,6 +607,9 @@ export interface ProjectionStoreV2Shape {
     conversationOnly?: boolean,
     workMode?: "deferred" | "work" | "detached",
   ) => Effect.Effect<OrchestrationV2ThreadHistoryPage, ProjectionStoreV2Error>;
+  readonly getLastUserMessageTarget: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationV2LastUserMessageTarget | null, ProjectionStoreV2Error>;
   readonly getTimelinePage: (
     threadId: ThreadId,
     options: ProjectionTimelinePageOptions,
@@ -6574,6 +6579,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ? cause
         : new ProjectionStoreReadError({ threadId, cause });
 
+    const getLastUserMessageTarget = Effect.fn("ProjectionStore.getLastUserMessageTarget")(
+      function* (threadId: ThreadId) {
+        const thread = yield* getThread(threadId);
+        if (thread.deletedAt !== null)
+          return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        return yield* readLastUserMessageTarget(sql, threadId);
+      },
+      (effect, threadId) =>
+        sql.withTransaction(effect).pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getPendingNativeUserInputs: ProjectionStoreV2Shape["getPendingNativeUserInputs"] = (
       threadId,
       providerTurnId,
@@ -11196,6 +11212,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTimelinePage: readOnReader(getTimelinePage),
       getVisiblePublications: readOnReader(getVisiblePublications),
       getThreadHistoryPage: readOnReader(getThreadHistoryPage),
+      getLastUserMessageTarget: readOnReader(getLastUserMessageTarget),
       searchThread: readOnReader(searchThread),
       searchThreadStream,
       getThreadAttachmentIds: readOnReader(getThreadAttachmentIds),

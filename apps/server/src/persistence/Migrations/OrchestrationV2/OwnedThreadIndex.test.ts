@@ -29,6 +29,7 @@ it.effect("upgrades existing v2 databases and indexes every step of owned-thread
       [24, "LastCodeArchiveJournal"],
       [25, "OwnerActivity"],
       [26, "OwnerRestarts"],
+      [27, "OrchestrationV2LastUserMessageTargetIndex"],
     ]);
     assert.deepEqual(yield* runDatabaseMigrations(), []);
     const plan = yield* sql<{ readonly detail: string }>`

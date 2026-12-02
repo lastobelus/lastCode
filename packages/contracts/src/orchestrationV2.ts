@@ -5237,6 +5237,13 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
 );
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;
 
+export const OrchestrationV2LastUserMessageTarget = Schema.Struct({
+  messageId: MessageId,
+  sourceItemId: TrimmedNonEmptyString,
+  ordinal: NonNegativeInt,
+});
+export type OrchestrationV2LastUserMessageTarget = typeof OrchestrationV2LastUserMessageTarget.Type;
+
 const knownDomainEventTypes: ReadonlySet<string> = new Set(
   OrchestrationV2DomainEvent.members.flatMap((member) => {
     const type = member.fields.type;

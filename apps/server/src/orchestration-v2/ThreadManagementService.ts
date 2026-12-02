@@ -29,6 +29,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2Command,
   type OrchestrationV2GetTurnItemResult,
+  type OrchestrationV2LastUserMessageTarget,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
@@ -488,6 +489,9 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
   readonly getThreadHistoryPage: Orchestrator.OrchestratorV2["Service"]["getThreadHistoryPage"];
+  readonly getLastUserMessageTarget: (
+    threadId: ThreadId,
+  ) => Effect.Effect<OrchestrationV2LastUserMessageTarget | null, Orchestrator.OrchestratorV2Error>;
   readonly getTimelinePage: Orchestrator.OrchestratorV2["Service"]["getTimelinePage"];
   readonly getMessageCount: Orchestrator.OrchestratorV2["Service"]["getMessageCount"];
   readonly getRunCount: Orchestrator.OrchestratorV2["Service"]["getRunCount"];
@@ -2429,6 +2433,20 @@ const make = Effect.gen(function* () {
           ),
         );
       },
+    ),
+    getLastUserMessageTarget: Effect.fn("ThreadManagementService.getLastUserMessageTarget")(
+      (threadId) =>
+        ensureProjectionTranscript(threadId).pipe(
+          Effect.andThen(
+            projections
+              .getLastUserMessageTarget(threadId)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new Orchestrator.OrchestratorProjectionError({ threadId, cause }),
+                ),
+              ),
+          ),
+        ),
     ),
     executeArchive: archiveRunner.execute,
     getTimelinePage: Effect.fn("ThreadManagementService.getTimelinePage")(

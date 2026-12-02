@@ -435,6 +435,10 @@
       "types": "./src/state/threadArchive.ts",
       "default": "./src/state/threadArchive.ts"
     },
+    "./state/last-user-message": {
+      "types": "./src/state/lastUserMessage.ts",
+      "default": "./src/state/lastUserMessage.ts"
+    },
     "./state/threads": {
       "types": "./src/state/threads.ts",
       "default": "./src/state/threads.ts"
