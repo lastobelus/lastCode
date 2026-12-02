@@ -193,9 +193,18 @@ export function deriveThreadQueueWorkflowState(
   resolve: MFunctionType = mFallback,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
-  const session = resolveThreadProviderSession(projection);
-  const capabilities = session?.capabilities.turns;
-  const canSteer = capabilities !== undefined && supportsQueueSteering(capabilities);
+  const activeThread = projection.providerThreads.find(
+    (thread) => thread.id === activeRun?.providerThreadId,
+  );
+  const sessionId = activeThread?.providerSessionId;
+  const capabilities =
+    sessionId == null
+      ? undefined
+      : projection.providerSessions.find(
+          (session) =>
+            session.id === sessionId &&
+            session.providerInstanceId === activeRun?.providerInstanceId,
+        )?.capabilities.turns;
   const activeMessage = projection.messages.find(
     (message) => message.id === activeRun?.userMessageId,
   );
@@ -213,6 +222,10 @@ export function deriveThreadQueueWorkflowState(
   const stopRequested = runStopRequested(projection, activeRun?.id);
   const startup = queueTargetIsStarting(activeRun, projection.providerTurns);
   const threadOpen = projection.thread.archivedAt == null && projection.thread.deletedAt == null;
+  const canPromote = (turns: typeof capabilities, starting: boolean) =>
+    turns === undefined
+      ? starting
+      : supportsQueueSteering(turns) && (starting || hasSteerableProviderTurn);
   const availability = {
     startup,
     canSendNow: threadOpen && activeRun === null,
@@ -221,8 +234,7 @@ export function deriveThreadQueueWorkflowState(
       !recoveryForcesQueue &&
       (promoteSkipsCompaction
         ? !stopRequested && activeRun?.status !== "waiting"
-        : (startup && (capabilities === undefined || canSteer)) ||
-          (hasSteerableProviderTurn && canSteer)),
+        : canPromote(capabilities, startup)),
     promoteSkipsCompaction,
   };
   const userRuns = getUserQueuedThreadRuns(projection);
@@ -260,7 +272,16 @@ export function deriveThreadQueueWorkflowState(
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
     canSendNow: availability.canSendNow,
-    canPromoteToSteer: availability.canPromoteToSteer,
+    // A manual queue request can park during the first provider turn's startup.
+    // The composer keeps its original decision for ordinary follow-up sends.
+    canPromoteToSteer:
+      threadOpen &&
+      !recoveryForcesQueue &&
+      (promoteSkipsCompaction ||
+        canPromote(
+          resolveThreadProviderSession(projection)?.capabilities.turns,
+          activeRun?.status === "preparing" || activeRun?.status === "starting",
+        )),
     promoteSkipsCompaction,
   };
 }

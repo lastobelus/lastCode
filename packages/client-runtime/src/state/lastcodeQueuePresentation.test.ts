@@ -129,6 +129,7 @@ describe("queue wait presentation", () => {
     const runningWithoutSteer = queue("running", { steering: false });
     const entry = (view: Projection) => deriveThreadQueueWorkflowState(view).queuedRuns[2]!;
 
+    expect(deriveThreadQueueWorkflowState(starting).canPromoteToSteer).toBe(false);
     expect(entry(starting).waitReason).toBe("starting_turn");
     expect(queuedRunSendAction(entry(starting))).toBe("request-delivery");
     expect(queuedRunSendAction(entry({ ...runningWithoutSteer, providerTurns: [] }))).toBeNull();
@@ -138,6 +139,35 @@ describe("queue wait presentation", () => {
         providerTurns: projection.providerTurns.map((turn) => ({ ...turn, status: "completed" })),
       }).waitReason,
     ).toBe("running_turn");
+  });
+
+  it("ignores the previous provider session during a switch", () => {
+    const projection = queue("running", { steering: false });
+    const active = projection.runs[0]!;
+    const nextProviderThread = {
+      ...projection.providerThreads[0]!,
+      id: "new-thread" as typeof active.providerThreadId,
+      providerSessionId: null,
+    } as Projection["providerThreads"][number];
+    const switched: Projection = {
+      ...projection,
+      runs: [
+        {
+          ...active,
+          providerInstanceId: "new-provider" as Run["providerInstanceId"],
+          providerThreadId: nextProviderThread.id,
+        },
+        ...projection.runs.slice(1),
+      ],
+      providerThreads: [...projection.providerThreads, nextProviderThread],
+    };
+    const entry = (view: Projection) => deriveThreadQueueWorkflowState(view).queuedRuns[2]!;
+
+    expect(entry(switched).waitReason).toBe("running_turn");
+    expect(queuedRunSendAction(entry(switched))).toBeNull();
+    const starting = { ...switched, providerTurns: [] };
+    expect(entry(starting).waitReason).toBe("starting_turn");
+    expect(queuedRunSendAction(entry(starting))).toBe("request-delivery");
   });
 
   it.each([
