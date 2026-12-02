@@ -35,6 +35,9 @@ export function makeOwnerActivityCollection(initial: ReadonlyArray<OwnerActivity
       const now = yield* Clock.currentTimeMillis;
       if (now < (disabledUntil.get(session) ?? 0)) return undefined;
 
+      // A successful probe enrolls from the start of its round trip so input
+      // during enrollment can invalidate a quiet wait.
+      const sequenceAtProbeStart = currentSequence();
       const generation = yield* read.pipe(
         Effect.timeout("1 second"),
         Effect.map((status) => status.generation),
@@ -49,7 +52,7 @@ export function makeOwnerActivityCollection(initial: ReadonlyArray<OwnerActivity
       const sequence = currentSequence();
       const enrollment = enrolled.get(environmentId);
       const initialSequence =
-        enrollment?.generation === generation ? enrollment.initialSequence : sequence;
+        enrollment?.generation === generation ? enrollment.initialSequence : sequenceAtProbeStart;
       enrolled.set(environmentId, { generation, initialSequence });
       return { generation, interactionSequence: sequence - initialSequence };
     }),

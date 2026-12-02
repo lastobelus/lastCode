@@ -24,6 +24,7 @@ const rpc = vi.hoisted(() => ({
   session: {},
   collection: vi.fn((): number | null => 1),
   rejectNextReport: false,
+  delayNextProbe: false,
   timeoutNextProbe: false,
 }));
 
@@ -39,7 +40,12 @@ vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
             rpc.timeoutNextProbe = false;
             return Effect.never;
           }
-          return Effect.succeed({ generation: rpc.collection() });
+          const status = { generation: rpc.collection() };
+          if (rpc.delayNextProbe) {
+            rpc.delayNextProbe = false;
+            return Effect.sleep("500 millis").pipe(Effect.as(status));
+          }
+          return Effect.succeed(status);
         }
         return Effect.sync(() => {
           reports.push(input);
@@ -123,6 +129,7 @@ describe("layer", () => {
     rpc.session = {};
     rpc.collection.mockReset().mockReturnValue(1);
     rpc.rejectNextReport = false;
+    rpc.delayNextProbe = false;
     rpc.timeoutNextProbe = false;
     navigation = "navigate";
     sessionStorage.clear();
@@ -473,6 +480,35 @@ describe("layer", () => {
         generation: 3,
         interactionSequence: 0,
       });
+    }),
+  );
+
+  it.effect("retains input during initial enrollment through a failed report", () =>
+    Effect.gen(function* () {
+      const entries = yield* SubscriptionRef.make(
+        new Map([[EnvironmentId.make("environment-reporter-test"), {}]]),
+      );
+      const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      rpc.delayNextProbe = true;
+      rpc.rejectNextReport = true;
+      yield* Layer.build(
+        layer.pipe(Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry))),
+      );
+      target.dispatchEvent(new TrustedInput("keydown"));
+      yield* TestClock.adjust("300 millis");
+      expect(rpc.collection).toHaveBeenCalledTimes(1);
+      expect(reports).toHaveLength(0);
+
+      target.dispatchEvent(new TrustedInput("keydown"));
+      yield* TestClock.adjust("1 second");
+      expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 1 });
+
+      yield* TestClock.adjust("25 seconds");
+      expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 1 });
+      expect(reports).toHaveLength(2);
     }),
   );
 
