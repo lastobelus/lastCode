@@ -55,6 +55,7 @@ const presentation = {
   creatorDescription: null,
   subagentLabel: null,
   relationshipDescription: null,
+  hoverHeading: null,
   relationshipLabel: null,
   relationshipUnavailableLabel: null,
 };

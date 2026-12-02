@@ -14494,5 +14494,8 @@
   "a553be36e93303cd": "Ready",
   "b32fa812eb35cbbc": "Thread tag suggestions",
   "6f692c4daea2bf31": "Threads with tag",
-  "55942afcead3cfd6": "Update thread tag"
+  "55942afcead3cfd6": "Update thread tag",
+  "ff789dc8fbc17661": "Unavailable thread ({id})",
+  "ab5093cfaea3c0ae": "Tags",
+  "eb4d7b1a1c68822a": "Tags…"
 }

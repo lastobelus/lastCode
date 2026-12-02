@@ -36,34 +36,27 @@ export function LastCodeThreadHoverDetails({
   onOpenPullRequest?: ComponentProps<typeof SidebarThreadHoverContent>["onOpenPullRequest"];
 }) {
   return (
-    <>
-      {familyPresentation.relationshipDescription ? (
-        <div className="px-(--floating-content-inset) pt-(--floating-content-inset) text-xs text-sidebar-muted-foreground">
-          {familyPresentation.relationshipDescription}
-        </div>
-      ) : null}
-
-      <SidebarThreadHoverContent
-        renderStatusGlyph={(status) => <LastCodeStatusGlyph status={status} />}
-        branchMismatch={sourceControl.branchMismatch}
-        environmentLabel={identity.threadEnvironmentLabel}
-        environmentIconColor={identity.environmentIconColor}
-        modelInstanceId={identity.modelInstanceId}
-        modelLabel={identity.modelLabel}
-        projectCwd={sourceControl.threadProjectCwd ?? projectCwdFallback}
-        projectFaviconPath={sourceControl.threadProject?.faviconPath ?? null}
-        projectTitle={sourceControl.threadProject?.title ?? null}
-        providerEntry={identity.providerEntry}
-        showInstanceBadge={identity.showInstanceBadge}
-        terminalProcessCount={processes.runningTerminalIds.length}
-        terminalStatus={processes.terminalStatus}
-        thread={thread}
-        threadStatus={threadStatus}
-        cleanupBlockerTitle={cleanupBlockerTitle}
-        showCleanup={!hasActiveAnnotation}
-        onOpenPullRequest={onOpenPullRequest}
-      />
-    </>
+    <SidebarThreadHoverContent
+      heading={familyPresentation.hoverHeading}
+      renderStatusGlyph={(status) => <LastCodeStatusGlyph status={status} />}
+      branchMismatch={sourceControl.branchMismatch}
+      environmentLabel={identity.threadEnvironmentLabel}
+      environmentIconColor={identity.environmentIconColor}
+      modelInstanceId={identity.modelInstanceId}
+      modelLabel={identity.modelLabel}
+      projectCwd={sourceControl.threadProjectCwd ?? projectCwdFallback}
+      projectFaviconPath={sourceControl.threadProject?.faviconPath ?? null}
+      projectTitle={sourceControl.threadProject?.title ?? null}
+      providerEntry={identity.providerEntry}
+      showInstanceBadge={identity.showInstanceBadge}
+      terminalProcessCount={processes.runningTerminalIds.length}
+      terminalStatus={processes.terminalStatus}
+      thread={thread}
+      threadStatus={threadStatus}
+      cleanupBlockerTitle={cleanupBlockerTitle}
+      showCleanup={!hasActiveAnnotation}
+      onOpenPullRequest={onOpenPullRequest}
+    />
   );
 }
 

@@ -32,7 +32,7 @@ export async function showThreadMenuWithTags<Action extends string>(
 ): Promise<Action | null> {
   const menu: readonly ContextMenuItem<Action | typeof EDIT_TAGS>[] = sidebarTagsEnabled(thread)
     ? [
-        { id: EDIT_TAGS, label: m(msg("Thread tags")), disabled: !canEditThreadTags(thread) },
+        { id: EDIT_TAGS, label: m(msg("Tags…")), disabled: !canEditThreadTags(thread) },
         ...items,
       ]
     : items;
