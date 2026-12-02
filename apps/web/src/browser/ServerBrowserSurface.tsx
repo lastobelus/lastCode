@@ -19,6 +19,7 @@ import {
 import type {
   EnvironmentId,
   PreviewStreamHostSetup,
+  PreviewThreadLink,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
 import {
@@ -194,7 +195,9 @@ export function ServerBrowserSurface(props: {
     return () => document.removeEventListener("visibilitychange", changed);
   }, []);
   const openThreadLink = useOpenBrowserThreadLink();
-  const threadLinkOpened = useEffectEvent((href: string) => openThreadLink(href, environmentId));
+  const threadLinkOpened = useEffectEvent((href: string, intent?: PreviewThreadLink["intent"]) =>
+    openThreadLink(href, environmentId, intent, visible ? { threadId, tabId } : undefined),
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);

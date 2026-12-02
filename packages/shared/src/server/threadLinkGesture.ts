@@ -1,3 +1,4 @@
+// @effect-diagnostics cryptoRandomUUID:off -- CDP callbacks run outside the Effect runtime.
 import { parseThreadLinkHref, THREAD_LINK_PROTOCOL } from "../threadLinks.ts";
 
 type Send = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -11,7 +12,7 @@ export function matchesThreadLinkPopup(announced: string | undefined, url: strin
 }
 
 export function createBrowserThreadLinkNavigation(
-  open: (href: string, kind: "navigation" | "window") => void,
+  open: (href: string, kind: "navigation" | "window", intentId?: string) => void | (() => void),
   world = "t3-thread-link-activation",
   declined: (href: string, kind: "navigation" | "window") => void = () => {},
 ) {
@@ -19,11 +20,19 @@ export function createBrowserThreadLinkNavigation(
   let scriptId: string | undefined;
   const activeFrames = new Set<string>();
   const contexts = new Map<number, string>();
+  let pending: { frameId: string; cancel: () => void } | undefined;
+  const cancelPending = () => {
+    const current = pending;
+    pending = undefined;
+    current?.cancel();
+  };
   return {
+    cancelPending,
     get active() {
       return activeFrames.size > 0;
     },
     async install(command: Send) {
+      cancelPending();
       const send = command;
       const tree = (await send("Page.getFrameTree")) as { frameTree: { frame: { id: string } } };
       mainFrameId = tree.frameTree.frame.id;
@@ -53,6 +62,7 @@ export function createBrowserThreadLinkNavigation(
     },
     receive(method: string, params: unknown) {
       if (method === "Runtime.executionContextsCleared") {
+        cancelPending();
         contexts.clear();
         activeFrames.clear();
       } else if (method === "Runtime.executionContextCreated") {
@@ -64,6 +74,7 @@ export function createBrowserThreadLinkNavigation(
       } else if (method === "Runtime.executionContextDestroyed") {
         const { executionContextId } = params as { executionContextId: number };
         const frameId = contexts.get(executionContextId);
+        if (frameId === pending?.frameId) cancelPending();
         if (frameId) activeFrames.delete(frameId);
         contexts.delete(executionContextId);
       } else if (method === "Runtime.bindingCalled") {
@@ -74,19 +85,48 @@ export function createBrowserThreadLinkNavigation(
         };
         const frameId = contexts.get(executionContextId);
         if (name !== "t3ThreadLinkGesture" || frameId === undefined) return;
-        if (payload === "active") activeFrames.add(frameId);
-        else activeFrames.delete(frameId);
+        if (payload === "active") {
+          cancelPending();
+          activeFrames.add(frameId);
+          return true;
+        } else activeFrames.delete(frameId);
       } else if (method === "Page.windowOpen") {
-        const { url, userGesture } = params as { url: string; userGesture: boolean };
+        const { url, userGesture, windowName, windowFeatures } = params as {
+          url: string;
+          userGesture: boolean;
+          windowName?: string;
+          windowFeatures?: string[];
+        };
         if (!parseThreadLinkHref(url)) return;
+        if (windowName === "t3-wait-for-thread") {
+          const frameId = activeFrames.values().next().value;
+          // The named invocation only reserves one exact native destination during
+          // the original event. The page never supplies a completion message.
+          if (
+            userGesture &&
+            activeFrames.size === 1 &&
+            frameId !== undefined &&
+            windowFeatures?.includes("noopener") &&
+            url.startsWith(`${THREAD_LINK_PROTOCOL}://v2/`)
+          ) {
+            activeFrames.delete(frameId);
+            const cancel = open(url, "window", crypto.randomUUID());
+            if (cancel) pending = { frameId, cancel };
+          }
+          return;
+        }
         if (userGesture && activeFrames.size > 0) open(url, "window");
         else declined(url, "window");
+      } else if (method === "Page.navigatedWithinDocument") {
+        const { frameId } = params as { frameId: string };
+        if (frameId === mainFrameId || frameId === pending?.frameId) cancelPending();
       } else if (method === "Page.frameRequestedNavigation") {
         const { frameId, disposition, url } = params as {
           frameId: string;
           disposition: string;
           url: string;
         };
+        if (frameId === mainFrameId || frameId === pending?.frameId) cancelPending();
         if (frameId !== mainFrameId || disposition !== "currentTab" || !parseThreadLinkHref(url))
           return;
         if (activeFrames.size > 0) open(url, "navigation");

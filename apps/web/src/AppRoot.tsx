@@ -13,9 +13,7 @@ export function AppRoot({ router }: { readonly router: AppRouter }) {
     <I18nProvider>
       <AppAtomRegistryProvider>
         <RouterProvider router={router} />
-        <ElectronBrowserHost
-          onThreadLink={(href, environmentId) => openBrowserThreadLink(router, href, environmentId)}
-        />
+        <ElectronBrowserHost onThreadLink={(...args) => openBrowserThreadLink(router, ...args)} />
         <QuitHoldOverlay />
       </AppAtomRegistryProvider>
     </I18nProvider>

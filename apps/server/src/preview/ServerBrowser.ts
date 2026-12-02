@@ -48,6 +48,7 @@ import {
   type PreviewEvent,
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
+  type PreviewThreadLink,
   type PreviewViewportSetting,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -372,7 +373,7 @@ export type ServerBrowserViewerOutput =
     }
   | { readonly _tag: "selectMenuClosed"; readonly id: string }
   | { readonly _tag: "popup"; readonly tabId: string }
-  | { readonly _tag: "threadLink"; readonly href: string }
+  | ({ readonly _tag: "threadLink" } & PreviewThreadLink)
   | {
       readonly _tag: "download";
       readonly id: string;
@@ -1874,12 +1875,21 @@ const make = Effect.gen(function* () {
       page,
       cdp,
       desktop !== null,
-      (href) => {
+      (href, _kind, intentId) => {
         if (tab.closing || tab.agentOperating) return false;
-        if (tab.threadLinkViewer) tab.threadLinkViewer.push({ _tag: "threadLink", href });
-        else if (desktop && tab.nativePresented) runFork(desktopChannel.openThreadLink(tab, href));
-        else return false;
-        return true;
+        const viewer = tab.threadLinkViewer;
+        if (!viewer && !(desktop && tab.nativePresented)) return false;
+        const send = (intent?: PreviewThreadLink["intent"]) => {
+          if (viewer) viewer.push({ _tag: "threadLink", href, ...(intent && { intent }) });
+          else if (intent) runFork(desktopChannel.openThreadLink(tab, href, intent));
+          else runFork(desktopChannel.openThreadLink(tab, href));
+        };
+        if (!intentId) {
+          send();
+          return true;
+        }
+        send({ id: intentId, state: "pending" });
+        return () => send({ id: intentId, state: "cancelled" });
       },
       (popup) => {
         blockedThreadPopups.add(popup);

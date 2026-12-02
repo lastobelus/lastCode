@@ -1,0 +1,100 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ThreadId, type EnvironmentId, type PreviewThreadLink } from "@t3tools/contracts";
+import { parseThreadLinkReference } from "@t3tools/shared/threadLinks";
+
+import { previewStateAtom } from "~/previewStateStore";
+import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
+import type { AppRouter } from "~/router";
+import { appAtomRegistry, subscribeAtomChanges } from "~/rpc/atomRegistry";
+import { environmentThreadShells } from "~/state/threads";
+import { isThreadRoutePathname, safeThreadRouteParams } from "~/threadRoutes";
+
+const WAIT_MS = 30_000;
+const pendingByRouter = new WeakMap<AppRouter, { id: string; cancel: () => void }>();
+
+export interface BrowserThreadLinkSource {
+  readonly threadId: string;
+  readonly tabId: string;
+}
+
+export function handleBrowserThreadLinkIntent(
+  router: AppRouter,
+  href: string,
+  environmentId: EnvironmentId,
+  intent: PreviewThreadLink["intent"],
+  source: BrowserThreadLinkSource | undefined,
+): boolean {
+  const previous = pendingByRouter.get(router);
+  if (intent?.state === "cancelled") {
+    if (previous?.id === intent.id) previous.cancel();
+    return true;
+  }
+  previous?.cancel();
+  if (!intent) return false;
+  const target = parseThreadLinkReference(href);
+  if (!source || target?.version !== 2 || target.environmentId === undefined) return true;
+  const ref = { environmentId: target.environmentId, threadId: target.threadId };
+  const params = safeThreadRouteParams(router, ref);
+  if (!params || document.visibilityState !== "visible") return true;
+
+  const sourceRef = { environmentId, threadId: ThreadId.make(source.threadId) };
+  if (!isThreadRoutePathname(router.history.location.pathname, sourceRef)) return true;
+  const previewAtom = previewStateAtom(scopedThreadKey(sourceRef));
+  const preview = appAtomRegistry.get(previewAtom);
+  if (!preview.sessions[source.tabId] || preview.activeTabId !== source.tabId) return true;
+  const panelRef = rightPanelHostRef(sourceRef);
+  const panelRevision = useRightPanelStore.getState().getUserActionRevision(panelRef);
+  const shellAtom = environmentThreadShells.threadShellAtom(ref);
+  const deadline = performance.now() + WAIT_MS;
+  const cleanup: Array<() => void> = [];
+  const cancel = () => {
+    if (pendingByRouter.get(router)?.cancel !== cancel) return;
+    pendingByRouter.delete(router);
+    for (const stop of cleanup) stop();
+  };
+  pendingByRouter.set(router, { id: intent.id, cancel });
+  const check = () => {
+    if (pendingByRouter.get(router)?.cancel !== cancel) return;
+    const current = appAtomRegistry.get(previewAtom);
+    if (
+      performance.now() >= deadline ||
+      current.serverEpoch !== preview.serverEpoch ||
+      current.activeTabId !== source.tabId ||
+      !current.sessions[source.tabId] ||
+      useRightPanelStore.getState().getUserActionRevision(panelRef) !== panelRevision
+    ) {
+      cancel();
+      return;
+    }
+    const thread = appAtomRegistry.get(shellAtom);
+    if (
+      thread?.connectionPhase === "connected" &&
+      thread.deletedAt === null &&
+      thread.archivedAt === null
+    ) {
+      cancel();
+      void router.navigate({ to: "/$environmentId/$threadId", params });
+    }
+  };
+  const cancelOnInput = (event: Event) => {
+    if (event.isTrusted) cancel();
+  };
+  window.addEventListener("pointerdown", cancelOnInput, true);
+  window.addEventListener("keydown", cancelOnInput, true);
+  window.addEventListener("blur", cancel);
+  document.addEventListener("visibilitychange", cancel);
+  const timeout = setTimeout(cancel, WAIT_MS);
+  cleanup.push(
+    () => window.removeEventListener("pointerdown", cancelOnInput, true),
+    () => window.removeEventListener("keydown", cancelOnInput, true),
+    () => window.removeEventListener("blur", cancel),
+    () => document.removeEventListener("visibilitychange", cancel),
+    () => clearTimeout(timeout),
+    router.history.subscribe(cancel),
+    useRightPanelStore.subscribe(check),
+    subscribeAtomChanges(previewAtom, check),
+    subscribeAtomChanges(shellAtom, check),
+  );
+  check();
+  return true;
+}

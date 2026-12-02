@@ -139,6 +139,49 @@ it("does not open a delayed navigation after an unrelated trusted click", async 
   }
 });
 
+it("reserves one exact destination from a sandboxed click until the activating frame leaves", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    const cdp = await context.newCDPSession(page);
+    const shell = "https://shell.example.test/";
+    const frame = "https://frame.example.test/";
+    await context.route(shell, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<iframe sandbox="allow-scripts allow-forms allow-popups" src="${frame}"></iframe>`,
+      }),
+    );
+    await context.route(frame, (route) =>
+      route.fulfill({
+        contentType: "text/html",
+        body: `<button onclick="window.open('${href}', 't3-wait-for-thread', 'noopener')">Launch</button>`,
+      }),
+    );
+    await page.goto(shell);
+    const armed = Promise.withResolvers<{ href: string; intentId: string | undefined }>();
+    const cancelled = Promise.withResolvers<void>();
+    await installThreadLinkNavigation(
+      page,
+      cdp,
+      false,
+      (href, _kind, intentId) => {
+        armed.resolve({ href, intentId });
+        return cancelled.resolve;
+      },
+      () => {},
+    );
+    await page.frameLocator("iframe").getByRole("button", { name: "Launch" }).click();
+    expect(await armed.promise).toEqual({ href, intentId: expect.any(String) });
+    expect(page.url()).toBe(shell);
+    await page.locator("iframe").evaluate((iframe) => iframe.remove());
+    await cancelled.promise;
+  } finally {
+    await browser.close();
+  }
+});
+
 it("preserves HTTP caching and lets typed or agent-loaded hosted documents load", async () => {
   let assetRequests = 0;
   const server = NodeHttp.createServer((request, response) => {

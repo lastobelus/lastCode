@@ -6,12 +6,20 @@ import { browserThreadLinkTarget } from "@t3tools/shared/threadLinks";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
+import {
+  handleBrowserThreadLinkIntent,
+  type BrowserThreadLinkSource,
+} from "./browserThreadLinkIntent";
+import type { PreviewThreadLink } from "@t3tools/contracts";
 
 export function openBrowserThreadLink(
   router: AppRouter,
   href: string,
   environmentId: EnvironmentId,
+  intent?: PreviewThreadLink["intent"],
+  source?: BrowserThreadLinkSource,
 ) {
+  if (handleBrowserThreadLinkIntent(router, href, environmentId, intent, source)) return;
   const target = browserThreadLinkTarget(
     href,
     environmentId,
@@ -23,6 +31,10 @@ export function openBrowserThreadLink(
 
 export function useOpenBrowserThreadLink() {
   const router = useRouter();
-  return (href: string, environmentId: EnvironmentId) =>
-    openBrowserThreadLink(router, href, environmentId);
+  return (
+    href: string,
+    environmentId: EnvironmentId,
+    intent?: PreviewThreadLink["intent"],
+    source?: BrowserThreadLinkSource,
+  ) => openBrowserThreadLink(router, href, environmentId, intent, source);
 }

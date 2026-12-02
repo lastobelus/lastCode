@@ -152,7 +152,7 @@ const makeDebuggee = (
   const debuggee = Object.assign(emitter, {
     sendCommand: (
       method: string,
-      params?: { id?: number; enabled?: boolean; state?: string },
+      params?: { id?: number; enabled?: boolean; state?: string; filter?: unknown },
       sessionId?: string,
     ) =>
       new Promise((resolve, reject) => {
@@ -162,6 +162,10 @@ const makeDebuggee = (
         }
         if (method === "Page.getFrameTree") {
           resolve({ frameTree: { frame: { id: "main" } } });
+          return;
+        }
+        if (method === "Target.setAutoAttach" && params?.filter !== undefined) {
+          resolve({});
           return;
         }
         if (

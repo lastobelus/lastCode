@@ -18,7 +18,7 @@ export async function installThreadLinkNavigation(
   page: Page,
   cdp: CDPSession,
   native: boolean,
-  open: (href: string, kind: "navigation" | "window") => boolean,
+  open: (href: string, kind: "navigation" | "window", intentId?: string) => boolean | (() => void),
   blockPopup: (popup: Page) => void,
   documentHandlers: ReadonlyArray<DocumentNavigationHandler> = [],
   options?: { readonly handleAuthRequests?: boolean },
@@ -34,13 +34,15 @@ export async function installThreadLinkNavigation(
       void page.goto(href).catch(() => undefined);
   };
   const navigation = createBrowserThreadLinkNavigation(
-    (href, kind) => {
-      if (!open(href, kind)) {
+    (href, kind, intentId) => {
+      const delivery = intentId ? open(href, kind, intentId) : open(href, kind);
+      if (!delivery) {
         resumeDeclined(href, kind);
         return;
       }
       if (kind === "window") windowHref = href;
       else announced.add(href);
+      if (typeof delivery === "function") return delivery;
     },
     "t3-thread-link-activation",
     resumeDeclined,
@@ -51,6 +53,7 @@ export async function installThreadLinkNavigation(
     "Runtime.executionContextsCleared",
     "Runtime.bindingCalled",
     "Page.windowOpen",
+    "Page.navigatedWithinDocument",
     "Page.frameRequestedNavigation",
   ] as const)
     cdp.on(event, (params) => {

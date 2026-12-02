@@ -11,6 +11,7 @@ import {
   type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationProfiles,
   type PreviewViewportSetting,
+  type PreviewThreadLink,
   type PreviewZoomFactor,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
@@ -179,7 +180,11 @@ export class DesktopBrowserChannel extends Context.Service<
       DesktopBrowserTransportError
     >;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
-    readonly openThreadLink: (key: DesktopTabKey, href: string) => Effect.Effect<void>;
+    readonly openThreadLink: (
+      key: DesktopTabKey,
+      href: string,
+      intent?: PreviewThreadLink["intent"],
+    ) => Effect.Effect<void>;
     readonly pointer: (
       key: DesktopTabKey,
       pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
@@ -1417,9 +1422,15 @@ const make = Effect.gen(function* () {
         { discard: true },
       );
     }),
-    openThreadLink: Effect.fn("DesktopBrowserChannel.openThreadLink")(function (key, href) {
+    openThreadLink: Effect.fn("DesktopBrowserChannel.openThreadLink")(function (key, href, intent) {
       return command(
-        { type: "threadLink", threadId: key.threadId, tabId: key.tabId, href },
+        {
+          type: "threadLink",
+          threadId: key.threadId,
+          tabId: key.tabId,
+          href,
+          ...(intent && { intent }),
+        },
         key.desktopHostId,
       );
     }),
