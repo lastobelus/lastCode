@@ -64,6 +64,19 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lib/lastcode-installable-tag.ts",
 ] as const;
 
+function copyFixtureRuntime(taskRoot: string, repo: string): void {
+  for (const path of FIXTURE_RUNTIME_PATHS) {
+    const target = NodePath.join(repo, path);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
+  }
+  NodeFS.cpSync(
+    NodePath.join(taskRoot, "scripts/lastcode-checkpoint"),
+    NodePath.join(repo, "scripts/lastcode-checkpoint"),
+    { recursive: true },
+  );
+}
+
 function git(repo: string, args: ReadonlyArray<string>, input?: string): string {
   return NodeChildProcess.execFileSync("git", args, {
     cwd: repo,
@@ -188,11 +201,7 @@ function initFixture(): Fixture {
   );
   NodeFS.mkdirSync(repo);
   git(repo, ["init", "--quiet", "--initial-branch=fixture"]);
-  for (const path of FIXTURE_RUNTIME_PATHS) {
-    const target = NodePath.join(repo, path);
-    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
-  }
+  copyFixtureRuntime(taskRoot, repo);
   write(repo, "pnpm-workspace.yaml", "packages:\n  - fixtures/*\n");
   for (const [index, name] of FULL_CI_ANCHOR_WORKSPACES.entries()) {
     write(

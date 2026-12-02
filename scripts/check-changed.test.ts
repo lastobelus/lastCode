@@ -63,6 +63,12 @@ describe("check:changed", () => {
     assert.deepStrictEqual(crossFileTests(["packages/shared/src/String.ts"]), []);
   });
 
+  it("checks checkpoint behavior when only an extracted module changes", () => {
+    assert.deepStrictEqual(crossFileTests(["scripts/lastcode-checkpoint/nightly.ts"]), [
+      "scripts/lastcode-checkpoint.test.ts",
+    ]);
+  });
+
   it("checks the pre-preview migration ledger when the registry changes", () => {
     assert.deepStrictEqual(crossFileTests(["apps/server/src/persistence/Migrations.ts"]), [
       "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
