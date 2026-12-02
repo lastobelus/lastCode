@@ -1,3 +1,4 @@
+import { composerFormattingDelimiterForShortcut } from "../../lastcodeComposerSourceShortcuts";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -34,6 +35,7 @@ const SIDE_CHAT_PANE_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+const promptSnippetsOpen = () => document.querySelector("[data-prompt-snippets]") !== null;
 
 // Composer popups portal out of the side chat pane, so DOM ancestry cannot name their chat;
 // the embedded pane that last took focus or a pointer press owns them instead.
@@ -115,7 +117,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen()) return;
+    if (!input.enabled || isCommandPaletteOpen() || promptSnippetsOpen()) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
@@ -132,6 +134,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.stopPropagation();
       return;
     }
+
+    if (
+      composerFormattingDelimiterForShortcut(event) &&
+      event.target instanceof HTMLElement &&
+      event.target.closest('[data-composer-rich-text="true"]')
+    )
+      return;
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
       context: shortcutContext,
@@ -167,6 +176,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
+      promptSnippetsOpen() ||
       (sideChatOwnerFor(event.target) !== null) !== embedded
     )
       return;
@@ -178,7 +188,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     input.closeThreadFind();
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || isCommandPaletteOpen() || promptSnippetsOpen()) return;
     if (sideChatOwnerFor(event.target) !== pane) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {
       context: input.getShortcutContext(event.target),

@@ -1881,6 +1881,83 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "thread-archive-family": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Inspected thread archive choices ${{ count }} time`, other: part`Inspected thread archive choices ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to inspect thread archive choices ${{ count }} time`, other: part`Tried to inspect thread archive choices ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "thread-repair": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Opened repair conversations ${{ count }} time`, other: part`Opened repair conversations ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to open repair conversations ${{ count }} time`, other: part`Tried to open repair conversations ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "environment-pause-status": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Checked environment pause status ${{ count }} time`, other: part`Checked environment pause status ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to check environment pause status ${{ count }} time`, other: part`Tried to check environment pause status ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "environment-pause-start": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Requested environment pause ${{ count }} time`, other: part`Requested environment pause ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to request environment pause ${{ count }} time`, other: part`Tried to request environment pause ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "environment-pause-retry": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Retried environment pause deliveries ${{ count }} time`, other: part`Retried environment pause deliveries ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to retry environment pause deliveries ${{ count }} time`, other: part`Tried to retry environment pause deliveries ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "environment-pause-resume": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Requested environment resume ${{ count }} time`, other: part`Requested environment resume ${{ count }} times` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to request environment resume ${{ count }} time`, other: part`Tried to request environment resume ${{ count }} times` })}`,
+          );
+      break;
+    }
+    case "thread-recover": {
+      const count = countEntities(threadIds);
+      label = done
+        ? resolve(
+            msg`${plural({ count }, { one: part`Requested recovery of ${{ count }} thread`, other: part`Requested recovery of ${{ count }} threads` })}`,
+          )
+        : resolve(
+            msg`${plural({ count }, { one: part`Tried to request recovery of ${{ count }} thread`, other: part`Tried to request recovery of ${{ count }} threads` })}`,
+          );
+      break;
+    }
     case "attachment-send": {
       const messages = new Map<string, (typeof selected)[number]>();
       selected.forEach((call, index) =>

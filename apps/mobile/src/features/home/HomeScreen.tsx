@@ -1,5 +1,6 @@
 import { useGT, useMessages } from "gt-react-native";
 
+import { useTagSidebar } from "../lastcode/thread-tags/TagSidebar";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -73,6 +74,7 @@ import { threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { threadShellIsVisible } from "@t3tools/client-runtime/state/models";
 import { useQueuedThreadKeys } from "../../state/use-thread-outbox";
 import { useThreadRowLayout } from "../threads/thread-row-layout";
 import {
@@ -116,6 +118,7 @@ interface HomeScreenProps {
   readonly visible: boolean;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly orderCandidates?: ReadonlyArray<EnvironmentThreadShell> | undefined;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly catalogState: WorkspaceState;
   readonly savedConnectionsById: Readonly<Record<string, SavedRemoteConnection>>;
@@ -365,6 +368,13 @@ export function HomeScreen(props: HomeScreenProps) {
       : { projectIds: v2ScopedProjectGroup.projectRefs.map((ref) => ref.projectId) },
   );
   const threadSearchMatchByKey = useThreadListSearchMatches(props.threads, threadSearch);
+  const tagSidebar = useTagSidebar(
+    v2ScopedProjectGroup === null
+      ? searchEnvironmentIds.map((environmentId) => ({ environmentId }))
+      : v2ScopedProjectGroup.projectRefs,
+    props.onSelectThread,
+    props.searchQuery,
+  );
   const v2ProjectTitleByProjectKey = new Map(
     projectScopes.flatMap((scope) =>
       scope.projectRefs.map(
@@ -419,6 +429,7 @@ export function HomeScreen(props: HomeScreenProps) {
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     titleRegenerationEnvironmentIds,
+    persistenceEnvironmentIds,
   } = listEnvironments;
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(snoozePresetsByEnvironmentId, now);
@@ -431,6 +442,7 @@ export function HomeScreen(props: HomeScreenProps) {
     olderSettledShelf,
   } = useThreadListV2({
     threads: props.threads,
+    orderCandidates: props.orderCandidates,
     pendingTasks: props.pendingTasks,
     environmentId: props.selectedEnvironmentId,
     projectRefs: v2ScopedProjectGroup === null ? null : v2ScopedProjectGroup.projectRefs,
@@ -466,7 +478,11 @@ export function HomeScreen(props: HomeScreenProps) {
     }
     onSelectThread(thread);
   };
-  useThreadJumpShortcuts(threadListV2Items, selectThread, props.onSelectPendingTask);
+  useThreadJumpShortcuts(
+    tagSidebar.active ? [] : threadListV2Items,
+    selectThread,
+    props.onSelectPendingTask,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the list's visible range after commit to enable swipe gestures on those rows
   useEffect(() => {
     if (swipeEnabled) activateVisibleRows(threadListV2Items);
@@ -594,6 +610,7 @@ export function HomeScreen(props: HomeScreenProps) {
         triageOnly={rowPermissions.triageOnly}
         canShareWithGuest={rowPermissions.canShareWithGuest}
         canMoveThreads={rowPermissions.canMoveThreads}
+        persistenceSupported={persistenceEnvironmentIds.has(thread.environmentId)}
         settlementSupported={settlementEnvironmentIds.has(thread.environmentId)}
         onSettleThread={handleSettleThread}
         snoozeSupported={snoozeEnvironmentIds.has(thread.environmentId)}
@@ -640,7 +657,7 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   const hasAnyThreads =
-    props.threads.some((thread) => thread.archivedAt === null) ||
+    props.threads.some(threadShellIsVisible) ||
     props.pendingTasks.length > 0 ||
     threadListV2Layout.settledCount > 0;
   // A hidden list gets no layout, so it never reports its rows as laid out.
@@ -709,6 +726,7 @@ export function HomeScreen(props: HomeScreenProps) {
   const v2ListHeader = (
     <>
       {listHeader}
+      {tagSidebar.control}
       {Platform.OS === "ios" && workspace ? (
         <ThreadListFilters
           gutter={sidebarSurface ? 8 : 0}
@@ -772,6 +790,13 @@ export function HomeScreen(props: HomeScreenProps) {
       />
     );
 
+  if (tagSidebar.active)
+    return (
+      <View className={containerClassName}>
+        <ScreenContent surface="screen">{tagSidebar.results(v2ListHeader)}</ScreenContent>
+      </View>
+    );
+
   if (Platform.OS === "android" && threadListV2Items.length === 0) {
     return (
       <ScreenContent surface="screen">
@@ -779,6 +804,7 @@ export function HomeScreen(props: HomeScreenProps) {
           className="flex-1 items-center justify-center px-4"
           style={{ paddingBottom: insets.bottom }}
         >
+          {tagSidebar.control}
           {v2ListEmpty}
         </View>
       </ScreenContent>

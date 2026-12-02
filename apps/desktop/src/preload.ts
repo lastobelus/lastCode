@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopOwnerActivityState,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -104,6 +105,15 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  getOwnerActivityState: () => ipcRenderer.invoke(IpcChannels.GET_OWNER_ACTIVITY_STATE_CHANNEL),
+  onOwnerActivityChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: DesktopOwnerActivityState) =>
+      listener(state);
+    ipcRenderer.on(IpcChannels.OWNER_ACTIVITY_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.OWNER_ACTIVITY_CHANGED_CHANNEL, handler);
+    };
+  },
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {
@@ -354,7 +364,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   importT3Settings: () => ipcRenderer.invoke(IpcChannels.LASTCODE_SETTINGS_IMPORT_CHANNEL),
   setUpdateChannel: (channel, minimumVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_SET_CHANNEL_CHANNEL, { channel, minimumVersion }),
-  checkForUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_CHECK_CHANNEL),
+  checkForUpdate: (options) => ipcRenderer.invoke(IpcChannels.UPDATE_CHECK_CHANNEL, options),
   downloadUpdate: () => ipcRenderer.invoke(IpcChannels.UPDATE_DOWNLOAD_CHANNEL),
   installUpdate: (expectedVersion) =>
     ipcRenderer.invoke(IpcChannels.UPDATE_INSTALL_CHANNEL, expectedVersion),
@@ -407,6 +417,18 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
   },
   preview: {
+    onBrowserRendererRequest: (listener) => {
+      const wrappedListener = (
+        _event: Electron.IpcRendererEvent,
+        input: Parameters<typeof listener>[0],
+      ) => listener(input);
+      ipcRenderer.on(IpcChannels.DESKTOP_BROWSER_RENDERER_REQUEST_CHANNEL, wrappedListener);
+      return () =>
+        ipcRenderer.removeListener(
+          IpcChannels.DESKTOP_BROWSER_RENDERER_REQUEST_CHANNEL,
+          wrappedListener,
+        );
+    },
     browserSurfaceResponse: (response) =>
       ipcRenderer.invoke(IpcChannels.DESKTOP_BROWSER_SURFACE_RESPONSE_CHANNEL, response),
     browserPresentation: (input) =>
@@ -425,6 +447,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     },
     browserCommand: (input) =>
       ipcRenderer.invoke(IpcChannels.DESKTOP_BROWSER_COMMAND_CHANNEL, input),
+    bindBrowserEnvironment: (input) =>
+      ipcRenderer.invoke(IpcChannels.DESKTOP_BROWSER_ENVIRONMENT_CHANNEL, input),
     onBrowserEvent: (listener) => {
       const wrappedListener = (
         _event: Electron.IpcRendererEvent,

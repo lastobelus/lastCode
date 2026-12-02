@@ -163,7 +163,6 @@ it.each([
   const settled = deferred<void>();
   const input = {
     environmentId: thread.environmentId,
-    linkedEnvironments: new Map(),
     activeThread: undefined,
     activeThreadId: isQuestion ? thread.threadId : null,
     composerDraftTarget: target,
@@ -369,7 +368,6 @@ it.each(["same", "other-environment"] as const)(
       <Harness
         input={{
           environmentId,
-          linkedEnvironments: new Map([[otherEnvironmentId, "Other machine"]]),
           activeThread: undefined,
           activeThreadId: null,
           composerDraftTarget: target,
@@ -448,7 +446,6 @@ it("points a pasted terminal excerpt at the draft's own chip when the same rows 
     <Harness
       input={{
         environmentId: thread.environmentId,
-        linkedEnvironments: new Map(),
         activeThread: undefined,
         activeThreadId: thread.threadId,
         composerDraftTarget: thread,
@@ -533,7 +530,6 @@ it.each([
       <Harness
         input={{
           environmentId: EnvironmentId.make("clipboard-target"),
-          linkedEnvironments: new Map(),
           activeThread: undefined,
           activeThreadId: null,
           composerDraftTarget: target,

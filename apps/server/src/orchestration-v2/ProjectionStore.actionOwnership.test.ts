@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   EventId,
@@ -67,7 +68,9 @@ function thread(id: ThreadId): OrchestrationV2AppThread {
 for (const [name, layer] of [
   [
     "saved SQL projections",
-    ProjectionStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+    ProjectionStore.layer.pipe(
+      Layer.provide(Layer.merge(SqlitePersistence.layerMemory, NodeCrypto.layerDigest)),
+    ),
   ],
 ] as const) {
   it.layer(layer)(name, (it) => {

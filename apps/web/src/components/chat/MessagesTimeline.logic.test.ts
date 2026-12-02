@@ -26,11 +26,9 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { MessageId, RunId } from "@t3tools/contracts";
 import {
   isActionResumeResultMessage,
-  shouldCollapseUserMessage,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   timelineTurnFoldRunIdsByEntryId,
@@ -3168,12 +3166,13 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
+      expandRun = true,
     ) =>
       deriveMessagesTimelineRows({
         timelineEntries,
-        expandedRunIds: new Set([runId]),
+        expandedRunIds: expandRun ? new Set([runId]) : new Set(),
         isWorking: latestRun !== undefined,
         ...(latestRun ? { latestRun } : {}),
         turnDiffSummaries: [],
@@ -3191,6 +3190,32 @@ describe("v2 run and attempt history", () => {
     ]);
     expect(rows([user, failed, final], "hideAll")).toEqual(["user", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    const retryNotice: TimelineEntry = {
+      id: "retry-notice",
+      kind: "work",
+      createdAt: at(10),
+      entry: {
+        id: "retry-notice",
+        createdAt: at(10),
+        runId,
+        label: "Scheduled retry",
+        tone: "info",
+        itemType: "error",
+        toolLifecycleStatus: "completed",
+        projectedItem: {
+          item: {
+            type: "error",
+            status: "completed",
+            failure: { code: "codexModelProviderRateLimited" },
+            retry: { attempt: 1, maxAttempts: 5, retryDelayMs: 540_000 },
+          },
+        } as OrchestrationV2ProjectedTurnItem,
+      },
+    };
+    expect(rows([user, retryNotice, final], "zen")).toEqual(["user", "retry-notice", "final"]);
+    const retryTurn = [user, step, passed, retryNotice, command("next", "completed", 11)];
+    expect(rows(retryTurn, "showAll", running)).toContain("retry-notice");
+    expect(rows([...retryTurn, final], "showAll", undefined, false)).toContain("retry-notice");
     const [steer, answer] = [
       message("steer", "user", 4, "steer"),
       message("answer", "assistant", 7),
@@ -5457,27 +5482,6 @@ it("updates cached rows whose spacing or setup handoff changed without new conte
     cached,
   );
   expect(next.result).toEqual([{ ...setup, embedded: true }, settledWorking]);
-});
-
-describe("shouldCollapseUserMessage", () => {
-  it("measures a quote chip by its label, not its encoded link", () => {
-    const quote = "A long assistant paragraph that the user quoted. ".repeat(40);
-    const citation = serializeAssistantCitation({
-      version: 1,
-      environmentId: EnvironmentId.make("environment"),
-      threadId: ThreadId.make("thread"),
-      messageId: MessageId.make("source"),
-      text: quote,
-      comment: "Why does this matter?",
-      start: 0,
-      end: quote.length,
-      prefix: "",
-      suffix: "",
-    });
-
-    expect(shouldCollapseUserMessage(`${citation} Can you expand on this?`)).toBe(false);
-    expect(shouldCollapseUserMessage(`${citation} ${"More text. ".repeat(60)}`)).toBe(true);
-  });
 });
 
 describe("V2 Action result attribution", () => {

@@ -1,3 +1,4 @@
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -22,6 +23,8 @@ import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
+  threadRuntimeBlocksMarkUnread,
+  threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/models";
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -48,6 +51,7 @@ import {
 } from "react-native";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 
+import { m as resolveMessage } from "../../i18n/messages";
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -83,10 +87,13 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import {
+  LINKED_ARCHIVE_STATUS_ACTION,
+  showLastCodeLinkedArchiveStatus,
+} from "../archive/lastCodeLinkedArchiveRecovery";
 import { buildThreadTitleRegenerationMenuItems } from "./thread-title-regeneration-menu";
 import { useCanMoveThreadWorkspace } from "./useThreadWorkspace";
 import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadIntoProject";
-import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   threadListV2ShowMoreAccessibilityLabel,
@@ -114,7 +121,10 @@ import {
   withThreadMenuDividers,
 } from "./thread-persistence-menu";
 import { resolveWorktreeCleanupStatus, shouldShowActionWaitingIndicator } from "./thread-status";
-import { presentThreadArchive } from "@t3tools/client-runtime/state/thread-archive";
+import {
+  LINKED_ARCHIVE_STATUS_LABEL,
+  presentThreadArchive,
+} from "@t3tools/client-runtime/state/thread-archive";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
   ThreadHostPressureIcon,
@@ -156,10 +166,10 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
   },
-  archiving: { label: "Archiving…", className: "text-muted-foreground" },
-  "archive-failed": { label: "Archive failed", className: "text-warning-foreground" },
-  "not-responding": { label: "Not responding", className: "text-warning-foreground" },
-  "needs-repair": { label: "Needs repair", className: "text-warning-foreground" },
+  archiving: { label: msg("Archiving…"), className: "text-muted-foreground" },
+  "archive-failed": { label: msg("Archive failed"), className: "text-warning-foreground" },
+  "not-responding": { label: msg("Not responding"), className: "text-warning-foreground" },
+  "needs-repair": { label: msg("Needs repair"), className: "text-warning-foreground" },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield",
@@ -210,6 +220,12 @@ const DONE_STATUS_LABEL: StatusLabel = {
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
 
+const UNREAD_STATUS_LABEL = {
+  ...DONE_STATUS_LABEL,
+  label: msg("Unread"),
+  icon: "circle.fill",
+} satisfies StatusLabel;
+
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
   fontFamily: Platform.OS === "ios" ? "System" : "sans-serif",
@@ -256,6 +272,7 @@ export type ThreadRowStatusValue =
   | {
       readonly kind: "run";
       readonly label: StatusLabel;
+      readonly labelText?: string | null;
       /** When the timer after the label started, or null for no timer. */
       readonly timerStartedAt: string | null;
     };
@@ -319,7 +336,7 @@ export function ThreadRowStatus(props: {
           selected ? selectedThreadRowColors.foregroundClassName : label.className,
         )}
       >
-        {label.label === null ? null : m(label.label)}
+        {value.labelText ?? (label.label === null ? null : m(label.label))}
         {value.timerStartedAt === null ? null : (
           <ThreadListV2Duration
             environmentId={props.environmentId}
@@ -383,9 +400,13 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
   },
 ];
 
-const FAILED_CLEANUP_MENU_ACTIONS: MenuAction[] = [
-  { id: "retry-worktree-cleanup", title: "Retry", image: "arrow.clockwise" },
-  { id: "keep-worktree", title: "Keep worktree", image: "externaldrive" },
+const FAILED_CLEANUP_MENU_ACTIONS: UnresolvedMenuAction[] = [
+  {
+    id: "retry-worktree-cleanup",
+    title: msg({ context: "retry worktree cleanup" })`Retry`,
+    image: "arrow.clockwise",
+  },
+  { id: "keep-worktree", title: msg("Keep worktree"), image: "externaldrive" },
 ];
 
 function ThreadListV2Section(props: {
@@ -1101,32 +1122,33 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     theme[sidebarPane ? "--color-drawer-foreground-muted" : "--color-foreground-muted"];
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
-  const archiveStatus = presentThreadArchive(thread);
+  const archiveStatus = presentThreadArchive(thread, m);
   const showActionWaitingIndicator = shouldShowActionWaitingIndicator(thread, status);
-  const cleanupStatus = resolveWorktreeCleanupStatus(thread);
+  const cleanupStatus = resolveWorktreeCleanupStatus(thread, m);
   // "Done" marks a completion the user has not opened yet — same emerald
   // label as the web sidebar, sourced from the server-side visited watermark
   // so checking a thread on any device clears it everywhere.
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isRevealUnread =
+    status === "ready" && isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt);
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const statusEntry: StatusLabel | undefined =
-    cleanupStatus
-      ? { label: cleanupStatus.label, className: cleanupStatus.textClassName }
-      : status === "waiting" && actionPresentation?.state === "waiting"
-        ? {
-            ...STATUS_LABEL_BY_STATUS.waiting!,
-            label: "Action",
-            className: "text-warning-foreground",
-            iconTintClassName: "accent-warning-foreground",
-          }
+  const statusEntry: StatusLabel | undefined = cleanupStatus
+    ? { label: cleanupStatus.label, className: cleanupStatus.textClassName }
+    : status === "waiting" && actionPresentation?.state === "waiting"
+      ? {
+          ...STATUS_LABEL_BY_STATUS.waiting!,
+          label: msg({ context: "thread status, waiting for a project action" })`Action`,
+          className: "text-warning-foreground",
+          iconTintClassName: "accent-warning-foreground",
+        }
+      : isRevealUnread
+        ? UNREAD_STATUS_LABEL
         : threadRowStatusLabel(status, {
             goalActive: thread.goal?.status === "active",
             unread: isUnread,
           });
-  const statusLabel = statusEntry && {
-    ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
-  };
+  const statusLabel =
+    cleanupStatus?.label ?? (statusEntry?.label == null ? null : m(statusEntry.label));
   const recede = shouldRecedeThreadRow({ status, selected });
   const pendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
@@ -1145,8 +1167,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       woke: showsWoke,
       // Working and waiting rows show only an icon and a duration, so name them for speech.
       statusLabel:
-        statusLabel &&
-        (statusLabel.label ??
+        statusEntry &&
+        (statusLabel ??
           (status === "waiting"
             ? gt({ context: "thread status" })`Waiting`
             : gt({ context: "thread status" })`Working`)),
@@ -1229,10 +1251,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         actionId !== threadListV2ArchiveFailureActionId(pending, retry ? "retry" : "dismiss")
       ) {
         Dialog.alert(
-          retry ? "Could not archive thread" : "Couldn't dismiss archive failure",
           retry
-            ? "This failed archive changed. Review the conversation before retrying it."
-            : "This failed archive changed. Review the conversation before dismissing it.",
+            ? resolveMessage(msg("Could not archive thread"))
+            : resolveMessage(msg("Couldn't dismiss archive failure")),
+          retry
+            ? resolveMessage(
+                msg("This failed archive changed. Review the conversation before retrying it."),
+              )
+            : resolveMessage(
+                msg("This failed archive changed. Review the conversation before dismissing it."),
+              ),
         );
         return;
       }
@@ -1247,8 +1275,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (result._tag === "Failure") {
         const error = Cause.squash(result.cause);
         Dialog.alert(
-          "Couldn't dismiss archive failure",
-          error instanceof Error ? error.message : "An error occurred.",
+          resolveMessage(msg("Couldn't dismiss archive failure")),
+          error instanceof Error ? error.message : resolveMessage(msg("An error occurred.")),
         );
       }
     },
@@ -1263,8 +1291,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (result._tag === "Failure") {
         const error = Cause.squash(result.cause);
         Dialog.alert(
-          "Could not update persistent thread",
-          error instanceof Error ? error.message : "The persistent thread could not be updated.",
+          resolveMessage(msg("Could not update persistent thread")),
+          error instanceof Error
+            ? error.message
+            : resolveMessage(msg("The persistent thread could not be updated.")),
         );
       }
     },
@@ -1279,8 +1309,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        "Could not cancel Action",
-        error instanceof Error ? error.message : "The Project Action could not be cancelled.",
+        resolveMessage(msg("Could not cancel Action")),
+        error instanceof Error
+          ? error.message
+          : resolveMessage(msg("The Project Action could not be cancelled.")),
       );
     }
   }, [closeTerminal, runningAction, thread.environmentId, thread.id]);
@@ -1299,8 +1331,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       finishFeedback("error");
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        "Could not stop all previews and processes",
-        error instanceof Error ? error.message : "The previews and processes could not be stopped.",
+        resolveMessage(msg("Could not stop all previews and processes")),
+        error instanceof Error
+          ? error.message
+          : resolveMessage(msg("The previews and processes could not be stopped.")),
       );
     }
   }, [stopThreadProcesses, thread.environmentId, thread.id, thread.title]);
@@ -1313,19 +1347,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     if (result._tag === "Failure") {
       const error = Cause.squash(result.cause);
       Dialog.alert(
-        "Could not retry worktree cleanup",
-        error instanceof Error ? error.message : "The worktree cleanup could not be retried.",
+        resolveMessage(msg("Could not retry worktree cleanup")),
+        error instanceof Error
+          ? error.message
+          : resolveMessage(msg("The worktree cleanup could not be retried.")),
       );
     }
   }, [retryWorktreeCleanup, thread.environmentId, thread.id]);
   const handleKeepWorktree = useCallback(() => {
     Dialog.alert(
-      "Keep worktree?",
-      "LastCode will stop trying to remove this worktree. You can remove it manually later.",
+      resolveMessage(msg("Keep worktree?")),
+      resolveMessage(
+        msg`${{ product: "LastCode" }} will stop trying to remove this worktree. You can remove it manually later.`,
+      ),
       [
-        { text: "Cancel", style: "cancel" },
         {
-          text: "Keep worktree",
+          text: resolveMessage(msg({ context: "dismiss the dialog" })`Cancel`),
+          style: "cancel",
+        },
+        {
+          text: resolveMessage(msg("Keep worktree")),
           style: "destructive",
           onPress: () => {
             void abandonWorktreeCleanup({
@@ -1335,10 +1376,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               if (result._tag === "Failure") {
                 const error = Cause.squash(result.cause);
                 Dialog.alert(
-                  "Could not keep worktree",
+                  resolveMessage(msg("Could not keep worktree")),
                   error instanceof Error
                     ? error.message
-                    : "The worktree cleanup could not be dismissed.",
+                    : resolveMessage(msg("The worktree cleanup could not be dismissed.")),
                 );
               }
             });
@@ -1468,7 +1509,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         },
         m,
       ),
-      ...(thread.latestRun?.completedAt != null && threadCanArchive(thread.runtime)
+      ...(thread.latestRun?.completedAt != null && !threadRuntimeBlocksMarkUnread(thread.runtime)
         ? [{ id: "mark-unread", title: gt`Mark unread`, image: "envelope.badge" }]
         : []),
       ...(canTurnIntoProject
@@ -1477,7 +1518,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               id: "turn-into-project",
               title: gt`Turn into project`,
               image: "folder.badge.plus",
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
+              attributes: { disabled: threadRuntimeIsActive(thread.runtime) },
             } satisfies MenuAction,
           ]
         : []),
@@ -1499,12 +1540,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [
             {
               id: "cancel-action",
-              title: `Cancel ${runningAction.actionName}`,
+              title: gt`Cancel ${{ actionName: runningAction.actionName }}`,
               image: "stop.fill",
               attributes: { destructive: true },
             },
           ],
-    [runningAction],
+    [gt, runningAction],
   );
   const menuActions = useMemo<MenuAction[]>(() => {
     const nested = Platform.OS === "ios";
@@ -1512,6 +1553,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ...action,
       title: m(action.title),
     });
+    if (cleanupFailed) return FAILED_CLEANUP_MENU_ACTIONS.map(localized);
+    if (cleanupPending) return [];
     const directPrefix: MenuAction[] = [
       ...(thread.branch
         ? [
@@ -1533,7 +1576,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               id: "move-workspace",
               title: gt`Move to project…`,
               image: "folder",
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
+              attributes: { disabled: threadRuntimeBlocksMarkUnread(thread.runtime) },
             } satisfies MenuAction,
           ]
         : []),
@@ -1544,7 +1587,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               title: gt`Continue on another machine`,
               image: "arrow.up.right",
               // The server refuses a move while a turn runs.
-              attributes: { disabled: !threadCanArchive(thread.runtime) },
+              attributes: { disabled: threadRuntimeBlocksMarkUnread(thread.runtime) },
             } satisfies MenuAction,
           ]
         : []),
@@ -1555,35 +1598,42 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       const archiveInDirect = sections.direct.some((action) => action.id === "archive");
       const archiveOptions = { archiveFamiliesSupported, archivePending: thread.archivePending };
       const withArchive = (actions: readonly MenuAction[]) =>
-        withThreadListV2ArchiveAction(actions, archiveOptions).map((action) =>
-          action.id === "archive" && action.title === "Archive"
-            ? { ...action, title: gt("Archive", { $context: "verb, thread action" }) }
-            : action,
-        );
+        withThreadListV2ArchiveAction(actions, archiveOptions, m);
       const persistent = thread.persistent === true;
       const supportsDividers = Platform.OS === "ios" || Platform.OS === "android";
-      const direct = buildThreadPersistenceMenuItems({
-        actions: [
-          ...(hasManagedProcesses
-            ? [
-                {
-                  id: "stop-thread-processes",
-                  title: "Stop all previews & processes",
-                  image: "stop.fill",
-                  attributes: { destructive: true },
-                },
-              ]
-            : []),
-          ...(archiveInDirect ? withArchive(sections.direct) : sections.direct),
-        ],
-        persistent,
-        supported: props.persistenceSupported,
-      });
-      const secondary = buildThreadPersistenceMenuItems({
-        actions: archiveInDirect ? sections.secondary : withArchive(sections.secondary),
-        persistent,
-        supported: false,
-      });
+      const direct = buildThreadPersistenceMenuItems(
+        {
+          actions: [
+            ...(hasManagedProcesses
+              ? [
+                  {
+                    id: "stop-thread-processes",
+                    title: gt`Stop all previews & processes`,
+                    image: "stop.fill",
+                    attributes: { destructive: true },
+                  },
+                ]
+              : []),
+            ...(archiveInDirect ? withArchive(sections.direct) : sections.direct),
+          ],
+          persistent,
+          supported: props.persistenceSupported,
+        },
+        m,
+      );
+      const secondary = buildThreadPersistenceMenuItems(
+        {
+          actions: [
+            ...(archiveInDirect ? sections.secondary : withArchive(sections.secondary)),
+            ...(archiveFamiliesSupported && canOperateThread
+              ? [{ id: LINKED_ARCHIVE_STATUS_ACTION, title: m(LINKED_ARCHIVE_STATUS_LABEL) }]
+              : []),
+          ],
+          persistent,
+          supported: false,
+        },
+        m,
+      );
       return withThreadMenuDividers(
         layoutThreadListV2RowMenuActions(
           {
@@ -1662,6 +1712,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   }, [
     actionMenuItems,
     archiveFamiliesSupported,
+    canOperateThread,
+    cleanupFailed,
+    cleanupPending,
     hasManagedProcesses,
     props.persistenceSupported,
     thread.archivePending,
@@ -1697,6 +1750,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
       if (nativeEvent.event === "archive") handleArchive();
+      if (nativeEvent.event === LINKED_ARCHIVE_STATUS_ACTION) {
+        void showLastCodeLinkedArchiveStatus({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        });
+      }
       if (
         nativeEvent.event.startsWith("dismiss-archive-failure:") ||
         nativeEvent.event.startsWith("retry-archive-failure:")
@@ -1848,6 +1907,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     swipeActions.primary,
     thread.title,
   ]);
+  const retryArchive = thread.archivePending?.status === "failed";
   const secondaryAction = useMemo(
     () =>
       swipeActions.secondary === "snooze"
@@ -1864,9 +1924,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           }
         : swipeActions.secondary === "archive" && canOperateThread
           ? {
-              accessibilityLabel: `${thread.archivePending?.status === "failed" ? "Retry archive" : "Archive"} ${thread.title}`,
+              accessibilityLabel: retryArchive
+                ? gt`Retry archive ${{ title: thread.title }}`
+                : gt`Archive ${{ title: thread.title }}`,
               icon: "archivebox" as const,
-              label: thread.archivePending?.status === "failed" ? "Retry archive" : "Archive",
+              label: retryArchive
+                ? gt`Retry archive`
+                : gt({ context: "verb, thread action" })`Archive`,
               onPress: handleArchive,
             }
           : null,
@@ -1875,10 +1939,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       gt,
       handleArchive,
       handleMenuAction,
+      retryArchive,
       snoozePresetActions,
       swipeActions.secondary,
       thread.title,
-      thread.archivePending?.status,
     ],
   );
   const canSwipe =
@@ -1889,15 +1953,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : swipeActions.secondary === "snooze"
         ? primaryAction.swipeSnoozeHint
-        : `Opens the thread. Swipe left for ${primaryAction.label.toLowerCase()} and ${secondaryAction.label.toLowerCase()} actions.`;
+        : swipeActions.primary === "unsnooze"
+          ? retryArchive
+            ? gt`Opens the thread. Swipe left for wake and retry archive actions.`
+            : gt`Opens the thread. Swipe left for wake and archive actions.`
+          : swipeActions.primary === "unsettle"
+            ? retryArchive
+              ? gt`Opens the thread. Swipe left for un-settle and retry archive actions.`
+              : gt`Opens the thread. Swipe left for un-settle and archive actions.`
+            : retryArchive
+              ? gt`Opens the thread. Swipe left for settle and retry archive actions.`
+              : gt`Opens the thread. Swipe left for settle and archive actions.`;
   const actionWaitingAccessibilityLabel =
     showActionWaitingIndicator && runningAction && actionPresentation
-      ? `Waiting for ${runningAction.actionName}. ${actionPresentation.summary}`
+      ? gt`Waiting for ${{ actionName: runningAction.actionName }}. ${{ summary: actionPresentation.summary }}`
       : undefined;
   const threadAccessibilityLabel = [
     rowAccessibilityLabel,
     archiveStatus ? `${archiveStatus.label}. ${archiveStatus.description}` : null,
     actionWaitingAccessibilityLabel,
+    variant === "slim" && isRevealUnread ? m(UNREAD_STATUS_LABEL.label) : null,
   ]
     .filter(Boolean)
     .join(", ");
@@ -2016,6 +2091,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             value={{
               kind: "run",
               label: statusEntry,
+              labelText: statusLabel,
               timerStartedAt:
                 status === "working"
                   ? resolveThreadWorkingStartedAt(thread)
@@ -2056,10 +2132,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const rowAccessibilityHint = cleanupFailed
     ? canOperateThread
-      ? "Thread unavailable. Long-press for worktree recovery actions"
+      ? gt`Thread unavailable. Long-press for worktree recovery actions`
       : undefined
     : canOperateThread && thread.persistent === true
-      ? "Persistent thread. Long-press to disable persistence"
+      ? gt`Persistent thread. Long-press to disable persistence`
       : swipeAccessibilityHint;
   const rowContent = (close: () => void) =>
     variant === "card" ? (
@@ -2189,6 +2265,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ) : null}
           </View>
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
+          {isRevealUnread ? (
+            <SymbolView
+              name={UNREAD_STATUS_LABEL.icon}
+              size={8}
+              tintColorClassName={
+                selected
+                  ? selectedThreadRowColors.iconTintClassName
+                  : UNREAD_STATUS_LABEL.iconTintClassName
+              }
+              type="monochrome"
+            />
+          ) : null}
           <Text
             className={cn(
               "font-mono text-sm tabular-nums",
@@ -2208,14 +2296,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   if (!canSwipe)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
 
-  const rowMenuActions = cleanupFailed
-    ? FAILED_CLEANUP_MENU_ACTIONS
-    : cleanupPending
-      ? []
-      : menuActions;
   const visibleMenuActions = triageOnly
-    ? rowMenuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-    : rowMenuActions;
+    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+    : menuActions;
 
   return (
     <View collapsable={false}>
@@ -2358,7 +2441,9 @@ export function threadRowItemNode(
           {content.titleLeading}
           {title}
         </View>
-      ) : title;
+      ) : (
+        title
+      );
     }
     case "projectIcon":
       return project ? (

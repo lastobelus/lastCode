@@ -305,7 +305,7 @@ export function useComposerStash(input: {
     if (promptChanged) {
       promptRef.current = nextPrompt;
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+      setComposerCursor(nextPrompt.length);
       setComposerTrigger(null);
     }
 
@@ -433,9 +433,7 @@ export function useComposerStash(input: {
         const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
-          setComposerCursor(
-            collapseExpandedComposerCursor(restoredFilePrompt, restoredFilePrompt.length),
-          );
+          setComposerCursor(restoredFilePrompt.length);
           setComposerTrigger(null);
           promptChanged = true;
         }

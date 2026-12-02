@@ -3,6 +3,7 @@ import type { PropsWithChildren } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 
 import type { HardwareKeyboardCommand } from "../features/keyboard/hardwareKeyboardCommands";
+import { recordMobileOwnerInteraction } from "../connection/owner-interaction";
 
 interface NativeKeyboardCommandsProps extends ViewProps {
   readonly enabledCommands: ReadonlyArray<HardwareKeyboardCommand>;
@@ -21,7 +22,10 @@ export function T3KeyboardCommands(
 ) {
   return (
     <NativeKeyboardCommands
-      onCommand={(event) => props.onCommand(event.nativeEvent.command)}
+      onCommand={(event) => {
+        recordMobileOwnerInteraction();
+        props.onCommand(event.nativeEvent.command);
+      }}
       enabledCommands={props.enabledCommands}
       style={{ flex: 1 }}
     >

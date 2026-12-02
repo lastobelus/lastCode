@@ -22,6 +22,8 @@ import { makeChildStdio, makeStderrTail, makeTerminationError } from "./_interna
 export interface CodexAppServerClientOptions {
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
+  readonly onStderrChunk?: (chunk: string) => Effect.Effect<void>;
+  readonly formatStderrExitLine?: (line: string) => string | undefined;
   readonly logger?: (
     event: CodexProtocol.CodexAppServerProtocolLogEvent,
   ) => Effect.Effect<void, never>;
@@ -312,10 +314,14 @@ export const layerChildProcess = (
 const makeChildProcessClient = Effect.fn(
   "effect-codex-app-server/CodexAppServerClient.makeChildProcessClient",
 )(function* (handle: ChildProcessSpawner.ChildProcessHandle, options: CodexAppServerClientOptions) {
-  const stderrTail = yield* makeStderrTail(handle.stderr);
+  const stderrTail = yield* makeStderrTail(
+    handle.stderr,
+    options.onStderrChunk,
+    options.formatStderrExitLine !== undefined,
+  );
   return yield* make(
     makeChildStdio(handle, stderrTail.awaitDrained),
     options,
-    makeTerminationError(handle, stderrTail.read),
+    makeTerminationError(handle, stderrTail.read, options.formatStderrExitLine),
   );
 });

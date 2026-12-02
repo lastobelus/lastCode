@@ -3,21 +3,29 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  type QueueWaitReason,
 } from "@t3tools/contracts";
+import {
+  activeQueueRun,
+  currentQueueWait,
+  queueTargetIsStarting,
+  supportsQueueSteering,
+} from "@t3tools/shared/lastcodeQueueWait";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { compactionBlocksSteering } from "./composerDispatch.ts";
+import { queueAction, type QueueSendAction } from "./lastcodeQueuePresentation.ts";
 import type { ThreadStructure } from "./models.ts";
+import { recoveryQueuesFollowUps } from "./threadRecovery.ts";
 
 type Projection = ThreadStructure;
 type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
 
-const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
 const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "preparing",
@@ -33,6 +41,9 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
+  readonly waitReason: QueueWaitReason;
+  readonly sendAction: QueueSendAction | null;
+  readonly steerScheduled: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -48,7 +59,7 @@ export interface ThreadQueueWorkflowState {
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
-  return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+  return activeQueueRun(projection.runs);
 }
 
 /**
@@ -106,13 +117,6 @@ export function threadSteersDuringCompaction(projection: Projection | null | und
   );
 }
 
-function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
-  return (
-    turns.supportsActiveSteering ||
-    (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
-  );
-}
-
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 export function runStopRequested(
   projection: Pick<Projection, "turnItems"> | null | undefined,
@@ -135,7 +139,7 @@ export function threadCanSteer(
 ): boolean {
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   // A steer submitted before the session attaches can wait for its provider turn.
-  if (turns && !supportsSteering(turns)) return false;
+  if (turns && !supportsQueueSteering(turns)) return false;
   if (runStopRequested(projection, input.activeRunId)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
@@ -189,23 +193,57 @@ export function deriveThreadQueueWorkflowState(
   resolve: M = mFallback,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
-  const session = resolveThreadProviderSession(projection);
-  const capabilities = session?.capabilities.turns;
-  const canSteer = capabilities !== undefined && supportsSteering(capabilities);
+  const activeThread = projection.providerThreads.find(
+    (thread) => thread.id === activeRun?.providerThreadId,
+  );
+  const sessionId = activeThread?.providerSessionId;
+  const capabilities =
+    sessionId == null
+      ? undefined
+      : projection.providerSessions.find(
+          (session) =>
+            session.id === sessionId &&
+            session.providerInstanceId === activeRun?.providerInstanceId,
+        )?.capabilities.turns;
   const activeMessage = projection.messages.find(
     (message) => message.id === activeRun?.userMessageId,
   );
   const promoteSkipsCompaction =
     activeMessage !== undefined && isCompactionCommandMessage(activeMessage);
+  const recoveryForcesQueue =
+    recoveryQueuesFollowUps(projection.thread.recovery, activeRun?.id) &&
+    projection.thread.recovery?.attemptId === activeRun?.activeAttemptId;
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
-  const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const stopRequested = runStopRequested(projection, activeRun?.id);
+  const startup = queueTargetIsStarting(activeRun, projection.providerTurns);
+  const threadOpen = projection.thread.archivedAt == null && projection.thread.deletedAt == null;
+  const canPromote = (turns: typeof capabilities, starting: boolean) =>
+    turns === undefined
+      ? starting
+      : supportsQueueSteering(turns) && (starting || hasSteerableProviderTurn);
+  const availability = {
+    startup,
+    canSendNow: threadOpen && activeRun === null,
+    canPromoteToSteer:
+      threadOpen &&
+      !recoveryForcesQueue &&
+      (promoteSkipsCompaction
+        ? !stopRequested && activeRun?.status !== "waiting"
+        : canPromote(capabilities, startup)),
+    promoteSkipsCompaction,
+  };
+  const userRuns = getUserQueuedThreadRuns(projection);
+  const waitReason =
+    userRuns.length > 0
+      ? currentQueueWait(activeRun, projection, capabilities)
+      : "waiting_for_turn";
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    userRuns,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
@@ -217,6 +255,12 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
+      sendAction: queueAction(run, message, availability),
+      steerScheduled:
+        startup &&
+        run.steerWhenReadyRunId !== undefined &&
+        run.steerWhenReadyRunId === activeRun?.id,
+      waitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
@@ -227,15 +271,17 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow:
-      activeRun === null &&
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null,
+    canSendNow: availability.canSendNow,
+    // A manual queue request can park during the first provider turn's startup.
+    // The composer keeps its original decision for ordinary follow-up sends.
     canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+      threadOpen &&
+      !recoveryForcesQueue &&
+      (promoteSkipsCompaction ||
+        canPromote(
+          resolveThreadProviderSession(projection)?.capabilities.turns,
+          activeRun?.status === "preparing" || activeRun?.status === "starting",
+        )),
     promoteSkipsCompaction,
   };
 }

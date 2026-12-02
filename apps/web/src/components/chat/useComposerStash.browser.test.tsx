@@ -292,7 +292,9 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
   );
 
   await screen.getByRole("combobox", { name: /^Code language:/ }).click();
-  const search = page.getByPlaceholder("Search languages").element() as HTMLElement;
+  const searchField = page.getByPlaceholder("Search languages");
+  await expect.element(searchField).toBeVisible();
+  const search = searchField.element() as HTMLElement;
   search.focus();
   await expect.element(search).toHaveFocus();
   const mod = isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true };

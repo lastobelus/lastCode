@@ -163,17 +163,10 @@ function markdownThreadFindText(
       const resolved = candidate ? resolveMarkdownFileLink(candidate, cwd) : null;
       if (candidate && resolved) {
         const labelText = (node: TextTree): string =>
-          node.tagName === "br"
-            ? "\n"
-            : node.value?.replace(/\r?\n/g, " ") ??
-              (node.children ?? []).map(labelText).join("");
-        const hasImage = (node: TextTree): boolean =>
-          node.tagName === "img" || (node.children ?? []).some(hasImage);
+          node.value ?? (node.children ?? []).map(labelText).join("");
         const label = labelText(node);
-        const chip = fileLinkLabel(resolved.position, parentSuffixes);
-        const customLabel =
-          node.tagName === "a" && (hasImage(node) || !isMarkdownFileLinkLabel(label, candidate));
-        text += customLabel ? `${label} (${chip})` : chip;
+        if (node.tagName === "a" && !isMarkdownFileLinkLabel(label, candidate)) text += `${label} `;
+        text += fileLinkLabel(resolved.position, parentSuffixes);
         return;
       }
     }

@@ -157,6 +157,7 @@ it.each(["blocked", "refusedLater"] as const)(
     await expect.element(comment).toHaveFocus();
     await userEvent.keyboard("{Control>}{Enter}{/Control}");
     await expect.element(comment).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
     await userEvent.keyboard("x");
 
     await expect
@@ -179,6 +180,7 @@ it("undoes the last comment change after saving the comment unchanged", async ()
   await expect.element(comment).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard(undo);
 
   await expect.element(screen.getByRole("status")).toHaveAttribute("data-prompt", promptBefore);
@@ -206,6 +208,7 @@ it("keeps the following word whole when typing after a citation saved mid-text",
   await expect.element(comment).toHaveFocus();
   await userEvent.keyboard("note{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard("x");
 
   await expect

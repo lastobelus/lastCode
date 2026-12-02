@@ -25,7 +25,12 @@ vi.mock(import("../../hooks/useActiveProjectTarget"), () => ({
 }));
 vi.mock(import("../../state/filesystem"), async (original) => ({
   ...(await original()),
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({
+    canReadFiles: true,
+    canReadThreadFiles: false,
+    isPending: false,
+    error: null,
+  }),
 }));
 vi.mock(import("../../state/projects"), async (original) => {
   const actual = await original();
