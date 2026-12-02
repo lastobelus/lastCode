@@ -58,7 +58,6 @@ export async function installThreadLinkNavigation(
     "Runtime.executionContextsCleared",
     "Runtime.bindingCalled",
     "Page.windowOpen",
-    "Page.navigatedWithinDocument",
     "Page.frameRequestedNavigation",
   ] as const)
     cdp.on(event, (params) => {

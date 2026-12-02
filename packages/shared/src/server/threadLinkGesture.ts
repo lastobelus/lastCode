@@ -129,10 +129,6 @@ export function createBrowserThreadLinkNavigation(
         }
         if (userGesture && activeFrames.size > 0) open(url, "window");
         else declined(url, "window");
-      } else if (method === "Page.navigatedWithinDocument") {
-        const { frameId } = params as { frameId: string };
-        if (frameId === mainFrameId || frameId === pending?.frameId) cancelPending();
-        if (frameId === mainFrameId) return "documentChanged";
       } else if (method === "Page.frameRequestedNavigation") {
         const { frameId, disposition, url } = params as {
           frameId: string;

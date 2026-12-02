@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { createNativeThreadLinkNavigation } from "./NativeThreadLinkNavigation.ts";
 
-it("cancels an out-of-process frame's pending thread open when the parent page navigates", async () => {
+it("cancels a frame's pending thread open when the parent leaves its document", async () => {
   const cancel = vi.fn();
   const open = vi.fn(() => cancel);
   const navigation = createNativeThreadLinkNavigation(open, undefined, () => true);
@@ -48,5 +48,7 @@ it("cancels an out-of-process frame's pending thread open when the parent page n
     inputAt: 123,
   });
   navigation.receive("Page.navigatedWithinDocument", { frameId: "main" });
+  expect(cancel).not.toHaveBeenCalled();
+  navigation.receive("Runtime.executionContextsCleared", {});
   expect(cancel).toHaveBeenCalledOnce();
 });
