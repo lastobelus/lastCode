@@ -1,7 +1,9 @@
 import type {
   CommandId,
-  OrchestrationV2Command,
   OrchestrationV2DomainEvent,
+  OrchestrationV2ServerCommand,
+  OwnerRestartError,
+  ServerSettingsError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -13,6 +15,9 @@ export const OwnerRestartCommit = Context.Reference<
   | {
       readonly commandId: CommandId;
       readonly threadId: ThreadId;
+      readonly withProviderPolicy: <A, E, R>(
+        commit: Effect.Effect<A, E, R>,
+      ) => Effect.Effect<A, E | OwnerRestartError | ServerSettingsError, R>;
       readonly consume: Effect.Effect<boolean, unknown>;
     }
   | undefined
@@ -24,9 +29,13 @@ const OwnerReplyCommand = Context.Reference<CommandId | undefined>(
 );
 
 export const withOwnerReply =
-  (command: OrchestrationV2Command, owner: boolean) =>
+  (command: OrchestrationV2ServerCommand, owner: boolean) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
-    owner && (command.type === "message.dispatch" || command.type === "runtime-request.respond")
+    owner &&
+    (command.type === "message.dispatch" ||
+      command.type === "runtime-request.respond" ||
+      command.type === "secret_request.record" ||
+      command.type === "feedback_request.record")
       ? Effect.provideService(effect, OwnerReplyCommand, command.commandId)
       : effect;
 
@@ -44,7 +53,13 @@ export const cancelRestartsOnOwnerReply = Effect.fnUntraced(function* (
         event.payload.createdBy === "user" &&
         event.payload.scheduledTaskId === undefined &&
         event.payload.senderThreadId === undefined) ||
-        (event.type === "runtime-request.updated" && event.payload.status === "resolved")),
+        (event.type === "runtime-request.updated" && event.payload.status === "resolved") ||
+        (event.type === "turn-item.updated" &&
+          ((event.payload.type === "secret_request" &&
+            (event.payload.secretStatus === "declined" ||
+              event.payload.secretStatus === "saved")) ||
+            (event.payload.type === "feedback_request" &&
+              event.payload.feedbackStatus !== "pending")))),
   );
   if (!replied) return;
   // The decision survives transcript compaction and automation pauses.

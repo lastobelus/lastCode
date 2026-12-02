@@ -4,6 +4,7 @@ import * as ProjectCloneTracker from "../project/ProjectCloneTracker.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as FileSystem from "effect/FileSystem";
 import { assert, it, vi } from "@effect/vitest";
 import {
@@ -18,6 +19,7 @@ import {
   ProviderInstanceId,
   type ServerProvider,
   ThreadId,
+  TurnItemId,
   UpdateDrainAdmissionError,
   UpdateDrainRequestId,
   UpdateDrainTargetVersion,
@@ -34,7 +36,11 @@ import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 import * as OwnerActivity from "../background/OwnerActivity.ts";
 import * as OwnerRestarts from "../background/OwnerRestarts.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -373,11 +379,15 @@ it.effect.each([
   "reply",
   "agent reply",
   "approval answer",
+  "secret decline",
+  "feedback decline",
+  "automatic card close",
   "approved activity",
   "first approved activity",
   "project move",
   "extra workspace",
   "permission change",
+  "provider disabled",
   "update drain",
   "unknown coverage approval",
   "clear",
@@ -440,7 +450,13 @@ it.effect.each([
       label: "Example",
       access: "read-only" as const,
     };
-    const sourceInput = launchInput({ command: "ask", thread: "asking-thread" });
+    const sourceInput = launchInput({
+      command: "ask",
+      thread: "asking-thread",
+      ...(["secret decline", "feedback decline", "automatic card close"].includes(change)
+        ? { message: "Create a test card." }
+        : {}),
+    });
     const source =
       change === "unknown coverage approval"
         ? yield* threads
@@ -504,6 +520,7 @@ it.effect.each([
     }
     const actualLaunch = threads.dispatchLaunch;
     const sink = yield* EventSink.EventSinkV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const interrupt = Effect.gen(function* () {
       switch (change) {
         case "interaction":
@@ -572,6 +589,110 @@ it.effect.each([
             .pipe(withOwnerReply(command, true));
           return;
         }
+        case "secret decline":
+        case "automatic card close": {
+          const { runs } = yield* threads.getThreadRecords(source.threadId, ["runs"]);
+          const run = runs[0]!;
+          const card = {
+            type: "secret_request.record",
+            threadId: source.threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId!,
+            turnItemId: TurnItemId.make("restart-secret-card"),
+            label: "Fixture credential",
+            reason: "Test credential request",
+          } as const;
+          yield* threads.dispatch({
+            ...card,
+            commandId: CommandId.make("restart-secret-card-open"),
+            secretStatus: "pending",
+          });
+          if (change === "automatic card close") {
+            yield* threads.dispatch({
+              ...card,
+              commandId: CommandId.make("restart-secret-card-close"),
+              secretStatus: "cancelled",
+            });
+            return;
+          }
+          yield* Effect.gen(function* () {
+            const secrets = yield* SecretRequests.SecretRequests;
+            yield* secrets.answer(
+              {
+                threadId: source.threadId,
+                turnItemId: card.turnItemId,
+                answer: { type: "decline" },
+              },
+              true,
+            );
+          }).pipe(
+            Effect.provide(
+              SecretRequests.layer.pipe(
+                Layer.provideMerge(
+                  Layer.mergeAll(
+                    NodeServices.layer,
+                    NodeCrypto.layer,
+                    Layer.succeed(ThreadManagement.ThreadManagementService, threads),
+                    Layer.mock(SecretResolver.SecretResolver)({}),
+                    Layer.succeed(ServerSecretStore.ServerSecretStore, {
+                      get: () => Effect.succeedNone,
+                      set: () => Effect.die("Declining a card must not save a secret"),
+                      create: () => Effect.die("Declining a card must not create a secret"),
+                      getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes)),
+                      remove: () => Effect.die("Declining a card must not remove a secret"),
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
+        case "feedback decline": {
+          const { runs } = yield* threads.getThreadRecords(source.threadId, ["runs"]);
+          const run = runs[0]!;
+          yield* Effect.gen(function* () {
+            const feedback = yield* FeedbackStore.FeedbackStore;
+            yield* feedback.showCard({
+              reportId: "restart-feedback",
+              threadId: source.threadId,
+              runId: run.id,
+              nodeId: run.rootNodeId!,
+              preview: {
+                kind: "other",
+                subject: "Fixture report",
+                expected: "",
+                actual: "",
+                workaround: "",
+                trace: null,
+              },
+              conversationTrace: null,
+            });
+            yield* feedback.answer(
+              {
+                threadId: source.threadId,
+                turnItemId: TurnItemId.make("turn-item:feedback-request:restart-feedback"),
+                answer: "decline",
+              },
+              true,
+            );
+          }).pipe(
+            Effect.provide(
+              FeedbackStore.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.succeed(SqlClient.SqlClient, sql),
+                    Layer.succeed(ServerSettings.ServerSettingsService, settings),
+                    Layer.succeed(ThreadManagement.ThreadManagementService, threads),
+                    Layer.mock(AnalyticsService.AnalyticsService)({}),
+                    ProviderRegistryMock.layer(),
+                  ),
+                ),
+              ),
+            ),
+          );
+          return;
+        }
         case "approved activity":
           return yield* report("other-client", 1);
         case "first approved activity":
@@ -602,6 +723,7 @@ it.effect.each([
           return;
         case "update drain":
         case "unknown coverage approval":
+        case "provider disabled":
           return;
         case "clear":
           return yield* activity.configure({ action: "clear" }).pipe(Effect.asVoid);
@@ -617,6 +739,17 @@ it.effect.each([
       }
     });
     const spy = vi.spyOn(threads, "dispatchLaunch");
+    const commit = change === "provider disabled" ? vi.spyOn(sink, "commitCommand") : undefined;
+    const actualCommit = sink.commitCommand;
+    commit?.mockImplementationOnce((input) =>
+      settings
+        .updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+          },
+        })
+        .pipe(Effect.orDie, Effect.andThen(actualCommit(input))),
+    );
     if (change === "update drain") {
       spy.mockImplementationOnce(({ claim }) =>
         Effect.fail(
@@ -643,7 +776,12 @@ it.effect.each([
       yield* tick;
     }
     spy.mockRestore();
-    if (change !== "unknown coverage approval" && change !== "agent reply") {
+    commit?.mockRestore();
+    if (
+      change !== "unknown coverage approval" &&
+      change !== "agent reply" &&
+      change !== "automatic card close"
+    ) {
       assert.isNull(yield* threads.getThreadShell(wait.targetThreadId));
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(launchCommandId)));
       assert.deepEqual(yield* outbox.listByCommandId(launchCommandId), []);
@@ -668,6 +806,7 @@ it.effect.each([
         "update drain",
         "unknown coverage approval",
         "agent reply",
+        "automatic card close",
       ].includes(change)
     ) {
       const target = yield* threads.getThreadProjection(wait.targetThreadId);
@@ -689,7 +828,7 @@ it.effect.each([
     } else {
       assert.equal(
         (yield* restarts.list())[0]?.state,
-        change === "outbox failure" ? "failed" : "cancelled",
+        change === "outbox failure" || change === "provider disabled" ? "failed" : "cancelled",
       );
     }
     assert.isUndefined((yield* restarts.list())[0]?.prompt);

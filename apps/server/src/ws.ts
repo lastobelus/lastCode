@@ -1732,8 +1732,8 @@ const layerCoreWsRpc = (
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
       const ownerActivity = yield* OwnerActivity.OwnerActivity;
       const ownerRestarts = yield* OwnerRestarts.OwnerRestarts;
-      const reportsOwnerActivity = currentSession.scopes.includes(AuthAccessWriteScope);
-      if (reportsOwnerActivity) {
+      const isOwnerSession = currentSession.scopes.includes(AuthAccessWriteScope);
+      if (isOwnerSession) {
         yield* Effect.addFinalizer(() =>
           ownerActivity
             .disconnect(terminalViewerPrefix)
@@ -2248,7 +2248,7 @@ const layerCoreWsRpc = (
                           {
                             managesProviders:
                               currentSession.scopes.includes(AuthProvidersManageScope),
-                            owner: reportsOwnerActivity,
+                            owner: isOwnerSession,
                           },
                         ),
                       )
@@ -2857,9 +2857,10 @@ const layerCoreWsRpc = (
           ),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(secretRequests.answer(input)),
+            Effect.andThen(secretRequests.answer(input, isOwnerSession)),
           ),
-        [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
+        [WS_METHODS.agentFeedbackAnswerRequest]: (input) =>
+          feedbackStore.answer(input, isOwnerSession),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
           Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
             Effect.andThen(scheduledTasks.listWebhookDeliveries(input)),
@@ -3424,13 +3425,13 @@ const layerCoreWsRpc = (
               ),
             ),
             Effect.andThen(
-              reportsOwnerActivity
+              isOwnerSession
                 ? ownerActivity.report(currentSessionId, terminalViewerPrefix, input)
                 : Effect.void,
             ),
           ),
         [WS_METHODS.serverGetOwnerActivityCollection]: () =>
-          reportsOwnerActivity
+          isOwnerSession
             ? ownerActivity
                 .collectionGeneration()
                 .pipe(Effect.map((generation) => ({ generation })))

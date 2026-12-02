@@ -9,6 +9,7 @@ import {
   ProviderInteractionMode,
   ProjectId,
   ProjectTrackedFolder,
+  resolveProjectProviderInstanceEnabled,
   RuntimeMode,
   ThreadId,
   ThreadToolOverrides,
@@ -29,6 +30,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { OwnerRestartCommit } from "../orchestration-v2/OwnerRestartCommit.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as OwnerActivity from "./OwnerActivity.ts";
 
 const Launch = Schema.Struct({
@@ -108,6 +110,7 @@ const make = Effect.gen(function* () {
   const activity = yield* OwnerActivity.OwnerActivity;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const scheduler = yield* Scheduler.Scheduler;
+  const settings = yield* ServerSettings.ServerSettingsService;
   const random = yield* SecureRandom.SecureRandom;
 
   const find = (id: string) =>
@@ -257,6 +260,7 @@ const make = Effect.gen(function* () {
       ...config
     } = yield* decodeLaunch(row.launch_json);
     const commandId = CommandId.make(`owner-restart:${row.id}`);
+    const projectId = ProjectId.make(row.project_id);
     const threadId = ThreadId.make(row.target_thread_id);
     const sourceThreadId = ThreadId.make(row.source_thread_id);
     let deferred = false;
@@ -270,6 +274,12 @@ const make = Effect.gen(function* () {
         WHERE id = ${row.id}`;
       return true;
     });
+    const withProviderPolicy = <A, E, R>(commit: Effect.Effect<A, E, R>) =>
+      settings.withSettingsSnapshot<A, E | OwnerRestartError, R>((current) =>
+        resolveProjectProviderInstanceEnabled(current, projectId, config.modelSelection.instanceId)
+          ? commit
+          : Effect.fail(failure("The provider is no longer enabled for this project.")),
+      );
     const message = {
       messageId: MessageId.make(`owner-restart:${row.id}:prompt`),
       text: row.prompt,
@@ -282,7 +292,7 @@ const make = Effect.gen(function* () {
           type: "thread.create",
           commandId,
           threadId,
-          projectId: ProjectId.make(row.project_id),
+          projectId,
           title: row.title,
           titleRenamed: true,
           initialMessage: message,
@@ -303,7 +313,12 @@ const make = Effect.gen(function* () {
         },
       })
       .pipe(
-        Effect.provideService(OwnerRestartCommit, { commandId, threadId, consume }),
+        Effect.provideService(OwnerRestartCommit, {
+          commandId,
+          threadId,
+          withProviderPolicy,
+          consume,
+        }),
         Effect.catch((cause) =>
           deferred ||
           (cause._tag === "OrchestratorDispatchError" && isDrainAdmissionError(cause.cause))

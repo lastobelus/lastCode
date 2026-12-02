@@ -1061,7 +1061,14 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
-      const result = yield* commitThenPublish(
+      const candidate = yield* OwnerRestartCommit;
+      const restart =
+        input.commandType === "thread.create" &&
+        candidate?.commandId === input.commandId &&
+        candidate.threadId === input.threadId
+          ? candidate
+          : undefined;
+      const commit = commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
           const reserved = yield* commandReceipts.insertIfAbsent({
@@ -1078,12 +1085,7 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
-          const restart = yield* OwnerRestartCommit;
-          if (
-            restart?.commandId === input.commandId &&
-            input.commandType === "thread.create" &&
-            restart.threadId === input.threadId
-          ) {
+          if (restart !== undefined) {
             const startsProvider = input.effects.some(
               ({ threadId, request }) =>
                 threadId === input.threadId &&
@@ -1219,6 +1221,8 @@ const layerBase: Layer.Layer<
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
       );
+      // Settings writes must stay serialized until the restart's database commit.
+      const result = yield* restart === undefined ? commit : restart.withProviderPolicy(commit);
       return {
         receipt: result.receipt,
         storedEvents: result.storedEvents,
