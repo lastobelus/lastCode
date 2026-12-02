@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { ThreadId, type EnvironmentId, type PreviewThreadLink } from "@t3tools/contracts";
+import { ThreadId, type EnvironmentId, type PreviewThreadLinkIntent } from "@t3tools/contracts";
 import { parseThreadLinkReference } from "@t3tools/shared/threadLinks";
 
 import { previewStateAtom } from "~/previewStateStore";
@@ -15,13 +15,14 @@ const pendingByRouter = new WeakMap<AppRouter, { id: string; cancel: () => void 
 export interface BrowserThreadLinkSource {
   readonly threadId: string;
   readonly tabId: string;
+  readonly signal?: AbortSignal;
 }
 
 export function handleBrowserThreadLinkIntent(
   router: AppRouter,
   href: string,
   environmentId: EnvironmentId,
-  intent: PreviewThreadLink["intent"],
+  intent: PreviewThreadLinkIntent["intent"] | undefined,
   source: BrowserThreadLinkSource | undefined,
 ): boolean {
   const previous = pendingByRouter.get(router);
@@ -32,7 +33,13 @@ export function handleBrowserThreadLinkIntent(
   previous?.cancel();
   if (!intent) return false;
   const target = parseThreadLinkReference(href);
-  if (!source || target?.version !== 2 || target.environmentId === undefined) return true;
+  if (
+    !source ||
+    source.signal?.aborted ||
+    target?.version !== 2 ||
+    target.environmentId === undefined
+  )
+    return true;
   const ref = { environmentId: target.environmentId, threadId: target.threadId };
   const params = safeThreadRouteParams(router, ref);
   if (!params || document.visibilityState !== "visible") return true;
@@ -83,12 +90,14 @@ export function handleBrowserThreadLinkIntent(
   window.addEventListener("keydown", cancelOnInput, true);
   window.addEventListener("blur", cancel);
   document.addEventListener("visibilitychange", cancel);
+  source.signal?.addEventListener("abort", cancel);
   const timeout = setTimeout(cancel, WAIT_MS);
   cleanup.push(
     () => window.removeEventListener("pointerdown", cancelOnInput, true),
     () => window.removeEventListener("keydown", cancelOnInput, true),
     () => window.removeEventListener("blur", cancel),
     () => document.removeEventListener("visibilitychange", cancel),
+    () => source.signal?.removeEventListener("abort", cancel),
     () => clearTimeout(timeout),
     router.history.subscribe(cancel),
     useRightPanelStore.subscribe(check),

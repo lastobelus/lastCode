@@ -49,6 +49,7 @@ import {
   type PreviewNavStatus,
   type PreviewSessionSnapshot,
   type PreviewThreadLink,
+  type PreviewThreadLinkIntent,
   type PreviewViewportSetting,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -374,6 +375,7 @@ export type ServerBrowserViewerOutput =
   | { readonly _tag: "selectMenuClosed"; readonly id: string }
   | { readonly _tag: "popup"; readonly tabId: string }
   | ({ readonly _tag: "threadLink" } & PreviewThreadLink)
+  | ({ readonly _tag: "threadLinkIntent" } & PreviewThreadLinkIntent)
   | {
       readonly _tag: "download";
       readonly id: string;
@@ -1879,8 +1881,11 @@ const make = Effect.gen(function* () {
         if (tab.closing || tab.agentOperating) return false;
         const viewer = tab.threadLinkViewer;
         if (!viewer && !(desktop && tab.nativePresented)) return false;
-        const send = (intent?: PreviewThreadLink["intent"]) => {
-          if (viewer) viewer.push({ _tag: "threadLink", href, ...(intent && { intent }) });
+        const send = (intent?: PreviewThreadLinkIntent["intent"]) => {
+          if (viewer)
+            viewer.push(
+              intent ? { _tag: "threadLinkIntent", href, intent } : { _tag: "threadLink", href },
+            );
           else if (intent) runFork(desktopChannel.openThreadLink(tab, href, intent));
           else runFork(desktopChannel.openThreadLink(tab, href));
         };

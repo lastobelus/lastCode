@@ -538,13 +538,13 @@ export const PreviewError = Schema.Union([
 ]);
 export type PreviewError = typeof PreviewError.Type;
 
-export const PreviewThreadLink = Schema.Struct({
-  href: TrimmedNonEmptyString,
-  intent: Schema.optionalKey(
-    Schema.Struct({
-      id: TrimmedNonEmptyString,
-      state: Schema.Literals(["pending", "cancelled"]),
-    }),
-  ),
-});
+export const PreviewThreadLink = Schema.Struct({ href: TrimmedNonEmptyString });
 export type PreviewThreadLink = typeof PreviewThreadLink.Type;
+export const PreviewThreadLinkIntent = Schema.Struct({
+  ...PreviewThreadLink.fields,
+  intent: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    state: Schema.Literals(["pending", "cancelled"]),
+  }),
+});
+export type PreviewThreadLinkIntent = typeof PreviewThreadLinkIntent.Type;

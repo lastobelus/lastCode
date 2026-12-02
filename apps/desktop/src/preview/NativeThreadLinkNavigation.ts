@@ -66,7 +66,9 @@ export function createNativeThreadLinkNavigation(
         frames.delete(detached);
       }
       const navigation = sessionId ? frames.get(sessionId) : root;
-      if (navigation?.receive(method, params) === true) cancelPending();
+      const activity = navigation?.receive(method, params);
+      if (activity === "activation" || (!sessionId && activity === "documentChanged"))
+        cancelPending();
     },
   };
 }

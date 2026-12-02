@@ -1,7 +1,7 @@
 import { useRouter } from "@tanstack/react-router";
 import type { AppRouter } from "~/router";
 import { safeThreadRouteParams } from "~/threadRoutes";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, PreviewThreadLinkIntent } from "@t3tools/contracts";
 import { browserThreadLinkTarget } from "@t3tools/shared/threadLinks";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -10,13 +10,12 @@ import {
   handleBrowserThreadLinkIntent,
   type BrowserThreadLinkSource,
 } from "./browserThreadLinkIntent";
-import type { PreviewThreadLink } from "@t3tools/contracts";
 
 export function openBrowserThreadLink(
   router: AppRouter,
   href: string,
   environmentId: EnvironmentId,
-  intent?: PreviewThreadLink["intent"],
+  intent?: PreviewThreadLinkIntent["intent"],
   source?: BrowserThreadLinkSource,
 ) {
   if (handleBrowserThreadLinkIntent(router, href, environmentId, intent, source)) return;
@@ -34,7 +33,7 @@ export function useOpenBrowserThreadLink() {
   return (
     href: string,
     environmentId: EnvironmentId,
-    intent?: PreviewThreadLink["intent"],
+    intent?: PreviewThreadLinkIntent["intent"],
     source?: BrowserThreadLinkSource,
   ) => openBrowserThreadLink(router, href, environmentId, intent, source);
 }

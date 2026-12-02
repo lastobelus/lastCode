@@ -17,7 +17,7 @@ import {
   type DesktopBrowserPresentationInput,
   type DesktopBrowserRendererRequest,
   type PreviewViewportSetting,
-  type PreviewThreadLink,
+  type PreviewThreadLinkIntent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -436,22 +436,19 @@ export const make = Effect.gen(function* () {
   const sendThreadLink = (
     key: DesktopBrowserTabKey,
     href: string,
-    intent?: PreviewThreadLink["intent"],
+    intent?: PreviewThreadLinkIntent["intent"],
   ) => {
     const tab = tabs.get(keyOf(key));
     if (!tab) return false;
     const renderer =
       liveHostWebContents(tab.debuggee.webContents) ??
       (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
+    const link = { threadId: key.threadId, tabId: key.tabId, href };
     renderer?.send(DESKTOP_BROWSER_EVENT_CHANNEL, {
       desktopHostId: key.desktopHostId ?? "local",
-      event: {
-        type: "threadLink",
-        threadId: key.threadId,
-        tabId: key.tabId,
-        href,
-        ...(intent && { intent }),
-      },
+      event: intent
+        ? { type: "threadLinkIntent", ...link, intent }
+        : { type: "threadLink", ...link },
     });
     return renderer !== undefined;
   };
@@ -2140,9 +2137,13 @@ export const make = Effect.gen(function* () {
         }
         return Effect.void;
       }
-      if (command.type === "threadLink") {
+      if (command.type === "threadLink" || command.type === "threadLinkIntent") {
         if (parseThreadLinkHref(command.href))
-          sendThreadLink({ ...command, desktopHostId }, command.href, command.intent);
+          sendThreadLink(
+            { ...command, desktopHostId },
+            command.href,
+            command.type === "threadLinkIntent" ? command.intent : undefined,
+          );
         return Effect.void;
       }
       if (command.type === "profiles") {

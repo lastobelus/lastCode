@@ -65,6 +65,7 @@ export function createBrowserThreadLinkNavigation(
         cancelPending();
         contexts.clear();
         activeFrames.clear();
+        return "documentChanged";
       } else if (method === "Runtime.executionContextCreated") {
         const { context } = params as {
           context: { name: string; id: number; auxData?: { frameId?: string } };
@@ -77,6 +78,7 @@ export function createBrowserThreadLinkNavigation(
         if (frameId === pending?.frameId) cancelPending();
         if (frameId) activeFrames.delete(frameId);
         contexts.delete(executionContextId);
+        if (frameId !== undefined && frameId === mainFrameId) return "documentChanged";
       } else if (method === "Runtime.bindingCalled") {
         const { name, payload, executionContextId } = params as {
           name: string;
@@ -88,7 +90,7 @@ export function createBrowserThreadLinkNavigation(
         if (payload === "active") {
           cancelPending();
           activeFrames.add(frameId);
-          return true;
+          return "activation";
         } else activeFrames.delete(frameId);
       } else if (method === "Page.windowOpen") {
         const { url, userGesture, windowName, windowFeatures } = params as {
@@ -120,6 +122,7 @@ export function createBrowserThreadLinkNavigation(
       } else if (method === "Page.navigatedWithinDocument") {
         const { frameId } = params as { frameId: string };
         if (frameId === mainFrameId || frameId === pending?.frameId) cancelPending();
+        if (frameId === mainFrameId) return "documentChanged";
       } else if (method === "Page.frameRequestedNavigation") {
         const { frameId, disposition, url } = params as {
           frameId: string;
@@ -127,10 +130,12 @@ export function createBrowserThreadLinkNavigation(
           url: string;
         };
         if (frameId === mainFrameId || frameId === pending?.frameId) cancelPending();
-        if (frameId !== mainFrameId || disposition !== "currentTab" || !parseThreadLinkHref(url))
-          return;
-        if (activeFrames.size > 0) open(url, "navigation");
-        else declined(url, "navigation");
+        if (frameId !== mainFrameId || disposition !== "currentTab") return;
+        if (parseThreadLinkHref(url)) {
+          if (activeFrames.size > 0) open(url, "navigation");
+          else declined(url, "navigation");
+        }
+        return "documentChanged";
       }
     },
   };

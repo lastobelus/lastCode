@@ -19,7 +19,7 @@ import {
 import type {
   EnvironmentId,
   PreviewStreamHostSetup,
-  PreviewThreadLink,
+  PreviewThreadLinkIntent,
   PreviewViewportSetting,
 } from "@t3tools/contracts";
 import {
@@ -195,8 +195,14 @@ export function ServerBrowserSurface(props: {
     return () => document.removeEventListener("visibilitychange", changed);
   }, []);
   const openThreadLink = useOpenBrowserThreadLink();
-  const threadLinkOpened = useEffectEvent((href: string, intent?: PreviewThreadLink["intent"]) =>
-    openThreadLink(href, environmentId, intent, visible ? { threadId, tabId } : undefined),
+  const threadLinkOpened = useEffectEvent((href: string) => openThreadLink(href, environmentId));
+  const threadLinkIntent = useEffectEvent((link: PreviewThreadLinkIntent, signal: AbortSignal) =>
+    openThreadLink(
+      link.href,
+      environmentId,
+      link.intent,
+      visible ? { threadId, tabId, signal } : undefined,
+    ),
   );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -408,6 +414,7 @@ export function ServerBrowserSurface(props: {
     if (!visible || !documentVisible || accessDenied || hostSetup || !access || !cap || !canvas)
       return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let threadLinkLifetime = new AbortController();
     let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
     const clearNoFrameTimer = () => {
       if (noFrameTimer !== null) clearTimeout(noFrameTimer);
@@ -424,6 +431,7 @@ export function ServerBrowserSurface(props: {
       { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
       {
         onThreadLink: threadLinkOpened,
+        onThreadLinkIntent: (link) => threadLinkIntent(link, threadLinkLifetime.signal),
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
           painter.paint(jpeg);
@@ -478,6 +486,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           clearNoFrameTimer();
           if (connected) {
+            threadLinkLifetime = new AbortController();
             if (!hasFrameRef.current)
               noFrameTimer = setTimeout(() => {
                 setFramesStalled(true);
@@ -485,6 +494,7 @@ export function ServerBrowserSurface(props: {
               }, NO_FRAME_TIMEOUT_MS);
             return;
           }
+          threadLinkLifetime.abort();
           setFileChooser(null);
           controlRef.current = null;
           setControl(null);
@@ -508,6 +518,7 @@ export function ServerBrowserSurface(props: {
     );
     clientRef.current = client;
     return () => {
+      threadLinkLifetime.abort();
       painter.stop();
       clearNoFrameTimer();
       if (refreshTimer !== null) clearTimeout(refreshTimer);

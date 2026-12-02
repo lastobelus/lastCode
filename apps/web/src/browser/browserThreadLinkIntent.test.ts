@@ -34,6 +34,7 @@ function setup() {
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
   const history = new EventTarget();
+  const stream = new AbortController();
   const navigate = vi.fn();
   const router = {
     history: {
@@ -63,6 +64,7 @@ function setup() {
   return {
     navigate,
     history,
+    stream,
     setReady,
     arm: () =>
       handleBrowserThreadLinkIntent(
@@ -70,7 +72,7 @@ function setup() {
         href,
         environmentId,
         { id: "click", state: "pending" },
-        source,
+        { ...source, signal: stream.signal },
       ),
     cancel: (id = "click") =>
       handleBrowserThreadLinkIntent(
@@ -102,19 +104,23 @@ it("opens only the exact new thread on its authenticated environment", () => {
   }
 });
 
-it.each(["expiry", "cancelled click", "route change"])("drops the open on %s", (reason) => {
-  vi.useFakeTimers();
-  const { arm, cancel, history, navigate, setReady } = setup();
-  try {
-    arm();
-    if (reason === "expiry") vi.advanceTimersByTime(30_000);
-    if (reason === "cancelled click") cancel();
-    if (reason === "route change") history.dispatchEvent(new Event("change"));
-    setReady();
-    expect(navigate).not.toHaveBeenCalled();
-  } finally {
-    cancel();
-    vi.unstubAllGlobals();
-    vi.useRealTimers();
-  }
-});
+it.each(["expiry", "cancelled click", "route change", "stream loss"])(
+  "drops the open on %s",
+  (reason) => {
+    vi.useFakeTimers();
+    const { arm, cancel, history, navigate, setReady, stream } = setup();
+    try {
+      arm();
+      if (reason === "expiry") vi.advanceTimersByTime(30_000);
+      if (reason === "cancelled click") cancel();
+      if (reason === "route change") history.dispatchEvent(new Event("change"));
+      if (reason === "stream loss") stream.abort();
+      setReady();
+      expect(navigate).not.toHaveBeenCalled();
+    } finally {
+      cancel();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  },
+);
