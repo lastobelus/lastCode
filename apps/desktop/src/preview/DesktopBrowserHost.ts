@@ -1417,17 +1417,16 @@ export const make = Effect.gen(function* () {
         void debuggee.webContents.loadURL(href).catch(() => undefined);
     };
     const navigation = createNativeThreadLinkNavigation(
-      (href, kind, intentId) => {
+      (href, kind, click) => {
         if (tabs.get(id) !== tab || tab.relay !== null) return;
-        if (!sendThreadLink(key, href, intentId ? { id: intentId, state: "pending" } : undefined)) {
+        if (!sendThreadLink(key, href, click && { ...click, state: "pending" })) {
           resumeDeclined(href, kind);
           return;
         }
         if (kind === "window") tab.threadLinkWindow = href;
-        if (intentId) {
+        if (click) {
           return () => {
-            if (tabs.get(id) === tab)
-              sendThreadLink(key, href, { id: intentId, state: "cancelled" });
+            if (tabs.get(id) === tab) sendThreadLink(key, href, { ...click, state: "cancelled" });
           };
         }
       },

@@ -2,6 +2,10 @@
 import { parseThreadLinkHref, THREAD_LINK_PROTOCOL } from "../threadLinks.ts";
 
 type Send = (method: string, params?: Record<string, unknown>) => Promise<unknown>;
+export interface BrowserThreadLinkClick {
+  readonly id: string;
+  readonly inputAt: number;
+}
 
 export function matchesThreadLinkPopup(announced: string | undefined, url: string) {
   return (
@@ -12,13 +16,17 @@ export function matchesThreadLinkPopup(announced: string | undefined, url: strin
 }
 
 export function createBrowserThreadLinkNavigation(
-  open: (href: string, kind: "navigation" | "window", intentId?: string) => void | (() => void),
+  open: (
+    href: string,
+    kind: "navigation" | "window",
+    click?: BrowserThreadLinkClick,
+  ) => void | (() => void),
   world = "t3-thread-link-activation",
   declined: (href: string, kind: "navigation" | "window") => void = () => {},
 ) {
   let mainFrameId: string | undefined;
   let scriptId: string | undefined;
-  const activeFrames = new Set<string>();
+  const activeFrames = new Map<string, number | undefined>();
   const contexts = new Map<number, string>();
   let pending: { frameId: string; cancel: () => void } | undefined;
   const cancelPending = () => {
@@ -53,7 +61,7 @@ export function createBrowserThreadLinkNavigation(
         for (const name of ["click", "auxclick", "keydown"]) {
           addEventListener(name, (event) => {
             if (!event.isTrusted || !navigator.userActivation.isActive) return;
-            t3ThreadLinkGesture("active");
+            t3ThreadLinkGesture("active:" + (performance.timeOrigin + event.timeStamp));
             setTimeout(() => t3ThreadLinkGesture("inactive"), 0);
           }, true);
         }}`,
@@ -87,9 +95,10 @@ export function createBrowserThreadLinkNavigation(
         };
         const frameId = contexts.get(executionContextId);
         if (name !== "t3ThreadLinkGesture" || frameId === undefined) return;
-        if (payload === "active") {
+        if (payload.startsWith("active:") || payload === "active") {
           cancelPending();
-          activeFrames.add(frameId);
+          const inputAt = Number(payload.slice("active:".length));
+          activeFrames.set(frameId, inputAt > 0 && Number.isFinite(inputAt) ? inputAt : undefined);
           return "activation";
         } else activeFrames.delete(frameId);
       } else if (method === "Page.windowOpen") {
@@ -101,18 +110,19 @@ export function createBrowserThreadLinkNavigation(
         };
         if (!parseThreadLinkHref(url)) return;
         if (windowName === "t3-wait-for-thread") {
-          const frameId = activeFrames.values().next().value;
+          const active = activeFrames.entries().next().value;
           // The named invocation only reserves one exact native destination during
           // the original event. The page never supplies a completion message.
           if (
             userGesture &&
             activeFrames.size === 1 &&
-            frameId !== undefined &&
+            active?.[1] !== undefined &&
             windowFeatures?.includes("noopener") &&
             url.startsWith(`${THREAD_LINK_PROTOCOL}://v2/`)
           ) {
+            const [frameId, inputAt] = active;
             activeFrames.delete(frameId);
-            const cancel = open(url, "window", crypto.randomUUID());
+            const cancel = open(url, "window", { id: crypto.randomUUID(), inputAt });
             if (cancel) pending = { frameId, cancel };
           }
           return;

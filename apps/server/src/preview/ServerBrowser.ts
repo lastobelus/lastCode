@@ -505,7 +505,7 @@ interface ServerTab {
   readonly actionTimeline: Array<PreviewAutomationActionEvent>;
   readonly control: SessionControl;
   agentOperating: boolean;
-  threadLinkViewer: ViewerState | null;
+  threadLinkInput: { viewer: ViewerState; inputAt: number | undefined } | null;
   pageActivity: number;
   readonly hostingActivityId: string;
   frozen: boolean;
@@ -1803,7 +1803,7 @@ const make = Effect.gen(function* () {
       actionTimeline: [],
       control,
       agentOperating: false,
-      threadLinkViewer: null,
+      threadLinkInput: null,
       pageActivity: 0,
       hostingActivityId: `server-browser-page:${tabKey(snapshot.threadId, snapshot.tabId)}:${NodeCrypto.randomUUID()}`,
       frozen: false,
@@ -1877,9 +1877,10 @@ const make = Effect.gen(function* () {
       page,
       cdp,
       desktop !== null,
-      (href, _kind, intentId) => {
+      (href, _kind, click) => {
         if (tab.closing || tab.agentOperating) return false;
-        const viewer = tab.threadLinkViewer;
+        const input = tab.threadLinkInput;
+        const viewer = input?.viewer;
         if (!viewer && !(desktop && tab.nativePresented)) return false;
         const send = (intent?: PreviewThreadLinkIntent["intent"]) => {
           if (viewer)
@@ -1889,12 +1890,16 @@ const make = Effect.gen(function* () {
           else if (intent) runFork(desktopChannel.openThreadLink(tab, href, intent));
           else runFork(desktopChannel.openThreadLink(tab, href));
         };
-        if (!intentId) {
+        if (!click) {
           send();
           return true;
         }
-        send({ id: intentId, state: "pending" });
-        return () => send({ id: intentId, state: "cancelled" });
+        // A streamed click uses its app window's clock even when this browser is remote.
+        const inputAt = input ? input.inputAt : click.inputAt;
+        if (inputAt === undefined) return false;
+        const intent = { id: click.id, inputAt };
+        send({ ...intent, state: "pending" });
+        return () => send({ ...intent, state: "cancelled" });
       },
       (popup) => {
         blockedThreadPopups.add(popup);
@@ -6136,11 +6141,16 @@ const make = Effect.gen(function* () {
               });
             } else {
               const dispatch = async (input: Record<string, unknown>) => {
-                tab.threadLinkViewer = viewer;
+                const inputAt = input.threadLinkInputAt;
+                tab.threadLinkInput = {
+                  viewer,
+                  inputAt:
+                    typeof inputAt === "number" && Number.isFinite(inputAt) ? inputAt : undefined,
+                };
                 try {
                   return await dispatchViewerInput(tab, session, viewer, input);
                 } finally {
-                  tab.threadLinkViewer = null;
+                  tab.threadLinkInput = null;
                 }
               };
               const dispatchLatest = async (input: Record<string, unknown>) => {

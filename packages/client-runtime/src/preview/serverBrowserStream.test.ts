@@ -89,7 +89,7 @@ describe("preview stream control", () => {
     FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href }));
     expect(onThreadLinkIntent).not.toHaveBeenCalled();
     for (const state of ["pending", "cancelled"]) {
-      const intent = { id: "click", state };
+      const intent = { id: "click", inputAt: 40, state };
       FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href, intent }));
       expect(onThreadLinkIntent).toHaveBeenLastCalledWith({ href, intent });
     }

@@ -30,7 +30,7 @@ it("cancels an out-of-process frame's pending thread open when the parent page n
   );
   navigation.receive(
     "Runtime.bindingCalled",
-    { executionContextId: 1, name: "t3ThreadLinkGesture", payload: "active" },
+    { executionContextId: 1, name: "t3ThreadLinkGesture", payload: "active:123" },
     "frame-session",
   );
   const href = "t3-thread://v2/example-environment/exact-thread";
@@ -43,7 +43,10 @@ it("cancels an out-of-process frame's pending thread open when the parent page n
   navigation.receive("Page.windowOpen", popup);
   expect(open).not.toHaveBeenCalled();
   navigation.receive("Page.windowOpen", popup, "frame-session");
-  expect(open).toHaveBeenCalledExactlyOnceWith(href, "window", expect.any(String));
+  expect(open).toHaveBeenCalledExactlyOnceWith(href, "window", {
+    id: expect.any(String),
+    inputAt: 123,
+  });
   navigation.receive("Page.navigatedWithinDocument", { frameId: "main" });
   expect(cancel).toHaveBeenCalledOnce();
 });

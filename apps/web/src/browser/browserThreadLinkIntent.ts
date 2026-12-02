@@ -11,6 +11,23 @@ import { isThreadRoutePathname, safeThreadRouteParams } from "~/threadRoutes";
 
 const WAIT_MS = 30_000;
 const pendingByRouter = new WeakMap<AppRouter, { id: string; cancel: () => void }>();
+let lastAppInputAt = 0;
+
+export const getLastAppInputAt = () => lastAppInputAt;
+
+export function trackBrowserThreadLinkInput() {
+  const record = (event: Event) => {
+    if (event.isTrusted)
+      lastAppInputAt = Math.max(lastAppInputAt, performance.timeOrigin + event.timeStamp);
+  };
+  window.addEventListener("pointerdown", record, true);
+  window.addEventListener("keydown", record, true);
+  return () => {
+    window.removeEventListener("pointerdown", record, true);
+    window.removeEventListener("keydown", record, true);
+    lastAppInputAt = 0;
+  };
+}
 
 export interface BrowserThreadLinkSource {
   readonly threadId: string;
@@ -30,12 +47,15 @@ export function handleBrowserThreadLinkIntent(
     if (previous?.id === intent.id) previous.cancel();
     return true;
   }
-  previous?.cancel();
-  if (!intent) return false;
+  if (!intent) {
+    previous?.cancel();
+    return false;
+  }
   const target = parseThreadLinkReference(href);
   if (
     !source ||
     source.signal?.aborted ||
+    intent.inputAt < getLastAppInputAt() ||
     target?.version !== 2 ||
     target.environmentId === undefined
   )
@@ -43,16 +63,20 @@ export function handleBrowserThreadLinkIntent(
   const ref = { environmentId: target.environmentId, threadId: target.threadId };
   const params = safeThreadRouteParams(router, ref);
   if (!params || document.visibilityState !== "visible") return true;
+  const now = performance.now();
+  const remaining = Math.min(WAIT_MS, intent.inputAt + WAIT_MS - (performance.timeOrigin + now));
+  if (remaining <= 0) return true;
 
   const sourceRef = { environmentId, threadId: ThreadId.make(source.threadId) };
   if (!isThreadRoutePathname(router.history.location.pathname, sourceRef)) return true;
   const previewAtom = previewStateAtom(scopedThreadKey(sourceRef));
   const preview = appAtomRegistry.get(previewAtom);
   if (!preview.sessions[source.tabId] || preview.activeTabId !== source.tabId) return true;
+  previous?.cancel();
   const panelRef = rightPanelHostRef(sourceRef);
   const panelRevision = useRightPanelStore.getState().getUserActionRevision(panelRef);
   const shellAtom = environmentThreadShells.threadShellAtom(ref);
-  const deadline = performance.now() + WAIT_MS;
+  const deadline = now + remaining;
   const cleanup: Array<() => void> = [];
   const cancel = () => {
     if (pendingByRouter.get(router)?.cancel !== cancel) return;
@@ -91,7 +115,7 @@ export function handleBrowserThreadLinkIntent(
   window.addEventListener("blur", cancel);
   document.addEventListener("visibilitychange", cancel);
   source.signal?.addEventListener("abort", cancel);
-  const timeout = setTimeout(cancel, WAIT_MS);
+  const timeout = setTimeout(cancel, remaining);
   cleanup.push(
     () => window.removeEventListener("pointerdown", cancelOnInput, true),
     () => window.removeEventListener("keydown", cancelOnInput, true),

@@ -160,20 +160,20 @@ it("reserves one exact destination from a sandboxed click until the activating f
       }),
     );
     await page.goto(shell);
-    const armed = Promise.withResolvers<{ href: string; intentId: string | undefined }>();
+    const armed = Promise.withResolvers<{ href: string; inputAt: number | undefined }>();
     const cancelled = Promise.withResolvers<void>();
     await installThreadLinkNavigation(
       page,
       cdp,
       false,
-      (href, _kind, intentId) => {
-        armed.resolve({ href, intentId });
+      (href, _kind, click) => {
+        armed.resolve({ href, inputAt: click?.inputAt });
         return cancelled.resolve;
       },
       () => {},
     );
     await page.frameLocator("iframe").getByRole("button", { name: "Launch" }).click();
-    expect(await armed.promise).toEqual({ href, intentId: expect.any(String) });
+    expect(await armed.promise).toEqual({ href, inputAt: expect.any(Number) });
     expect(page.url()).toBe(shell);
     await page.locator("iframe").evaluate((iframe) => iframe.remove());
     await cancelled.promise;

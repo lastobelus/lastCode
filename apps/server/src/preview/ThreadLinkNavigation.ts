@@ -3,6 +3,7 @@ import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import {
   createBrowserThreadLinkNavigation,
   matchesThreadLinkPopup,
+  type BrowserThreadLinkClick,
 } from "@t3tools/shared/server/threadLinkGesture";
 import type { CDPSession, Page } from "playwright-core";
 
@@ -18,7 +19,11 @@ export async function installThreadLinkNavigation(
   page: Page,
   cdp: CDPSession,
   native: boolean,
-  open: (href: string, kind: "navigation" | "window", intentId?: string) => boolean | (() => void),
+  open: (
+    href: string,
+    kind: "navigation" | "window",
+    click?: BrowserThreadLinkClick,
+  ) => boolean | (() => void),
   blockPopup: (popup: Page) => void,
   documentHandlers: ReadonlyArray<DocumentNavigationHandler> = [],
   options?: { readonly handleAuthRequests?: boolean },
@@ -34,8 +39,8 @@ export async function installThreadLinkNavigation(
       void page.goto(href).catch(() => undefined);
   };
   const navigation = createBrowserThreadLinkNavigation(
-    (href, kind, intentId) => {
-      const delivery = intentId ? open(href, kind, intentId) : open(href, kind);
+    (href, kind, click) => {
+      const delivery = click ? open(href, kind, click) : open(href, kind);
       if (!delivery) {
         resumeDeclined(href, kind);
         return;

@@ -12,7 +12,11 @@ import { previewStateAtom } from "~/previewStateStore";
 import type { AppRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadShells } from "~/state/threads";
-import { handleBrowserThreadLinkIntent } from "./browserThreadLinkIntent";
+import {
+  getLastAppInputAt,
+  handleBrowserThreadLinkIntent,
+  trackBrowserThreadLinkInput,
+} from "./browserThreadLinkIntent";
 
 vi.mock("~/state/threads", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -29,10 +33,13 @@ const source = { threadId: ThreadId.make("source"), tabId: "browser" };
 const ref = { environmentId: EnvironmentId.make("target"), threadId: ThreadId.make("new-thread") };
 const href = "t3-thread://v2/target/new-thread";
 const ready = { connectionPhase: "connected", deletedAt: null, archivedAt: null };
+const timeOrigin = 1_000_000;
+const inputAt = timeOrigin + 100;
 
 function setup() {
   vi.stubGlobal("window", new EventTarget());
   vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  vi.stubGlobal("performance", { timeOrigin, now: () => 100 });
   const history = new EventTarget();
   const stream = new AbortController();
   const navigate = vi.fn();
@@ -66,12 +73,12 @@ function setup() {
     history,
     stream,
     setReady,
-    arm: () =>
+    arm: (clickAt = inputAt) =>
       handleBrowserThreadLinkIntent(
         router,
         href,
         environmentId,
-        { id: "click", state: "pending" },
+        { id: "click", inputAt: clickAt, state: "pending" },
         { ...source, signal: stream.signal },
       ),
     cancel: (id = "click") =>
@@ -79,7 +86,7 @@ function setup() {
         router,
         href,
         environmentId,
-        { id, state: "cancelled" },
+        { id, inputAt: 0, state: "cancelled" },
         source,
       ),
   };
@@ -99,6 +106,26 @@ it("opens only the exact new thread on its authenticated environment", () => {
       params: ref,
     });
   } finally {
+    cancel();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("ignores an intent delivered after the user started another action", () => {
+  const { arm, cancel, navigate, setReady } = setup();
+  const stopTracking = trackBrowserThreadLinkInput();
+  try {
+    const clickAt = inputAt - 1;
+    // Node EventTarget does not receive hardware input. Mark the replacement input as trusted.
+    const pointer = new Event("pointerdown");
+    Object.defineProperties(pointer, { isTrusted: { value: true }, timeStamp: { value: 100 } });
+    window.dispatchEvent(pointer);
+    expect(getLastAppInputAt()).toBeGreaterThan(clickAt);
+    arm(clickAt);
+    setReady();
+    expect(navigate).not.toHaveBeenCalled();
+  } finally {
+    stopTracking();
     cancel();
     vi.unstubAllGlobals();
   }

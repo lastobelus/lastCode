@@ -1,4 +1,5 @@
 import { useOpenBrowserThreadLink } from "./useOpenBrowserThreadLink";
+import { getLastAppInputAt } from "./browserThreadLinkIntent";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -262,6 +263,9 @@ export function ServerBrowserSurface(props: {
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
+    if (input.type === "key" || (input.type === "mouse" && input.action !== "move")) {
+      return clientRef.current?.send({ ...input, threadLinkInputAt: getLastAppInputAt() }) ?? false;
+    }
     return clientRef.current?.send(input) ?? false;
   };
 

@@ -544,6 +544,7 @@ export const PreviewThreadLinkIntent = Schema.Struct({
   ...PreviewThreadLink.fields,
   intent: Schema.Struct({
     id: TrimmedNonEmptyString,
+    inputAt: Schema.Finite,
     state: Schema.Literals(["pending", "cancelled"]),
   }),
 });

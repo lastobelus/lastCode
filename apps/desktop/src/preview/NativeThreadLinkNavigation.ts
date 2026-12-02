@@ -27,8 +27,8 @@ export function createNativeThreadLinkNavigation(
     const command = send;
     // Standalone Electron keeps sandboxed iframes in their own debugger
     // sessions. Only the explicit exact-target intent is added to these frames.
-    const frame = createBrowserThreadLinkNavigation((href, kind, intentId) => {
-      if (intentId) return open(href, kind, intentId);
+    const frame = createBrowserThreadLinkNavigation((href, kind, click) => {
+      if (click) return open(href, kind, click);
     }, world);
     frames.set(sessionId, frame);
     void frame

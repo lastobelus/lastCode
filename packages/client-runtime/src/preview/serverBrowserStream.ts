@@ -88,6 +88,7 @@ export type PreviewStreamInput =
       readonly buttons: number;
       readonly clickCount: number;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | {
       readonly type: "wheel";
@@ -107,6 +108,7 @@ export type PreviewStreamInput =
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
