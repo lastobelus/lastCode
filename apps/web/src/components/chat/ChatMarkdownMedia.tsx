@@ -141,21 +141,12 @@ function ChatMarkdownMediaUnavailableLabel(props: {
       : props.kind === "video"
         ? gt("Video unavailable")
         : gt("Image unavailable");
-  const text = [label, props.alt, props.detail].filter(Boolean).join(" · ");
   return (
-    <span
-      data-thread-find-ignore
-      className="inline-flex items-center gap-1.5"
-      data-markdown-copy-media-text={text}
-    >
+    <span data-thread-find-ignore className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-      {text}
+      {[label, props.alt, props.detail].filter(Boolean).join(" · ")}
     </span>
   );
-}
-
-function MarkdownImageActions(props: ComponentProps<typeof MediaActions>) {
-  return use(MarkdownLinkContext) ? props.children : <MediaActions {...props} />;
 }
 
 export function ChatMarkdownImageFallback(props: {
@@ -177,7 +168,7 @@ export function ChatMarkdownImageFallback(props: {
     </span>
   );
   return props.actionsSource ? (
-    <MarkdownImageActions source={props.actionsSource}>{content}</MarkdownImageActions>
+    <MediaActions source={props.actionsSource}>{content}</MediaActions>
   ) : (
     content
   );
@@ -243,7 +234,7 @@ export function ChatMarkdownImage(props: {
 
   if (settled) {
     return (
-      <MarkdownImageActions source={props.actionsSource}>
+      <MediaActions source={props.actionsSource}>
         <img
           {...props.imageProps}
           ref={markLoadedIfComplete}
@@ -262,7 +253,7 @@ export function ChatMarkdownImage(props: {
           {...expandableMarkdownImageProps(props.onImageExpand, props.alt, m)}
           {...imageEvents(src)}
         />
-      </MarkdownImageActions>
+      </MediaActions>
     );
   }
   if (!props.standalone) {
@@ -284,7 +275,7 @@ export function ChatMarkdownImage(props: {
     );
   }
   return (
-    <MarkdownImageActions source={props.actionsSource}>
+    <MediaActions source={props.actionsSource}>
       <span
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
@@ -315,7 +306,7 @@ export function ChatMarkdownImage(props: {
           />
         ) : null}
       </span>
-    </MarkdownImageActions>
+    </MediaActions>
   );
 }
 
@@ -332,30 +323,6 @@ export function ChatMarkdownVideo(props: {
   readonly onRetry?: (() => Promise<unknown>) | undefined;
   readonly onOpen?: (() => void) | undefined;
 }) {
-  const insideLink = use(MarkdownLinkContext);
-  if (insideLink) {
-    return props.src && !props.sourceFailed ? (
-      <video
-        src={props.src}
-        aria-label={props.alt}
-        preload="metadata"
-        playsInline
-        controls={false}
-        tabIndex={-1}
-        data-markdown-copy={props.copyMarkdown}
-        className={CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME}
-        style={props.style}
-      />
-    ) : (
-      <span
-        data-thread-find-ignore
-        data-markdown-copy={props.copyMarkdown}
-        data-markdown-copy-media-text={props.alt}
-      >
-        {props.alt}
-      </span>
-    );
-  }
   return (
     <MediaVideoPlayer
       key={props.mediaIdentity ?? props.copyMarkdown ?? props.src}

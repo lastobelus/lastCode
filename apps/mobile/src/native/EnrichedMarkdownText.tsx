@@ -4,7 +4,6 @@ import {
   formatComposerContextHref,
   formatComposerContextReference,
 } from "@t3tools/shared/composerContextReferences";
-import { prepareEnrichedMarkdown } from "../lib/enrichedMarkdown";
 import {
   markdownForNativeRendering,
   markdownWithFileEmbeds,
@@ -270,27 +269,23 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     }),
     [gt],
   );
-  const { markdown, fileHrefs, authoredFileLinks } = useMemo(() => {
-    const prepared = prepareEnrichedMarkdown(props.markdown);
-    const { authoredFileLinks } = prepared;
+  const { markdown, fileHrefs } = useMemo(() => {
     if (!fileEmbedLabel) {
       return {
         markdown: markdownWithTextDirection(
-          markdownForNativeRendering(prepared.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
+          markdownForNativeRendering(props.markdown, ENRICHED_INLINE_FILE_LINK_REGEX),
         ),
         fileHrefs: new Set<string>(),
-        authoredFileLinks,
       };
     }
     const content = markdownWithInlineFileLinks(
-      markdownForNativeParsing(prepared.markdown),
+      markdownForNativeParsing(props.markdown),
       ENRICHED_INLINE_FILE_LINK_REGEX,
     );
     const files = markdownWithFileEmbeds(content, fileEmbedLabel);
     return {
       ...files,
       markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown)),
-      authoredFileLinks,
     };
   }, [props.markdown, fileEmbedLabel]);
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
@@ -318,12 +313,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
-  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(
-    linkUrls,
-    props,
-    fileHrefs,
-    authoredFileLinks,
-  );
+  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{
     url: string;

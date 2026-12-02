@@ -90,7 +90,6 @@ import React, {
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
   use,
-  isValidElement,
   memo,
   useEffect,
   useLayoutEffect,
@@ -249,12 +248,7 @@ import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
-import {
-  hastHasImage,
-  hastHasText,
-  hastPlainTextDeep,
-  plainHastText,
-} from "./chat/markdownHast.logic";
+import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -481,52 +475,6 @@ function markdownUrlTransform(href: string) {
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? (parseMarkdownFileLink(href) ? href : safeUrl(href));
-}
-
-function authoredMarkdownLink(node: HastElement | undefined, text: string) {
-  // Words gives the link a source range. Its text children have no source positions.
-  const start = node?.position?.start.offset;
-  const end = node?.position?.end.offset;
-  if (start === undefined || end === undefined || text[start] !== "[") return undefined;
-  const source = text.slice(start, end);
-  let depth = 1;
-  for (let index = 1; index < source.length; index++) {
-    if (source[index] === "\\") {
-      index++;
-    } else if (source[index] === "`") {
-      const marker = /^`+/.exec(source.slice(index))![0];
-      const closing = new RegExp("(?<!`)" + marker + "(?!`)", "g");
-      closing.lastIndex = index + marker.length;
-      const match = closing.exec(source);
-      index = match ? match.index + marker.length - 1 : index + marker.length - 1;
-    } else if (source[index] === "[") {
-      depth++;
-    } else if (source[index] === "]" && --depth === 0) {
-      return {
-        label: source.slice(1, index),
-        inline: source[index + 1] === "(" ? source : undefined,
-      };
-    }
-  }
-  return undefined;
-}
-
-function markFileLabelMedia(node: ReactNode): ReactNode {
-  return React.Children.map(node, (child) => {
-    if (!isValidElement<{ children?: ReactNode; node?: { tagName?: string } }>(child)) return child;
-    if (child.type === "img" || child.props.node?.tagName === "img") {
-      return (
-        <span data-markdown-copy-media>
-          <span data-markdown-copy-media-start />
-          {child}
-          <span data-markdown-copy-media-end />
-        </span>
-      );
-    }
-    return child.props.children === undefined
-      ? child
-      : React.cloneElement(child, undefined, markFileLabelMedia(child.props.children));
-  });
 }
 
 /** Direct media must restore an owned server before the browser requests its bytes. */
@@ -1229,7 +1177,7 @@ function useChatMarkdownState(
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
-    children?: ReactNode,
+    authoredLabel?: string,
   ) => {
     const resolveHostPath = () =>
       resolveMarkdownFileHostPath({
@@ -1267,6 +1215,7 @@ function useChatMarkdownState(
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
         isBareFilename={fileLinkMeta.isBareFilename}
+        authoredLabel={authoredLabel}
         line={fileLinkMeta.line}
         label={fileLinkLabel(
           {
@@ -1327,16 +1276,10 @@ function useChatMarkdownState(
           canOperatePreview &&
           isPreviewAvailableFor(threadRef.environmentId) &&
           isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () =>
-                openMarkdownFileInPreview(
-                  fileLinkMeta.filePath,
-                  children ? nodeToPlainText(children).trim() || undefined : undefined,
-                )
+            ? () => openMarkdownFileInPreview(fileLinkMeta.filePath, authoredLabel)
             : undefined
         }
-      >
-        {children}
-      </MarkdownFileLink>
+      />
     );
   };
 
@@ -1899,25 +1842,32 @@ const CHAT_MARKDOWN_COMPONENTS = {
       return <SharedTooltipTrigger render={link} label={href} />;
     }
 
-    const label = nodeToPlainText(children, true);
-    const escapedLabel = (label.trim() ? label : fileLinkMeta.basename)
-      .replaceAll("\\", "\\\\")
-      .replaceAll("[", "\\[")
-      .replaceAll("]", "\\]");
-    const hasImage = hastHasImage(node);
-    const authoredLink = label.trim() || hasImage ? authoredMarkdownLink(node, text) : undefined;
+    const label = nodeToPlainText(children);
+    const start = node?.position?.start.offset;
+    const end = node?.position?.end.offset;
+    const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
     const copyMarkdown =
-      authoredLink?.inline ?? `[${authoredLink?.label ?? escapedLabel}](${normalizedHref})`;
-    return fileLinkChip(
+      source.startsWith("[") && source.includes("](")
+        ? source
+        : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, "\\$&")}](${normalizedHref})`;
+    // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
+    const isDestinationLabel = isMarkdownFileLinkLabel(label, normalizedHref);
+    const handoffLabel = nodeToPlainText(children, true);
+    const chip = fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
-      // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
-      !hasImage && isMarkdownFileLinkLabel(label, normalizedHref) ? undefined : (
-        <MarkdownLinkContext value>
-          <span className="whitespace-normal">{markFileLabelMedia(children)}</span>
-        </MarkdownLinkContext>
-      ),
+      isMarkdownFileLinkLabel(handoffLabel, normalizedHref)
+        ? undefined
+        : handoffLabel.trim() || undefined,
+    );
+    return isDestinationLabel ? (
+      chip
+    ) : (
+      <span data-markdown-copy={copyMarkdown}>
+        <span className="whitespace-normal">{children} </span>
+        {chip}
+      </span>
     );
   },
   code: function MarkdownCode({ node, children, className, ...props }) {
