@@ -22,9 +22,13 @@ export function trackBrowserThreadLinkInput() {
   };
   window.addEventListener("pointerdown", record, true);
   window.addEventListener("keydown", record, true);
+  window.addEventListener("blur", record);
+  document.addEventListener("visibilitychange", record);
   return () => {
     window.removeEventListener("pointerdown", record, true);
     window.removeEventListener("keydown", record, true);
+    window.removeEventListener("blur", record);
+    document.removeEventListener("visibilitychange", record);
     lastAppInputAt = 0;
   };
 }
@@ -69,6 +73,8 @@ export function handleBrowserThreadLinkIntent(
 
   const sourceRef = { environmentId, threadId: ThreadId.make(source.threadId) };
   if (!isThreadRoutePathname(router.history.location.pathname, sourceRef)) return true;
+  const sourceShellAtom = environmentThreadShells.threadShellAtom(sourceRef);
+  if (appAtomRegistry.get(sourceShellAtom)?.connectionPhase !== "connected") return true;
   const previewAtom = previewStateAtom(scopedThreadKey(sourceRef));
   const preview = appAtomRegistry.get(previewAtom);
   if (!preview.sessions[source.tabId] || preview.activeTabId !== source.tabId) return true;
@@ -92,6 +98,7 @@ export function handleBrowserThreadLinkIntent(
       current.serverEpoch !== preview.serverEpoch ||
       current.activeTabId !== source.tabId ||
       !current.sessions[source.tabId] ||
+      appAtomRegistry.get(sourceShellAtom)?.connectionPhase !== "connected" ||
       useRightPanelStore.getState().getUserActionRevision(panelRef) !== panelRevision
     ) {
       cancel();
@@ -126,6 +133,7 @@ export function handleBrowserThreadLinkIntent(
     router.history.subscribe(cancel),
     useRightPanelStore.subscribe(check),
     subscribeAtomChanges(previewAtom, check),
+    subscribeAtomChanges(sourceShellAtom, check),
     subscribeAtomChanges(shellAtom, check),
   );
   check();

@@ -263,8 +263,12 @@ export function ServerBrowserSurface(props: {
 
   // Keep clearInput stable: a new identity reconnects the stream.
   const send = (input: PreviewStreamInput) => {
-    if (input.type === "key" || (input.type === "mouse" && input.action !== "move")) {
-      return clientRef.current?.send({ ...input, threadLinkInputAt: getLastAppInputAt() }) ?? false;
+    const threadLinkInputAt = getLastAppInputAt();
+    if (
+      threadLinkInputAt > 0 &&
+      (input.type === "key" || (input.type === "mouse" && input.action !== "move"))
+    ) {
+      return clientRef.current?.send({ ...input, threadLinkInputAt }) ?? false;
     }
     return clientRef.current?.send(input) ?? false;
   };

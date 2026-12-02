@@ -68,11 +68,15 @@ function setup() {
     >;
   const setReady = (thread: ScopedThreadRef = ref) => appAtomRegistry.set(shell(thread), ready);
   appAtomRegistry.set(shell(ref), null);
+  const sourceShell = shell({ environmentId, threadId: source.threadId });
+  appAtomRegistry.set(sourceShell, ready);
   return {
     navigate,
     history,
     stream,
     setReady,
+    disconnectSource: () =>
+      appAtomRegistry.set(sourceShell, { ...ready, connectionPhase: "disconnected" }),
     arm: (clickAt = inputAt) =>
       handleBrowserThreadLinkIntent(
         router,
@@ -111,15 +115,15 @@ it("opens only the exact new thread on its authenticated environment", () => {
   }
 });
 
-it("ignores an intent delivered after the user started another action", () => {
+it.each(["pointerdown", "blur"])("ignores an intent delivered after %s", (eventType) => {
   const { arm, cancel, navigate, setReady } = setup();
   const stopTracking = trackBrowserThreadLinkInput();
   try {
     const clickAt = inputAt - 1;
-    // Node EventTarget does not receive hardware input. Mark the replacement input as trusted.
-    const pointer = new Event("pointerdown");
-    Object.defineProperties(pointer, { isTrusted: { value: true }, timeStamp: { value: 100 } });
-    window.dispatchEvent(pointer);
+    // Node EventTarget does not receive trusted browser events.
+    const event = new Event(eventType);
+    Object.defineProperties(event, { isTrusted: { value: true }, timeStamp: { value: 100 } });
+    window.dispatchEvent(event);
     expect(getLastAppInputAt()).toBeGreaterThan(clickAt);
     arm(clickAt);
     setReady();
@@ -131,17 +135,18 @@ it("ignores an intent delivered after the user started another action", () => {
   }
 });
 
-it.each(["expiry", "cancelled click", "route change", "stream loss"])(
+it.each(["expiry", "cancelled click", "route change", "stream loss", "source disconnect"])(
   "drops the open on %s",
   (reason) => {
     vi.useFakeTimers();
-    const { arm, cancel, history, navigate, setReady, stream } = setup();
+    const { arm, cancel, history, navigate, setReady, stream, disconnectSource } = setup();
     try {
       arm();
       if (reason === "expiry") vi.advanceTimersByTime(30_000);
       if (reason === "cancelled click") cancel();
       if (reason === "route change") history.dispatchEvent(new Event("change"));
       if (reason === "stream loss") stream.abort();
+      if (reason === "source disconnect") disconnectSource();
       setReady();
       expect(navigate).not.toHaveBeenCalled();
     } finally {
