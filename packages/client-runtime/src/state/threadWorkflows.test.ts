@@ -10,6 +10,8 @@ import {
   threadSupportsProviderHandoff,
 } from "./threadWorkflows.ts";
 
+const modelSelection = { instanceId: "provider", model: "test-model" };
+
 const capabilities = (input?: {
   readonly queued?: boolean;
   readonly steer?: boolean;
@@ -134,10 +136,17 @@ describe("thread workflows", () => {
           activeAttemptId: "attempt-active",
           ordinal: 1,
         },
-        { id: "later", status: "queued", userMessageId: "message-later", ordinal: 3 },
+        {
+          id: "later",
+          status: "queued",
+          modelSelection,
+          userMessageId: "message-later",
+          ordinal: 3,
+        },
         {
           id: "first",
           status: "queued",
+          modelSelection,
           userMessageId: "message-first",
           ordinal: 2,
           queuePosition: 1,
@@ -157,7 +166,7 @@ describe("thread workflows", () => {
             },
           ],
         },
-        { id: "message-later", text: "Later" },
+        { id: "message-later", text: "Later", attachments: [] },
       ],
       providerTurns: [
         {
@@ -210,10 +219,10 @@ describe("thread workflows", () => {
           userMessageId: "first",
           activeAttemptId: "attempt",
         },
-        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+        { id: "queued", ordinal: 2, status: "queued", modelSelection, userMessageId: "second" },
       ],
       messages: [
-        { id: "first", text: "First" },
+        { id: "first", text: "First", attachments: [] },
         { id: "second", text, attachments: [] },
       ],
       providerThreads: [
@@ -240,9 +249,16 @@ describe("thread workflows", () => {
         turnItems: [],
         runs: [
           { id: "previous", status, ordinal: 1 },
-          { id: "queued", status: "queued", userMessageId: "message", ordinal: 2, queueHeld: true },
+          {
+            id: "queued",
+            status: "queued",
+            modelSelection,
+            userMessageId: "message",
+            ordinal: 2,
+            queueHeld: true,
+          },
         ],
-        messages: [{ id: "message", text: "Send this" }],
+        messages: [{ id: "message", text: "Send this", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -277,7 +293,13 @@ describe("thread workflows", () => {
       turnItems: [],
       runs: [
         { id: "compact", status: "running", userMessageId: "message-compact", ordinal: 1 },
-        { id: "queued", status: "queued", userMessageId: "message-queued", ordinal: 2 },
+        {
+          id: "queued",
+          status: "queued",
+          modelSelection,
+          userMessageId: "message-queued",
+          ordinal: 2,
+        },
       ],
       messages: [
         { id: "message-compact", role: "user", text: "/compact", attachments: [] },
@@ -297,8 +319,17 @@ describe("thread workflows", () => {
       const state = deriveThreadQueueWorkflowState({
         thread: { id: "thread", activeProviderThreadId: null },
         turnItems: [],
-        runs: [{ id: "held", status, userMessageId: "message", ordinal: 1, queueHeld: true }],
-        messages: [{ id: "message", text: "Saved message" }],
+        runs: [
+          {
+            id: "held",
+            status,
+            modelSelection,
+            userMessageId: "message",
+            ordinal: 1,
+            queueHeld: true,
+          },
+        ],
+        messages: [{ id: "message", text: "Saved message", attachments: [] }],
         providerThreads: [],
         providerTurns: [],
         providerSessions: [],
@@ -318,6 +349,7 @@ describe("thread workflows", () => {
         {
           id: "provider-wake",
           status: "queued",
+          modelSelection,
           userMessageId: "provider-wake",
           ordinal: 4,
           queuePosition: 3,
@@ -325,6 +357,7 @@ describe("thread workflows", () => {
         {
           id: "automatic",
           status: "queued",
+          modelSelection,
           userMessageId: "message-automatic",
           ordinal: 2,
           queuePosition: 1,
@@ -332,6 +365,7 @@ describe("thread workflows", () => {
         {
           id: "visible",
           status: "queued",
+          modelSelection,
           userMessageId: "message-visible",
           ordinal: 3,
           queuePosition: 2,
@@ -356,7 +390,7 @@ describe("thread workflows", () => {
             taskIds: ["task:child"],
           },
         },
-        { id: "message-visible", text: "Visible queued message" },
+        { id: "message-visible", text: "Visible queued message", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -384,6 +418,7 @@ describe("thread workflows", () => {
         {
           id: "still-queued",
           status: "queued",
+          modelSelection,
           userMessageId: "message-still-queued",
           providerThreadId: "provider-thread",
           ordinal: 3,
@@ -391,8 +426,8 @@ describe("thread workflows", () => {
         },
       ],
       messages: [
-        { id: "message-promoted", text: "Run now" },
-        { id: "message-still-queued", text: "Wait longer" },
+        { id: "message-promoted", text: "Run now", attachments: [] },
+        { id: "message-still-queued", text: "Wait longer", attachments: [] },
       ],
       providerTurns: [],
       providerThreads: [],
@@ -419,9 +454,9 @@ describe("thread workflows", () => {
             activeAttemptId: "attempt-active",
             ordinal: 1,
           },
-          { id: "queued", status: "queued", userMessageId: "message", ordinal: 2 },
+          { id: "queued", status: "queued", modelSelection, userMessageId: "message", ordinal: 2 },
         ],
-        messages: [{ id: "message", text: "Queued" }],
+        messages: [{ id: "message", text: "Queued", attachments: [] }],
         providerTurns: [
           {
             id: "provider-turn-active",

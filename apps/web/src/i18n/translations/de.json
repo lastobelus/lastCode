@@ -3228,10 +3228,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "auf dem Computer, der diese Seite geöffnet hat"
-      ]
+      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3243,10 +3240,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· wer es ausführt, erhält diesen Zugriff"
-      ]
+      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -14517,5 +14511,7 @@
   "f3080a7959d8d22c": "Wartet auf Start",
   "ab9c6f4112c6b30c": "Gerade eingereiht",
   "95ee894862272372": "Seit {duration} in der Warteschlange",
-  "28b23031ed32851d": "Eingriff angefordert"
+  "28b23031ed32851d": "Eingriff angefordert",
+  "98f39fa80365b32e": "Ziel anwenden (kann den Durchlauf stoppen)",
+  "425ab15036aec8a4": "Diesen Befehl an den Anfang der Warteschlange verschieben"
 }

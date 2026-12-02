@@ -458,12 +458,13 @@ export function useQueuedRunEdit(input: {
       environmentThreadDetails.quietThreadAtom({ environmentId, threadId: edited.threadId }),
     )?.projection;
     if (!projection) return;
-    const workflow = deriveThreadQueueWorkflowState(projection);
+    const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+    const workflow = deriveThreadQueueWorkflowState(projection, undefined, config);
     const queued = workflow.queuedRuns.find(({ run }) => run.id === edited.runId);
     if (
       queued === undefined ||
       workflow.activeRun === null ||
-      queuedRunSendAction(workflow, queued) === null
+      queuedRunSendAction(queued) === null
     ) {
       return;
     }

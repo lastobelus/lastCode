@@ -6231,5 +6231,6 @@
   "ab9c6f4112c6b30c": "Acabou de entrar na fila",
   "95ee894862272372": "Na fila há {duration}",
   "28b23031ed32851d": "Intervenção solicitada",
-  "1739ff50116df883": "{action}, mensagem {number} na fila"
+  "1739ff50116df883": "{action}, mensagem {number} na fila",
+  "98f39fa80365b32e": "Aplicar objetivo (pode interromper o turno)"
 }

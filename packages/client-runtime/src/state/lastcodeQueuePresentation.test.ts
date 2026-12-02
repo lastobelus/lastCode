@@ -1,6 +1,8 @@
 import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import type { ThreadQueueConfig } from "./lastcodeQueueActions.ts";
 import { queueAgeLabel, queuedRunSendAction } from "./lastcodeQueuePresentation.ts";
 import { deriveThreadQueueWorkflowState } from "./threadWorkflows.ts";
 
@@ -22,9 +24,13 @@ function queue(
     rootNodeId: "root",
     workspacePreparation: { type: "worktree" },
   };
+  const modelSelection = { instanceId: "provider", model: "test-model" };
   return {
     thread: {
       id: "thread",
+      runtimeMode: "full-access",
+      modelSelection,
+      worktreePath: null,
       activeProviderThreadId: "provider-thread",
       pullRequests: [{ watch: { startedAt: "2026-01-01T00:00:00Z" } }],
     },
@@ -44,7 +50,7 @@ function queue(
           ]
         : []),
       { id: "wake", status: "queued", userMessageId: "notification" },
-    ],
+    ].map((run) => ({ ...run, modelSelection })),
     messages: [
       { id: "first", text: "First", attachments: [] },
       { id: "structured", text: "Report data", attachments: [] },
@@ -57,11 +63,15 @@ function queue(
     providerSessions: [
       {
         id: "provider-session",
+        driver: "codex",
+        providerInstanceId: "provider",
         status: "running",
         capabilities: { turns: { supportsActiveSteering: input.steering ?? true } },
       },
     ],
-    providerTurns: [{ id: "provider-turn", runAttemptId: "attempt", status: "running" }],
+    providerTurns: [
+      { id: "provider-turn", ordinal: 1, runAttemptId: "attempt", status: "running" },
+    ],
     turnItems: input.pendingSecret
       ? [
           {
@@ -94,7 +104,7 @@ describe("queue wait presentation", () => {
         ["follow-up", reason],
         ...(status === "preparing" ? [["parked", reason]] : []),
       ]);
-      expect(state.queuedRuns.map((entry) => queuedRunSendAction(state, entry))).toEqual([
+      expect(state.queuedRuns.map((entry) => queuedRunSendAction(entry))).toEqual([
         status === "completed" ? "start" : null,
         status === "completed" ? "start" : null,
         action,
@@ -114,6 +124,139 @@ describe("queue wait presentation", () => {
     expect(fingerprint(after)).toEqual(
       fingerprint(before).map(({ id }) => ({ id, waitReason: "running_turn" })),
     );
+  });
+
+  it("recognizes the first provider turn startup and offers deferred steering only when supported", () => {
+    const waiting = queue("running");
+    const startup: Projection = { ...waiting, providerTurns: [], providerSessions: [] };
+    const config = (supported: boolean, limited = false) =>
+      ({
+        providers: [
+          { instanceId: "provider", turnCapabilities: { supportsActiveSteering: supported } },
+        ],
+        ...(limited ? { managedPolicy: { limits: { maxRuntimeMode: "auto" } } } : {}),
+      }) as unknown as ThreadQueueConfig;
+    const ordinary = (projection: Projection, settings?: ThreadQueueConfig) =>
+      deriveThreadQueueWorkflowState(projection, undefined, settings).queuedRuns.find(
+        ({ run }) => run.id === "follow-up",
+      )!;
+
+    expect(ordinary(startup, config(true)).waitReason).toBe("starting_turn");
+    expect(queuedRunSendAction(ordinary(startup, config(true)))).toBe("steer-when-ready");
+    expect(queuedRunSendAction(ordinary(startup, config(false)))).toBeNull();
+    expect(queuedRunSendAction(ordinary(startup, config(true, true)))).toBeNull();
+    const atCeiling: Projection = {
+      ...startup,
+      thread: { ...startup.thread, runtimeMode: "auto" },
+    };
+    expect(queuedRunSendAction(ordinary(atCeiling, config(true, true)))).toBe("steer-when-ready");
+    expect(queuedRunSendAction(ordinary(startup))).toBeNull();
+
+    const pendingFromAnotherAttempt = waiting.providerTurns.map((turn) => ({
+      ...turn,
+      runAttemptId: "earlier-attempt" as typeof turn.runAttemptId,
+    }));
+    expect(ordinary({ ...startup, providerTurns: pendingFromAnotherAttempt }).waitReason).toBe(
+      "starting_turn",
+    );
+    const betweenProviderTurns = waiting.providerTurns.map((turn) => ({
+      ...turn,
+      status: "completed" as const,
+    }));
+    expect(ordinary({ ...waiting, providerTurns: betweenProviderTurns }).waitReason).toBe(
+      "running_turn",
+    );
+  });
+
+  it("uses the effective provider selection and distinguishes goal commands from ordinary reordering", () => {
+    const projection = queue("running");
+    const run = projection.runs.find(({ id }) => String(id) === "follow-up")!;
+    const ordinaryMessage = projection.messages.find(({ id }) => String(id) === "ordinary")!;
+    const action = (replacement: typeof run, text: string, base = projection) => {
+      const state = deriveThreadQueueWorkflowState({
+        ...base,
+        runs: base.runs.map((candidate) =>
+          candidate.id === replacement.id ? replacement : candidate,
+        ),
+        messages: base.messages.map((candidate) =>
+          candidate === ordinaryMessage || candidate.id === ordinaryMessage.id
+            ? { ...candidate, text }
+            : candidate,
+        ),
+      });
+      return queuedRunSendAction(
+        state.queuedRuns.find((entry) => entry.run.id === replacement.id)!,
+      );
+    };
+    const providerSwitch = {
+      ...run,
+      modelSelection: { ...run.modelSelection, instanceId: "other" as Run["providerInstanceId"] },
+    };
+    expect(action(providerSwitch, "Follow up")).toBeNull();
+    expect(action(run, "/compact", queue("running", { steering: false }))).toBe("move-command");
+    expect(action(run, "/goal Validate the fixture")).toBe("apply-goal");
+  });
+
+  it("offers manual retry on a live turn after a deferred request", () => {
+    const projection = queue("preparing");
+    const live = {
+      ...projection,
+      runs: projection.runs.map((run) =>
+        String(run.id) === "active" ? { ...run, status: "running" as const } : run,
+      ),
+    };
+    const parked = (p: Projection) =>
+      deriveThreadQueueWorkflowState(p).queuedRuns.find(({ run }) => String(run.id) === "parked")!;
+    expect(parked(projection).steerScheduled).toBe(true);
+    expect(queuedRunSendAction(parked(projection))).toBeNull();
+    expect(parked(live).steerScheduled).toBe(false);
+    expect(queuedRunSendAction(parked(live))).toBe("steer");
+  });
+
+  it("keeps send now unavailable while failed worktree setup needs attention", () => {
+    const projection = queue("failed");
+    const state = deriveThreadQueueWorkflowState({
+      ...projection,
+      runs: projection.runs.map((run) =>
+        run.status === "failed" ? { ...run, startedAt: null } : run,
+      ),
+    });
+    expect(state.queuedRuns.every((entry) => queuedRunSendAction(entry) === null)).toBe(true);
+  });
+
+  it("blocks starting a queued entry for the limited provider and lets a different provider start", () => {
+    const projection = queue("failed");
+    const now = DateTime.makeUnsafe("2026-01-01T00:00:00Z");
+    const state = deriveThreadQueueWorkflowState({
+      ...projection,
+      runs: projection.runs.map((run) =>
+        String(run.id) === "separate"
+          ? {
+              ...run,
+              queueHeld: true,
+              modelSelection: {
+                ...run.modelSelection,
+                instanceId: "other" as Run["providerInstanceId"],
+              },
+            }
+          : { ...run, queueHeld: run.status === "queued" },
+      ),
+      turnItems: [
+        {
+          type: "error",
+          status: "failed",
+          runId: projection.runs[0]!.id,
+          nodeId: projection.runs[0]!.rootNodeId,
+          updatedAt: now,
+          failure: { class: "usage_limit", message: "Usage limit reached" },
+        } as Projection["turnItems"][number],
+      ],
+    });
+    expect(state.queuedRuns.map((entry) => queuedRunSendAction(entry))).toEqual([
+      null,
+      "start",
+      null,
+    ]);
   });
 
   it("shows growing age without rounding across the second boundary", () => {

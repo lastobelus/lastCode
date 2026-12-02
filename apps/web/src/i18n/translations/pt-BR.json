@@ -3227,10 +3227,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "no computador que abriu esta página"
-      ]
+      "c": [" ", "no computador que abriu esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3242,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quem executar recebe este acesso"
-      ]
+      "c": [" ", "· quem executar recebe este acesso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -14519,5 +14513,7 @@
   "f3080a7959d8d22c": "Aguardando início",
   "ab9c6f4112c6b30c": "Acabou de entrar na fila",
   "95ee894862272372": "Na fila há {duration}",
-  "28b23031ed32851d": "Intervenção solicitada"
+  "28b23031ed32851d": "Intervenção solicitada",
+  "98f39fa80365b32e": "Aplicar objetivo (pode interromper o turno)",
+  "425ab15036aec8a4": "Mover este comando para o início da fila"
 }

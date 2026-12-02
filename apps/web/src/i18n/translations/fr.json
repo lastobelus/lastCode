@@ -3227,10 +3227,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "sur l’ordinateur qui a ouvert cette page"
-      ]
+      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3242,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quiconque l’exécute obtient cet accès"
-      ]
+      "c": [" ", "· quiconque l’exécute obtient cet accès"]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -14517,5 +14511,7 @@
   "f3080a7959d8d22c": "En attente de démarrage",
   "ab9c6f4112c6b30c": "Vient d’être mis en file",
   "95ee894862272372": "En file d’attente depuis {duration}",
-  "28b23031ed32851d": "Intervention demandée"
+  "28b23031ed32851d": "Intervention demandée",
+  "98f39fa80365b32e": "Appliquer l’objectif (peut arrêter le tour)",
+  "425ab15036aec8a4": "Placer cette commande en tête de la file d’attente"
 }

@@ -6231,5 +6231,6 @@
   "ab9c6f4112c6b30c": "Vient d’être mis en file",
   "95ee894862272372": "En file d’attente depuis {duration}",
   "28b23031ed32851d": "Intervention demandée",
-  "1739ff50116df883": "{action}, message {number} en file d’attente"
+  "1739ff50116df883": "{action}, message {number} en file d’attente",
+  "98f39fa80365b32e": "Appliquer l’objectif (peut arrêter le tour)"
 }

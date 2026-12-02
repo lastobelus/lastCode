@@ -1,9 +1,11 @@
-import type {
-  OrchestrationV2ProviderCapabilities,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  QueueWaitReason,
+import {
+  latestProviderTurnForAttempt,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2ProviderCapabilities,
+  type OrchestrationV2Run,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type QueueWaitReason,
 } from "@t3tools/contracts";
 
 type ProviderTurns = OrchestrationV2ProviderCapabilities["turns"];
@@ -21,6 +23,38 @@ export function supportsQueueSteering(turns: ProviderTurns): boolean {
   return (
     turns.supportsActiveSteering ||
     (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
+  );
+}
+
+export function queueTargetIsStarting(
+  run: ActiveRun | null,
+  providerTurns: Projection["providerTurns"],
+): boolean {
+  if (run?.status === "preparing" || run?.status === "starting") return true;
+  if (run?.status !== "running") return false;
+  const latest = latestProviderTurnForAttempt(providerTurns, run.activeAttemptId);
+  return (
+    latest === undefined ||
+    (latest.status === "pending" &&
+      !providerTurns.some(
+        (turn) => turn.runAttemptId === run.activeAttemptId && turn.id !== latest.id,
+      ))
+  );
+}
+
+/** Failed setup must not start a queued message in the project checkout. */
+export function worktreeSetupPending(projection: {
+  readonly thread: Pick<OrchestrationV2AppThread, "worktreePath">;
+  readonly runs: ReadonlyArray<OrchestrationV2Run>;
+}): boolean {
+  return (
+    projection.thread.worktreePath === null &&
+    projection.runs.some(
+      (run) =>
+        (run.status === "failed" || run.status === "interrupted") &&
+        run.startedAt === null &&
+        run.workspacePreparation?.type === "worktree",
+    )
   );
 }
 
@@ -62,13 +96,11 @@ export function currentQueueWait(
   if (run.status === "preparing" && run.workspacePreparation?.type === "worktree") {
     return "preparing_worktree";
   }
-  if (run.status === "preparing" || run.status === "starting") return "starting_turn";
+  if (queueTargetIsStarting(run, evidence.providerTurns)) return "starting_turn";
   if (
     run.status === "waiting" &&
-    run.activeAttemptId !== null &&
-    evidence.providerTurns.some(
-      (turn) => turn.runAttemptId === run.activeAttemptId && turn.status === "completed",
-    )
+    latestProviderTurnForAttempt(evidence.providerTurns, run.activeAttemptId)?.status ===
+      "completed"
   )
     return "finishing_turn";
   if (run.status === "running") {

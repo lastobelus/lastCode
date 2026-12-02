@@ -1,12 +1,7 @@
-import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import {
-  queueAgeLabel,
   queuedRunSendAction,
   queuedRunSendLabel,
-  queuedSteerScheduledLabel,
-  queueWaitLabel,
 } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
-import * as DateTime from "effect/DateTime";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -20,12 +15,18 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
-import type { ChatAttachment, EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  type ChatAttachment,
+  type EnvironmentId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
@@ -47,6 +48,11 @@ import { useAssetUrl } from "../../state/assets";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
+import {
+  LastCodeQueuedRunSendButton,
+  LastCodeQueuedRunStatus,
+} from "./LastCodeQueuedRunPresentation";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
@@ -145,6 +151,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const gt = useGT();
   const m = useMessages();
   const workflow = useThreadQueueWorkflow(target);
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -178,11 +185,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (busyRef.current) return;
+    if (!canOperate || busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     const entry = queuedRuns[index]!;
-    const sendAction = queuedRunSendAction(workflow, entry);
+    const sendAction = queuedRunSendAction(entry);
     if (action === "steer" && (sendAction === null || editing?.runId === runId)) return;
     if (action === "edit") {
       if (editBlockedReason !== null) return;
@@ -252,7 +259,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="px-5 pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
+      {workflow?.isHeld && queuedRuns.length > 0 && canOperate ? (
         <View className="gap-2 py-3">
           <Text className="text-sm text-foreground-muted">
             <T>Queue paused</T>
@@ -291,11 +298,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map((entry, index) => {
-        const { run, text, attachments, context, message, waitReason } = entry;
-        const sendAction = queuedRunSendAction(workflow, entry);
+        const { run, text, attachments, context, message, waitReason, steerScheduled } = entry;
+        const sendAction = canOperate ? queuedRunSendAction(entry) : null;
         const sendLabel = sendAction === null ? null : queuedRunSendLabel(sendAction, m);
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
+          busy: busyRunId !== null || !canOperate,
           canPromoteToSteer: sendAction !== null && sendAction !== "start",
           canSendNow: sendAction === "start",
           editBlocked: editBlockedReason !== null,
@@ -383,19 +390,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
-                      <QueueAge
+                      <LastCodeQueuedRunStatus
                         environmentId={target.environmentId}
-                        requestedAtMs={DateTime.toEpochMillis(run.requestedAt)}
+                        requestedAt={run.requestedAt}
+                        reason={waitReason}
+                        steerScheduled={steerScheduled}
                       />
-                      <Text className="text-2xs text-foreground-muted">
-                        {queueWaitLabel(waitReason, m)}
-                      </Text>
-                      {run.steerWhenReadyRunId !== undefined &&
-                      run.steerWhenReadyRunId === workflow?.activeRun?.id ? (
-                        <Text className="text-2xs text-foreground-muted">
-                          {queuedSteerScheduledLabel(m)}
-                        </Text>
-                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
@@ -407,28 +407,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   </Pressable>
                 </Menu>
                 {sendLabel !== null && !controls.isEditing ? (
-                  // Outside the edit row and full row height, so a near miss never opens the editor.
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt("{action}, queued message {number}", {
-                      action: sendLabel,
-                      number: index + 1,
-                    })}
+                  <LastCodeQueuedRunSendButton
+                    label={sendLabel}
+                    number={index + 1}
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
-                    className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
-                  >
-                    <View className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-primary px-4">
-                      <SymbolView
-                        name="arrow.up"
-                        size={13}
-                        tintColorClassName="accent-primary-foreground"
-                      />
-                      <Text className="font-t3-medium text-sm text-primary-foreground">
-                        {sendLabel}
-                      </Text>
-                    </View>
-                  </Pressable>
+                  />
                 ) : null}
               </View>
             </QueueRowSwipeable>
@@ -449,23 +433,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       </View>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </GestureHandlerRootView>
-  );
-}
-
-function QueueAge(props: {
-  readonly environmentId: EnvironmentId;
-  readonly requestedAtMs: number;
-}) {
-  const m = useMessages();
-  const nowMs = useSyncExternalStore(
-    secondTick.subscribe,
-    secondTick.getSnapshot,
-    secondTick.getSnapshot,
-  );
-  return (
-    <Text className="text-2xs tabular-nums text-foreground-muted">
-      {queueAgeLabel(props.requestedAtMs, toServerClock(props.environmentId, nowMs), m)}
-    </Text>
   );
 }
 

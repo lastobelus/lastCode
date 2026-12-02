@@ -3227,10 +3227,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "en el ordenador que abrió esta página"
-      ]
+      "c": [" ", "en el ordenador que abrió esta página"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3242,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· quien lo ejecute obtiene este acceso"
-      ]
+      "c": [" ", "· quien lo ejecute obtiene este acceso"]
     }
   ],
   "c54cc9c75db9dc58": "Aprueba solo un inicio de sesión que acabes de iniciar.",
@@ -14512,5 +14506,7 @@
   "f3080a7959d8d22c": "Esperando para empezar",
   "ab9c6f4112c6b30c": "Recién añadido a la cola",
   "95ee894862272372": "En cola desde hace {duration}",
-  "28b23031ed32851d": "Intervención solicitada"
+  "28b23031ed32851d": "Intervención solicitada",
+  "98f39fa80365b32e": "Aplicar objetivo (puede detener el turno)",
+  "425ab15036aec8a4": "Mover este comando al principio de la cola"
 }

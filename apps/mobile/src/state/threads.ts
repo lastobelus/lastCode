@@ -73,6 +73,7 @@ export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAt
 );
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
+  serverEnvironment.configValueAtom,
 );
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

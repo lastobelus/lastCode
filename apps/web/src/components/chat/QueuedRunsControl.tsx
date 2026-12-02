@@ -1,18 +1,14 @@
-import { toServerClock } from "@t3tools/client-runtime/clock";
-import {
-  queueAgeLabel,
-  queuedRunSendAction,
-  queuedRunSendLabel,
-  queuedSteerScheduledLabel,
-  queueWaitLabel,
-} from "@t3tools/client-runtime/state/lastcode-queue-presentation";
-import { tickTextContent } from "~/lib/tickTextContent";
+import { useAtomValue } from "@effect/atom-react";
+import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  deriveThreadQueueWorkflowState,
+  type QueuedThreadRun,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -32,7 +28,6 @@ import {
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowUpIcon,
   CalendarClockIcon,
   ChevronDownIcon,
   Clock3Icon,
@@ -46,6 +41,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
 import { useEnvironment } from "../../state/environments";
@@ -57,6 +53,10 @@ import { toastManager } from "../ui/toast";
 import { m } from "../../i18n/messages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import {
+  LastCodeQueuedRunSendButton,
+  LastCodeQueuedRunStatus,
+} from "./LastCodeQueuedRunPresentation";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -78,11 +78,8 @@ export interface QueuedRunsControlHandle {
   editLatest: (repeat: boolean) => boolean;
 }
 
-type ThreadQueueProjection = Parameters<typeof deriveThreadQueueWorkflowState>[0];
-
-function queuedImageResources(projection: ThreadQueueProjection | undefined) {
-  if (!projection) return [];
-  return deriveThreadQueueWorkflowState(projection).queuedRuns.flatMap(({ attachments }) =>
+function queuedImageResources(queued: ReadonlyArray<QueuedThreadRun>) {
+  return queued.flatMap(({ attachments }) =>
     attachments.flatMap((attachment) =>
       isImageAttachment(attachment)
         ? [{ _tag: "attachment" as const, attachmentId: attachment.id }]
@@ -100,6 +97,7 @@ export function QueuedRunsControl({
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly canOperate: boolean;
   readonly optimisticMessages: ReadonlyArray<
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
@@ -126,14 +124,15 @@ export function QueuedRunsControl({
   const steerInFlightRef = useRef(false);
   // Run-only acknowledgements can resurrect pending rows after cancellation or startup.
   const acknowledgedMessageIds = new Set((projection?.messages ?? []).map((message) => message.id));
-  const queuedImageAttachmentResources = queuedImageResources(projection);
+  const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
+  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages, config) : null;
+  const queued = workflow?.queuedRuns ?? [];
+  const activeRun = workflow?.activeRun ?? null;
+  const queuedImageAttachmentResources = queuedImageResources(queued);
   const queuedImageAttachmentUrls = useAssetUrls(
     props.environmentId,
     queuedImageAttachmentResources,
   );
-  const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
-  const queued = workflow?.queuedRuns ?? [];
-  const activeRun = workflow?.activeRun ?? null;
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -145,16 +144,15 @@ export function QueuedRunsControl({
   );
   const items = [
     ...queued.map((entry, serverIndex) => {
-      const { run, text, attachments, context, message, waitReason } = entry;
+      const { run, text, attachments, context, message, waitReason, steerScheduled } = entry;
       return {
         key: run.id,
         message,
         runId: run.id,
         messageId: run.userMessageId,
-        sendAction: queuedRunSendAction(workflow, entry),
+        sendAction: props.canOperate ? queuedRunSendAction(entry) : null,
         waitReason,
-        steerScheduled:
-          run.steerWhenReadyRunId !== undefined && run.steerWhenReadyRunId === activeRun?.id,
+        steerScheduled,
         requestedAt: run.requestedAt,
         serverIndex,
         text,
@@ -192,8 +190,14 @@ export function QueuedRunsControl({
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
     const entry = queued.find(({ run }) => run.id === queuedRunId);
-    const action = entry && queuedRunSendAction(workflow, entry);
-    if (!action || steerInFlightRef.current) return;
+    const action = entry && queuedRunSendAction(entry);
+    if (
+      !props.canOperate ||
+      !action ||
+      queuedRunId === props.editingRunId ||
+      steerInFlightRef.current
+    )
+      return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result =
@@ -226,9 +230,15 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !queuedRunSendAction(workflow, next, true)) return false;
+      if (
+        !props.canOperate ||
+        !next ||
+        next.run.id === props.editingRunId ||
+        !queuedRunSendAction(next, true)
+      )
+        return false;
       // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!queuedRunSendAction(workflow, next)) return true;
+      if (!queuedRunSendAction(next)) return true;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -236,6 +246,7 @@ export function QueuedRunsControl({
     editLatest(repeat) {
       const latest = queued.at(-1);
       if (
+        !props.canOperate ||
         !latest ||
         latest.context?.guest !== undefined ||
         props.editingRunId !== null ||
@@ -294,7 +305,6 @@ export function QueuedRunsControl({
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
-          const requestedAtMs = item.requestedAt ? DateTime.toEpochMillis(item.requestedAt) : null;
           return (
             <li
               key={item.key}
@@ -318,29 +328,14 @@ export function QueuedRunsControl({
                 onImageExpand={props.onImageExpand}
               >
                 {item.sendAction && !isEditing ? (
-                  <SharedTooltipTrigger
-                    render={<span className="flex shrink-0" />}
-                    label={
-                      item.serverIndex === 0 && props.steerShortcutLabel
-                        ? gt("{action} ({shortcut})", {
-                            action: queuedRunSendLabel(item.sendAction, messages),
-                            shortcut: props.steerShortcutLabel,
-                          })
-                        : queuedRunSendLabel(item.sendAction, messages)
-                    }
-                  >
-                    <Button
-                      size="xs"
-                      variant="ghost-muted"
-                      disabled={busyRunId !== null}
-                      onClick={() => {
-                        if (item.runId !== null) void sendQueuedMessage(item.runId);
-                      }}
-                    >
-                      <ArrowUpIcon />
-                      {queuedRunSendLabel(item.sendAction, messages)}
-                    </Button>
-                  </SharedTooltipTrigger>
+                  <LastCodeQueuedRunSendButton
+                    action={item.sendAction}
+                    shortcut={item.serverIndex === 0 ? props.steerShortcutLabel : null}
+                    disabled={busyRunId !== null}
+                    onClick={() => {
+                      if (item.runId !== null) void sendQueuedMessage(item.runId);
+                    }}
+                  />
                 ) : null}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
@@ -362,7 +357,7 @@ export function QueuedRunsControl({
                       <T>Cancel</T>
                     </Button>
                   </>
-                ) : (
+                ) : props.canOperate ? (
                   <>
                     {/* The span keeps the tooltip, and its reason, on a disabled button. */}
                     <SharedTooltipTrigger
@@ -421,27 +416,14 @@ export function QueuedRunsControl({
                       <XIcon />
                     </SharedTooltipTrigger>
                   </>
-                )}
+                ) : null}
               </QueuedMessage>
-              {requestedAtMs !== null && item.waitReason ? (
-                <div className="flex flex-wrap justify-end gap-x-2 px-2 text-xs text-muted-foreground">
-                  <span
-                    className="tabular-nums"
-                    ref={tickTextContent(
-                      (nowMs) =>
-                        queueAgeLabel(
-                          requestedAtMs,
-                          toServerClock(props.environmentId, nowMs),
-                          messages,
-                        ),
-                      true,
-                    )}
-                  />
-                  <span aria-hidden>·</span>
-                  <span>{queueWaitLabel(item.waitReason, messages)}</span>
-                  {item.steerScheduled ? <span>{queuedSteerScheduledLabel(messages)}</span> : null}
-                </div>
-              ) : null}
+              <LastCodeQueuedRunStatus
+                environmentId={props.environmentId}
+                requestedAt={item.requestedAt}
+                reason={item.waitReason}
+                steerScheduled={item.steerScheduled}
+              />
             </li>
           );
         })}
@@ -476,7 +458,7 @@ export function QueuedRunsControl({
   );
 }
 
-type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
+type QueuedRunMessage = NonNullable<QueuedThreadRun["message"]>;
 
 function QueuedMessageText({ text }: { readonly text: string }) {
   const parts: ReactNode[] = [];

@@ -3477,10 +3477,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "na komputerze, który otworzył tę stronę"
-      ]
+      "c": [" ", "na komputerze, który otworzył tę stronę"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3492,10 +3489,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· dostęp otrzymuje każdy, kto go uruchamia"
-      ]
+      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -14527,5 +14521,7 @@
   "f3080a7959d8d22c": "Oczekiwanie na rozpoczęcie",
   "ab9c6f4112c6b30c": "Przed chwilą dodano do kolejki",
   "95ee894862272372": "W kolejce od {duration}",
-  "28b23031ed32851d": "Zażądano przekierowania"
+  "28b23031ed32851d": "Zażądano przekierowania",
+  "98f39fa80365b32e": "Zastosuj cel (może zatrzymać turę)",
+  "425ab15036aec8a4": "Przenieś to polecenie na początek kolejki"
 }

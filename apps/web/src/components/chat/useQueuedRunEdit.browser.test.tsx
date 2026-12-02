@@ -43,7 +43,16 @@ interface RunStatus {
   readonly status: string;
   readonly modelSelection?: { readonly instanceId: ProviderInstanceId; readonly model: string };
   readonly activeAttemptId?: string;
+  readonly userMessageId?: MessageId;
+  readonly providerInstanceId?: ProviderInstanceId;
 }
+
+const savedMessage = {
+  id: MessageId.make("message-1"),
+  text: "changed",
+  attachments: [],
+};
+const steeringProvider = ProviderInstanceId.make("claudeAgent");
 
 const mocks = await vi.hoisted(async () => {
   const { Atom } = await import("effect/reactivity");
@@ -96,12 +105,13 @@ vi.mock("../../state/threads", async () => {
             projection: {
               thread: { id: ref.threadId, activeProviderThreadId: null },
               runs,
-              messages: [],
+              messages: [savedMessage],
               turnItems: [],
               providerThreads: [],
               providerSessions: [
                 {
                   id: "session",
+                  providerInstanceId: steeringProvider,
                   status: "running",
                   capabilities: { turns: { supportsActiveSteering: true } },
                 },
@@ -412,8 +422,18 @@ describe("useQueuedRunEdit", () => {
       mocks.promoteQueuedRun.mockResolvedValue({ _tag: "Success" });
       const activeRun = RunId.make("run-active");
       appAtomRegistry.set(mocks.threadRuns(runsKey(THREAD_A)), [
-        { id: activeRun, status: "running", activeAttemptId: "attempt-1" },
-        { id: RUN, status: "queued" },
+        {
+          id: activeRun,
+          status: "running",
+          activeAttemptId: "attempt-1",
+          providerInstanceId: steeringProvider,
+        },
+        {
+          id: RUN,
+          status: "queued",
+          userMessageId: savedMessage.id,
+          modelSelection: { instanceId: steeringProvider, model: "test-model" },
+        },
       ]);
       await using _screen = await render(view(THREAD_A, "queued", hook));
       await beginChangedEdit(hook);

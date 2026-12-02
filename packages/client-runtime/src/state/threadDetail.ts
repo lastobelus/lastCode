@@ -1,3 +1,4 @@
+import type { ThreadQueueConfig } from "./lastcodeQueueActions.ts";
 import {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
@@ -107,6 +108,8 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
+        queued.sendAction === right.queuedRuns[index]!.sendAction &&
+        queued.steerScheduled === right.queuedRuns[index]!.steerScheduled &&
         queued.waitReason === right.queuedRuns[index]!.waitReason &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
         queued.message === right.queuedRuns[index]!.message,
@@ -292,6 +295,9 @@ export function createEnvironmentThreadDetailAtoms<E>(
     environmentId: ScopedThreadRef["environmentId"],
     threadId: ScopedThreadRef["threadId"],
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>,
+  queueConfigAtom?: (
+    environmentId: ScopedThreadRef["environmentId"],
+  ) => Atom.Atom<ThreadQueueConfig | null>,
 ) {
   const threadStateValueAtomFamily = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -442,14 +448,20 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
+    const configAtom = queueConfigAtom?.(parseThreadKey(key).environmentId);
+    let previousConfig: ThreadQueueConfig | null = null;
     let previous: EnvironmentThreadStructure | null = null;
     let value: ThreadQueueWorkflowState | null = null;
     return Atom.make((get) => {
       const structure = get(quietThreadAtomFamily(key));
-      if (structure !== previous) {
+      const config = configAtom === undefined ? null : get(configAtom);
+      if (structure !== previous || config !== previousConfig) {
+        previousConfig = config;
         previous = structure;
         const next =
-          structure === null ? null : deriveThreadQueueWorkflowState(structure.projection);
+          structure === null
+            ? null
+            : deriveThreadQueueWorkflowState(structure.projection, undefined, config);
         if (next === null || value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       }
       return value;

@@ -6237,5 +6237,6 @@
   "ab9c6f4112c6b30c": "Gerade eingereiht",
   "95ee894862272372": "Seit {duration} in der Warteschlange",
   "28b23031ed32851d": "Eingriff angefordert",
-  "1739ff50116df883": "{action}, Nachricht {number} in der Warteschlange"
+  "1739ff50116df883": "{action}, Nachricht {number} in der Warteschlange",
+  "98f39fa80365b32e": "Ziel anwenden (kann den Durchlauf stoppen)"
 }

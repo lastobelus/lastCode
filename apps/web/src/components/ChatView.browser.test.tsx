@@ -43,6 +43,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
+  CODEX_PROVIDER,
   ENVIRONMENT_ID,
   PROJECT_ID,
   answerAssetUrls,
@@ -1418,6 +1419,7 @@ it("/clear with a still-compressing image offers to steer or queue during a runn
 it("the alternate steer shortcut sends the first queued message from an empty composer", async () => {
   const history = threadWithHistory("steer-first-queued", 3);
   const [active, first, second] = history.runs;
+  const items = history.items.filter((item) => item.type === "user_message");
   const thread = {
     ...history,
     runs: [
@@ -1429,9 +1431,44 @@ it("the alternate steer shortcut sends the first queued message from an empty co
         completedAt: null,
       })),
     ],
-    items: history.items.filter((item) => item.type === "user_message"),
+    items,
+    messages: items.map((item) => ({
+      id: item.messageId,
+      threadId: history.id,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "user" as const,
+      text: item.text,
+      attachments: item.attachments,
+      streaming: false,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      createdAt: item.updatedAt,
+      updatedAt: item.updatedAt,
+    })),
   };
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    providers: [
+      {
+        ...CODEX_PROVIDER,
+        turnCapabilities: {
+          exposesNativeTurnId: true,
+          emitsTurnStarted: true,
+          emitsTurnCompleted: true,
+          supportsInterrupt: true,
+          supportsActiveSteering: true,
+          supportsSteeringByInterruptRestart: true,
+          supportsQueuedMessages: true,
+          terminalStatusQuality: "strong",
+        },
+      },
+    ],
+  });
+  // Earlier fixtures keep their config stream alive after unmount.
+  appAtomRegistry.refresh(
+    serverEnvironment.configProjection({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     followUpBehavior: "queue",
@@ -1445,7 +1482,9 @@ it("the alternate steer shortcut sends the first queued message from an empty co
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
+  await expect
+    .element(page.getByRole("button", { name: "Steer after startup" }).first())
+    .toBeEnabled();
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
 

@@ -29,7 +29,10 @@ import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
-import { OrchestrationV2ThreadCapabilities } from "./orchestrationV2.ts";
+import {
+  OrchestrationV2ThreadCapabilities,
+  OrchestrationV2TurnCapabilities,
+} from "./orchestrationV2.ts";
 import { ServerSettings } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
@@ -259,6 +262,7 @@ export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
 export const ServerProvider = Schema.Struct({
   threadCapabilities: Schema.optional(OrchestrationV2ThreadCapabilities),
+  turnCapabilities: Schema.optionalKey(OrchestrationV2TurnCapabilities),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,

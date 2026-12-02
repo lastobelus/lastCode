@@ -1,4 +1,9 @@
 import {
+  deriveQueueRowActions,
+  type QueueSendAction,
+  type ThreadQueueConfig,
+} from "./lastcodeQueueActions.ts";
+import {
   type ChatAttachment,
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
@@ -37,6 +42,8 @@ export interface QueuedThreadRun {
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
   readonly waitReason: QueueWaitReason;
+  readonly sendAction: QueueSendAction | null;
+  readonly steerScheduled: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -184,6 +191,7 @@ export function getUserQueuedThreadRuns(
 export function deriveThreadQueueWorkflowState(
   projection: Projection,
   resolve: MFunctionType = mFallback,
+  config?: ThreadQueueConfig | null,
 ): ThreadQueueWorkflowState {
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection);
@@ -205,9 +213,22 @@ export function deriveThreadQueueWorkflowState(
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
   const userRuns = getUserQueuedThreadRuns(projection);
+  const rowActions = deriveQueueRowActions(projection, {
+    activeRun,
+    activeMessage,
+    attachedSession:
+      session?.providerInstanceId === activeRun?.providerInstanceId
+        ? (session ?? undefined)
+        : undefined,
+    hasLiveProviderTurn: hasSteerableProviderTurn,
+    skipCompaction: promoteSkipsCompaction,
+    stopping: stopRequested,
+    recovering: recoveryForcesQueue,
+    config,
+  });
   const waitReason =
     userRuns.length > 0
-      ? currentQueueWait(activeRun, projection, capabilities)
+      ? currentQueueWait(activeRun, projection, rowActions.turns)
       : "waiting_for_turn";
   const queuedRuns = copySorted(
     userRuns,
@@ -222,6 +243,8 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
+      sendAction: rowActions.action(run, message),
+      steerScheduled: rowActions.steerScheduled(run),
       waitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       ...(message?.context ? { context: message.context } : {}),
@@ -233,10 +256,7 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
-    canSendNow:
-      activeRun === null &&
-      projection.thread.archivedAt == null &&
-      projection.thread.deletedAt == null,
+    canSendNow: rowActions.canStart,
     canPromoteToSteer:
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null &&

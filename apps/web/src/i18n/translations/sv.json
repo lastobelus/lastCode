@@ -3227,10 +3227,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "på datorn som öppnade den här sidan"
-      ]
+      "c": [" ", "på datorn som öppnade den här sidan"]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3242,10 +3239,7 @@
     {
       "t": "span",
       "i": 2,
-      "c": [
-        " ",
-        "· den som kör den får den här åtkomsten"
-      ]
+      "c": [" ", "· den som kör den får den här åtkomsten"]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -14526,5 +14520,7 @@
   "f3080a7959d8d22c": "Väntar på start",
   "ab9c6f4112c6b30c": "Nyss köad",
   "95ee894862272372": "Köad i {duration}",
-  "28b23031ed32851d": "Styrning begärd"
+  "28b23031ed32851d": "Styrning begärd",
+  "98f39fa80365b32e": "Tillämpa mål (kan stoppa turen)",
+  "425ab15036aec8a4": "Flytta det här kommandot först i kön"
 }
