@@ -300,7 +300,7 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import { lastUserMessageTargetAtom, threadEnvironment } from "../state/threads";
 import { lastUserMessageHistoryRange } from "@t3tools/client-runtime/state/last-user-message";
 import type { LastUserMessageJumpOptions } from "./chat/LastUserMessageJump";
 import {
@@ -633,7 +633,7 @@ export default function ChatView(props: ChatViewProps) {
   const lastUserMessageTarget = useAtomValue(
     routeThreadDetailRef === null
       ? NO_LAST_USER_MESSAGE_TARGET
-      : environmentThreadDetails.lastUserMessageTargetAtom(routeThreadDetailRef),
+      : lastUserMessageTargetAtom(routeThreadDetailRef),
   );
   const loadLastUserMessage = useStableCallback(
     async (target: LastUserMessageJumpOptions["target"]) => {

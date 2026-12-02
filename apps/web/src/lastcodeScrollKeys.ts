@@ -16,7 +16,7 @@ export type ScrollKey = "ArrowUp" | "ArrowDown" | "PageUp" | "PageDown";
 /** A scroller that keeps state about user scrolling (the timeline's follow) or pages its own way. */
 export interface ScrollKeyOwner {
   readonly beforeScroll?: (key: ScrollKey) => void;
-  /** Also claims page keys while the scroller itself has focus. */
+  /** Also claims page keys while the scroller or a landed user message has focus. */
   readonly pageDistancePx?: () => number;
 }
 
@@ -220,8 +220,12 @@ export function startLastCodeScrollKeys(doc: Document = document): () => void {
       const scroller = areaScroller(focused);
       if (!scroller) return;
       chain = [scroller];
-    } else if (focused instanceof HTMLElement && page && owners.get(focused)?.pageDistancePx) {
-      chain = [focused];
+    } else if (focused instanceof HTMLElement && page) {
+      const owner = focused.matches('[data-message-role="user"]')
+        ? scrollersFrom(focused).find((scroller) => owners.get(scroller)?.pageDistancePx)
+        : focused;
+      if (!owner || !owners.get(owner)?.pageDistancePx) return;
+      chain = [owner];
     } else {
       return;
     }

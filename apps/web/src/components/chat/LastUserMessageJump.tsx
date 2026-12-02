@@ -1,5 +1,6 @@
 import type { OrchestrationV2LastUserMessageTarget } from "@t3tools/contracts";
 import {
+  crossesHistoryGap,
   lastUserMessageHistoryRange,
   resolveLastUserMessageDirection,
   type LastUserMessageDirection,
@@ -85,10 +86,10 @@ function measureDirection(input: {
   readonly viewportBounds: DOMRect;
   readonly viewportBottom: number;
   readonly rowKey: string | null;
-  readonly gapKey: string | null;
-  readonly crossesGap: (start: number, end: number) => boolean;
+  readonly gapKey: string | null | undefined;
+  readonly historyGapRows: ReadonlyMap<string | null, ReadonlyArray<string>>;
 }): LastUserMessageDirection | null {
-  const { list, viewportBounds, viewportBottom, rowKey, gapKey, crossesGap } = input;
+  const { list, viewportBounds, viewportBottom, rowKey, gapKey, historyGapRows } = input;
   const state = list.getState();
   const index = rowKey === null ? undefined : state.indexByKey(rowKey);
   const near = state.startBuffered;
@@ -99,12 +100,16 @@ function measureDirection(input: {
       ? reference.getBoundingClientRect().top - refPosition
       : viewportBounds.top - state.scroll;
   if (index === undefined) {
-    const seam = gapKey === null ? undefined : state.indexByKey(gapKey);
-    if (gapKey !== null && seam === undefined) return "down";
+    if (gapKey === undefined) return "up";
+    if (gapKey === null) {
+      const last = state.data.length - 1;
+      const footerTop = state.positionAtIndex(last) + state.sizeAtIndex(last) + correction;
+      return footerTop <= viewportBounds.top ? "up" : "down";
+    }
+    const seam = state.indexByKey(gapKey);
+    if (seam === undefined) return "down";
     // The gap affordance appears directly before its seam row.
-    return seam !== undefined &&
-      state.start < seam &&
-      state.positionAtIndex(seam) + correction > viewportBounds.top
+    return state.start < seam && state.positionAtIndex(seam) + correction > viewportBounds.top
       ? "down"
       : "up";
   }
@@ -121,7 +126,7 @@ function measureDirection(input: {
     first >= state.startBuffered &&
     last <= state.endBuffered &&
     first >= 0 &&
-    !crossesGap(first, last);
+    !crossesHistoryGap(historyGapRows.keys(), state.indexByKey, first, last);
   if (distanceMeasured) {
     for (let current = first; current <= last; current++) {
       const item = state.data[current] as MessagesTimelineRow | undefined;
@@ -178,8 +183,8 @@ export function useLastUserMessageJump({
       : undefined;
   const gapRow =
     gapSeamId === undefined
-      ? null
-      : ([...gapsByRow].find(([, seams]) => seams.includes(gapSeamId))?.[0] ?? null);
+      ? undefined
+      : [...gapsByRow].find(([, seams]) => seams.includes(gapSeamId))?.[0];
   const active =
     request !== null &&
     request.threadKey === threadKey &&
@@ -205,7 +210,6 @@ export function useLastUserMessageJump({
     }
     const bounds = scrollNode.getBoundingClientRect();
     const bottom = Math.min(bounds.bottom, composer.getBoundingClientRect().top);
-    const state = list.getState();
     const direction =
       bottom <= bounds.top
         ? null
@@ -215,13 +219,7 @@ export function useLastUserMessageJump({
             viewportBottom: bottom,
             rowKey,
             gapKey: gapRow,
-            crossesGap: (first, last) => {
-              for (const key of gapsByRow.keys()) {
-                const seam = key === null ? state.data.length : state.indexByKey(key);
-                if (seam !== undefined && seam > first && seam <= last) return true;
-              }
-              return false;
-            },
+            historyGapRows: gapsByRow,
           });
     if (direction === null) {
       if (!active) setPosition(null);

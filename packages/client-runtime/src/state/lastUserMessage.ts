@@ -3,6 +3,21 @@ import type { ThreadHistoryMeta } from "./threadHistoryMerge.ts";
 
 export type LastUserMessageDirection = "up" | "down";
 
+export function crossesHistoryGap(
+  gaps: Iterable<string | null>,
+  indexByKey: (key: string) => number | undefined,
+  a: number,
+  b: number,
+): boolean {
+  const first = Math.min(a, b);
+  const last = Math.max(a, b);
+  for (const key of gaps) {
+    const seam = key === null ? undefined : indexByKey(key);
+    if (seam !== undefined && seam > first && seam <= last) return true;
+  }
+  return false;
+}
+
 export function resolveLastUserMessageDirection(input: {
   readonly viewportTop: number;
   readonly viewportBottom: number;

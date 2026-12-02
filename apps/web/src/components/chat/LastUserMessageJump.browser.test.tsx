@@ -197,3 +197,22 @@ it("resumes live follow after a downward jump clamps at the end", async () => {
     expect(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight).toBeLessThan(2);
   });
 });
+
+it("points down when an unloaded gap lands after the rendered rows", async () => {
+  const listRef = createRef<LegendListRef>();
+  const jump = {
+    target: { messageId: MessageId.make("mine"), sourceItemId: "entry-mine", ordinal: 15 },
+    history: {
+      ...EMPTY_THREAD_HISTORY_META,
+      gaps: [{ ordinal: 20, afterOrdinal: 10, seamItemId: "seam", cursor: "page" }],
+    },
+    onLoad: vi.fn(async () => true),
+    onSettled: vi.fn(),
+  };
+  await using screen = await render(
+    <Fixture entries={[message("older", "Earlier reply")]} listRef={listRef} jump={jump} />,
+  );
+  const button = screen.getByRole("button", { name: "Jump to last user message" });
+  await expect.element(button).toHaveAttribute("data-last-user-message", "down");
+  expect(jump.onLoad).not.toHaveBeenCalled();
+});

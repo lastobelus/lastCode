@@ -18,7 +18,7 @@ import {
 } from "react";
 import { type ThreadFeedEntry, threadFeedEntryMatchesSource } from "../../lib/threadActivity";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentThreadDetails } from "../../state/threads";
+import { environmentThreadDetails, lastUserMessageTargetAtom } from "../../state/threads";
 import type { ThreadFeedHistoryControls } from "./threadFeedProps";
 import { pendingThreadMessageJump } from "./threadMessageJump";
 
@@ -44,8 +44,7 @@ export function useLastUserMessageJump(input: {
   const { threadKey, threadRef, listRef } = input;
   const focused = useIsFocused();
   const activeRef = input.enabled && focused ? threadRef : null;
-  const atom =
-    activeRef === null ? NO_TARGET : environmentThreadDetails.lastUserMessageTargetAtom(activeRef);
+  const atom = activeRef === null ? NO_TARGET : lastUserMessageTargetAtom(activeRef);
   const target = useAtomValue(atom);
   const [observed, setObserved] = useState<{
     readonly sourceItemId: string;

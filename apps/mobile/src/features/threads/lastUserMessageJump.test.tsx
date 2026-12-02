@@ -19,8 +19,8 @@ vi.mock("@effect/atom-react", () => ({
   useAtomValue: (atom: unknown) => (atom === atoms.target ? target : null),
 }));
 vi.mock("../../state/threads", () => ({
+  lastUserMessageTargetAtom: () => atoms.target,
   environmentThreadDetails: {
-    lastUserMessageTargetAtom: () => atoms.target,
     visibleTurnItemsAtom: () => atoms.rows,
   },
 }));

@@ -59,7 +59,9 @@ export function loadedLastUserMessage(
         partial &&
         item.runId !== null &&
         !projection.visibleTurnItems.some(
-          ({ item: rowItem }) =>
+          ({ item: rowItem, visibility }) =>
+            visibility === "local" &&
+            (lastGap === undefined || rowItem.ordinal >= lastGap.ordinal) &&
             rowItem.type === "user_message" &&
             rowItem.runId === item.runId &&
             (rowItem.inputIntent === "turn_start" || rowItem.inputIntent === "queued_turn"),
