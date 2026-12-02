@@ -82,6 +82,7 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2LastUserMessageTarget,
   OrchestrationV2ThreadTranscript,
   OrchestrationV2Command,
   OrchestrationV2DispatchCommandResult,
@@ -887,6 +888,18 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       success: OrchestrationV2ThreadHistoryPage,
       error: EnvironmentOrchestrationThreadHistoryErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get(
+      "threadLastUserMessageTarget",
+      "/api/orchestration/threads/:threadId/last-user-message",
+      {
+        headers: OrchestrationProtocolHeaders,
+        params: EnvironmentOrchestrationThreadSnapshotParams,
+        success: Schema.NullOr(OrchestrationV2LastUserMessageTarget),
+        error: EnvironmentOrchestrationThreadHistoryErrors,
+      },
+    ).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
 class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")

@@ -13451,5 +13451,9 @@
   "729aee320c60dae6": "Tout masquer",
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Appels d’outils dans la discussion",
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "fc96d553515f4515": "Aller au dernier message de l’utilisateur",
+  "607cd9cb391252b3": "Au-dessus de la zone visible",
+  "7dfbc7644edbdfe2": "Au-dessous de la zone visible",
+  "83690272e2be1308": "Dernier message de l’utilisateur"
 }

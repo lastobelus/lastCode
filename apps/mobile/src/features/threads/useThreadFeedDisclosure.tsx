@@ -81,6 +81,7 @@ export function DisclosureRow(props: {
 export function useThreadFeedDisclosure(
   props: Pick<ThreadFeedProps, "listRef" | "activeWorkStartedAt" | "runlessWorkActive">,
   groupedFeed: ReadonlyArray<GroupedThreadFeedRow>,
+  jumpOwnsScroll: boolean,
 ) {
   const { listRef } = props;
   const [disclosureLayout, setDisclosureLayout] = useState<DisclosureLayout | null>(null);
@@ -133,7 +134,7 @@ export function useThreadFeedDisclosure(
 
   const preserveDisclosurePosition = (anchorKey: string, pauseLiveFollow = false) => {
     const list = listRef.current;
-    if (!list) return;
+    if (!list || jumpOwnsScroll) return;
     const working = props.activeWorkStartedAt !== null || props.runlessWorkActive === true;
     if (pauseLiveFollow || !working || !list.getState().isFollowingEnd) {
       list.cancelScroll();

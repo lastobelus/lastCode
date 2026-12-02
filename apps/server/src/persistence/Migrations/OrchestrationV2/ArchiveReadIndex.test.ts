@@ -24,6 +24,7 @@ it.effect("upgrades existing databases with a bounded latest-assistant-reply loo
       [24, "LastCodeArchiveJournal"],
       [25, "OwnerActivity"],
       [26, "OwnerRestarts"],
+      [27, "OrchestrationV2LastUserMessageTargetIndex"],
     ]);
     assert.deepEqual(yield* runDatabaseMigrations(), []);
     const plan = yield* sql<{ readonly detail: string }>`

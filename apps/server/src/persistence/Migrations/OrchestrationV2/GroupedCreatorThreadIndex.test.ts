@@ -29,6 +29,7 @@ it.effect(
         [24, "LastCodeArchiveJournal"],
         [25, "OwnerActivity"],
         [26, "OwnerRestarts"],
+        [27, "OrchestrationV2LastUserMessageTargetIndex"],
       ]);
       assert.deepEqual(yield* runDatabaseMigrations(), []);
       for (const recovery of [false, true]) {

@@ -35,6 +35,7 @@ it.effect("upgrades existing databases with indexed thread read authorization lo
       [24, "LastCodeArchiveJournal"],
       [25, "OwnerActivity"],
       [26, "OwnerRestarts"],
+      [27, "OrchestrationV2LastUserMessageTargetIndex"],
     ]);
     const plans = [
       yield* sql<{

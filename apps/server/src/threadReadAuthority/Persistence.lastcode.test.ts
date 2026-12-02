@@ -131,6 +131,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             [24, "LastCodeArchiveJournal"],
             [25, "OwnerActivity"],
             [26, "OwnerRestarts"],
+            [27, "OrchestrationV2LastUserMessageTargetIndex"],
           ]);
           const store = yield* Store.make;
           assert.isDefined(yield* store.captureAuthenticatedSessionAuthority("existing"));

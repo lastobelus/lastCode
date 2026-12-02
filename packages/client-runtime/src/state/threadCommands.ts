@@ -107,6 +107,7 @@ export type LoadEarlierThreadHistoryInput = {
   readonly workAnchorId?: string;
   readonly detach?: boolean;
   readonly gapSeamItemId?: string;
+  readonly fromTop?: true;
 };
 
 function applySettle(
@@ -190,11 +191,12 @@ export function createThreadEnvironmentAtoms<R, E>(
       input.threadId,
       input.throughEntryId,
       input.workAnchorId,
-      input.detach === undefined && input.gapSeamItemId === undefined
+      input.detach === undefined && input.gapSeamItemId === undefined && input.fromTop === undefined
         ? undefined
         : {
             ...(input.detach === undefined ? {} : { detach: input.detach }),
             ...(input.gapSeamItemId === undefined ? {} : { gapSeamItemId: input.gapSeamItemId }),
+            ...(input.fromTop === undefined ? {} : { fromTop: input.fromTop }),
           },
     );
   });

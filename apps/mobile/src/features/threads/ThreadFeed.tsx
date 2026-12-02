@@ -75,6 +75,7 @@ import { useThreadFeedMetrics } from "./useThreadFeedMetrics";
 import { useThreadFeedPresentation } from "./useThreadFeedPresentation";
 import { useThreadFeedRowSizing } from "./useThreadFeedRowSizing";
 import { useThreadFeedViewport } from "./useThreadFeedViewport";
+import { useNativeLastUserMessage } from "./useNativeLastUserMessage";
 
 const FEED_PADDING_TOP = 12;
 
@@ -262,8 +263,18 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       : feedEntryHistoryEndOrdinal(row),
   );
   const gapRowsKey = gapSeamsByRow.size === 0 ? "" : JSON.stringify([...gapSeamsByRow]);
+  const lastUserJump = useNativeLastUserMessage({
+    props,
+    ready: loadedListKey === feedThreadKey && !settling,
+    available: focused && !setupDetailsOpen && expandedFile === null && expandedVideo === null,
+    groupedFeed,
+    historyGapRows: gapSeamsByRow,
+    topInset: anchorTopInset,
+    nativeTopInset: usesNativeAutomaticInsets,
+    onMetricsChange: handleMetricsChange,
+  });
   const { disclosureLayout, reduceMotion, preserveDisclosurePosition, handleItemSizeChanged } =
-    useThreadFeedDisclosure(props, groupedFeed);
+    useThreadFeedDisclosure(props, groupedFeed, lastUserJump.positionOwned);
   const listAppearanceData = {
     // Rows hold translated text, so a language switch has to invalidate them.
     locale,
@@ -277,6 +288,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
     copiedRowId,
+    lastUserMessageRowKey: lastUserJump.rowKey,
+    lastUserMessageHighlight: lastUserJump.highlightedRow,
     expandedWorkGroups,
     expandedWorkRows,
     workRowSizing,
@@ -480,7 +493,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       key={info.item.id}
       itemKey={info.item.id}
       index={info.index}
-      layout={disclosureLayout}
+      layout={lastUserJump.positionOwned ? null : disclosureLayout}
     >
       <MessageImageGalleryScope
         entry={info.item}
@@ -511,6 +524,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           ) : null}
           {renderFeedEntry(info.item, {
             m,
+            renderMessageTarget: lastUserJump.renderMessageTarget,
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,
@@ -621,9 +635,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             keyboardOffset={props.keyboardOffset}
             {...(usesNativeAutomaticInsets ? { contentInset: { top: anchorTopInset } } : {})}
             freeze={props.freeze}
-            maintainScrollAtEnd={jumpReady ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END}
+            maintainScrollAtEnd={
+              jumpReady || props.lastUserMessage?.jump ? false : THREAD_FEED_MAINTAIN_SCROLL_AT_END
+            }
             maintainScrollAtEndThreshold={THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD}
-            maintainVisibleContentPosition
+            maintainVisibleContentPosition={!lastUserJump.positionOwned}
             data={groupedFeed}
             extraData={listExtraData}
             renderItem={renderItem}
@@ -647,7 +663,15 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             }}
             getFixedItemSize={getFixedItemSize}
             drawDistance={500}
-            {...(retainedMediaRowId ? { alwaysRender: { keys: [retainedMediaRowId] } } : {})}
+            {...(retainedMediaRowId || lastUserJump.positionKey
+              ? {
+                  alwaysRender: {
+                    keys: [retainedMediaRowId, lastUserJump.positionKey].filter(
+                      (key) => key !== null,
+                    ),
+                  },
+                }
+              : {})}
             keyboardShouldPersistTaps="always"
             keyboardDismissMode="none"
             // Android scrolls a tapped selectable message into view when it takes focus, which reads
@@ -668,9 +692,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             alignItemsAtEnd
             initialScrollAtEnd
             onReady={onReady}
-            onLayout={handleMetricsChange}
-            onItemSizeChanged={handleItemSizeChanged}
-            onScroll={handleScroll}
+            onLayout={() => {
+              handleMetricsChange();
+              lastUserJump.scheduleDirection();
+            }}
+            onItemSizeChanged={() => {
+              handleItemSizeChanged();
+              lastUserJump.scheduleDirection();
+            }}
+            onScroll={(event) => {
+              handleScroll(event);
+              lastUserJump.scheduleDirection();
+            }}
+            onUserScroll={props.lastUserMessage?.onCancel}
             scrollEventThrottle={16}
             ListHeaderComponent={
               <>
@@ -754,8 +788,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
 });
 
-function renderFeedEntry(entry: ThreadFeedRow, props: ThreadFeedRowRenderProps) {
-  if (entry.type === "message") return renderMessageRow(entry, props);
+function renderFeedEntry(
+  entry: ThreadFeedRow,
+  props: ThreadFeedRowRenderProps & {
+    renderMessageTarget: ReturnType<typeof useNativeLastUserMessage>["renderMessageTarget"];
+  },
+) {
+  if (entry.type === "message") {
+    const row = renderMessageRow(entry, props);
+    return entry.message.role === "user" ? props.renderMessageTarget(entry.id, row) : row;
+  }
   if (entry.type === "activity-group") return renderActivityGroup(entry, props);
   return renderAuxiliaryFeedRow(entry, props);
 }

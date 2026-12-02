@@ -33,6 +33,7 @@ import ProjectRegistrationMigration from "./Migrations/ProjectRegistration.ts";
 import { createAuthoritySchema } from "../threadReadAuthority/Schema.ts";
 import ArchiveRecordedOwnerIndexesMigration from "./Migrations/OrchestrationV2/ArchiveRecordedOwnerIndexes.ts";
 import LastCodeArchiveJournalMigration from "./Migrations/LastCodeArchiveJournal.ts";
+import LastUserMessageTargetIndexMigration from "./Migrations/OrchestrationV2/LastUserMessageTargetIndex.ts";
 
 export const lastcodeMigrationEntries = [
   [1, "ProjectionThreadAnnotation", Migration0048],
@@ -61,6 +62,7 @@ export const lastcodeMigrationEntries = [
   [24, "LastCodeArchiveJournal", LastCodeArchiveJournalMigration],
   [25, "OwnerActivity", OwnerActivityMigration],
   [26, "OwnerRestarts", OwnerRestartsMigration],
+  [27, "OrchestrationV2LastUserMessageTargetIndex", LastUserMessageTargetIndexMigration],
 ] as const;
 
 export const lastcodeMigrationManifest = lastcodeMigrationEntries.map(

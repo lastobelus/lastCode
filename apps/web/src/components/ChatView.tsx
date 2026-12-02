@@ -178,7 +178,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { isElectron } from "../env";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
 import { composerRequiresModifier } from "../composer-logic";
@@ -300,7 +300,9 @@ import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
 import { useEnvironmentScope } from "~/state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { threadEnvironment } from "../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../state/threads";
+import { lastUserMessageHistoryRange } from "@t3tools/client-runtime/state/last-user-message";
+import type { LastUserMessageJumpOptions } from "./chat/LastUserMessageJump";
 import {
   resolveProviderSkillsForCwd,
   resolveProvidersForCwd,
@@ -468,6 +470,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
+const NO_LAST_USER_MESSAGE_TARGET = Atom.make<LastUserMessageJumpOptions["target"] | null>(null);
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
@@ -627,6 +630,25 @@ export default function ChatView(props: ChatViewProps) {
   );
   const serverVisibleTurnItems = useQuietThreadVisibleTurnItems(routeThreadDetailRef);
   const serverThreadHistory = useThreadHistory(routeThreadDetailRef);
+  const lastUserMessageTarget = useAtomValue(
+    routeThreadDetailRef === null
+      ? NO_LAST_USER_MESSAGE_TARGET
+      : environmentThreadDetails.lastUserMessageTargetAtom(routeThreadDetailRef),
+  );
+  const loadLastUserMessage = useStableCallback(
+    async (target: LastUserMessageJumpOptions["target"]) => {
+      if (routeThreadDetailRef === null) return false;
+      const result = await loadEarlierThreadHistory({
+        environmentId: routeThreadDetailRef.environmentId,
+        input: {
+          threadId: routeThreadDetailRef.threadId,
+          throughEntryId: target.messageId,
+          ...lastUserMessageHistoryRange(target, serverThreadHistory),
+        },
+      });
+      return result._tag === "Success" && result.value._tag === "loaded";
+    },
+  );
   const threadHistoryControls = (() => {
     const historyGaps = serverThreadHistory.gaps ?? [];
     if (
@@ -2420,6 +2442,10 @@ export default function ChatView(props: ChatViewProps) {
     timelineAnchorMessageId,
     setTimelineAnchor,
   });
+  const settleLastUserMessageJump = useStableCallback((atEnd: boolean) => {
+    if (atEnd) scrollToEnd();
+    else onIsAtEndChangeStable(false);
+  });
 
   useFocusComposerOnThreadOpen(
     activeThreadRef,
@@ -3884,6 +3910,7 @@ export default function ChatView(props: ChatViewProps) {
             />
             <div
               {...conversationArea}
+              data-chat-conversation
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
@@ -3997,6 +4024,21 @@ export default function ChatView(props: ChatViewProps) {
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
                   onFooterGrow={onTimelineFooterGrowStable}
+                  lastUserMessageJump={
+                    lastUserMessageTarget === null ||
+                    activeThreadKey !== routeThreadKey ||
+                    isDraftHeroState ||
+                    isRevertingCheckpoint ||
+                    isThreadFindActive
+                      ? null
+                      : {
+                          target: lastUserMessageTarget,
+                          composerOverlay: composerOverlayElement,
+                          history: serverThreadHistory,
+                          onLoad: loadLastUserMessage,
+                          onSettled: settleLastUserMessageJump,
+                        }
+                  }
                   hideEmptyPlaceholder={isDraftHeroState || threadDetailLoading}
                   emptyPlaceholderInset={composerReservedHeight}
                   topFadeEnabled={!hasTimelineTopBanner}
