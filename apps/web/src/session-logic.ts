@@ -332,6 +332,19 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
   }
 }
 
+function providerRetryDetail(message: string, delayMs: number | null, resolve: MessageResolver) {
+  if (delayMs === null || !(delayMs > 0)) return message;
+  const delay =
+    delayMs < 1_000
+      ? resolve(msg("Retrying in {delay}ms.", { delay: delayMs }))
+      : resolve(
+          msg("Retrying in {delay}s.", {
+            delay: (delayMs / 1_000).toFixed(1).replace(/\.0$/u, ""),
+          }),
+        );
+  return `${message} ${delay}`;
+}
+
 export function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,
@@ -352,45 +365,40 @@ export function providerErrorPresentation(
       ? `${item.retry.attempt}`
       : `${item.retry.attempt}/${item.retry.maxAttempts}`;
   const counts = { progress, attempt: item.retry.attempt };
-  const label =
-    item.status === "running"
-      ? resolve(msg("Retrying provider ({progress})", { progress }))
-      : item.status === "completed"
-        ? resolve(
-            msg(
-              "{attempt, plural, one {Provider recovered ({progress} retries)} other {Provider recovered ({progress} retries)}}",
-            ),
-            counts,
-          )
-        : item.status === "failed"
-          ? item.failure.class === "usage_limit"
-            ? resolve(
-                msg(
-                  "{attempt, plural, one {Usage limit reached after {progress} retries} other {Usage limit reached after {progress} retries}}",
-                ),
-                counts,
+  const detail = item.failure.message;
+  switch (item.status) {
+    case "running":
+      return {
+        label: resolve(msg("Retrying provider ({progress})", { progress })),
+        detail: providerRetryDetail(detail, item.retry.retryDelayMs, resolve),
+      };
+    case "completed":
+      return {
+        label: resolve(
+          msg(
+            "{attempt, plural, one {Provider recovered ({progress} retries)} other {Provider recovered ({progress} retries)}}",
+          ),
+          counts,
+        ),
+        detail,
+      };
+    case "failed":
+      return {
+        label: resolve(
+          item.failure.class === "usage_limit"
+            ? msg(
+                "{attempt, plural, one {Usage limit reached after {progress} retries} other {Usage limit reached after {progress} retries}}",
               )
-            : resolve(
-                msg(
-                  "{attempt, plural, one {Provider error after {progress} retries} other {Provider error after {progress} retries}}",
-                ),
-                counts,
-              )
-          : resolve(msg("Provider retry stopped ({progress})", { progress }));
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg("Retrying in {delay}ms.", { delay: item.retry.retryDelayMs }))}`
-        : ` ${resolve(
-            msg("Retrying in {delay}s.", {
-              delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, ""),
-            }),
-          )}`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
+            : msg(
+                "{attempt, plural, one {Provider error after {progress} retries} other {Provider error after {progress} retries}}",
+              ),
+          counts,
+        ),
+        detail,
+      };
+    default:
+      return { label: resolve(msg("Provider retry stopped ({progress})", { progress })), detail };
+  }
 }
 
 function projectedWorkEntry(
