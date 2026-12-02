@@ -292,10 +292,14 @@ it.layer(layerTest)("ThreadSearch", (it) => {
   it.effect("reads the newest hits without sorting all of them", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      for (const match of ['"needle"', null]) {
+      for (const [match, messageThreadIds] of [
+        ['"needle"', null],
+        ['"needle"', '["thread:selected"]'],
+        [null, null],
+      ] as const) {
         const plan = yield* sql<{
           readonly detail: string;
-        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]" })}`;
+        }>`EXPLAIN QUERY PLAN ${ThreadSearch.messageHitsQuery(sql, { match, substrings: "[]", shortSpellings: "[]", hitLimit: 2000, projectIds: null, excludedThreadIds: "[]", messageThreadIds })}`;
         assert.isFalse(
           plan.some((row) => row.detail.includes("TEMP B-TREE")),
           plan.map((row) => row.detail).join("\n"),
@@ -729,6 +733,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const together = ThreadId.make("thread:exact-together");
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
+      const child = ThreadId.make("thread:exact-child");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
       // Wrapped as far apart as the matcher accepts: the index must still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
@@ -744,6 +749,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           message(wrapped, "exact-wrapped", "assistant", wrappedText),
           thread(apart, project),
           message(apart, "exact-apart", "user", apartText),
+          thread(child, project, { subagentOf: together, archivedAt: at(2) }),
+          message(child, "exact-child", "assistant", wrappedText),
         ],
         projections.apply,
         { discard: true },
@@ -754,26 +761,27 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.sameMembers(yield* threadIds('"missing osprey files"'), [together, wrapped]);
       // Newer messages with the words apart, or close but not together, do not hide the phrase:
       // the first would fill the candidates the index reads, the second the hits it returns.
-      const addNewer = (id: string, text: string, count: number) => sql`
+      const addNewer = (threadId: ThreadId, id: string, text: string, count: number) => sql`
         WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${count})
         INSERT INTO orchestration_v2_projection_messages
           (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
-        SELECT ${id} || i, ${apart}, 'user', 0,
+        SELECT ${id} || i, ${threadId}, 'user', 0,
           ${DateTime.formatIso(at(5))}, ${DateTime.formatIso(at(5))}, json_object('text', ${text})
         FROM n
       `;
-      yield* addNewer("exact-close:", "missing the osprey files", 2000);
+      yield* addNewer(apart, "exact-close:", "missing the osprey files", 2000);
       // Nor when the index can read only one of the phrase's words.
       assert.sameMembers(yield* threadIds('"osprey is"'), [together]);
-      yield* addNewer("exact-apart:", apartText, 10_000);
+      yield* addNewer(apart, "exact-apart:", apartText, 10_000);
       assert.sameMembers(yield* threadIds('"missing osprey files"'), [together, wrapped]);
+      yield* addNewer(child, "exact-child-apart:", apartText, 2000);
       const scoped = yield* search.search({
         query: '"missing osprey files"',
-        messageThreadIds: [apart, together, wrapped],
+        messageThreadIds: [apart, together, wrapped, child],
       });
       assert.sameMembers(
         scoped.matches.map((match) => match.threadId),
-        [together, wrapped],
+        [together, wrapped, child],
       );
     }),
   );
@@ -782,12 +790,16 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
+      const sql = yield* SqlClient.SqlClient;
       const project = ProjectId.make("project:tag-search");
+      const otherProject = ProjectId.make("project:tag-search-other");
       const selected = ThreadId.make("thread:tag-selected");
       const archived = ThreadId.make("thread:tag-archived");
       const child = ThreadId.make("thread:tag-child");
       const deleted = ThreadId.make("thread:tag-deleted");
+      const other = ThreadId.make("thread:tag-other");
       yield* createProject(project);
+      yield* createProject(otherProject);
       yield* Effect.forEach(
         [
           thread(selected, project),
@@ -798,6 +810,7 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
           message(child, "tag-child-message", "user", "needle"),
           thread(deleted, project, { deletedAt: at(2) }),
           message(deleted, "tag-deleted-message", "user", "needle"),
+          thread(other, otherProject),
           ...Array.from({ length: 51 }, (_, index) => {
             const id = ThreadId.make(`thread:tag-unrelated-${index}`);
             return [
@@ -828,6 +841,33 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       assert.deepEqual(
         (yield* search.search({ query: "needle", messageThreadIds: [] })).matches,
         [],
+      );
+      // Newer indexed messages must not exhaust the scan for a selected child. Hits in
+      // another project must not exhaust the index candidates for the selected project.
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 20_000)
+        INSERT INTO orchestration_v2_projection_messages
+          (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        SELECT 'tag-bulk-' || i, ${selected}, 'assistant', 0, ${DateTime.formatIso(at(5))},
+          ${DateTime.formatIso(at(5))}, json_object('text', 'unrelated')
+        FROM n
+        UNION ALL
+        SELECT 'tag-other-' || i, ${other}, 'assistant', 0, ${DateTime.formatIso(at(5))},
+          ${DateTime.formatIso(at(5))}, json_object('text', 'needle')
+        FROM n WHERE i <= 10_000
+      `;
+      const older = yield* search.search({
+        query: "needle",
+        projectIds: [project],
+        messageThreadIds: [selected, archived, child, deleted, other],
+      });
+      assert.sameDeepMembers(
+        older.matches.map(({ threadId, messageId, hits }) => [threadId, messageId, hits]),
+        [
+          [selected, MessageId.make("tag-selected-message"), 1],
+          [archived, MessageId.make("tag-archived-message"), 1],
+          [child, MessageId.make("tag-child-message"), 1],
+        ],
       );
     }),
   );

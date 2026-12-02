@@ -7,13 +7,28 @@ import {
   threadTagMessageSearchScope,
 } from "@t3tools/client-runtime/thread-tag-search";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
+  type EnvironmentId,
+  type MessageId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { XIcon } from "lucide-react";
 import { openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { useEffect, useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
 import { useThreadSearch } from "../../state/queries";
+import { useThreadActions } from "../../hooks/useThreadActions";
+import { createArchivedThreadRestoreTarget } from "../../components/settings/archiveFamilyOrder";
+import { loadArchivedThreadsForEnvironment } from "../../lib/archivedThreadsState";
+import { stackedThreadToast, toastManager } from "../../components/ui/toast";
 import { threadFamilies } from "../../state/threads";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -56,15 +71,18 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
   if (pagination.scopeKey !== scopeKey) setPagination({ scopeKey, cursor: 0 });
   const setCursor = (cursor: number) => setPagination({ scopeKey, cursor });
   const projects = useProjects();
+  const { unarchiveThread } = useThreadActions();
+  const [restoring, setRestoring] = useState(false);
   const { isMobile, setOpenMobile } = useSidebar();
   const result = useAtomValue(tagResultRows(key));
+  const messageQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const search = useThreadSearch(
     environmentIds,
     query,
     threadTagMessageSearchScope(result.threads),
   );
   const messageMatches = new Map(
-    (search.query === query.trim() ? search.matches : []).map((match) => [
+    (search.query === messageQuery ? search.matches : []).map((match) => [
       threadSearchMatchKey(match),
       match,
     ]),
@@ -82,6 +100,42 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
       thread.title,
     ]),
   );
+  const prepareNavigation = (ref: ScopedThreadRef, messageId: MessageId | null | undefined) => {
+    const match = messageId ? messageMatches.get(threadSearchMatchKey(ref)) : undefined;
+    if (match?.messageId)
+      openThreadFindOnQuery(scopedThreadKey(ref), findForMessageMatch(match, search.query));
+    if (isMobile) setOpenMobile(false);
+  };
+  const restore = async (thread: EnvironmentThreadShell) => {
+    if (restoring) return;
+    const { environmentId, id } = thread;
+    setRestoring(true);
+    const action = await settlePromise(async () => {
+      const snapshots = await loadArchivedThreadsForEnvironment(environmentId);
+      const current = snapshots.find((item) => item.id === id);
+      if (!current) return;
+      const restoreTarget = createArchivedThreadRestoreTarget([
+        { environmentId, snapshot: { threads: snapshots.map((item) => item.source) } },
+      ])({ ...current.source, environmentId });
+      const result = await unarchiveThread(scopeThreadRef(environmentId, restoreTarget));
+      if (result._tag === "Failure") {
+        if (!isAtomCommandInterrupted(result)) throw squashAtomCommandFailure(result);
+        return;
+      }
+      const filter = useTagFilterStore.getState();
+      if (filter.tag === tag && filter.archived) filter.setArchived(false);
+    }).finally(() => setRestoring(false));
+    if (action._tag === "Failure") {
+      const error = squashAtomCommandFailure(action);
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt("Failed to unarchive thread"),
+          description: error instanceof Error ? error.message : gt("An error occurred."),
+        }),
+      );
+    }
+  };
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retain authoritative query rows in the existing family registry while the tag view is mounted
   useEffect(() => {
     const target = JSON.parse(key) as { environmentIds: EnvironmentId[]; archived: boolean };
@@ -143,8 +197,16 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
             <p className="px-2 py-2 text-xs text-destructive" role="alert">
               <T>Could not search every connection. Results may be incomplete.</T>
             </p>
+          ) : search.failed ? (
+            <p className="px-2 py-2 text-xs text-destructive" role="alert">
+              {gt("Couldn't search thread messages")}
+            </p>
           ) : null}
-          {!result.loading && !search.isPending && !result.failed && threads.length === 0 ? (
+          {!result.loading &&
+          !search.isPending &&
+          !result.failed &&
+          !search.failed &&
+          threads.length === 0 ? (
             <p className="px-2 py-2 text-xs text-muted-foreground">
               {query.trim()
                 ? gt("No matching threads.")
@@ -170,12 +232,21 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
               return (
                 <SidebarMenuItem
                   key={`${environmentId}/${thread.id}`}
-                  tabIndex={archived ? 0 : undefined}
                   onContextMenu={(event) => void showSidebarThreadTagMenu(event, thread)}
                   onKeyDown={openContextMenuFromKeyboard}
                 >
                   {archived ? (
-                    <div className="px-2 py-1.5 text-sm">{label}</div>
+                    <SidebarMenuButton
+                      size="lg"
+                      disabled={restoring}
+                      aria-label={gt("Unarchive {title}", { title: thread.title })}
+                      onClick={() => void restore(thread)}
+                    >
+                      {label}
+                      <span className="shrink-0 text-xs text-muted-foreground">
+                        {gt("Unarchive")}
+                      </span>
+                    </SidebarMenuButton>
                   ) : (
                     <SidebarMenuButton
                       size="lg"
@@ -183,19 +254,9 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
                         <Link
                           to="/$environmentId/$threadId"
                           params={scopeThreadRef(environmentId, thread.id)}
-                          onClick={() => {
-                            const match = messageId
-                              ? messageMatches.get(
-                                  threadSearchMatchKey({ environmentId, threadId: thread.id }),
-                                )
-                              : undefined;
-                            if (match)
-                              openThreadFindOnQuery(
-                                scopedThreadKey(scopeThreadRef(environmentId, thread.id)),
-                                findForMessageMatch(match, search.query),
-                              );
-                            if (isMobile) setOpenMobile(false);
-                          }}
+                          onClick={() =>
+                            prepareNavigation(scopeThreadRef(environmentId, thread.id), messageId)
+                          }
                         />
                       }
                     >

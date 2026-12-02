@@ -21,6 +21,7 @@ const shell = (id: string, projectId: string, tags: string[], archived = false) 
     deletedAt: null,
     archivedAt: archived ? "archived" : null,
     settledAt: "settled",
+    createdAt: DateTime.makeUnsafe(id === "a" ? "2026-06-01T00:00:00Z" : "2026-06-02T00:00:00Z"),
     updatedAt: DateTime.makeUnsafe(id === "a" ? "2026-06-01T00:00:00Z" : "2026-06-02T00:00:00Z"),
     lineage: { rootThreadId: id, parentThreadId: null, relationshipToParent: null },
   }) as unknown as OrchestrationV2ThreadShell;
@@ -49,6 +50,58 @@ const testLayer = (shells = active) =>
       } as unknown as ThreadManagement.ThreadManagementService["Service"]),
     ),
   );
+
+it.effect("resolves an unlisted parent before filtering tagged threads by project", () => {
+  const parent = shell("untagged-parent", "two", ["reference"]);
+  const hiddenParent = shell("hidden-parent", "two", ["private"]);
+  const child = (id: string, parentId: ThreadId) => ({
+    ...shell(id, "one", ["Work/child"]),
+    lineage: {
+      rootThreadId: parentId,
+      parentThreadId: parentId,
+      relationshipToParent: "subagent" as const,
+    },
+  });
+  const shells = [
+    parent,
+    hiddenParent,
+    child("visible-child", parent.id),
+    child("hidden-child", hiddenParent.id),
+    child("missing-child", ThreadId.make("missing")),
+  ];
+  return Effect.gen(function* () {
+    const tags = yield* ThreadTags.ThreadTags;
+    const result = yield* tags.query({
+      tag: "Work",
+      projectId: ProjectId.make("one"),
+      uiVisibility: {
+        environmentId: EnvironmentId.make("local"),
+        hiddenTags: ["private"],
+        hiddenThreadKeys: [],
+        loadedThreadKeys: [],
+        hidingAnywhere: true,
+      },
+    });
+    expect(result.threads.map((thread) => thread.id)).toEqual(["visible-child"]);
+  }).pipe(Effect.provide(testLayer(shells)));
+});
+
+it.effect("keeps page order when a tagged thread becomes active again", () =>
+  Effect.gen(function* () {
+    const tags = yield* ThreadTags.ThreadTags;
+    const first = yield* tags.query({ tag: "Work", limit: 2 });
+    expect(first.threads.map((thread) => thread.id)).toEqual(["b", "c"]);
+    const next = yield* tags.query({ tag: "Work", cursor: 2, limit: 2 });
+    expect(next.threads.map((thread) => thread.id)).toEqual(["a"]);
+  }).pipe(
+    Effect.provide(
+      testLayer([
+        { ...active[0]!, updatedAt: DateTime.makeUnsafe("2026-06-03T00:00:00Z") },
+        ...active.slice(1),
+      ]),
+    ),
+  ),
+);
 
 it.effect(
   "discovers settled-thread vocabulary, deduplicates counts, ranks preferred projects and pages",

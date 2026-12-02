@@ -43,6 +43,7 @@ export const ThreadTagQueryInput = Schema.Struct({
   ...page,
   tag: ThreadTag,
   mode: Schema.optionalKey(Schema.Literals(["exact", "subtree"])),
+  uiVisibility: Schema.optionalKey(uiVisibility),
 });
 export type ThreadTagQueryInput = typeof ThreadTagQueryInput.Type;
 export const ThreadTagQueryResult = Schema.Struct({

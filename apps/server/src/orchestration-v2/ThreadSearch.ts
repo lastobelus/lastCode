@@ -92,6 +92,8 @@ const SearchRequest = Schema.Struct({
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
   messageThreadIds: Schema.optionalKey(Schema.NullOr(TokenList)),
+  /** Scan selected child and archive history missing from an available index. */
+  scanUnindexed: Schema.optionalKey(Schema.Boolean),
 });
 const SearchRow = Schema.Struct({
   messageRowid: Schema.Number,
@@ -119,7 +121,7 @@ const MESSAGE_HIT_LIMIT = 2000;
 // How many of the newest index hits the filters may pass over to fill that
 // limit: a rare short word or hidden threads would otherwise read every hit.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
-// Without the index, how many of the newest messages a search scans.
+// How many of the newest messages a fallback search scans.
 const MESSAGE_SCAN_LIMIT = 20_000;
 const NON_ASCII = /[\u0080-\uffff]/;
 
@@ -168,18 +170,15 @@ function accentInsensitiveGlob(token: string): string {
 }
 
 /**
- * The SQL inputs for a message search, or null when the query has no token
- * long enough to search. Tokens of three or more characters go to the
+ * The SQL inputs for a message search. Tokens of three or more characters go to the
  * trigram index as quoted phrases; shorter ones, and every token when the
  * index cannot serve the query, are checked as substrings of the hits.
  */
 function buildMessageSearch(
-  query: string,
+  { long, short, words, exact }: ReturnType<typeof messageSearchTokens>,
   hasIndex: boolean,
   phraseHitLimit = MESSAGE_CANDIDATE_LIMIT,
-): Omit<typeof SearchRequest.Type, "projectIds" | "excludedThreadIds" | "messageThreadIds"> | null {
-  const { long, short, words, exact } = messageSearchTokens(query);
-  if (long.length === 0) return null;
+): Pick<typeof SearchRequest.Type, "match" | "substrings" | "shortSpellings" | "hitLimit"> {
   // Two-character CJK words are too short for trigrams.
   const indexed = hasIndex && long.every((token) => Array.from(token).length >= 3);
   const narrowing = short.filter((token) => !NON_ASCII.test(token));
@@ -254,8 +253,18 @@ export const messageHitsQuery = (
     projectIds,
     excludedThreadIds,
     messageThreadIds = null,
+    scanUnindexed = false,
   }: typeof SearchRequest.Encoded,
-) => sql`
+) => {
+  // A rowid lookup avoids counting an archive or child message again if FTS already serves it.
+  const missingFromIndex = (row: "messages" | "scoped") =>
+    scanUnindexed
+      ? sql`NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_message_search
+          WHERE orchestration_v2_message_search.rowid = ${sql.literal(`${row}.rowid`)}
+        )`
+      : sql`1`;
+  return sql`
     WITH eligible AS MATERIALIZED (
       SELECT threads.thread_id, threads.project_id
       FROM orchestration_v2_projection_threads AS threads
@@ -273,6 +282,12 @@ export const messageHitsQuery = (
           AND json_extract(threads.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
           AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
         ))
+        ${
+          scanUnindexed
+            ? sql`AND (threads.archived_at IS NOT NULL
+                OR json_extract(threads.payload_json, '$.lineage.relationshipToParent') = 'subagent')`
+            : sql``
+        }
     )
     ${
       match === null
@@ -288,6 +303,7 @@ export const messageHitsQuery = (
           FROM orchestration_v2_projection_messages AS messages
           INNER JOIN eligible ON eligible.thread_id = messages.thread_id
           WHERE ${indexedMessageCondition(sql, "messages", messageThreadIds !== null)}
+            AND ${missingFromIndex("messages")}
             AND ${
               messageThreadIds === null
                 ? sql`
@@ -296,12 +312,15 @@ export const messageHitsQuery = (
               ) - ${MESSAGE_SCAN_LIMIT}
             `
                 : sql`
-              messages.rowid >= coalesce((
-                SELECT scoped.rowid FROM orchestration_v2_projection_messages AS scoped
-                INNER JOIN eligible ON eligible.thread_id = scoped.thread_id
-                ORDER BY scoped.rowid DESC
-                LIMIT 1 OFFSET ${MESSAGE_SCAN_LIMIT - 1}
-              ), 0)
+              messages.rowid >= (
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM eligible) THEN coalesce((
+                  SELECT scoped.rowid FROM orchestration_v2_projection_messages AS scoped
+                  INNER JOIN eligible ON eligible.thread_id = scoped.thread_id
+                  WHERE ${missingFromIndex("scoped")}
+                  ORDER BY scoped.rowid DESC
+                  LIMIT 1 OFFSET ${MESSAGE_SCAN_LIMIT - 1}
+                ), 0) END
+              )
             `
             }
         `
@@ -321,6 +340,13 @@ export const messageHitsQuery = (
           WHERE orchestration_v2_message_search MATCH ${match}
             AND orchestration_v2_message_search.rowid >= coalesce((
               SELECT orchestration_v2_message_search.rowid FROM orchestration_v2_message_search
+              ${
+                messageThreadIds === null
+                  ? sql``
+                  : sql`INNER JOIN orchestration_v2_projection_messages AS scoped
+                      ON scoped.rowid = orchestration_v2_message_search.rowid
+                    INNER JOIN eligible ON eligible.thread_id = scoped.thread_id`
+              }
               WHERE orchestration_v2_message_search MATCH ${match}
               ORDER BY orchestration_v2_message_search.rowid DESC
               LIMIT 1 OFFSET ${MESSAGE_CANDIDATE_LIMIT - 1}
@@ -379,6 +405,7 @@ export const messageHitsQuery = (
     ORDER BY "messageRowid" DESC
     LIMIT ${hitLimit}
   `;
+};
 
 const TitleCandidateRow = Schema.Struct({
   thread: Schema.fromJsonString(OrchestrationV2AppThreadJson),
@@ -625,28 +652,32 @@ export const make = Effect.gen(function* () {
     const compareHits = (left: Hit, right: Hit) =>
       right.quality - left.quality ||
       Number(left.row.source !== "user") - Number(right.row.source !== "user") ||
-      newer(left, right);
+      newer(left, right) ||
+      right.row.messageRowid - left.row.messageRowid;
     const rows = yield* read(
       Effect.gen(function* () {
+        const tokens = messageSearchTokens(input.query);
+        if (tokens.long.length === 0 || input.messageThreadIds?.length === 0) return [];
         const index = yield* sql`
           SELECT 1 FROM sqlite_master WHERE name = 'orchestration_v2_message_search'
         `;
-        // Explicit selections can include children omitted from the message index. Let the
-        // phrase matcher see that bounded scan before dropping non-adjacent word matches.
-        const scoped = input.messageThreadIds !== undefined;
-        const messageSearch = buildMessageSearch(
-          input.query,
-          index.length > 0 && !scoped,
-          scoped ? MESSAGE_SCAN_LIMIT : MESSAGE_CANDIDATE_LIMIT,
-        );
-        return messageSearch === null
-          ? []
-          : yield* searchRows({
-              ...messageSearch,
-              projectIds: input.projectIds,
-              excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-              messageThreadIds: input.messageThreadIds ?? null,
-            });
+        const scope = {
+          projectIds: input.projectIds,
+          excludedThreadIds: [...(input.excludedThreadIds ?? [])],
+          messageThreadIds: input.messageThreadIds ?? null,
+        };
+        const messageSearch = buildMessageSearch(tokens, index.length > 0);
+        if (scope.messageThreadIds === null)
+          return yield* searchRows({ ...messageSearch, ...scope });
+
+        // Explicit selections can include history omitted from the index. Let the phrase
+        // matcher see the full bounded scan before dropping non-adjacent word matches.
+        const scan = buildMessageSearch(tokens, false, MESSAGE_SCAN_LIMIT);
+        if (messageSearch.match === null) return yield* searchRows({ ...scan, ...scope });
+
+        const indexedRows = yield* searchRows({ ...messageSearch, ...scope });
+        const scannedRows = yield* searchRows({ ...scan, ...scope, scanUnindexed: true });
+        return [...indexedRows, ...scannedRows];
       }),
     );
     const best = new Map<ThreadId, Hit>();

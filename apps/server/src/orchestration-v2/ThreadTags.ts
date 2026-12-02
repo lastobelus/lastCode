@@ -58,14 +58,43 @@ const make = Effect.gen(function* () {
       ),
     };
   });
+  const readVisible = Effect.fn("ThreadTags.readVisible")(function* (
+    input: Pick<ThreadTagVocabularyInput, "projectId" | "archived" | "uiVisibility">,
+  ) {
+    const visibility = input.uiVisibility;
+    if (visibility === undefined || (!visibility.hidingAnywhere && visibility.hiddenTags === null))
+      return yield* read(input);
+    // Resolve parents from the complete location before narrowing by project or tag.
+    const snapshot = yield* read(input.archived === undefined ? {} : { archived: input.archived });
+    const hidden = hiddenThreadKeys(
+      [
+        {
+          environmentId: visibility.environmentId,
+          threads: snapshot.threads,
+          hiddenTags: visibility.hiddenTags,
+        },
+      ],
+      new Set(visibility.hiddenThreadKeys),
+      new Set(visibility.loadedThreadKeys),
+      true,
+    );
+    return {
+      snapshotSequence: snapshot.snapshotSequence,
+      threads: snapshot.threads.filter(
+        (thread) =>
+          (input.projectId === undefined || thread.projectId === input.projectId) &&
+          !hidden.has(`${visibility.environmentId}\u0000${thread.id}`),
+      ),
+    };
+  });
   const query = Effect.fn("ThreadTags.query")(function* (input: ThreadTagQueryInput) {
-    const { threads: shells, snapshotSequence } = yield* read(input);
+    const { threads: shells, snapshotSequence } = yield* readVisible(input);
     const result = paginate(
       shells
         .filter((thread) => matchesThreadTag(thread.tags, input.tag, input.mode))
         .sort(
           (a, b) =>
-            DateTime.toEpochMillis(b.updatedAt) - DateTime.toEpochMillis(a.updatedAt) ||
+            DateTime.toEpochMillis(b.createdAt) - DateTime.toEpochMillis(a.createdAt) ||
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
         ),
       input,
@@ -75,34 +104,8 @@ const make = Effect.gen(function* () {
   const vocabulary = Effect.fn("ThreadTags.vocabulary")(function* (
     input: ThreadTagVocabularyInput,
   ) {
-    const { threads: canonical } = yield* read(
-      input.uiVisibility
-        ? input.archived === undefined
-          ? {}
-          : { archived: input.archived }
-        : input,
-    );
+    const { threads: shells } = yield* readVisible(input);
     const visibility = input.uiVisibility;
-    const hidden =
-      visibility === undefined
-        ? new Set<string>()
-        : hiddenThreadKeys(
-            [
-              {
-                environmentId: visibility.environmentId,
-                threads: canonical,
-                hiddenTags: visibility.hiddenTags,
-              },
-            ],
-            new Set(visibility.hiddenThreadKeys),
-            new Set(visibility.loadedThreadKeys),
-            visibility.hidingAnywhere,
-          );
-    const shells = canonical.filter(
-      (thread) =>
-        (input.projectId === undefined || thread.projectId === input.projectId) &&
-        (visibility === undefined || !hidden.has(`${visibility.environmentId}\u0000${thread.id}`)),
-    );
     const entries = new Map<string, { tag: string; count: number; projectCount: number }>();
     const projects = new Map<string, Set<string>>();
     const preferred = new Set<string>();

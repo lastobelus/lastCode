@@ -4,7 +4,7 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Organize with tags
 
-Use **+Tag** below a thread's title, or right-click its sidebar row and choose **Thread tags**.
+Use **+Tag** below a thread's title, or right-click its sidebar row and choose **Tags…**.
 On mobile, tap the tag button in the header. Search matches partial spellings. Paths such as
 `work/client` let you filter by `work` and include its nested tags, even when no
 thread has `work` itself. Adding or removing a tag changes only that exact tag.

@@ -25,7 +25,6 @@ import { connectionAtomRuntime } from "../../../connection/runtime";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 import { environmentShell } from "../../../state/shell";
 import { serverEnvironment } from "../../../state/server";
-import { hiddenThreadKeys } from "@t3tools/client-runtime/state/threads";
 import { loadThreadTagVocabulary } from "@t3tools/client-runtime/thread-tag-discovery";
 import type { Preferences } from "../../../persistence/mobile-preferences";
 
@@ -161,11 +160,13 @@ export function useTagDiscovery(
         ? vocabularyPages(JSON.stringify({ scopes: JSON.parse(scopeKey), preferredProjectId }))
         : connectionAtomRuntime.atom((get) => {
             get(revisionAtom);
-            const alreadyHidden = get(environmentThreadShells.hiddenThreadKeysAtom);
-            const loadedKeys = new Set(
-              get(environmentThreadShells.threadRefsAtom).map((ref) => threadKey(ref)),
-            );
             const hidingAnywhere = get(environmentThreadShells.anyEnvironmentHidingAtom);
+            const hiddenKeys = hidingAnywhere
+              ? [...get(environmentThreadShells.hiddenThreadKeysAtom)]
+              : [];
+            const loadedKeys = hidingAnywhere
+              ? get(environmentThreadShells.threadRefsAtom).map(threadKey)
+              : [];
             const targets: TagScope[] = JSON.parse(scopeKey);
             const hiddenTags = new Map(
               targets.map((scope) => [
@@ -177,6 +178,7 @@ export function useTagDiscovery(
               try: async (signal) => {
                 const outcomes = await Promise.allSettled(
                   targets.map(async (scope) => {
+                    const scopeHiddenTags = hiddenTags.get(scope.environmentId) ?? null;
                     const threads = await collectTagPages(
                       async (cursor) => {
                         const result = await runAtomCommand(registry, tagCommands.query, {
@@ -186,6 +188,17 @@ export function useTagDiscovery(
                             tag,
                             mode: "subtree",
                             limit: 100,
+                            ...(hidingAnywhere || scopeHiddenTags !== null
+                              ? {
+                                  uiVisibility: {
+                                    environmentId: scope.environmentId,
+                                    hiddenTags: scopeHiddenTags,
+                                    hiddenThreadKeys: hiddenKeys,
+                                    loadedThreadKeys: loadedKeys,
+                                    hidingAnywhere,
+                                  },
+                                }
+                              : {}),
                             ...(cursor === undefined ? {} : { cursor }),
                           },
                         });
@@ -197,36 +210,18 @@ export function useTagDiscovery(
                       },
                       () => !signal.aborted,
                     );
-                    return { scope, entries: [], shells: threads };
+                    return { scope, shells: threads };
                   }),
                 );
                 const pages = outcomes.flatMap((outcome) =>
                   outcome.status === "fulfilled" ? [outcome.value] : [],
                 );
-                const hidden = hiddenThreadKeys(
-                  pages.map((page) => ({
-                    environmentId: page.scope.environmentId,
-                    threads: page.shells,
-                    hiddenTags: hiddenTags.get(page.scope.environmentId) ?? null,
-                  })),
-                  alreadyHidden,
-                  loadedKeys,
-                  hidingAnywhere,
-                );
                 return {
-                  entries: pages.flatMap((page) => page.entries),
+                  entries: [],
                   threads: pages.flatMap((page) =>
-                    page.shells
-                      .filter(
-                        (thread) =>
-                          !hidden.has(
-                            threadKey({
-                              environmentId: page.scope.environmentId,
-                              threadId: thread.id,
-                            }),
-                          ),
-                      )
-                      .map((thread) => presentThreadShell(page.scope.environmentId, thread)),
+                    page.shells.map((thread) =>
+                      presentThreadShell(page.scope.environmentId, thread),
+                    ),
                   ),
                   incomplete: outcomes.some((outcome) => outcome.status === "rejected"),
                 };

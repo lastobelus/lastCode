@@ -1,7 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
-import { hiddenThreadKeys } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -18,23 +17,52 @@ const tagResultPages = Atom.family((key: string) => {
   return Atom.make((get) => {
     let loading = false;
     let failed = false;
+    const hidingAnywhere = get(environmentThreadShells.anyEnvironmentHidingAtom);
+    const hidden = get(environmentThreadShells.hiddenThreadKeysAtom);
+    const loadedKeys = hidingAnywhere
+      ? get(environmentThreadShells.threadRefsAtom).map(threadKey)
+      : [];
     const environments = target.environmentIds.map((environmentId) => {
       const threads: OrchestrationV2ThreadShell[] = [];
       const reads: { snapshotSequence: number; threads: readonly OrchestrationV2ThreadShell[] }[] =
         [];
+      const hiddenTags = get(serverEnvironment.hiddenThreadTagsAtom(environmentId));
+      const uiVisibility =
+        hidingAnywhere || hiddenTags !== null
+          ? {
+              environmentId,
+              hiddenTags,
+              hiddenThreadKeys: [...hidden],
+              loadedThreadKeys: loadedKeys,
+              hidingAnywhere,
+            }
+          : undefined;
       let cursor = 0;
       while (true) {
         const result = get(
           tagMatches({
             environmentId,
-            input: { tag: target.tag, archived: target.archived, cursor, limit: 100 },
+            input: {
+              tag: target.tag,
+              archived: target.archived,
+              cursor,
+              limit: 100,
+              ...(uiVisibility === undefined ? {} : { uiVisibility }),
+            },
           }),
         );
         const page = Option.getOrNull(AsyncResult.value(result));
         loading ||= result.waiting || AsyncResult.isInitial(result);
         failed ||= AsyncResult.isFailure(result);
-        threads.push(...(page?.threads ?? []));
-        if (page) reads.push({ snapshotSequence: page.snapshotSequence, threads: page.threads });
+        if (uiVisibility !== undefined && (!AsyncResult.isSuccess(result) || result.waiting))
+          return { environmentId, threads: [], reads: [] };
+        if (page) {
+          const rows = page.threads.filter(
+            (thread) => !hidden.has(threadKey({ environmentId, threadId: thread.id })),
+          );
+          threads.push(...rows);
+          reads.push({ snapshotSequence: page.snapshotSequence, threads: rows });
+        }
         if (page?.nextCursor == null) break;
         if (page.nextCursor <= cursor) {
           failed = true;
@@ -51,23 +79,11 @@ const tagResultPages = Atom.family((key: string) => {
 export const tagResultRows = Atom.family((key: string) =>
   Atom.make((get) => {
     const result = get(tagResultPages(key));
-    const environments = result.environments.map((environment) => ({
-      ...environment,
-      hiddenTags: get(serverEnvironment.hiddenThreadTagsAtom(environment.environmentId)),
-    }));
-    const hidden = hiddenThreadKeys(
-      environments,
-      get(environmentThreadShells.hiddenThreadKeysAtom),
-      new Set(get(environmentThreadShells.threadRefsAtom).map((ref) => threadKey(ref))),
-      get(environmentThreadShells.anyEnvironmentHidingAtom),
-    );
     return {
       ...result,
-      threads: environments
+      threads: result.environments
         .flatMap(({ environmentId, threads }) =>
-          threads
-            .filter((thread) => !hidden.has(threadKey({ environmentId, threadId: thread.id })))
-            .map((thread) => presentThreadShell(environmentId, thread)),
+          threads.map((thread) => presentThreadShell(environmentId, thread)),
         )
         .sort(
           (a, b) =>

@@ -9,7 +9,7 @@ import {
 } from "@t3tools/client-runtime/thread-tag-search";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import type { MessageId } from "@t3tools/contracts";
+import { THREAD_SEARCH_QUERY_MAX_LENGTH, type MessageId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -99,6 +99,7 @@ function TagResults({
   readonly onSelect: (thread: EnvironmentThreadShell) => void;
   readonly header: ReactNode;
 }) {
+  const gt = useGT();
   const discovery = useTagDiscovery(scopes, "", tag);
   const messageSearch = useThreadSearch(
     [...new Set(scopes.map((scope) => scope.environmentId))],
@@ -109,10 +110,8 @@ function TagResults({
   const projects = useProjects();
   const top = useContentTopInset();
   const bottom = useContentBottomInset();
-  const needle = searchQuery.trim().toLocaleLowerCase();
-  const waiting =
-    discovery.loading ||
-    (needle.length > 0 && (messageSearch.isPending || messageSearch.query !== searchQuery.trim()));
+  const messageQuery = searchQuery.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
+  const waiting = discovery.loading || messageSearch.isPending;
   const nowMs = useNowMinuteMs();
   const threads = taggedThreadSearch(
     [...discovery.threads].sort(
@@ -124,7 +123,7 @@ function TagResults({
     ),
     searchQuery,
     new Map(
-      (messageSearch.query === searchQuery.trim() ? messageSearch.matches : []).map((match) => [
+      (messageSearch.query === messageQuery ? messageSearch.matches : []).map((match) => [
         threadSearchMatchKey(match),
         match,
       ]),
@@ -149,10 +148,14 @@ function TagResults({
         <Text accessibilityRole="alert" className="px-4 py-3 text-danger-foreground">
           {discovery.error}
         </Text>
+      ) : messageSearch.failed ? (
+        <Text accessibilityRole="alert" className="px-4 py-3 text-danger-foreground">
+          {gt("Couldn't search thread messages")}
+        </Text>
       ) : null}
-      {!waiting && !discovery.error && threads.length === 0 ? (
+      {!waiting && !discovery.error && !messageSearch.failed && threads.length === 0 ? (
         <Text className="px-4 py-3 text-foreground-muted">
-          {needle ? <T>No matching threads.</T> : <T>No threads with this tag.</T>}
+          {messageQuery ? <T>No matching threads.</T> : <T>No threads with this tag.</T>}
         </Text>
       ) : null}
       {threads.map(({ thread, messageId }) => (

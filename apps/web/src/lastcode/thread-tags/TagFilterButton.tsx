@@ -2,6 +2,7 @@ import { T, useGT } from "gt-react";
 import { TagIcon } from "lucide-react";
 import { useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
+import { cn } from "../../lib/utils";
 import { Button } from "../../components/ui/button";
 import { Switch } from "../../components/ui/switch";
 import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
@@ -25,7 +26,10 @@ function TagFilterControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
       <PopoverTrigger
         render={
           <Button
-            className="[-webkit-app-region:no-drag]"
+            className={cn(
+              "[-webkit-app-region:no-drag]",
+              onBackdrop && "relative top-auto translate-y-0",
+            )}
             variant={onBackdrop ? "media-navigation" : "ghost"}
             size="icon-sm"
             aria-label={gt("Filter threads by tag")}
