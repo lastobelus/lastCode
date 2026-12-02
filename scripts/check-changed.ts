@@ -345,6 +345,9 @@ export const crossFileTests = (files: ReadonlyArray<string>) => [
   ...(files.includes("apps/server/src/persistence/Migrations.ts")
     ? ["apps/server/src/persistence/reconcileV2PreviewMigration.test.ts"]
     : []),
+  ...(files.some((file) => file.startsWith("scripts/lastcode-checkpoint/"))
+    ? ["scripts/lastcode-checkpoint.test.ts"]
+    : []),
   ...(files.some((file) =>
     [
       "packages/shared/src/generatedBuildOwnership.ts",
