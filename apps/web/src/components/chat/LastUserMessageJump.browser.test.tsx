@@ -216,3 +216,33 @@ it("points down when an unloaded gap lands after the rendered rows", async () =>
   await expect.element(button).toHaveAttribute("data-last-user-message", "down");
   expect(jump.onLoad).not.toHaveBeenCalled();
 });
+
+it("offers an upward jump to a loaded message the list has never measured", async () => {
+  const listRef = createRef<LegendListRef>();
+  const jump = {
+    target: { messageId: MessageId.make("mine"), sourceItemId: "entry-mine", ordinal: 31 },
+    history: EMPTY_THREAD_HISTORY_META,
+    onLoad: vi.fn(async () => true),
+    onSettled: vi.fn(),
+  };
+  const earlier = Array.from({ length: 30 }, (_, i) => message(`older-${i}`, `Earlier reply ${i}`));
+  const later = Array.from({ length: 30 }, (_, i) => message(`later-${i}`, `Later reply ${i}`));
+  const entries = [...earlier, message("mine", "My unmeasured instruction", "user"), ...later];
+
+  await using screen = await render(<Fixture entries={entries} listRef={listRef} jump={jump} />);
+  await vi.waitFor(() => {
+    const state = listRef.current!.getState();
+    const index = state.indexByKey("entry-mine");
+    expect(index).toBeDefined();
+    expect(state.start).toBeGreaterThan(index!);
+    expect(state.elementAtIndex(index!)).toBeUndefined();
+    expect(state.sizeAtIndex(index!)).toBeUndefined();
+  });
+  const button = screen.getByRole("button", { name: "Jump to last user message" });
+  await expect.element(button).toHaveAttribute("data-last-user-message", "up");
+  await button.click();
+  await vi.waitFor(() => expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(false));
+  await expect.element(screen.getByText("My unmeasured instruction")).toBeVisible();
+  await expect.element(button).not.toBeInTheDocument();
+  expect(jump.onLoad).not.toHaveBeenCalled();
+});

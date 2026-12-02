@@ -117,6 +117,11 @@ function measureDirection(input: {
   const bounds = row?.getBoundingClientRect();
   const top = bounds?.top ?? state.positionAtIndex(index) + correction;
   const bottom = bounds?.bottom ?? top + state.sizeAtIndex(index);
+  if (!Number.isFinite(top) || !Number.isFinite(bottom)) {
+    // LegendList has no size for rows it has never measured.
+    if (state.start >= 0 && index < state.start) return "up";
+    return top >= viewportBottom || (state.end >= 0 && index > state.end) ? "down" : null;
+  }
   const direction = bottom <= viewportBounds.top ? "up" : top >= viewportBottom ? "down" : null;
   if (direction === null) return null;
   const nearEdge = direction === "up" ? state.start : state.end;
