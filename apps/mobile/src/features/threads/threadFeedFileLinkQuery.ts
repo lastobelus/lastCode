@@ -1,0 +1,87 @@
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { AuthFilesystemReadScope, ThreadId, type EnvironmentId } from "@t3tools/contracts";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
+import { readEnvironmentScope } from "../../state/session";
+import { environmentProjects, projectEnvironment } from "../../state/projects";
+import { WORKSPACE_BASENAME_LOOKUP_LIMIT } from "@t3tools/shared/workspaceBasenameLookup";
+import {
+  agentWorkingDirectories,
+  workspaceLinkLookupQuery,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { resolveWorkspaceRelativeFilePath } from "../files/filePath";
+import { resolveThreadFeedFileLink } from "./threadFeedFileLinkResolution";
+import { type MarkdownLinkReply } from "./threadFeedMarkdownTypes";
+
+type FileLinkThread = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly workspaceRoot?: string | null;
+};
+
+export function findThreadFeedFileLink(
+  thread: FileLinkThread,
+  linkPath: string,
+  path: string,
+  signal: AbortSignal,
+  reply: MarkdownLinkReply | undefined,
+) {
+  const { environmentId, threadId, workspaceRoot } = thread;
+  const threadRef = scopeThreadRef(environmentId, threadId);
+  const relativePath = resolveWorkspaceRelativeFilePath(workspaceRoot, path) ?? path;
+  const queryOptions = { signal, reportFailure: false, reportDefect: false };
+
+  return resolveThreadFeedFileLink({
+    workspaceRoot,
+    linkPath,
+    path,
+    signal,
+    hasReadScope: () => readEnvironmentScope(environmentId, AuthFilesystemReadScope),
+    lookup: {
+      searchRoot: async (root) => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.searchEntries({
+            environmentId,
+            input: {
+              cwd: root,
+              query: workspaceLinkLookupQuery(relativePath, root) ?? relativePath,
+              kind: "file",
+              limit: WORKSPACE_BASENAME_LOOKUP_LIMIT,
+            },
+          }),
+          queryOptions,
+        );
+        return { root, entries: result._tag === "Success" ? result.value.entries : [] };
+      },
+      metadataOf: async (target) => {
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          projectEnvironment.fileMetadata({ environmentId, input: { path: target } }),
+          queryOptions,
+        );
+        return result._tag === "Success" ? result.value : undefined;
+      },
+      otherProjectRoots: () => {
+        const threadProjectId = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom(threadRef),
+        )?.projectId;
+        return appAtomRegistry
+          .get(environmentProjects.projectsAtom)
+          .filter((project) => project.environmentId === environmentId)
+          .filter(
+            (project) => project.id !== threadProjectId && project.workspaceRoot !== workspaceRoot,
+          )
+          .map((project) => project.workspaceRoot);
+      },
+      agentRoots: () => {
+        if (reply === undefined) return [];
+        const items =
+          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(threadRef))?.projection
+            .visibleTurnItems ?? [];
+        return agentWorkingDirectories(items, reply).filter((root) => root !== workspaceRoot);
+      },
+    },
+  });
+}
