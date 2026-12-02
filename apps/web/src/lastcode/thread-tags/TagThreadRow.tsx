@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { useQuietThreadShell } from "../../state/entities";
 import { threadTagRelations } from "@t3tools/client-runtime/thread-tag-search";
@@ -16,6 +16,7 @@ export function TagThreadRow({
   readonly parentTitles: ReadonlyMap<string, string>;
 }) {
   const gt = useGT();
+  const message = useMessages();
   const thread =
     useQuietThreadShell(scopeThreadRef(fallback.environmentId, fallback.id)) ?? fallback;
   const status = useLastCodeThreadStatus(thread);
@@ -23,7 +24,7 @@ export function TagThreadRow({
     projectTitle,
     ...threadTagRelations(thread).map(({ label, ref }) => {
       const title = parentTitles.get(scopedThreadKey(ref));
-      return title ? `${label}: ${title}` : label;
+      return title ? `${message(label)}: ${title}` : message(label);
     }),
   ].join(" · ");
   return (

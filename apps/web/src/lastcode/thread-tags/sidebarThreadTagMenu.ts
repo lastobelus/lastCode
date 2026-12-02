@@ -31,10 +31,7 @@ export async function showThreadMenuWithTags<Action extends string>(
   source?: ContextMenuSource,
 ): Promise<Action | null> {
   const menu: readonly ContextMenuItem<Action | typeof EDIT_TAGS>[] = sidebarTagsEnabled(thread)
-    ? [
-        { id: EDIT_TAGS, label: m(msg("Tags…")), disabled: !canEditThreadTags(thread) },
-        ...items,
-      ]
+    ? [{ id: EDIT_TAGS, label: m(msg("Tags…")), disabled: !canEditThreadTags(thread) }, ...items]
     : items;
   if (menu.length === 0) return null;
   const action = await api.contextMenu.show(menu, position, source);

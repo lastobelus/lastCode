@@ -6215,5 +6215,8 @@
   "d6bab59aa40ea0f1": "No matching threads.",
   "76fb70f5a527746c": "No threads with this tag.",
   "4fe8f196ccd8b883": "Could not load tags from every connection. This list may be incomplete.",
-  "3ed95ca40f81ef1e": "Could not search every connection. Results may be incomplete."
+  "3ed95ca40f81ef1e": "Could not search every connection. Results may be incomplete.",
+  "77657af141324051": "Group",
+  "186e131c310d2617": "Delegated from",
+  "593fdae044ac8953": "Fork"
 }

@@ -7,6 +7,7 @@ import {
   type ThreadSearchShell,
 } from "./state/threadSearch.ts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
+import { msg } from "gt-i18n";
 
 export function threadTagMessageSearchScope(threads: readonly ThreadSearchShell[]) {
   const messageThreadIds: Record<string, ThreadId[]> = {};
@@ -44,17 +45,18 @@ export function threadTagRelations(thread: EnvironmentThreadShell) {
   const relations: { label: string; ref: ScopedThreadRef }[] = [];
   if (thread.groupedUnderThreadId)
     relations.push({
-      label: "Group",
+      label: msg("Group"),
       ref: { environmentId: thread.environmentId, threadId: thread.groupedUnderThreadId },
     });
-  if (thread.delegatedFrom) relations.push({ label: "Delegated from", ref: thread.delegatedFrom });
+  if (thread.delegatedFrom)
+    relations.push({ label: msg("Delegated from"), ref: thread.delegatedFrom });
   else if (thread.lineage.parentThreadId)
     relations.push({
       label: thread.lineage.sideChat
-        ? "Side chat"
+        ? msg("Side chat")
         : thread.lineage.relationshipToParent === "subagent"
-          ? "Subagent"
-          : "Fork",
+          ? msg("Subagent")
+          : msg("Fork"),
       ref: { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId },
     });
   return relations;

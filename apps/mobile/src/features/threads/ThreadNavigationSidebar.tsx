@@ -666,7 +666,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         {Platform.OS === "ios" ? header : null}
         {tagSidebar.results(tagSidebar.control)}
         {Platform.OS === "android" ? header : null}
-        <ThreadUndoNotice visible={props.visible} />
+        <ThreadUndoNotice visible={props.visible} onOpenThread={props.onOpenThread} />
       </View>
     );
 

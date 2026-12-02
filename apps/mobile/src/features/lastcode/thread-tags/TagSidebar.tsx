@@ -12,7 +12,7 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { MessageId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { resolveThreadListV2RowStatus } from "../../threads/threadListV2";
 import { ScreenScrollView } from "../../../components/ui/ScreenScrollView";
 import { useContentTopInset, useContentBottomInset } from "../../../components/ui/useBarInset";
@@ -182,6 +182,7 @@ function TagResultRow({
   readonly titles: ReadonlyMap<string, string>;
   readonly onSelect: (thread: EnvironmentThreadShell) => void;
 }) {
+  const message = useMessages();
   const thread =
     useQuietThreadShell({ environmentId: fallback.environmentId, threadId: fallback.id }) ??
     fallback;
@@ -211,7 +212,7 @@ function TagResultRow({
           label,
           ...threadTagRelations(thread).map(({ label, ref }) => {
             const title = titles.get(scopedThreadKey(ref.environmentId, ref.threadId));
-            return title ? `${label}: ${title}` : label;
+            return title ? `${message(label)}: ${title}` : message(label);
           }),
         ]
           .filter(Boolean)
