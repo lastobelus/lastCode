@@ -382,6 +382,13 @@ import {
   DeviceShutdownInput,
 } from "./device.ts";
 import {
+  OrchestratorMcpFailure,
+  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadReadResult,
+  ThreadReadRequest,
+  ThreadReadResponse,
+} from "./orchestratorMcp.ts";
+import {
   ServerConfigStreamEvent,
   DesktopUpdateCommitInput,
   OtlpEndpointCheckInput,
@@ -582,6 +589,9 @@ export const WS_METHODS = {
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
 
+  threadReadLocal: "threadRead.local",
+  threadReadConnect: "threadRead.connect",
+  threadReadRespond: "threadRead.respond",
   previewOpen: "preview.open",
   previewResize: "preview.resize",
   previewAdjust: "preview.adjust",
@@ -2098,6 +2108,22 @@ const WsTerminalCloseRpc = Rpc.make(WS_METHODS.terminalClose, {
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
 });
 
+const WsThreadReadLocalRpc = Rpc.make(WS_METHODS.threadReadLocal, {
+  payload: OrchestratorMcpThreadReadInput,
+  success: OrchestratorMcpThreadReadResult,
+  error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
+});
+const WsThreadReadConnectRpc = Rpc.make(WS_METHODS.threadReadConnect, {
+  payload: Schema.Struct({}),
+  success: ThreadReadRequest,
+  stream: true,
+  error: EnvironmentAuthorizationError,
+});
+const WsThreadReadRespondRpc = Rpc.make(WS_METHODS.threadReadRespond, {
+  payload: ThreadReadResponse,
+  error: Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]),
+});
+
 const WsPreviewOpenRpc = Rpc.make(WS_METHODS.previewOpen, {
   payload: PreviewOpenInput,
   success: PreviewSessionSnapshot,
@@ -2620,6 +2646,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIssueTrackersConnectRpc,
   WsIssueTrackersBindProjectRpc,
   WsGuestShareCreateRpc,
+  WsThreadReadLocalRpc,
+  WsThreadReadConnectRpc,
+  WsThreadReadRespondRpc,
   WsServerProbeRpc,
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
