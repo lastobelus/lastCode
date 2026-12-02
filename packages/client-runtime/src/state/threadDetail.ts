@@ -12,8 +12,6 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import {
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
-  resolveActiveThreadRun,
-  runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
@@ -109,6 +107,7 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
+        queued.waitReason === right.queuedRuns[index]!.waitReason &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
         queued.message === right.queuedRuns[index]!.message,
     )
@@ -443,43 +442,15 @@ export function createEnvironmentThreadDetailAtoms<E>(
   });
 
   const queueWorkflowAtomFamily = Atom.family((key: string) => {
-    let previous: Pick<
-      OrchestrationV2ThreadProjection,
-      "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
-    > | null = null;
-    let previousStopRequested = false;
-    let previousStructure: EnvironmentThreadStructure | null = null;
-    let stopRequested = false;
+    let previous: EnvironmentThreadStructure | null = null;
     let value: ThreadQueueWorkflowState | null = null;
     return Atom.make((get) => {
-      const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      // The structure holds through streamed text, so Stop is checked without a scan per chunk.
       const structure = get(quietThreadAtomFamily(key));
-      if (structure !== previousStructure) {
-        previousStructure = structure;
-        stopRequested =
-          structure !== null &&
-          runStopRequested(structure.projection, resolveActiveThreadRun(structure.projection)?.id);
-      }
-      if (projection === null) {
-        previous = null;
-        value = null;
-      } else if (
-        previous === null ||
-        stopRequested !== previousStopRequested ||
-        projection.thread !== previous.thread ||
-        projection.runs !== previous.runs ||
-        projection.messages !== previous.messages ||
-        projection.providerThreads !== previous.providerThreads ||
-        projection.providerSessions !== previous.providerSessions ||
-        projection.providerTurns !== previous.providerTurns
-      ) {
-        const next = deriveThreadQueueWorkflowState(projection);
-        if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-        const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
-          projection;
-        previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
-        previousStopRequested = stopRequested;
+      if (structure !== previous) {
+        previous = structure;
+        const next =
+          structure === null ? null : deriveThreadQueueWorkflowState(structure.projection);
+        if (next === null || value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));

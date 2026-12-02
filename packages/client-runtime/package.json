@@ -479,6 +479,10 @@
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"
     },
+    "./state/lastcode-queue-presentation": {
+      "types": "./src/state/lastcodeQueuePresentation.ts",
+      "import": "./src/state/lastcodeQueuePresentation.ts"
+    },
     "./state/thread-workflows": {
       "types": "./src/state/threadWorkflows.ts",
       "default": "./src/state/threadWorkflows.ts"

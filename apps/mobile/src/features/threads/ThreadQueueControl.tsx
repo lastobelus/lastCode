@@ -1,3 +1,12 @@
+import { secondTick, toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  queueAgeLabel,
+  queuedRunSendAction,
+  queuedRunSendLabel,
+  queuedSteerScheduledLabel,
+  queueWaitLabel,
+} from "@t3tools/client-runtime/state/lastcode-queue-presentation";
+import * as DateTime from "effect/DateTime";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -16,7 +25,7 @@ import { Atom } from "effect/reactivity";
 import { Image } from "expo-image";
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import ReanimatedSwipeable, {
@@ -172,9 +181,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     if (busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
+    const entry = queuedRuns[index]!;
+    const sendAction = queuedRunSendAction(workflow, entry);
+    if (action === "steer" && (sendAction === null || editing?.runId === runId)) return;
     if (action === "edit") {
       if (editBlockedReason !== null) return;
-      const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -209,9 +220,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const result =
       action === "remove"
         ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-        : workflow?.canSendNow
+        : sendAction === "start"
           ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-          : workflow?.activeRun && workflow.canPromoteToSteer
+          : workflow?.activeRun
             ? await promote({
                 ...target,
                 input: {
@@ -279,15 +290,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, waitReason } = entry;
+        const sendAction = queuedRunSendAction(workflow, entry);
+        const sendLabel = sendAction === null ? null : queuedRunSendLabel(sendAction, m);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-          canPromoteToSteer:
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
-          canSendNow: workflow?.canSendNow ?? false,
+          canPromoteToSteer: sendAction !== null && sendAction !== "start",
+          canSendNow: sendAction === "start",
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
@@ -311,11 +321,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(sendLabel !== null
                       ? [
                           {
                             id: "steer",
-                            title: gt("Send now"),
+                            title: sendLabel,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -373,6 +383,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      <QueueAge
+                        environmentId={target.environmentId}
+                        requestedAtMs={DateTime.toEpochMillis(run.requestedAt)}
+                      />
+                      <Text className="text-2xs text-foreground-muted">
+                        {queueWaitLabel(waitReason, m)}
+                      </Text>
+                      {run.steerWhenReadyRunId !== undefined &&
+                      run.steerWhenReadyRunId === workflow?.activeRun?.id ? (
+                        <Text className="text-2xs text-foreground-muted">
+                          {queuedSteerScheduledLabel(m)}
+                        </Text>
+                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
@@ -383,11 +406,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {sendLabel !== null && !controls.isEditing ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel={gt("Send now, queued message {number}", {
+                    accessibilityLabel={gt("{action}, queued message {number}", {
+                      action: sendLabel,
                       number: index + 1,
                     })}
                     disabled={!controls.canSend}
@@ -401,7 +425,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         tintColorClassName="accent-primary-foreground"
                       />
                       <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
+                        {sendLabel}
                       </Text>
                     </View>
                   </Pressable>
@@ -425,6 +449,23 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       </View>
       <FilePreviewModal source={previewFile} onRequestClose={() => setPreviewFile(null)} />
     </GestureHandlerRootView>
+  );
+}
+
+function QueueAge(props: {
+  readonly environmentId: EnvironmentId;
+  readonly requestedAtMs: number;
+}) {
+  const m = useMessages();
+  const nowMs = useSyncExternalStore(
+    secondTick.subscribe,
+    secondTick.getSnapshot,
+    secondTick.getSnapshot,
+  );
+  return (
+    <Text className="text-2xs tabular-nums text-foreground-muted">
+      {queueAgeLabel(props.requestedAtMs, toServerClock(props.environmentId, nowMs), m)}
+    </Text>
   );
 }
 

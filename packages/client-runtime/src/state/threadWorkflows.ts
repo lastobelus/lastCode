@@ -3,7 +3,9 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ProviderCapabilities,
+  type QueueWaitReason,
 } from "@t3tools/contracts";
+import { currentQueueWait, supportsQueueSteering } from "@t3tools/shared/lastcodeQueueWait";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
@@ -34,6 +36,7 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
+  readonly waitReason: QueueWaitReason;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -107,13 +110,6 @@ export function threadSteersDuringCompaction(projection: Projection | null | und
   );
 }
 
-function supportsSteering(turns: OrchestrationV2ProviderCapabilities["turns"]): boolean {
-  return (
-    turns.supportsActiveSteering ||
-    (turns.supportsInterrupt && turns.supportsSteeringByInterruptRestart)
-  );
-}
-
 /** The server rejects a steer into a run that Stop has reached, though the run still reads as running. */
 export function runStopRequested(
   projection: Pick<Projection, "turnItems"> | null | undefined,
@@ -136,7 +132,7 @@ export function threadCanSteer(
 ): boolean {
   const turns = projection && resolveThreadProviderSession(projection)?.capabilities.turns;
   // A steer submitted before the session attaches can wait for its provider turn.
-  if (turns && !supportsSteering(turns)) return false;
+  if (turns && !supportsQueueSteering(turns)) return false;
   if (runStopRequested(projection, input.activeRunId)) return false;
   return !compactionBlocksSteering({
     compactCommandIsActive: input.compactCommandIsActive,
@@ -192,7 +188,7 @@ export function deriveThreadQueueWorkflowState(
   const activeRun = resolveActiveThreadRun(projection);
   const session = resolveThreadProviderSession(projection);
   const capabilities = session?.capabilities.turns;
-  const canSteer = capabilities !== undefined && supportsSteering(capabilities);
+  const canSteer = capabilities !== undefined && supportsQueueSteering(capabilities);
   const activeMessage = projection.messages.find(
     (message) => message.id === activeRun?.userMessageId,
   );
@@ -208,8 +204,13 @@ export function deriveThreadQueueWorkflowState(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const userRuns = getUserQueuedThreadRuns(projection);
+  const waitReason =
+    userRuns.length > 0
+      ? currentQueueWait(activeRun, projection, capabilities)
+      : "waiting_for_turn";
   const queuedRuns = copySorted(
-    getUserQueuedThreadRuns(projection),
+    userRuns,
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
@@ -221,6 +222,7 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
+      waitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason,
       stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
@@ -236,6 +238,8 @@ export function deriveThreadQueueWorkflowState(
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
     canPromoteToSteer:
+      projection.thread.archivedAt == null &&
+      projection.thread.deletedAt == null &&
       !recoveryForcesQueue &&
       (promoteSkipsCompaction ||
         ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&

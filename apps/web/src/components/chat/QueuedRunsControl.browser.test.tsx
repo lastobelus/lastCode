@@ -423,7 +423,7 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("tells the user why Send now was rejected", async () => {
+it("tells the user why steering was rejected", async () => {
   setup();
   const reason = "Target run run:active is stopping and cannot be steered.";
   state.workflow = {
@@ -453,7 +453,7 @@ it("tells the user why Send now was rejected", async () => {
     </ToastProvider>,
   );
 
-  await page.getByRole("button", { name: "Send now" }).click();
+  await page.getByRole("button", { name: "Steer now" }).click();
   await vi.waitFor(() => expect(page.getByText(reason).element()).toBeVisible());
 });
 

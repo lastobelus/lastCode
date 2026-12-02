@@ -1,3 +1,4 @@
+import { readCurrentQueueWait } from "./LastCodeQueueWait.ts";
 import { resolveBatchLaunchOwnership } from "./threadLaunchOwnership.ts";
 import { assertRemoteDelegation } from "./linkOrigin.ts";
 import {
@@ -1222,6 +1223,7 @@ function runExecutedModel(
 function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
+  waitReason?: OrchestratorMcpThreadRun["queueWaitReason"],
 ): OrchestratorMcpThreadRun {
   return {
     runId: run.id,
@@ -1230,6 +1232,9 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     executedModel: runExecutedModel(projection, run),
+    ...(run.status !== "queued"
+      ? {}
+      : { queueWaitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -2751,10 +2756,16 @@ const make = Effect.gen(function* () {
         .readLatestSummary(target.thread.id)
         .pipe(Effect.mapError((error) => failure("orchestration_error", error.message))),
     };
-    const recentRuns = target.runs
+    const recent = target.runs
       .toSorted((left, right) => right.ordinal - left.ordinal)
-      .slice(0, runLimit)
-      .map((run) => threadRun(target, run));
+      .slice(0, runLimit);
+    const waitReason = yield* readCurrentQueueWait(
+      threadManagement,
+      target,
+      recent,
+      thread.activeRunId,
+    ).pipe(Effect.mapError(threadManagementFailure));
+    const recentRuns = recent.map((run) => threadRun(target, run, waitReason));
     const { items, start } = timelineItemsWithinBudget(
       { thread, recentRuns, nextPosition: null, hasMore: false, earlierPosition: null },
       timeline.items.map((row) => ({

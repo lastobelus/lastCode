@@ -1,3 +1,12 @@
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  queueAgeLabel,
+  queuedRunSendAction,
+  queuedRunSendLabel,
+  queuedSteerScheduledLabel,
+  queueWaitLabel,
+} from "@t3tools/client-runtime/state/lastcode-queue-presentation";
+import { tickTextContent } from "~/lib/tickTextContent";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -8,14 +17,12 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import {
-  parseGoalCommand,
   type ChatAttachment as ContractChatAttachment,
   type EnvironmentId,
   type MessageId,
@@ -127,12 +134,6 @@ export function QueuedRunsControl({
   const workflow = projection ? deriveThreadQueueWorkflowState(projection, messages) : null;
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
-  // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean, stopBlocksPromotion = false) =>
-    workflow?.canSendNow === true ||
-    (workflow?.canPromoteToSteer === true &&
-      !stopBlocksPromotion &&
-      (!freshContext || workflow.promoteSkipsCompaction === true));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -143,35 +144,43 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
-      message,
-      runId: run.id,
-      messageId: run.userMessageId,
-      freshContext: run.freshContext === true,
-      stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
-      serverIndex,
-      text,
-      // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
-      attachments,
-      thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
-        const previewUrl = queuedImageUrlById.get(attachment.id);
-        return {
-          ...attachment,
-          type: "image",
-          ...(previewUrl ? { previewUrl } : {}),
-        };
-      }),
-      pending: false,
-    })),
+    ...queued.map((entry, serverIndex) => {
+      const { run, text, attachments, context, message, waitReason } = entry;
+      return {
+        key: run.id,
+        message,
+        runId: run.id,
+        messageId: run.userMessageId,
+        sendAction: queuedRunSendAction(workflow, entry),
+        waitReason,
+        steerScheduled:
+          run.steerWhenReadyRunId !== undefined && run.steerWhenReadyRunId === activeRun?.id,
+        requestedAt: run.requestedAt,
+        serverIndex,
+        text,
+        // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
+        editable: context?.guest === undefined,
+        attachments,
+        thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
+          const previewUrl = queuedImageUrlById.get(attachment.id);
+          return {
+            ...attachment,
+            type: "image",
+            ...(previewUrl ? { previewUrl } : {}),
+          };
+        }),
+        pending: false,
+      };
+    }),
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
       runId: null,
       messageId: null,
-      freshContext: false,
-      stopBlocksPromotion: false,
+      sendAction: null,
+      waitReason: null,
+      steerScheduled: false,
+      requestedAt: null,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -182,23 +191,23 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const freshContext = queued.some(
-      ({ run }) => run.id === queuedRunId && run.freshContext === true,
-    );
-    if (!canSendRun(freshContext) || steerInFlightRef.current) return;
+    const entry = queued.find(({ run }) => run.id === queuedRunId);
+    const action = entry && queuedRunSendAction(workflow, entry);
+    if (!action || steerInFlightRef.current) return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
-    const result = workflow?.canSendNow
-      ? await resume({
-          environmentId: props.environmentId,
-          input: { threadId: props.threadId, runId: queuedRunId },
-        })
-      : activeRun !== null
-        ? await promote({
+    const result =
+      action === "start"
+        ? await resume({
             environmentId: props.environmentId,
-            input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+            input: { threadId: props.threadId, runId: queuedRunId },
           })
-        : null;
+        : activeRun !== null
+          ? await promote({
+              environmentId: props.environmentId,
+              input: { threadId: props.threadId, queuedRunId, targetRunId: activeRun.id },
+            })
+          : null;
     steerInFlightRef.current = false;
     setBusyRunId(null);
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
@@ -217,9 +226,9 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true)) return false;
+      if (!next || !queuedRunSendAction(workflow, next, true)) return false;
       // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)) return true;
+      if (!queuedRunSendAction(workflow, next)) return true;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -285,9 +294,7 @@ export function QueuedRunsControl({
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
-          // The server decides on the agent's text, and a goal command can stop the turn.
-          const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
-          const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
+          const requestedAtMs = item.requestedAt ? DateTime.toEpochMillis(item.requestedAt) : null;
           return (
             <li
               key={item.key}
@@ -310,51 +317,30 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
-                  <>
-                    <SharedTooltipTrigger
-                      render={<span className="flex shrink-0" />}
-                      label={
-                        item.serverIndex === 0 && props.steerShortcutLabel
-                          ? workflow?.canSendNow
-                            ? gt("Start a turn with this message ({shortcut})", {
-                                shortcut: props.steerShortcutLabel,
-                              })
-                            : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message ({shortcut})", {
-                                  shortcut: props.steerShortcutLabel,
-                                })
-                              : movesCommandFirst
-                                ? gt("Move this command to the front of the queue ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
-                                : gt("Send into the current turn ({shortcut})", {
-                                    shortcut: props.steerShortcutLabel,
-                                  })
-                          : workflow?.canSendNow
-                            ? gt("Start a turn with this message")
-                            : workflow?.promoteSkipsCompaction
-                              ? gt("Skip compaction and send this message")
-                              : movesCommandFirst
-                                ? gt("Move this command to the front of the queue")
-                                : gt("Send into the current turn")
-                      }
+                {item.sendAction && !isEditing ? (
+                  <SharedTooltipTrigger
+                    render={<span className="flex shrink-0" />}
+                    label={
+                      item.serverIndex === 0 && props.steerShortcutLabel
+                        ? gt("{action} ({shortcut})", {
+                            action: queuedRunSendLabel(item.sendAction, messages),
+                            shortcut: props.steerShortcutLabel,
+                          })
+                        : queuedRunSendLabel(item.sendAction, messages)
+                    }
+                  >
+                    <Button
+                      size="xs"
+                      variant="ghost-muted"
+                      disabled={busyRunId !== null}
+                      onClick={() => {
+                        if (item.runId !== null) void sendQueuedMessage(item.runId);
+                      }}
                     >
-                      <Button
-                        size="xs"
-                        variant="ghost-muted"
-                        disabled={item.runId === null || busyRunId !== null}
-                        onClick={() => {
-                          if (item.runId !== null) {
-                            void sendQueuedMessage(item.runId);
-                          }
-                        }}
-                      >
-                        <ArrowUpIcon />
-                        <T>Send now</T>
-                      </Button>
-                    </SharedTooltipTrigger>
-                  </>
+                      <ArrowUpIcon />
+                      {queuedRunSendLabel(item.sendAction, messages)}
+                    </Button>
+                  </SharedTooltipTrigger>
                 ) : null}
                 {item.pending ? (
                   <span className="flex items-center gap-1 px-1">
@@ -437,6 +423,25 @@ export function QueuedRunsControl({
                   </>
                 )}
               </QueuedMessage>
+              {requestedAtMs !== null && item.waitReason ? (
+                <div className="flex flex-wrap justify-end gap-x-2 px-2 text-xs text-muted-foreground">
+                  <span
+                    className="tabular-nums"
+                    ref={tickTextContent(
+                      (nowMs) =>
+                        queueAgeLabel(
+                          requestedAtMs,
+                          toServerClock(props.environmentId, nowMs),
+                          messages,
+                        ),
+                      true,
+                    )}
+                  />
+                  <span aria-hidden>·</span>
+                  <span>{queueWaitLabel(item.waitReason, messages)}</span>
+                  {item.steerScheduled ? <span>{queuedSteerScheduledLabel(messages)}</span> : null}
+                </div>
+              ) : null}
             </li>
           );
         })}

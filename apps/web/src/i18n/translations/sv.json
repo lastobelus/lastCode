@@ -3227,7 +3227,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3239,7 +3242,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -4061,14 +4067,6 @@
   "b83b455bf8a8194e": "Kunde inte skicka köat meddelande",
   "a0b523c9c5f35982": "{count, plural, one {{count} köat meddelande} other {{count} köade meddelanden}}",
   "973e99fa86d7f531": "Köat meddelande {position} av {total}, inte skickat",
-  "0f6087c4f53c7f17": "Starta en omgång med det här meddelandet ({shortcut})",
-  "adab89933af02669": "Hoppa över komprimering och skicka det här meddelandet ({shortcut})",
-  "d8aaf932f90429c4": "Flytta det här kommandot först i kön ({shortcut})",
-  "3de4016452e8d2bd": "Skicka in i den aktuella omgången ({shortcut})",
-  "259cc9568148e8ad": "Starta en omgång med det här meddelandet",
-  "bb7fddb812d5d29e": "Hoppa över komprimering och skicka det här meddelandet",
-  "425ab15036aec8a4": "Flytta det här kommandot först i kön",
-  "a5fe1ee609b29a9f": "Skicka in i den aktuella omgången",
   "2b7fd345e4f4fd6e": "Avbryt redigering av köat meddelande",
   "47f1726bf106d2c8": "Redigera köat meddelande",
   "34b1618e09b3febb": "Redigera i inmatningsfältet ({shortcut})",
@@ -4078,7 +4076,6 @@
   "c85985df96e582a2": "{count, plural, one {Visa alla {count} i kö} other {Visa alla {count} i kö}}",
   "fd97bb02b958b003": "Automatisering",
   "fdd8b3127a343102": "Agent",
-  "d506b798402041ab": "Skicka nu",
   "0a390286be34ef82": "Sparar",
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
   "49414ffb9aed57ab": "Ta bort från kön",
@@ -14514,5 +14511,20 @@
   "eb4d7b1a1c68822a": "Tags…",
   "77657af141324051": "Group",
   "186e131c310d2617": "Delegated from",
-  "593fdae044ac8953": "Fork"
+  "593fdae044ac8953": "Fork",
+  "08037b18bd65a4fa": "Skicka nu",
+  "9c9cd26db75cd251": "Styr nu",
+  "f58388b3e5f5c6c7": "Hoppa över komprimering och skicka",
+  "23aa4b8ff88499cf": "Kör kommandot härnäst",
+  "430aae927dc8548a": "Styr efter start",
+  "026ac8a18e5f187d": "Pågående tur behöver inmatning",
+  "dac1904d4d51fcb4": "Pågående tur startar",
+  "e8263ccd0e2a8628": "Pågående tur körs",
+  "3ef2c2b17afeaa10": "Leverantören kan inte styra pågående tur",
+  "ef5bb270c3a0f54a": "Pågående tur avslutas",
+  "855b37a2b3a3f2cf": "Kön är pausad",
+  "f3080a7959d8d22c": "Väntar på start",
+  "ab9c6f4112c6b30c": "Nyss köad",
+  "95ee894862272372": "Köad i {duration}",
+  "28b23031ed32851d": "Styrning begärd"
 }
