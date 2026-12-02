@@ -52,6 +52,11 @@ import {
   RICH_TEXT_DELIMITERS,
   type RichTextMark,
 } from "~/composer-rich-text";
+import {
+  inlineChildrenForMarkdown,
+  MARK_NESTING_ORDER,
+  nestedInlineMarks,
+} from "./composer-inline-mark-nesting";
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "~/markdown/wordsHast";
@@ -67,16 +72,7 @@ interface ChipResolver {
 
 const NO_MODELS: IsKnownModel = () => false;
 
-const MARK_NESTING_ORDER: RichTextMark[] = ["strike", "bold", "italic", "code"];
-
 const MARK_TO_TIPTAP: Record<RichTextMark, string> = {
-  bold: "bold",
-  italic: "italic",
-  strike: "strike",
-  code: "code",
-};
-
-const TIPTAP_TO_MARK: Record<string, RichTextMark> = {
   bold: "bold",
   italic: "italic",
   strike: "strike",
@@ -1339,78 +1335,8 @@ function appendInlineRuns(
   contentStart: number,
   acc: RichAccumulator,
 ): void {
-  const children: ProseMirrorNode[] = [];
-  container.forEach((child) => {
-    if (!child.isText || child.marks.some((mark) => mark.type.name === "code")) {
-      children.push(child);
-      return;
-    }
-    const text = child.text!;
-    const start = text.length - text.trimStart().length;
-    const end = Math.max(start, text.trimEnd().length);
-    let offset = 0;
-    for (const boundary of [start, end, text.length]) {
-      if (boundary > offset) children.push(child.cut(offset, boundary));
-      offset = boundary;
-    }
-  });
-  for (const mark of MARK_NESTING_ORDER) {
-    if (mark === "code") continue;
-    for (const direction of [1, -1]) {
-      let hasContent = false;
-      for (
-        let index = direction === 1 ? 0 : children.length - 1;
-        index >= 0 && index < children.length;
-        index += direction
-      ) {
-        const child = children[index]!;
-        if (
-          child.type.name === "hardBreak" ||
-          !child.marks.some((item) => item.type.name === mark)
-        ) {
-          hasContent = false;
-        } else if (
-          child.isText &&
-          !child.marks.some((item) => item.type.name === "code") &&
-          /^\s+$/.test(child.text!)
-        ) {
-          if (!hasContent)
-            children[index] = child.mark(child.marks.filter((item) => item.type.name !== mark));
-        } else {
-          hasContent = true;
-        }
-      }
-    }
-  }
-  const markEnds = new Map<RichTextMark, number>();
-  const orderedMarks: RichTextMark[][] = [];
-  for (let index = children.length - 1; index >= 0; index -= 1) {
-    const child = children[index]!;
-    const marks =
-      child.type.name === "hardBreak"
-        ? []
-        : child.marks
-            .map((mark) => TIPTAP_TO_MARK[mark.type.name])
-            .filter((mark): mark is RichTextMark => Boolean(mark));
-    for (const mark of MARK_NESTING_ORDER) {
-      if (!marks.includes(mark)) markEnds.delete(mark);
-      else if (!markEnds.has(mark)) markEnds.set(mark, index);
-    }
-    orderedMarks[index] = marks.sort(
-      (a, b) =>
-        markEnds.get(b)! - markEnds.get(a)! ||
-        MARK_NESTING_ORDER.indexOf(a) - MARK_NESTING_ORDER.indexOf(b),
-    );
-  }
-  for (let index = 1; index < orderedMarks.length; index += 1) {
-    const marks = orderedMarks[index]!;
-    const retained: RichTextMark[] = [];
-    for (const mark of orderedMarks[index - 1]!) {
-      if (!marks.includes(mark)) break;
-      retained.push(mark);
-    }
-    orderedMarks[index] = [...retained, ...marks.filter((mark) => !retained.includes(mark))];
-  }
+  const children = inlineChildrenForMarkdown(container);
+  const orderedMarks = nestedInlineMarks(children);
   const commonLength = (left: RichTextMark[], right: RichTextMark[]) => {
     let index = 0;
     while (index < left.length && left[index] === right[index]) index += 1;
