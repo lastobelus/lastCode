@@ -2,7 +2,6 @@ import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { collectMarkdownSourceRanges } from "@t3tools/shared/lastcodeMarkdownSourceRanges";
-import { composerSourceNewline } from "~/lastcodeComposerSourceEdits";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
@@ -18,7 +17,6 @@ import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tip
 import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
-import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { isHistoryTransaction } from "@tiptap/pm/history";
 import { EditorState, Plugin, PluginKey, TextSelection, type Transaction } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
@@ -54,7 +52,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { pastedPathQueryLength } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
-import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
+import { ComposerTextDirectionExtension } from "~/composer-text-direction";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -80,10 +78,7 @@ import {
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isRichTextFormattingShortcut } from "~/keybindings";
-import { cn, isMacPlatform } from "~/lib/utils";
-import { isThreadNavigationShortcut } from "~/keybindings";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { primaryServerKeybindingsAtom } from "~/state/server";
+import { cn } from "~/lib/utils";
 import { hasCommandForKeyDown } from "~/shortcuts/dispatcher";
 import { basenameOfPath } from "~/pierre-icons";
 import { WorkspaceEntryTooltip } from "./chat/WorkspaceEntryIcon";
@@ -101,6 +96,7 @@ import {
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { resolveAssistantCitationCommentDismissal } from "./chat/assistantCitationCommentDismissal";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
+import { handleComposerEditorKeyDown } from "./composerEditorKeyDown";
 import {
   importPastedComposerText,
   type PastedComposerClipboard,
@@ -116,12 +112,10 @@ import {
   ComposerLivePreviewExtension,
   applyComposerSourceEdit,
   composerLivePreviewKey,
-  handleComposerSourceKey,
   isComposerCaretInFence,
   wrapComposerSourceSelection,
 } from "~/lastcodeComposerLivePreviewTiptap";
 import { normalizeComposerSourceSlice } from "~/lastcodeComposerSourceSlice";
-import { composerFormattingDelimiterForShortcut } from "~/lastcodeComposerSourceShortcuts";
 import {
   handleComposerSourcePaste,
   resolveComposerSourcePosition,
@@ -1093,200 +1087,8 @@ function ComposerPromptEditorTiptapInner(
           },
         },
         transformPasted: (slice, view) => normalizeComposerSourceSlice(slice, view.state.schema),
-        handleKeyDown: (view, event) => {
-          const backArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
-          const boundary = event.metaKey
-            ? event.key === "ArrowLeft" || event.key === "ArrowRight"
-              ? "lineboundary"
-              : event.key === "ArrowUp" || event.key === "ArrowDown"
-                ? "documentboundary"
-                : null
-            : event.key === "Home" || event.key === "End"
-              ? "lineboundary"
-              : null;
-          if (
-            isMacPlatform(navigator.platform) &&
-            boundary &&
-            !event.altKey &&
-            !event.ctrlKey &&
-            !event.isComposing
-          ) {
-            if (
-              isThreadNavigationShortcut(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
-                context: { editableFocus: true },
-              })
-            ) {
-              return false;
-            }
-            const selection = window.getSelection();
-            if (
-              selection?.anchorNode &&
-              view.dom.contains(selection.anchorNode) &&
-              typeof selection.modify === "function"
-            ) {
-              event.preventDefault();
-              event.stopPropagation();
-              const backward =
-                event.key === "Home" || event.key === "ArrowUp" || event.key === backArrow;
-              selection.modify(
-                event.shiftKey ? "extend" : "move",
-                backward ? "backward" : "forward",
-                boundary,
-              );
-              if (selection.anchorNode && selection.focusNode) {
-                const tr = view.state.tr.setSelection(
-                  TextSelection.create(
-                    view.state.doc,
-                    view.posAtDOM(selection.anchorNode, selection.anchorOffset),
-                    view.posAtDOM(selection.focusNode, selection.focusOffset),
-                  ),
-                );
-                view.dispatch(tr.scrollIntoView());
-              }
-              return true;
-            }
-          }
-          if (
-            ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key) &&
-            !event.shiftKey &&
-            !event.altKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            !event.isComposing &&
-            view.state.selection.empty
-          ) {
-            const { $from } = view.state.selection;
-            const direction = event.key === "ArrowUp" || event.key === backArrow ? -1 : 1;
-            const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
-            const adjacent = direction === -1 ? $from.nodeBefore : $from.nodeAfter;
-            if (horizontal && adjacent?.type.name.startsWith("composer-")) {
-              event.preventDefault();
-              event.stopPropagation();
-              view.dispatch(
-                view.state.tr
-                  .setSelection(
-                    TextSelection.create(view.state.doc, $from.pos + direction * adjacent.nodeSize),
-                  )
-                  .scrollIntoView(),
-              );
-              return true;
-            }
-          }
-          // Native tab order skips citation comment buttons inside the editor.
-          if (
-            event.key === "Tab" &&
-            event.shiftKey &&
-            !event.altKey &&
-            !event.metaKey &&
-            !event.ctrlKey &&
-            view.state.selection.empty
-          ) {
-            const { $from } = view.state.selection;
-            const citation = $from.nodeBefore;
-            if (citation?.type.name === "composer-citation") {
-              const chip = view.nodeDOM($from.pos - citation.nodeSize);
-              const commentButton =
-                chip instanceof HTMLElement
-                  ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
-                  : null;
-              if (commentButton) {
-                event.preventDefault();
-                event.stopPropagation();
-                commentButton.focus();
-                return true;
-              }
-            }
-          }
-          if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) {
-            event.stopPropagation();
-            return true;
-          }
-          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
-            event.preventDefault();
-            return true;
-          }
-          if (
-            richText &&
-            !event.isComposing &&
-            event.keyCode !== 229 &&
-            view.state.selection.empty
-          ) {
-            const delimiter = composerFormattingDelimiterForShortcut(event);
-            if (delimiter) {
-              const map = serializeEditorDoc(view.state.doc);
-              const cursor = flatToMarkdown(map, pmToFlat(map, view.state.selection.from));
-              // A collapsed toggle after styled text exits its closing source delimiter.
-              const closing = collectMarkdownSourceRanges(map.value).inline.find(
-                (range) =>
-                  cursor === range.contentTo &&
-                  range.contentFrom < range.contentTo &&
-                  map.value.slice(range.from, range.contentFrom) === delimiter &&
-                  map.value.slice(range.contentTo, range.to) === delimiter,
-              );
-              if (closing) {
-                event.preventDefault();
-                event.stopPropagation();
-                view.dispatch(
-                  view.state.tr
-                    .setSelection(
-                      TextSelection.create(
-                        view.state.doc,
-                        resolveComposerSourcePosition(map, { source: closing.to }).document,
-                      ),
-                    )
-                    .scrollIntoView(),
-                );
-                return true;
-              }
-            }
-          }
-          if (handleComposerSourceKey(view, event)) {
-            event.preventDefault();
-            event.stopPropagation();
-            return true;
-          }
-          const handler = readCallbacks().onCommandKeyDown;
-          if (event.key === "Enter") {
-            const handled = handler?.("Enter", event) ?? false;
-            if (handled) {
-              event.preventDefault();
-              event.stopPropagation();
-              return true;
-            }
-            event.preventDefault();
-            if (
-              composerLivePreviewKey.getState(view.state)?.enabled &&
-              view.state.selection.empty
-            ) {
-              const map = serializeEditorDoc(view.state.doc);
-              const source = resolveComposerSourcePosition(map, {
-                document: view.state.selection.from,
-              }).source;
-              const edit = composerSourceNewline(map.value, source);
-              if (edit) {
-                return applyComposerSourceEdit(
-                  view,
-                  {
-                    value:
-                      map.value.slice(0, edit.start) + edit.replacement + map.value.slice(edit.end),
-                    selection: { from: edit.cursorAfter, to: edit.cursorAfter },
-                  },
-                  { from: edit.start, to: edit.end },
-                );
-              }
-            }
-            return splitBlockKeepMarks(view.state, (tr) => {
-              view.dispatch(tr.scrollIntoView());
-            });
-          }
-          if (!handler) return false;
-          const handled = handler(event.key, event);
-          if (handled) {
-            event.preventDefault();
-            event.stopPropagation();
-          }
-          return handled;
-        },
+        handleKeyDown: (view, event) =>
+          handleComposerEditorKeyDown(view, event, richText, readCallbacks),
         handleTextInput: (view, from, to, text) => {
           if (!richText || view.composing || text.length !== 1) return false;
           const closer = SURROUND_CLOSE[text];
