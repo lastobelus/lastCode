@@ -105,6 +105,25 @@ it("merges successful environments, and reports a failure only when none answere
     rows: [],
   });
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
+  const scoped = registry.get(
+    searchAtom(
+      makeThreadSearchKey([envA, envB], "needle", {
+        messageThreadIds: {
+          [envA]: [ThreadId.make("thread-a")],
+          [envB]: [ThreadId.make("thread-b")],
+        },
+      }),
+    ),
+  );
+  expect(scoped).toMatchObject({ matches: state.matches, failed: false, partialFailure: true });
+  const emptyScope = registry.get(
+    searchAtom(
+      makeThreadSearchKey([envA, envB], "needle", {
+        messageThreadIds: { [envB]: [ThreadId.make("thread-b")] },
+      }),
+    ),
+  );
+  expect(emptyScope).toMatchObject({ matches: [], failed: true });
   // With no environment answering, an empty result must not read as "no matches".
   expect(registry.get(searchAtom(makeThreadSearchKey([envB], "needle")))).toEqual({
     matches: [],

@@ -124,6 +124,7 @@ export function useThreadSearch(
   readonly isPending: boolean;
   /** No environment could run the search for the current query, so an empty result is not "no matches". */
   readonly failed: boolean;
+  readonly partialFailure?: boolean;
   readonly mentionCandidates?: ReadonlyArray<EnvironmentThreadMentionCandidate>;
   readonly mentionFailures?: ReadonlyArray<EnvironmentId>;
   readonly mentionResolvedEnvironments?: ReadonlyArray<EnvironmentId>;
@@ -189,6 +190,7 @@ export function useThreadSearch(
     query: visible.query,
     isPending,
     failed,
+    ...(!isPending && searchKey !== null && result.partialFailure ? { partialFailure: true } : {}),
     ...(scope.mode === "thread-mention"
       ? {
           mentionCandidates: result.mentionCandidates ?? [],

@@ -112,6 +112,13 @@ function TagResults({
   const bottom = useContentBottomInset();
   const messageQuery = searchQuery.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const waiting = discovery.loading || messageSearch.isPending;
+  const error =
+    discovery.error ??
+    (messageSearch.partialFailure
+      ? gt("Could not search every connection. Results may be incomplete.")
+      : messageSearch.failed
+        ? gt("Couldn't search thread messages")
+        : null);
   const nowMs = useNowMinuteMs();
   const threads = taggedThreadSearch(
     [...discovery.threads].sort(
@@ -144,16 +151,12 @@ function TagResults({
           <T>Finding threads…</T>
         </Text>
       ) : null}
-      {discovery.error ? (
+      {error ? (
         <Text accessibilityRole="alert" className="px-4 py-3 text-danger-foreground">
-          {discovery.error}
-        </Text>
-      ) : messageSearch.failed ? (
-        <Text accessibilityRole="alert" className="px-4 py-3 text-danger-foreground">
-          {gt("Couldn't search thread messages")}
+          {error}
         </Text>
       ) : null}
-      {!waiting && !discovery.error && !messageSearch.failed && threads.length === 0 ? (
+      {!waiting && !error && threads.length === 0 ? (
         <Text className="px-4 py-3 text-foreground-muted">
           {messageQuery ? <T>No matching threads.</T> : <T>No threads with this tag.</T>}
         </Text>

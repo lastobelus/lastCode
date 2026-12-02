@@ -59,6 +59,8 @@ export interface ThreadSearchResultsState {
    * environment failing beside another that answered still counts as an answer.
    */
   readonly failed: boolean;
+  /** Some of the environments with threads in a message search scope could not answer. */
+  readonly partialFailure?: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
   readonly rows: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
@@ -159,6 +161,9 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       let failures = 0;
 
       for (const environmentId of environmentIds) {
+        const messageThreadIds = scope.messageThreadIds?.[environmentId];
+        if (!mentionMode && scope.messageThreadIds !== undefined && !messageThreadIds?.length)
+          continue;
         const before =
           scope.messageThreadIds === undefined && options.olderSettledBefore
             ? get(options.olderSettledBefore(environmentId))
@@ -173,9 +178,7 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
               : {}),
             ...(mentionMode ? { mode: "thread-mention" as const } : {}),
             ...(scope.threadIds === undefined ? {} : { threadIds: scope.threadIds }),
-            ...(scope.messageThreadIds === undefined
-              ? {}
-              : { messageThreadIds: scope.messageThreadIds[environmentId] ?? [] }),
+            ...(messageThreadIds === undefined ? {} : { messageThreadIds }),
             ...(label === undefined ? {} : { environmentLabel: label }),
             ...(mentionMode || before === null
               ? {}
@@ -213,6 +216,9 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         matches,
         isLoading,
         failed: asked > 0 && failures === asked,
+        ...(scope.messageThreadIds !== undefined && failures > 0 && failures < asked
+          ? { partialFailure: true }
+          : {}),
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
         ...(mentionMode
           ? { mentionCandidates, mentionFailures, mentionResolvedEnvironments, mentionsTruncated }

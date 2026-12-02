@@ -40,7 +40,7 @@ vi.mock("../../state/queries", async () => {
   return {
     useThreadSearch: (_ids: unknown, query: string) => ({
       matches:
-        query === "body phrase" || query === "archive phrase"
+        query === "body phrase" || query === "archive phrase" || query === "partial phrase"
           ? [
               {
                 environmentId: EnvironmentId.make("local"),
@@ -52,6 +52,7 @@ vi.mock("../../state/queries", async () => {
       query,
       isPending: false,
       failed: query === "search failed",
+      partialFailure: query === "partial phrase",
     }),
   };
 });
@@ -276,6 +277,14 @@ it("searches the complete tagged set and keeps message-only jump targets", async
     messageId: "message",
     query: "body phrase",
   });
+  await userEvent.fill(
+    screen.getByRole("searchbox", { name: "Search tagged threads" }),
+    "partial phrase",
+  );
+  await expect
+    .element(screen.getByRole("alert"))
+    .toHaveTextContent("Could not search every connection. Results may be incomplete.");
+  await expect.element(screen.getByRole("link", { name: /Second active page/ })).toBeVisible();
   await userEvent.fill(
     screen.getByRole("searchbox", { name: "Search tagged threads" }),
     "search failed",

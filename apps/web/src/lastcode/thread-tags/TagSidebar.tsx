@@ -81,6 +81,7 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
     query,
     threadTagMessageSearchScope(result.threads),
   );
+  const incomplete = result.failed || search.partialFailure;
   const messageMatches = new Map(
     (search.query === messageQuery ? search.matches : []).map((match) => [
       threadSearchMatchKey(match),
@@ -193,7 +194,7 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
               <T>Finding threads…</T>
             </p>
           ) : null}
-          {result.failed ? (
+          {incomplete ? (
             <p className="px-2 py-2 text-xs text-destructive" role="alert">
               <T>Could not search every connection. Results may be incomplete.</T>
             </p>
@@ -204,7 +205,7 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
           ) : null}
           {!result.loading &&
           !search.isPending &&
-          !result.failed &&
+          !incomplete &&
           !search.failed &&
           threads.length === 0 ? (
             <p className="px-2 py-2 text-xs text-muted-foreground">
