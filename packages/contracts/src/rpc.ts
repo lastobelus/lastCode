@@ -160,7 +160,19 @@ import {
   AuthAccessStreamEvent,
   EnvironmentAuthorizationError,
 } from "./auth.ts";
-import { ClientActivityReportInput } from "./background.ts";
+import {
+  ClientActivityReportInput,
+  OwnerActivityConfigureInput,
+  OwnerActivityError,
+  OwnerActivitySnapshot,
+  OwnerActivityStatus,
+} from "./background.ts";
+import {
+  OwnerRestartArmInput,
+  OwnerRestartError,
+  OwnerRestartSummary,
+  OwnerRestartUpdateInput,
+} from "./ownerRestart.ts";
 import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
@@ -788,6 +800,12 @@ export const WS_METHODS = {
   serverPrepareTriage: "server.prepareTriage",
   serverSignalProcess: "server.signalProcess",
   serverReportClientActivity: "server.reportClientActivity",
+  serverGetOwnerActivityCollection: "server.getOwnerActivityCollection",
+  serverGetOwnerActivity: "server.getOwnerActivity",
+  serverConfigureOwnerActivity: "server.configureOwnerActivity",
+  serverListOwnerRestarts: "server.listOwnerRestarts",
+  serverArmOwnerRestart: "server.armOwnerRestart",
+  serverUpdateOwnerRestart: "server.updateOwnerRestart",
   serverGetUsageSummary: "server.getUsageSummary",
   serverRefreshUsageRates: "server.refreshUsageRates",
   serverStartUpdateDrain: "server.startUpdateDrain",
@@ -1541,9 +1559,50 @@ const WsCloudInstallRelayClientRpc = Rpc.make(WS_METHODS.cloudInstallRelayClient
   stream: true,
 });
 
+const ownerActivityRpcError = Schema.Union([OwnerActivityError, EnvironmentAuthorizationError]);
 const WsServerReportClientActivityRpc = Rpc.make(WS_METHODS.serverReportClientActivity, {
   payload: ClientActivityReportInput,
-  error: EnvironmentAuthorizationError,
+  error: ownerActivityRpcError,
+});
+
+const WsServerGetOwnerActivityCollectionRpc = Rpc.make(
+  WS_METHODS.serverGetOwnerActivityCollection,
+  {
+    payload: Schema.Struct({}),
+    success: Schema.Struct({ generation: Schema.NullOr(Schema.Int) }),
+    error: ownerActivityRpcError,
+  },
+);
+const ownerRestartRpcError = Schema.Union([OwnerRestartError, EnvironmentAuthorizationError]);
+
+const WsServerGetOwnerActivityRpc = Rpc.make(WS_METHODS.serverGetOwnerActivity, {
+  payload: Schema.Struct({}),
+  success: OwnerActivityStatus,
+  error: ownerActivityRpcError,
+});
+
+const WsServerConfigureOwnerActivityRpc = Rpc.make(WS_METHODS.serverConfigureOwnerActivity, {
+  payload: OwnerActivityConfigureInput,
+  success: OwnerActivitySnapshot,
+  error: ownerActivityRpcError,
+});
+
+const WsServerListOwnerRestartsRpc = Rpc.make(WS_METHODS.serverListOwnerRestarts, {
+  payload: Schema.Struct({}),
+  success: Schema.Array(OwnerRestartSummary),
+  error: ownerRestartRpcError,
+});
+
+const WsServerArmOwnerRestartRpc = Rpc.make(WS_METHODS.serverArmOwnerRestart, {
+  payload: OwnerRestartArmInput,
+  success: OwnerRestartSummary,
+  error: ownerRestartRpcError,
+});
+
+const WsServerUpdateOwnerRestartRpc = Rpc.make(WS_METHODS.serverUpdateOwnerRestart, {
+  payload: OwnerRestartUpdateInput,
+  success: OwnerRestartSummary,
+  error: ownerRestartRpcError,
 });
 
 const WsServerStartUpdateDrainRpc = Rpc.make(WS_METHODS.serverStartUpdateDrain, {
@@ -3145,6 +3204,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksListWebhookDeliveriesRpc,
   WsScheduledTasksGetWebhookDeliveryRpc,
   WsServerReportClientActivityRpc,
+  WsServerGetOwnerActivityCollectionRpc,
+  WsServerGetOwnerActivityRpc,
+  WsServerConfigureOwnerActivityRpc,
+  WsServerListOwnerRestartsRpc,
+  WsServerArmOwnerRestartRpc,
+  WsServerUpdateOwnerRestartRpc,
   WsServerStartUpdateDrainRpc,
   WsServerCancelUpdateDrainRpc,
   WsServerGetUpdateDrainStatusRpc,

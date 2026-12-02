@@ -1282,6 +1282,16 @@ export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
 export const SystemSettingsPaneSchema = Schema.Literals(["full-disk-access"]);
 export type SystemSettingsPane = typeof SystemSettingsPaneSchema.Type;
 
+export const DesktopOwnerActivityState = Schema.Struct({
+  // Advances on both sides of a gap so a snapshot can reveal a missed coverage transition.
+  coverageSequence: Schema.Int,
+  coverageUnknownWhileHiddenSequence: Schema.Int,
+  interactionSequence: Schema.Int,
+  coverageUnknown: Schema.Boolean,
+  coverageUnknownWhileHidden: Schema.Boolean,
+});
+export type DesktopOwnerActivityState = typeof DesktopOwnerActivityState.Type;
+
 export interface DesktopBridge {
   getAppBranding: () => DesktopAppBranding | null;
   getDatabaseMigrationProgress?: () => Promise<DatabaseMigrationProgress | null>;
@@ -1294,6 +1304,8 @@ export interface DesktopBridge {
   onNotificationBadgeClear: (listener: () => void) => () => void;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
+  getOwnerActivityState?: () => Promise<DesktopOwnerActivityState>;
+  onOwnerActivityChanged?: (listener: (state: DesktopOwnerActivityState) => void) => () => void;
   /**
    * Renderer `window.focus()` cannot raise an Electron window, and on Wayland
    * only the main process can spend a notification click's activation token.

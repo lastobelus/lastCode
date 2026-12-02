@@ -75,6 +75,7 @@ import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as ActionResume from "../../actionResume/ActionResume.ts";
+import * as OwnerActivity from "../../background/OwnerActivity.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
@@ -1235,53 +1236,153 @@ it.effect(
   },
 );
 
-it.effect("hides act-as-caller tools from a client caller", () =>
-  Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const error = yield* server
-      .callTool({
-        name: "delegate_task",
-        arguments: { task: "Review", mode: "async" },
-      })
-      .pipe(
-        Effect.flip,
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          clientScope("full-access"),
+it.effect(
+  "discovers owner activity only after opt-in and rechecks access without recording it in analytics",
+  () => {
+    const recorded = Deferred.makeUnsafe<{ event: string; properties: object }>();
+    let enabled = true;
+    const liveCaller = McpToolAccessTestkit.liveThreadShell(threadId);
+    let caller: typeof liveCaller | null = liveCaller;
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const optedIn: McpInvocationContext.McpInvocationScope = {
+        ...scope,
+        ownerActivityEnabled: true,
+        toolExposure: "deferred-proxy",
+      };
+      const call = (name: string, args: object, invocation = optedIn) =>
+        server
+          .callTool({ name, arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const readActivity = call("t3_owner_activity", {});
+      const searchActivity = (invocation: McpInvocationContext.McpInvocationScope) =>
+        call("tool_search", { query: "t3_owner_activity" }, invocation);
+      const outside = { ...clientScope("full-access"), ownerActivityEnabled: true };
+      for (const [name, args, invocation] of [
+        ["delegate_task", { task: "Review", mode: "async" }, outside],
+        ["t3_owner_activity", {}, outside],
+        ["t3_owner_activity", {}, scope],
+      ] as const) {
+        const error = yield* call(name, args, invocation).pipe(Effect.flip);
+        expect(error.message).toContain(`Tool '${name}' not found`);
+      }
+      expect((yield* searchActivity(scope)).structuredContent).toEqual({ tools: [] });
+      expect((yield* searchActivity(optedIn)).structuredContent).toMatchObject({
+        tools: [{ name: "t3_owner_activity" }],
+      });
+      const reading = yield* readActivity;
+      expect(reading.structuredContent).toEqual({
+        environmentId: scope.environmentId,
+        coverage: "unknown",
+        lastActivityMs: 123,
+      });
+      expect(
+        declaredFailure(
+          yield* call(
+            "t3_owner_activity",
+            {},
+            { ...optedIn, runtimeModeCeiling: "approval-required" },
+          ),
         ),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(error.message).toContain("Tool 'delegate_task' not found");
-  }).pipe(
-    Effect.provide(
-      layerOrchestratorToolkit.pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(
-          Layer.mock(ThreadReadBroker.ThreadReadBroker)({
-            forSession: () => ({ authorize: () => Effect.undefined }),
-            inherit: () => Effect.succeed({ authorize: () => Effect.undefined }),
+      ).toMatchObject({ code: "capability_denied" });
+      caller = null;
+      expect(declaredFailure(yield* readActivity)).toMatchObject({ code: "thread_not_found" });
+      caller = { ...liveCaller, activeRunId: null };
+      expect(declaredFailure(yield* readActivity)).toMatchObject({ code: "parent_not_active" });
+      caller = {
+        ...liveCaller,
+        providerInstanceId: ProviderInstanceId.make("different-provider"),
+      };
+      expect(declaredFailure(yield* readActivity)).toMatchObject({ code: "parent_not_active" });
+      caller = McpToolAccessTestkit.liveThreadShell(threadId, { runtimeMode: "auto" });
+      expect(declaredFailure(yield* readActivity)).toMatchObject({ code: "capability_denied" });
+
+      caller = liveCaller;
+      enabled = false;
+      // The collection setting changed after this request received its invocation scope.
+      expect((yield* readActivity).structuredContent).toEqual({
+        environmentId: scope.environmentId,
+        coverage: "disabled",
+        lastActivityMs: null,
+      });
+      const control = yield* server
+        .callTool({
+          name: "list_scheduled_tasks",
+          arguments: {},
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...scope,
+            capabilities: new Set<never>(),
           }),
-        ),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
-        Layer.provide(ServerSettings.layerTest()),
-        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
-        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
-        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-        Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-        Layer.provide(
-          Layer.merge(
-            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-            HandoffTestkit.layerUnused,
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(declaredFailure(control)).toMatchObject({ code: "capability_denied" });
+      expect(yield* Deferred.await(recorded)).toMatchObject({
+        event: "mcp.tool.invoked",
+        properties: { tool: "list_scheduled_tasks" },
+      });
+    }).pipe(
+      Effect.provide(
+        Layer.merge(layerOrchestratorToolkit, McpHttpServer.layerToolSearch).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(
+            Layer.mock(ThreadReadBroker.ThreadReadBroker)({
+              forSession: () => ({ authorize: () => Effect.undefined }),
+              inherit: () => Effect.succeed({ authorize: () => Effect.undefined }),
+            }),
+          ),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: () => Effect.sync(() => caller),
+            }),
+          ),
+          Layer.provide(
+            Layer.mock(OwnerActivity.OwnerActivity)({
+              status: () =>
+                Effect.sync(() => ({
+                  enabled,
+                  generation: 1,
+                  revision: 2,
+                  lastActivityMs: 123,
+                  coverageUnknown: true,
+                  instances: [],
+                })),
+            }),
+          ),
+          Layer.provide(ServerSettings.layerTest()),
+          Layer.provide(
+            Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          ),
+          Layer.provide(
+            Layer.succeed(AnalyticsService.AnalyticsService, {
+              record: (event, properties) =>
+                Deferred.succeed(recorded, { event, properties: properties ?? {} }),
+              flush: Effect.void,
+              recordOwners: () => Effect.void,
+            }),
+          ),
+          Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+          Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+          Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+          Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+          Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+          Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+          Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+          Layer.provide(
+            Layer.merge(
+              Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+              HandoffTestkit.layerUnused,
+            ),
           ),
         ),
       ),
-    ),
-  ),
+    );
+  },
 );
 
 it.effect("a caller cannot rewrite a scheduled task that runs above its own modes", () =>

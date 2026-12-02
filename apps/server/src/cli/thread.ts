@@ -960,7 +960,7 @@ export const withSendSession = <A, E, R>(
       scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
       label: "lastcode thread cli",
       ttl: Duration.minutes(2),
-      ...(cliSenderThreadId === undefined ? {} : { cliSenderThreadId }),
+      cliSenderThreadId: cliSenderThreadId ?? null,
     }),
     ({ token }) => run(token),
     ({ sessionId }) => auth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),

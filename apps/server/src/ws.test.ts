@@ -7,6 +7,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as PromptSnippets from "./promptSnippets/PromptSnippets.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as OwnerActivity from "./background/OwnerActivity.ts";
+import * as OwnerRestarts from "./background/OwnerRestarts.ts";
 import {
   AuthAccessReadScope,
   AuthEnvironmentScope,
@@ -1019,6 +1021,11 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ResourceTelemetry.ResourceTelemetry)({}),
   Layer.mock(ReviewService.ReviewService)({}),
   Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+  Layer.mock(OwnerActivity.OwnerActivity)({
+    report: () => Effect.void,
+    disconnect: () => Effect.void,
+  }),
+  Layer.mock(OwnerRestarts.OwnerRestarts)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

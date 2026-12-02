@@ -1,5 +1,6 @@
 import type {
   DesktopBridge,
+  DesktopOwnerActivityState,
   DesktopPreviewAnnotationVoiceEvent,
   DesktopPreviewFindResultEvent,
   DesktopPreviewOpenLinkEvent,
@@ -104,6 +105,15 @@ function unwrapEnsureSshEnvironmentResult(result: unknown) {
 }
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  getOwnerActivityState: () => ipcRenderer.invoke(IpcChannels.GET_OWNER_ACTIVITY_STATE_CHANNEL),
+  onOwnerActivityChanged: (listener) => {
+    const handler = (_event: Electron.IpcRendererEvent, state: DesktopOwnerActivityState) =>
+      listener(state);
+    ipcRenderer.on(IpcChannels.OWNER_ACTIVITY_CHANGED_CHANNEL, handler);
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.OWNER_ACTIVITY_CHANGED_CHANNEL, handler);
+    };
+  },
   getDatabaseMigrationProgress: () =>
     ipcRenderer.invoke(IpcChannels.GET_DATABASE_MIGRATION_PROGRESS_CHANNEL),
   getAppBranding: () => {

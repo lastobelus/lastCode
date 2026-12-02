@@ -94,6 +94,7 @@ import {
 import * as PreviewIpc from "./methods/preview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
+import { installDesktopOwnerActivity } from "./methods/ownerActivity.ts";
 import {
   completeLegacyLocalStorage,
   takeLegacyLocalStorage,
@@ -109,6 +110,7 @@ import {
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
+  yield* installDesktopOwnerActivity();
   yield* PreviewIpc.installPreviewEventForwarding();
   yield* installBrowserEventForwarding;
   yield* ipc.handle(browserCommand);

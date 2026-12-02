@@ -9,10 +9,10 @@ export function withoutClientMessageSender(command: MessageDispatch): MessageDis
 
 export function withCliMessageAttribution(
   command: OrchestrationV2Command,
-  senderThreadId: ThreadId | undefined,
+  senderThreadId: ThreadId | null | undefined,
 ): OrchestrationV2Command {
   if (command.type !== "message.dispatch") return command;
-  return senderThreadId === undefined
+  return senderThreadId == null
     ? { ...command, createdBy: "user", creationSource: "server" }
     : { ...command, createdBy: "agent", creationSource: "mcp", senderThreadId };
 }

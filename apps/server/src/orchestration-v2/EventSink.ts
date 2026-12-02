@@ -45,6 +45,7 @@ import { mergeProviderBackgroundRoster } from "./LastCodeProviderBackgroundRoste
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { cancelRestartsOnOwnerReply, OwnerRestartCommit } from "./OwnerRestartCommit.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -1077,6 +1078,51 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          const restart = yield* OwnerRestartCommit;
+          if (
+            restart?.commandId === input.commandId &&
+            input.commandType === "thread.create" &&
+            restart.threadId === input.threadId
+          ) {
+            const startsProvider = input.effects.some(
+              ({ threadId, request }) =>
+                threadId === input.threadId &&
+                request.type === "provider-turn.start" &&
+                input.events.some(
+                  ({ threadId, type, payload }) =>
+                    threadId === input.threadId &&
+                    type === "run.created" &&
+                    payload.id === request.runId &&
+                    payload.status === "starting",
+                ),
+            );
+            if (!startsProvider) {
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "An owner restart must start its first run with the new conversation.",
+              });
+            }
+            const allowed = yield* restart.consume.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new EventSinkWriteError({
+                    commandId: input.commandId,
+                    eventCount: input.events.length,
+                    cause,
+                  }),
+              ),
+            );
+            if (!allowed) {
+              // Roll back the tentative command receipt so another quiet window can retry.
+              return yield* new EventSinkWriteError({
+                commandId: input.commandId,
+                eventCount: input.events.length,
+                cause: "The owner restart is no longer eligible.",
+              });
+            }
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -1118,6 +1164,7 @@ const layerBase: Layer.Layer<
               ? admitted
               : yield* updateDelegatedCompletionOnly(admitted, (id) => id === runId),
           );
+          yield* cancelRestartsOnOwnerReply(sql, input, normalized);
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,

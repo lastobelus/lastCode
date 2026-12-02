@@ -20,6 +20,8 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as OwnerActivity from "./background/OwnerActivity.ts";
+import * as OwnerRestarts from "./background/OwnerRestarts.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -53,6 +55,7 @@ import {
   WorktreeSuspensionRequestError,
   authScopeResponse,
   AuthAccessStreamError,
+  AuthAccessWriteScope,
   type AuthAccessStreamEvent,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
@@ -1727,6 +1730,20 @@ const layerCoreWsRpc = (
       const threadLinkedFiles = yield* ThreadLinkedFiles.ThreadLinkedFiles;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+      const ownerActivity = yield* OwnerActivity.OwnerActivity;
+      const ownerRestarts = yield* OwnerRestarts.OwnerRestarts;
+      const reportsOwnerActivity = currentSession.scopes.includes(AuthAccessWriteScope);
+      if (reportsOwnerActivity) {
+        yield* Effect.addFinalizer(() =>
+          ownerActivity
+            .disconnect(terminalViewerPrefix)
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not close owner activity coverage", cause),
+              ),
+            ),
+        );
+      }
       const rpcClientIds = yield* Ref.make(new Set<RpcClientId>());
       yield* Effect.addFinalizer(() =>
         Ref.get(rpcClientIds).pipe(
@@ -2231,6 +2248,7 @@ const layerCoreWsRpc = (
                           {
                             managesProviders:
                               currentSession.scopes.includes(AuthProvidersManageScope),
+                            owner: reportsOwnerActivity,
                           },
                         ),
                       )
@@ -3405,7 +3423,23 @@ const layerCoreWsRpc = (
                 input,
               ),
             ),
+            Effect.andThen(
+              reportsOwnerActivity
+                ? ownerActivity.report(currentSessionId, terminalViewerPrefix, input)
+                : Effect.void,
+            ),
           ),
+        [WS_METHODS.serverGetOwnerActivityCollection]: () =>
+          reportsOwnerActivity
+            ? ownerActivity
+                .collectionGeneration()
+                .pipe(Effect.map((generation) => ({ generation })))
+            : Effect.succeed({ generation: null }),
+        [WS_METHODS.serverGetOwnerActivity]: () => ownerActivity.status(),
+        [WS_METHODS.serverConfigureOwnerActivity]: (input) => ownerActivity.configure(input),
+        [WS_METHODS.serverListOwnerRestarts]: () => ownerRestarts.list(),
+        [WS_METHODS.serverArmOwnerRestart]: (input) => ownerRestarts.arm(input),
+        [WS_METHODS.serverUpdateOwnerRestart]: (input) => ownerRestarts.update(input),
         [WS_METHODS.cloudGetRelayClientStatus]: (_input) => relayClient.resolve,
         [WS_METHODS.cloudInstallRelayClient]: (_input) =>
           Stream.callback<RelayClientInstallProgressEvent, RelayClientInstallFailedError>((queue) =>

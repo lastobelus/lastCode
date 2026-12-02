@@ -66,7 +66,7 @@ export interface VerifiedSession {
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
-  readonly cliSenderThreadId?: ThreadId;
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
@@ -414,7 +414,7 @@ export class SessionStore extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
-      readonly cliSenderThreadId?: ThreadId;
+      readonly cliSenderThreadId?: ThreadId | null;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
@@ -508,7 +508,7 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
-  cliSenderThreadId: Schema.optionalKey(ThreadId),
+  cliSenderThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
   iat: Schema.Number,
   exp: Schema.Number,
 });

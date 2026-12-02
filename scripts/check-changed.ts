@@ -342,6 +342,9 @@ export const crossFileTests = (files: ReadonlyArray<string>) => [
   ...(files.includes("docs/user/t3-connect-troubleshooting.md")
     ? ["apps/server/src/cloud/ConnectReachability.test.ts"]
     : []),
+  ...(files.includes("apps/server/src/persistence/Migrations.ts")
+    ? ["apps/server/src/persistence/reconcileV2PreviewMigration.test.ts"]
+    : []),
   ...(files.some((file) =>
     [
       "packages/shared/src/generatedBuildOwnership.ts",
