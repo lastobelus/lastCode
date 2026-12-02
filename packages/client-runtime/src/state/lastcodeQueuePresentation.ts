@@ -24,7 +24,11 @@ export function queuedRunSendLabel(action: QueueSendAction, resolve: MFunctionTy
     case "skip-compaction":
       return resolve(msg("Skip compaction and send"));
     case "move-command":
-      return resolve(msg("Run command next"));
+      return resolve(msg("Move command to front"));
+    case "restart":
+      return resolve(msg("Restart turn"));
+    case "restart-when-ready":
+      return resolve(msg("Restart after startup"));
     case "apply-goal":
       return resolve(msg("Apply goal (may stop turn)"));
     case "steer-when-ready":

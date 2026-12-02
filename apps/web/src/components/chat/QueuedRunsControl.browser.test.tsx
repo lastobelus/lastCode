@@ -508,7 +508,7 @@ it.each(["editing", "read-only"] as const)("keeps a %s queue row from sending", 
   expect(state.commandCalls).toBe(0);
 });
 
-it("explains that Run command next moves the queued command ahead", async () => {
+it("explains that Move command to front moves the queued command ahead", async () => {
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
@@ -528,7 +528,7 @@ it("explains that Run command next moves the queued command ahead", async () => 
   );
   using _timers = fakeTimers();
 
-  await userEvent.hover(screen.getByRole("button", { name: "Run command next" }).element());
+  await userEvent.hover(screen.getByRole("button", { name: "Move command to front" }).element());
   await act(() => vi.advanceTimersByTime(600));
   await expect
     .element(page.getByText("Move this command to the front of the queue (Ctrl+Enter)"))

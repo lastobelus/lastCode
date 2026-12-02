@@ -6224,7 +6224,6 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "f58388b3e5f5c6c7": "Hoppa över komprimering och skicka",
-  "23aa4b8ff88499cf": "Kör kommandot härnäst",
   "430aae927dc8548a": "Styr efter start",
   "026ac8a18e5f187d": "Pågående tur behöver inmatning",
   "9c353040cc3010c4": "Förbereder arbetsträd",
@@ -6238,5 +6237,7 @@
   "95ee894862272372": "Köad i {duration}",
   "28b23031ed32851d": "Styrning begärd",
   "1739ff50116df883": "{action}, meddelande {number} i kön",
-  "98f39fa80365b32e": "Tillämpa mål (kan stoppa turen)"
+  "98f39fa80365b32e": "Tillämpa mål (kan stoppa turen)",
+  "022ddaf3d061ccfe": "Flytta kommandot först",
+  "3530f7f7cd38452c": "Starta om efter uppstart"
 }

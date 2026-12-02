@@ -1,6 +1,7 @@
 import {
   isRuntimeModeAbove,
   parseGoalCommand,
+  resolveProviderInstanceEnabled,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderSession,
   type ServerConfig,
@@ -25,9 +26,11 @@ export type QueueSendAction =
   | "move-command"
   | "apply-goal"
   | "steer-when-ready"
+  | "restart-when-ready"
+  | "restart"
   | "steer";
 
-export type ThreadQueueConfig = Pick<ServerConfig, "providers" | "managedPolicy">;
+export type ThreadQueueConfig = Pick<ServerConfig, "providers" | "managedPolicy" | "settings">;
 
 type Message = ThreadStructure["messages"][number];
 
@@ -63,21 +66,29 @@ export function deriveQueueRowActions(
 ) {
   const { activeRun } = input;
   const canOperate = projection.thread.archivedAt == null && projection.thread.deletedAt == null;
-  const canStart = canOperate && activeRun === null && !worktreeSetupPending(projection);
+  const maxRuntimeMode = input.config?.managedPolicy?.limits?.maxRuntimeMode;
+  const modeAboveCeiling = isRuntimeModeAbove(projection.thread.runtimeMode, maxRuntimeMode);
+  const canStart =
+    canOperate &&
+    activeRun === null &&
+    !modeAboveCeiling &&
+    projection.thread.archivePending?.status !== "stopping" &&
+    (projection.thread.handoff === undefined || projection.thread.handoff.state === "failed") &&
+    !worktreeSetupPending(projection);
   const limitedProvider = canStart ? usageLimitedProvider(projection) : undefined;
   const startup = queueTargetIsStarting(activeRun, projection.providerTurns);
   const registered = (instanceId: OrchestrationV2Run["providerInstanceId"] | undefined) =>
     input.config?.providers.find((provider) => provider.instanceId === instanceId);
+  const registeredTurns = registered(activeRun?.providerInstanceId)?.turnCapabilities;
   // Startup promotion asks the configured adapter. The live path asks the attached session.
   const attachedTurns = input.attachedSession?.capabilities.turns;
-  const turns = startup
-    ? (registered(activeRun?.providerInstanceId)?.turnCapabilities ?? attachedTurns)
-    : attachedTurns;
+  const turns = startup ? (registeredTurns ?? attachedTurns) : attachedTurns;
   const canSteer = turns !== undefined && supportsQueueSteering(turns);
   const canRestart = turns?.supportsInterrupt && turns.supportsSteeringByInterruptRestart;
-  const maxRuntimeMode = input.config?.managedPolicy?.limits?.maxRuntimeMode;
-  const canPark =
-    startup && canSteer && !isRuntimeModeAbove(projection.thread.runtimeMode, maxRuntimeMode);
+  const canPark = startup && canSteer && !modeAboveCeiling;
+  const settings = input.config?.settings;
+  const projectOverrides =
+    settings?.projectSettingsOverrides[projection.thread.projectId]?.providerInstances;
   const activeGoal = projection.providerThreads.find(
     (thread) => thread.id === activeRun?.providerThreadId,
   )?.goal;
@@ -91,39 +102,55 @@ export function deriveQueueRowActions(
     canStart,
     action(run: OrchestrationV2Run, message: Message | undefined): QueueSendAction | null {
       if (message === undefined) return null;
-      const provider =
+      const selection =
         message.followsThreadSelection === true
-          ? projection.thread.modelSelection.instanceId
-          : run.modelSelection.instanceId;
-      if (canStart && (limitedProvider === undefined || limitedProvider !== provider))
-        return "start";
+          ? projection.thread.modelSelection
+          : run.modelSelection;
+      const provider = selection.instanceId;
+      const goal = parseGoalCommand(message);
+      const providerSnapshot = goal === null ? undefined : registered(provider);
+      const goalDriver =
+        goal === null
+          ? undefined
+          : (providerSnapshot?.driver ??
+            (provider === activeRun?.providerInstanceId
+              ? input.attachedSession?.driver
+              : undefined));
+      const goalTurns =
+        providerSnapshot?.turnCapabilities ??
+        (provider === activeRun?.providerInstanceId ? turns : undefined);
+      const nativeGoals =
+        goalDriver === "codex" ||
+        goalDriver === "claudeAgent" ||
+        goalTurns?.supportsNativeGoals === true;
+      if (
+        goal !== null &&
+        ((goalDriver === "antigravity" && nativeGoals && goal.type !== "set") ||
+          (goalDriver === "claudeAgent" && (goal.type === "pause" || goal.type === "resume")))
+      )
+        return null;
+      if (canStart) {
+        const instance =
+          settings && Object.hasOwn(settings.providerInstances, provider)
+            ? settings.providerInstances[provider]
+            : undefined;
+        const enabled =
+          projectOverrides?.[provider]?.enabled ??
+          (instance === undefined || resolveProviderInstanceEnabled(instance));
+        return enabled && (limitedProvider === undefined || limitedProvider !== provider)
+          ? "start"
+          : null;
+      }
       if (!canUseActiveRun) return null;
       if (input.skipCompaction) return "skip-compaction";
       if (run.freshContext === true || run.outputSchema !== undefined) return null;
-      if (isSlashCommand(message)) {
-        const goal = parseGoalCommand(message);
-        const needsCurrentTurn =
+      if (goal !== null || isSlashCommand(message)) {
+        const stopsTurn =
           goal?.type === "set" ||
           goal?.type === "resume" ||
           ((goal?.type === "clear" || goal?.type === "pause") && activeGoal?.status === "active");
-        const providerSnapshot = registered(provider);
-        const providerDriver =
-          providerSnapshot?.driver ??
-          (provider === activeRun.providerInstanceId ? input.attachedSession?.driver : undefined);
-        const supportsGoals =
-          provider === activeRun.providerInstanceId
-            ? (providerSnapshot?.turnCapabilities ?? turns)?.supportsNativeGoals
-            : providerSnapshot?.turnCapabilities?.supportsNativeGoals;
-        const nativeGoals =
-          providerDriver === "codex" || providerDriver === "claudeAgent" || supportsGoals === true;
-        if (
-          goal !== null &&
-          ((providerDriver === "antigravity" && nativeGoals && goal.type !== "set") ||
-            (providerDriver === "claudeAgent" && (goal.type === "pause" || goal.type === "resume")))
-        )
-          return null;
-        return needsCurrentTurn &&
-          (nativeGoals || providerDriver === undefined) &&
+        return stopsTurn &&
+          (nativeGoals || goalDriver === undefined) &&
           !input.stopping &&
           activeRun.status !== "waiting" &&
           !activeIsSigningOut
@@ -131,14 +158,24 @@ export function deriveQueueRowActions(
           : "move-command";
       }
       if (!canSteer || activeIsSigningOut) return null;
+      const changingProvider = provider !== activeRun.providerInstanceId;
       if (
-        !canRestart &&
-        (provider !== activeRun.providerInstanceId ||
-          (message.attachments.length > 0 && turns?.activeSteeringAcceptsAttachments === false))
+        !changingProvider &&
+        input.hasLiveProviderTurn &&
+        (turns?.steerRequiresModelSwitchInSession ??
+          registeredTurns?.steerRequiresModelSwitchInSession) === true &&
+        input.attachedSession?.capabilities.sessions.supportsModelSwitchInSession === false &&
+        selection.model !== activeRun.modelSelection.model
       )
         return null;
-      if (canPark) return "steer-when-ready";
-      return input.hasLiveProviderTurn ? "steer" : null;
+      const needsRestart =
+        !turns?.supportsActiveSteering ||
+        changingProvider ||
+        (message.attachments.length > 0 && turns.activeSteeringAcceptsAttachments === false);
+      if (needsRestart && !canRestart) return null;
+      if (canPark) return needsRestart ? "restart-when-ready" : "steer-when-ready";
+      if (!input.hasLiveProviderTurn) return null;
+      return needsRestart ? "restart" : "steer";
     },
     steerScheduled(run: OrchestrationV2Run): boolean {
       return (

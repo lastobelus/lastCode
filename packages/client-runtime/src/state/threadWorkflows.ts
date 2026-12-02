@@ -10,7 +10,11 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type QueueWaitReason,
 } from "@t3tools/contracts";
-import { currentQueueWait, supportsQueueSteering } from "@t3tools/shared/lastcodeQueueWait";
+import {
+  activeQueueRun,
+  currentQueueWait,
+  supportsQueueSteering,
+} from "@t3tools/shared/lastcodeQueueWait";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
@@ -25,7 +29,6 @@ type Run = Projection["runs"][number];
 type Message = Projection["messages"][number];
 type ProviderSession = Projection["providerSessions"][number];
 
-const ACTIVE_RUN_STATUSES = new Set<Run["status"]>(["preparing", "starting", "running", "waiting"]);
 const MERGE_BACK_RUN_STATUSES = new Set<Run["status"]>(["waiting", "completed"]);
 const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "preparing",
@@ -59,7 +62,7 @@ export interface ThreadQueueWorkflowState {
 }
 
 export function resolveActiveThreadRun(projection: Pick<Projection, "runs">): Run | null {
-  return projection.runs.findLast((run) => ACTIVE_RUN_STATUSES.has(run.status)) ?? null;
+  return activeQueueRun(projection.runs);
 }
 
 /**

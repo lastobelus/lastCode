@@ -14502,7 +14502,6 @@
   "08037b18bd65a4fa": "Enviar agora",
   "9c9cd26db75cd251": "Intervir agora",
   "f58388b3e5f5c6c7": "Pular compactação e enviar",
-  "23aa4b8ff88499cf": "Executar o comando em seguida",
   "430aae927dc8548a": "Intervir após o início",
   "026ac8a18e5f187d": "O turno atual precisa de uma resposta",
   "dac1904d4d51fcb4": "O turno atual está iniciando",
@@ -14515,5 +14514,8 @@
   "95ee894862272372": "Na fila há {duration}",
   "28b23031ed32851d": "Intervenção solicitada",
   "98f39fa80365b32e": "Aplicar objetivo (pode interromper o turno)",
-  "425ab15036aec8a4": "Mover este comando para o início da fila"
+  "425ab15036aec8a4": "Mover este comando para o início da fila",
+  "022ddaf3d061ccfe": "Mover comando para o início",
+  "0489117cabb470ff": "Reiniciar turno",
+  "3530f7f7cd38452c": "Reiniciar após a inicialização"
 }

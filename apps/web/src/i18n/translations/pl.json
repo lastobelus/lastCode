@@ -14510,7 +14510,6 @@
   "08037b18bd65a4fa": "Wyślij teraz",
   "9c9cd26db75cd251": "Przekieruj teraz",
   "f58388b3e5f5c6c7": "Pomiń kompresję i wyślij",
-  "23aa4b8ff88499cf": "Wykonaj polecenie jako następne",
   "430aae927dc8548a": "Przekieruj po uruchomieniu",
   "026ac8a18e5f187d": "Bieżąca tura czeka na odpowiedź",
   "dac1904d4d51fcb4": "Bieżąca tura się rozpoczyna",
@@ -14523,5 +14522,8 @@
   "95ee894862272372": "W kolejce od {duration}",
   "28b23031ed32851d": "Zażądano przekierowania",
   "98f39fa80365b32e": "Zastosuj cel (może zatrzymać turę)",
-  "425ab15036aec8a4": "Przenieś to polecenie na początek kolejki"
+  "425ab15036aec8a4": "Przenieś to polecenie na początek kolejki",
+  "022ddaf3d061ccfe": "Przenieś polecenie na początek",
+  "0489117cabb470ff": "Uruchom turę od nowa",
+  "3530f7f7cd38452c": "Uruchom turę od nowa po starcie"
 }

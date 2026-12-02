@@ -14495,7 +14495,6 @@
   "08037b18bd65a4fa": "Enviar ahora",
   "9c9cd26db75cd251": "Intervenir ahora",
   "f58388b3e5f5c6c7": "Omitir compactación y enviar",
-  "23aa4b8ff88499cf": "Ejecutar el comando a continuación",
   "430aae927dc8548a": "Intervenir después del inicio",
   "026ac8a18e5f187d": "El turno actual necesita una respuesta",
   "dac1904d4d51fcb4": "El turno actual está iniciándose",
@@ -14508,5 +14507,8 @@
   "95ee894862272372": "En cola desde hace {duration}",
   "28b23031ed32851d": "Intervención solicitada",
   "98f39fa80365b32e": "Aplicar objetivo (puede detener el turno)",
-  "425ab15036aec8a4": "Mover este comando al principio de la cola"
+  "425ab15036aec8a4": "Mover este comando al principio de la cola",
+  "022ddaf3d061ccfe": "Mover comando al principio",
+  "0489117cabb470ff": "Reiniciar turno",
+  "3530f7f7cd38452c": "Reiniciar tras el inicio"
 }

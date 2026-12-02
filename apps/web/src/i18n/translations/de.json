@@ -14500,7 +14500,6 @@
   "08037b18bd65a4fa": "Jetzt senden",
   "9c9cd26db75cd251": "Jetzt eingreifen",
   "f58388b3e5f5c6c7": "Komprimierung überspringen und senden",
-  "23aa4b8ff88499cf": "Befehl als Nächstes ausführen",
   "430aae927dc8548a": "Nach dem Start eingreifen",
   "026ac8a18e5f187d": "Aktueller Durchlauf benötigt eine Eingabe",
   "dac1904d4d51fcb4": "Aktueller Durchlauf startet",
@@ -14513,5 +14512,8 @@
   "95ee894862272372": "Seit {duration} in der Warteschlange",
   "28b23031ed32851d": "Eingriff angefordert",
   "98f39fa80365b32e": "Ziel anwenden (kann den Durchlauf stoppen)",
-  "425ab15036aec8a4": "Diesen Befehl an den Anfang der Warteschlange verschieben"
+  "425ab15036aec8a4": "Diesen Befehl an den Anfang der Warteschlange verschieben",
+  "022ddaf3d061ccfe": "Befehl nach vorne verschieben",
+  "0489117cabb470ff": "Durchlauf neu starten",
+  "3530f7f7cd38452c": "Nach dem Start neu starten"
 }

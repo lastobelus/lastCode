@@ -14510,7 +14510,6 @@
   "08037b18bd65a4fa": "Send now",
   "9c9cd26db75cd251": "Steer now",
   "f58388b3e5f5c6c7": "Skip compaction and send",
-  "23aa4b8ff88499cf": "Run command next",
   "430aae927dc8548a": "Steer after startup",
   "026ac8a18e5f187d": "Current turn needs input",
   "dac1904d4d51fcb4": "Current turn starting",
@@ -14523,5 +14522,8 @@
   "95ee894862272372": "Queued for {duration}",
   "28b23031ed32851d": "Steer requested",
   "98f39fa80365b32e": "Apply goal (may stop turn)",
-  "425ab15036aec8a4": "Move this command to the front of the queue"
+  "425ab15036aec8a4": "Move this command to the front of the queue",
+  "022ddaf3d061ccfe": "Move command to front",
+  "0489117cabb470ff": "Restart turn",
+  "3530f7f7cd38452c": "Restart after startup"
 }

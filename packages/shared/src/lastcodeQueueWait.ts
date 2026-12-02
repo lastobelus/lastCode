@@ -19,6 +19,18 @@ type SecretCard = Pick<
   "type" | "runId" | "nodeId" | "secretStatus"
 >;
 
+export function activeQueueRun(runs: Projection["runs"]): OrchestrationV2Run | null {
+  return (
+    runs.findLast(
+      ({ status }) =>
+        status === "preparing" ||
+        status === "starting" ||
+        status === "running" ||
+        status === "waiting",
+    ) ?? null
+  );
+}
+
 export function supportsQueueSteering(turns: ProviderTurns): boolean {
   return (
     turns.supportsActiveSteering ||

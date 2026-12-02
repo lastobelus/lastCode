@@ -2759,12 +2759,9 @@ const make = Effect.gen(function* () {
     const recent = target.runs
       .toSorted((left, right) => right.ordinal - left.ordinal)
       .slice(0, runLimit);
-    const waitReason = yield* readCurrentQueueWait(
-      threadManagement,
-      target,
-      recent,
-      thread.activeRunId,
-    ).pipe(Effect.mapError(threadManagementFailure));
+    const waitReason = yield* readCurrentQueueWait(threadManagement, target, recent).pipe(
+      Effect.mapError(threadManagementFailure),
+    );
     const recentRuns = recent.map((run) => threadRun(target, run, waitReason));
     const { items, start } = timelineItemsWithinBudget(
       { thread, recentRuns, nextPosition: null, hasMore: false, earlierPosition: null },

@@ -27,6 +27,24 @@ const threadRuntimeSettings = Effect.gen(function* () {
 
 test("/compact sent while the agent works waits for the turn", WEB, async ({ t3, app, screen }) => {
   const project = await t3.project("demo");
+  const longWork = await t3.thread({
+    project,
+    title: "Long work",
+    messages: [],
+    model: "showcase",
+  });
+  await t3.open(longWork);
+  const composer = screen.getByRole("textbox");
+  await composer.tap();
+  // The trailing space closes the slash menu so Enter submits the command.
+  await composer.pressSequentially("/compact ");
+  await runPromise(makeState(T3_HOME).cli(["thread", "send", longWork.threadId, "Show me around"]));
+  await screen.getByText("Working for", { exact: false }).waitFor();
+  await composer.press("Enter");
+  await expect(screen.getByRole("listitem", "Queued message 1 of 1, not sent")).toContainText(
+    "/compact",
+  );
+
   const settings = await runPromise(threadRuntimeSettings);
   try {
     // The approval holds the active turn while the queued command moves ahead of the follow-up.
@@ -47,7 +65,7 @@ test("/compact sent while the agent works waits for the turn", WEB, async ({ t3,
     const second = screen.getByRole("listitem", "Queued message 2 of 2, not sent");
     await expect(first).toContainText("Summarize the work");
     await expect(second).toContainText("/compact");
-    await second.getByRole("button", "Run command next").tap();
+    await second.getByRole("button", "Move command to front").tap();
     await expect(first).toContainText("/compact");
     await expect(second).toContainText("Summarize the work");
     await expect(first).toContainText("Current turn needs input");

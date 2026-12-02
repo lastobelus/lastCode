@@ -432,12 +432,22 @@ describe("useQueuedRunEdit", () => {
           id: RUN,
           status: "queued",
           userMessageId: savedMessage.id,
-          modelSelection: { instanceId: steeringProvider, model: "test-model" },
+          // The thread stream still has the old provider after the edit RPC acknowledges.
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
         },
       ]);
       await using _screen = await render(view(THREAD_A, "queued", hook));
       await beginChangedEdit(hook);
-      await act(() => requireHook(hook).saveEdit(savedContent("changed"), () => {}, submission));
+      await act(() =>
+        requireHook(hook).saveEdit(
+          {
+            ...savedContent("changed"),
+            modelSelection: { instanceId: steeringProvider, model: "test-model" },
+          },
+          () => {},
+          submission,
+        ),
+      );
       expect(mocks.editQueuedRun).toHaveBeenCalledOnce();
       if (!submission.steers) {
         expect(mocks.promoteQueuedRun).not.toHaveBeenCalled();

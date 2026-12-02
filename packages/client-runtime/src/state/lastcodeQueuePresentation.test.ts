@@ -52,7 +52,7 @@ function queue(
       { id: "wake", status: "queued", userMessageId: "notification" },
     ].map((run) => ({ ...run, modelSelection })),
     messages: [
-      { id: "first", text: "First", attachments: [] },
+      { id: "first", role: "user", text: "First", attachments: [] },
       { id: "structured", text: "Report data", attachments: [] },
       { id: "separate", text: "Review this in a fresh session", attachments: [] },
       { id: "ordinary", text: "Run after this turn", attachments: [] },
@@ -257,6 +257,132 @@ describe("queue wait presentation", () => {
       "start",
       null,
     ]);
+  });
+
+  it.each(["running", "starting"] as const)(
+    "labels interrupt-and-restart steering when the run is %s",
+    (status) => {
+      const projection = queue(status, { steering: false });
+      const session = projection.providerSessions[0]!;
+      const state = deriveThreadQueueWorkflowState({
+        ...projection,
+        providerSessions: [
+          {
+            ...session,
+            capabilities: {
+              ...session.capabilities,
+              turns: {
+                ...session.capabilities.turns,
+                supportsInterrupt: true,
+                supportsSteeringByInterruptRestart: true,
+              },
+            },
+          },
+        ],
+      });
+      expect(queuedRunSendAction(state.queuedRuns[2]!)).toBe(
+        status === "running" ? "restart" : "restart-when-ready",
+      );
+    },
+  );
+
+  it.each([false, true])(
+    "checks the live session for an ACP model change (switch supported: %s)",
+    (supportsModelSwitchInSession) => {
+      const projection = queue("running");
+      const session = projection.providerSessions[0]!;
+      const state = deriveThreadQueueWorkflowState({
+        ...projection,
+        runs: projection.runs.map((run) =>
+          String(run.id) === "follow-up"
+            ? { ...run, modelSelection: { ...run.modelSelection, model: "other-model" } }
+            : run,
+        ),
+        providerSessions: [
+          {
+            ...session,
+            capabilities: {
+              ...session.capabilities,
+              sessions: { ...session.capabilities.sessions, supportsModelSwitchInSession },
+              turns: { ...session.capabilities.turns, steerRequiresModelSwitchInSession: true },
+            },
+          },
+        ],
+      });
+      expect(queuedRunSendAction(state.queuedRuns[2]!)).toBe(
+        supportsModelSwitchInSession ? "steer" : null,
+      );
+    },
+  );
+
+  it.each(["running", "completed"] as const)(
+    "keeps an unsupported Claude goal control queued when the active turn is %s",
+    (status) => {
+      const projection = queue(status);
+      const config = {
+        providers: [{ instanceId: "provider", driver: "claudeAgent" }],
+      } as unknown as ThreadQueueConfig;
+      const state = deriveThreadQueueWorkflowState(
+        {
+          ...projection,
+          messages: projection.messages.map((message) => ({
+            ...message,
+            text:
+              String(message.id) === "first"
+                ? "/compact"
+                : String(message.id) === "ordinary"
+                  ? "/goal pause"
+                  : message.text,
+          })),
+        },
+        undefined,
+        config,
+      );
+      expect(queuedRunSendAction(state.queuedRuns[2]!)).toBeNull();
+      expect(queuedRunSendAction(state.queuedRuns[0]!)).toBe(
+        status === "running" ? "skip-compaction" : "start",
+      );
+    },
+  );
+
+  it("keeps selected starts unavailable under known server holds", () => {
+    const projection = queue("completed");
+    const projectId = "test-project" as Projection["thread"]["projectId"];
+    const config = {
+      providers: [],
+      settings: {
+        providerInstances: {},
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { provider: { enabled: false } } },
+        },
+      },
+    } as unknown as ThreadQueueConfig;
+    const withProject = { ...projection, thread: { ...projection.thread, projectId } };
+    const states = [
+      deriveThreadQueueWorkflowState(withProject, undefined, config),
+      deriveThreadQueueWorkflowState(projection, undefined, {
+        providers: [],
+        managedPolicy: { limits: { maxRuntimeMode: "auto" } },
+      } as unknown as ThreadQueueConfig),
+      deriveThreadQueueWorkflowState({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          archivePending: { status: "stopping" } as NonNullable<
+            Projection["thread"]["archivePending"]
+          >,
+        },
+      }),
+      deriveThreadQueueWorkflowState({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          handoff: { state: "departing" } as NonNullable<Projection["thread"]["handoff"]>,
+        },
+      }),
+    ];
+    for (const state of states)
+      expect(state.queuedRuns.every((entry) => queuedRunSendAction(entry) === null)).toBe(true);
   });
 
   it("shows growing age without rounding across the second boundary", () => {

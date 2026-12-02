@@ -6218,7 +6218,6 @@
   "186e131c310d2617": "Delegated from",
   "593fdae044ac8953": "Fork",
   "f58388b3e5f5c6c7": "Omitir compactación y enviar",
-  "23aa4b8ff88499cf": "Ejecutar el comando a continuación",
   "430aae927dc8548a": "Intervenir después del inicio",
   "026ac8a18e5f187d": "El turno actual necesita una respuesta",
   "9c353040cc3010c4": "Preparando el árbol de trabajo",
@@ -6232,5 +6231,7 @@
   "95ee894862272372": "En cola desde hace {duration}",
   "28b23031ed32851d": "Intervención solicitada",
   "1739ff50116df883": "{action}, mensaje {number} en cola",
-  "98f39fa80365b32e": "Aplicar objetivo (puede detener el turno)"
+  "98f39fa80365b32e": "Aplicar objetivo (puede detener el turno)",
+  "022ddaf3d061ccfe": "Mover comando al principio",
+  "3530f7f7cd38452c": "Reiniciar tras el inicio"
 }
