@@ -53,12 +53,12 @@ describe("HTML in native Markdown", () => {
 
   it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
     const markdown =
-      '<img alt="&amp;lt;" src="https://example.com/shot.png?label=&amp;lt;&amp;sig=a%26b">';
+      '<img alt="&amp;lt;" src="https://example.com/shot.png?label=&amp;lt;&amp;name=caf&eacute;&amp;sig=a%26b">';
     expect(markdownWithHtml(markdown)).toBe(
-      "![\\&lt;](<https://example.com/shot.png?label=\\&lt;\\&sig=a%26b>)",
+      "![\\&lt;](<https://example.com/shot.png?label=\\&lt;\\&name=café\\&sig=a%26b>)",
     );
     expect(markdownImageSources(markdown)).toEqual([
-      "https://example.com/shot.png?label=&lt;&sig=a%26b",
+      "https://example.com/shot.png?label=&lt;&name=café&sig=a%26b",
     ]);
     const paragraph = parseMarkdownDocument(markdown).children[0];
     expect(paragraph?.type).toBe("paragraph");

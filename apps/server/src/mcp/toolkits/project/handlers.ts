@@ -12,6 +12,7 @@ import {
   T3_PROJECT_FILE_NAME,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
+import { ThreadReadAuthorization } from "../../../orchestration-v2/ThreadReadAuthorization.ts";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -23,6 +24,7 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
+import * as ThreadReadBroker from "../../ThreadReadBroker.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -273,6 +275,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message:
               "scratch:true picks its own project and folder; omit projectId and workspaceStrategy.",
           });
+        const readSource = (sourceThreadId: ThreadId) =>
+          context.threads.getThreadRecords(sourceThreadId, ["runs", "contextTransfers"]);
+        const readAuthority = yield* Effect.gen(function* () {
+          if (caller === undefined) return undefined;
+          const broker = yield* Effect.serviceOption(ThreadReadBroker.ThreadReadBroker);
+          if (Option.isNone(broker)) return undefined;
+          const source = yield* readSource(caller.id);
+          const sourceRunId = caller.activeRunId ?? caller.latestRunId;
+          const authority = yield* ThreadReadBroker.resolveAuthority(
+            broker.value,
+            source,
+            source.runs.find((run) => run.id === sourceRunId),
+            readSource,
+          );
+          return authority === undefined
+            ? undefined
+            : { broker: broker.value, sessionId: authority.sessionId };
+        }).pipe(Effect.catch(() => Effect.succeed(undefined)));
         const projectId =
           input.scratch === true
             ? (yield* ManagedProjectFolders.ManagedProjectFolders.pipe(
@@ -507,6 +527,19 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             ? {}
             : { workflowRun: input.workflowRun }),
         }).pipe(
+          Effect.provideService(ThreadReadAuthorization, {
+            authorize: (targetThreadId, targetMessageId) =>
+              Effect.gen(function* () {
+                if (readAuthority === undefined) return;
+                const target = yield* readSource(targetThreadId);
+                yield* readAuthority.broker.authorize({
+                  threadId: targetThreadId,
+                  messageId: targetMessageId,
+                  sessionId: readAuthority.sessionId,
+                  alreadyStored: target.runs.some((run) => run.userMessageId === targetMessageId),
+                });
+              }).pipe(Effect.catch(() => Effect.void)),
+          }),
           Effect.mapError((error) => {
             if (error._tag === "AttachmentClaimError") {
               return new OrchestratorMcpFailure({
