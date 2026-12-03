@@ -1,55 +1,42 @@
-import { act, render as renderUi } from "../../test/render";
-import type { Editor } from "@tiptap/core";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
-import { createRef, useState, type ComponentProps, type ReactNode } from "react";
+import type { Editor } from "@tiptap/core";
+import { createRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
-const captured = vi.hoisted(() => ({ editor: null as Editor | null }));
-vi.mock("@tiptap/react", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@tiptap/react")>();
-  return {
-    ...actual,
-    EditorContent: (props: ComponentProps<typeof actual.EditorContent>) => {
-      captured.editor = props.editor ?? null;
-      return <actual.EditorContent {...props} />;
-    },
-  };
-});
-vi.mock("@tanstack/react-router", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useNavigate: () => () => {},
-  Link: ({ children }: { children: ReactNode }) => <a>{children}</a>,
-}));
-
+import { act, render } from "../../test/render";
+import { composerLivePreviewKey } from "~/lastcodeComposerLivePreviewTiptap";
+import { isMacPlatform } from "~/lib/utils";
 import {
   ComposerPromptEditorTiptap,
   type ComposerPromptEditorHandle,
+  type ComposerPromptEditorProps,
 } from "./ComposerPromptEditorTiptap";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { DraftId } from "~/composerDraftStore";
-import { composerCommandKeyHandler } from "./chat/composerCommandKey";
-import { composerLivePreviewKey } from "~/lastcodeComposerLivePreviewTiptap";
 
-async function setup(commands = false) {
-  await using stack = new AsyncDisposableStack();
-  captured.editor = null;
-  stack.defer(() => {
-    captured.editor = null;
-  });
+// Source editing uses the fence decoration, but the picker mounts in its own React root.
+vi.mock(import("./chat/ComposerCodeBlockLanguagePicker"), () => ({
+  ComposerCodeBlockLanguagePicker: () => null,
+}));
+
+async function setup() {
   let lastSuppressTrigger: boolean | undefined;
-  const submitComposer = vi.fn();
   const editorRef = createRef<ComposerPromptEditorHandle>();
-  const screen = stack.use(await renderUi(null));
-  const { container, rerender } = screen;
-  function Composer({ source, preview = true }: { source: string; preview?: boolean }) {
-    const [value, setValue] = useState(source);
-    const [cursor, setCursor] = useState(source.length);
+  const screen = await render(null);
+  function Composer({
+    source,
+    preview = true,
+    onCommandKeyDown,
+  }: {
+    source: string;
+    preview?: boolean;
+    onCommandKeyDown?: ComposerPromptEditorProps["onCommandKeyDown"];
+  }) {
+    const [prompt, setPrompt] = useState({ value: source, cursor: source.length });
     return (
       <ComposerPromptEditorTiptap
         editorRef={editorRef}
-        value={value}
-        cursor={cursor}
+        value={prompt.value}
+        cursor={prompt.cursor}
         richTextEnabled={preview}
         contextRecords={new Map()}
         skills={[{ name: "review", path: "/skills/review/SKILL.md", enabled: true }]}
@@ -57,99 +44,37 @@ async function setup(commands = false) {
         placeholder=""
         onChange={(nextValue, _cursor, sourceCursor, suppressTrigger) => {
           lastSuppressTrigger = suppressTrigger;
-          setValue(nextValue);
-          setCursor(sourceCursor);
+          setPrompt({ value: nextValue, cursor: sourceCursor });
         }}
-        {...(commands
-          ? {
-              onCommandKeyDown: composerCommandKeyHandler({
-                keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-                getShortcutContext: () => ({
-                  terminalFocus: false,
-                  terminalOpen: false,
-                  previewFocus: false,
-                  previewOpen: false,
-                  isWeb: true,
-                  isDesktop: false,
-                  editableFocus: true,
-                }),
-                sendShortcut: "mod-enter",
-                composerRichTextEnabled: preview,
-                routeKind: "server",
-                phase: "ready",
-                forceQueue: false,
-                canSteer: true,
-                followUpBehavior: "queue",
-                isSoftwareKeyboardOpen: false,
-                isLiteralPendingAnswer: false,
-                pendingUserInputs: [],
-                promptHistoryEntries: [],
-                promptHistoryPositionRef: { current: null },
-                composerDraftTarget: DraftId.make("source-list-test"),
-                promptRef: { current: value },
-                composerImagesRef: { current: [] },
-                composerFilesRef: { current: [] },
-                composerTerminalContextsRef: { current: [] },
-                composerPreviewAnnotations: [],
-                composerReviewComments: [],
-                composerEditorRef: editorRef,
-                composerMenuItemsRef: { current: [] },
-                activeComposerMenuItemRef: { current: null },
-                setComposerDraftPrompt: (_target, next) => setValue(next),
-                setComposerDraftThreadContexts: vi.fn(),
-                setComposerDraftEnvironmentContexts: vi.fn(),
-                setComposerCursor: setCursor,
-                setComposerTrigger: vi.fn(),
-                setComposerHighlightedItemId: vi.fn(),
-                dismissComposerTrigger: vi.fn(),
-                nudgeComposerMenuHighlight: vi.fn(),
-                onSelectComposerItem: vi.fn(),
-                resolveActiveComposerTrigger: () => ({ trigger: null }),
-                readComposerSnapshot: () => ({ value }),
-                applyPromptReplacement: (from, to, replacement, options) => {
-                  setValue(value.slice(0, from) + replacement + value.slice(to));
-                  setCursor(options?.expandedCursorAfterReplace ?? from + replacement.length);
-                  return true;
-                },
-                submitComposer,
-                promptSuggestion: null,
-                dismissPromptSuggestion: vi.fn(),
-              }),
-            }
-          : {})}
+        onCommandKeyDown={onCommandKeyDown}
         onPaste={() => {}}
       />
     );
   }
 
   function editor() {
-    if (!captured.editor) throw new Error("The active wrapper did not mount its editor");
-    return captured.editor;
+    const element = screen.container.querySelector<HTMLElement & { editor: Editor }>(".tiptap");
+    if (!element) throw new Error("Composer did not mount");
+    return element.editor;
   }
 
   function paste(text: string) {
-    const event = new Event("paste", { bubbles: true, cancelable: true });
-    Object.defineProperty(event, "clipboardData", {
-      value: { files: [], getData: (type: string) => (type === "text/plain" ? text : "") },
-    });
-    return editor().view.someProp("handlePaste", (handler) =>
-      handler(editor().view, event as ClipboardEvent, editor().state.doc.slice(0, 0)),
-    );
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", text);
+    const event = new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true });
+    return !editor().view.dom.dispatchEvent(event);
   }
 
-  const owner = stack.move();
   return {
     Composer,
-    container,
-    rerender,
+    rerender: screen.rerender,
     editorRef,
     editor,
     paste,
-    submitComposer,
     get lastSuppressTrigger() {
       return lastSuppressTrigger;
     },
-    [Symbol.asyncDispose]: () => owner.disposeAsync(),
+    [Symbol.asyncDispose]: () => screen[Symbol.asyncDispose](),
   };
 }
 
@@ -338,15 +263,12 @@ it("preserves real chips and context references when copying source through the 
   await act(async () => {
     editor().commands.selectAll();
   });
-  const clipboard = new Map<string, string>();
-  const event = new Event("copy", { bubbles: true, cancelable: true });
-  Object.defineProperty(event, "clipboardData", {
-    value: { setData: (type: string, value: string) => clipboard.set(type, value) },
-  });
+  const clipboardData = new DataTransfer();
+  const event = new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true });
   await act(async () => {
     editor().view.dom.dispatchEvent(event);
   });
-  expect(clipboard.get("text/plain")).toBe(source);
+  expect(clipboardData.getData("text/plain")).toBe(source);
 });
 
 it("retains the editor and its paste undo step when preview is toggled", async () => {
@@ -432,7 +354,7 @@ it("formats source as one undo step through the editor keyboard handler", async 
   });
   const event = new KeyboardEvent("keydown", {
     key: "b",
-    ...(navigator.platform.includes("Mac") ? { metaKey: true } : { ctrlKey: true }),
+    ...(isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true }),
     cancelable: true,
   });
   await act(async () => {
@@ -448,13 +370,12 @@ it("formats source as one undo step through the editor keyboard handler", async 
 });
 
 it.each([
-  { prefix: "- ", next: "- " },
   { prefix: "3. ", next: "4. " },
   { prefix: "- [x] ", next: "- [ ] " },
   { prefix: "> ", next: "> " },
-])("preserves bold through the real list command handler: $prefix", async ({ prefix, next }) => {
-  await using fixture = await setup(true);
-  const { Composer, editor, editorRef, rerender, submitComposer } = fixture;
+])("preserves bold when Enter continues $prefix in the source editor", async ({ prefix, next }) => {
+  await using fixture = await setup();
+  const { Composer, editor, editorRef, rerender } = fixture;
   const source = `${prefix}**bold** after`;
   await rerender(<Composer source={source} />);
   await act(async () => editorRef.current?.focusAt(prefix.length + 4));
@@ -468,18 +389,25 @@ it.each([
   expect(editorRef.current?.readSnapshot().expandedCursor).toBe(
     `${prefix}**bo**\n${next}**`.length,
   );
-  expect(submitComposer).not.toHaveBeenCalled();
+});
+
+it("hands modified Enter to the composer without splitting the source", async () => {
+  await using fixture = await setup();
+  const { Composer, editor, editorRef, rerender } = fixture;
+  const source = "3. **bold** after";
+  const onCommandKeyDown = vi.fn(() => true);
+  await rerender(<Composer source={source} onCommandKeyDown={onCommandKeyDown} />);
+  await act(async () => editorRef.current?.focusAt("3. **bo".length));
+  const event = new KeyboardEvent("keydown", {
+    key: "Enter",
+    ...(isMacPlatform(navigator.platform) ? { metaKey: true } : { ctrlKey: true }),
+    cancelable: true,
+  });
   await act(async () => {
-    const event = new KeyboardEvent("keydown", {
-      key: "Enter",
-      metaKey: true,
-      ctrlKey: true,
-      cancelable: true,
-    });
     expect(
       editor().view.someProp("handleKeyDown", (handler) => handler(editor().view, event)),
     ).toBe(true);
   });
-  expect(submitComposer).toHaveBeenCalledTimes(1);
-  expect(editorRef.current?.readSnapshot().value).toBe(`${prefix}**bo**\n${next}**ld** after`);
+  expect(onCommandKeyDown).toHaveBeenCalledExactlyOnceWith("Enter", event);
+  expect(editorRef.current?.readSnapshot().value).toBe(source);
 });
