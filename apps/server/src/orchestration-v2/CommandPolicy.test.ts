@@ -11,6 +11,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { AcpProviderCapabilitiesV2 } from "@t3tools/provider-acp/server/adapter";
 import * as Effect from "effect/Effect";
 
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
@@ -282,6 +283,53 @@ layer("CommandPolicyV2", (it) => {
         capabilities: CursorProviderCapabilitiesV2,
       });
       assert.equal(result, "active_steering");
+    }),
+  );
+
+  it.effect("native-only steering never falls back to interruption", () =>
+    Effect.gen(function* () {
+      const policy = yield* CommandPolicy.CommandPolicyV2;
+      const input = {
+        commandId,
+        threadId,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        nativeOnly: true,
+      };
+      assert.equal(
+        yield* policy.decideSteeringExecution({ ...input, capabilities: baseCapabilities }),
+        "active_steering",
+      );
+      for (const unsafe of [
+        { forceRestart: true, capabilities: baseCapabilities },
+        ...[
+          AcpProviderCapabilitiesV2,
+          ClaudeProviderCapabilitiesV2,
+          CursorProviderCapabilitiesV2,
+        ].map((providerCapabilities) => ({ capabilities: providerCapabilities })),
+        ...[false, undefined].map((supportsStrictActiveSteering) => ({
+          capabilities: capabilities((current) => ({
+            ...current,
+            turns: { ...current.turns, supportsStrictActiveSteering },
+          })),
+        })),
+        {
+          capabilities: capabilities((current) => ({
+            ...current,
+            turns: { ...current.turns, supportsActiveSteering: false },
+          })),
+        },
+        {
+          capabilities: capabilities((current) => ({
+            ...current,
+            turns: { ...current.turns, activeSteeringInterruptsTools: true },
+          })),
+        },
+      ]) {
+        const error = yield* policy
+          .decideSteeringExecution({ ...input, ...unsafe })
+          .pipe(Effect.flip);
+        assert.instanceOf(error, CommandPolicy.CommandPolicyCapabilityUnsupportedError);
+      }
     }),
   );
 
