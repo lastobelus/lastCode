@@ -243,6 +243,14 @@ next checkpoint verifies the retained range against the squash and folds its
 changes into the owning groups. Generated group commits retain per-contribution
 provenance and notes across generations.
 
+To retire a source contribution after verifying that it is obsolete or that
+upstream supplies its entire change, add a `Carry-Retires: <full-source-sha>`
+trailer with its exact full SHA to a source commit that has the same
+`Carry-Group` as the retired one. The next same-base compilation removes the
+matching active provenance from that group. Remove any remaining patch in the
+reviewed diff. Historical checkpoints and retained source history stay
+available.
+
 When upstream adopts a fix exactly, replay can reconcile its now-empty delta.
 A repair agent may adapt a different upstream implementation after checking the
 intended behavior and focused validation. A change to deliberately chosen behavior

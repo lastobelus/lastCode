@@ -45,6 +45,7 @@ type PublicMetadataTrailer = (typeof PUBLIC_METADATA_TRAILERS)[number];
 
 export interface CarryTrailers {
   readonly group?: CarryReplayGroup;
+  readonly retires: ReadonlyArray<string>;
   readonly sourceRef?: string;
   readonly sourceBase?: string;
   readonly sourceHead?: string;
@@ -138,6 +139,12 @@ interface ReplayItem {
   readonly commit: string;
   readonly group: CarryReplayGroup;
   readonly metadata?: CarryContributionMetadata;
+}
+
+interface CarrySourceEntry {
+  readonly commit: string;
+  readonly metadata: CarryContributionMetadata;
+  readonly retires: ReadonlyArray<string>;
 }
 
 interface ExpandedCarrySource {
@@ -255,11 +262,16 @@ export function parseCarryTrailers(message: string): CarryTrailers {
   const publicMetadata = emptyPublicMetadata();
   for (const name of PUBLIC_METADATA_TRAILERS) publicMetadata[name] = trailerValues(message, name);
   const group = groups[0];
+  const retires = trailerValues(message, "Carry-Retires");
+  if (retires.some((sha) => !/^[0-9a-f]{40}$/u.test(sha))) {
+    throw new Error("Carry-Retires requires an exact 40-character source commit.");
+  }
   const sourceRef = single("Carry-Source-Ref");
   const sourceBase = single("Carry-Source-Base");
   const sourceHead = single("Carry-Source-Head");
   return {
     ...(group === undefined ? {} : { group }),
+    retires,
     ...(sourceRef === undefined ? {} : { sourceRef }),
     ...(sourceBase === undefined ? {} : { sourceBase }),
     ...(sourceHead === undefined ? {} : { sourceHead }),
@@ -359,14 +371,18 @@ function verifyPartitionRange(
   repo: string,
   baseRef: string,
   headRef: string,
-): ReadonlyArray<{ readonly commit: string; readonly metadata: CarryContributionMetadata }> {
+): ReadonlyArray<CarrySourceEntry> {
   const base = resolveCommit(repo, baseRef);
   const head = resolveCommit(repo, headRef);
   const commits = firstParentCommits(repo, base, head);
   assertLinearRange(repo, base, commits);
   return commits.map((commit) => {
     const trailers = parseCarryTrailers(commitMessage(repo, commit));
-    return { commit, metadata: contributionFromCommit(repo, commit, trailers) };
+    return {
+      commit,
+      metadata: contributionFromCommit(repo, commit, trailers),
+      retires: trailers.retires,
+    };
   });
 }
 
@@ -385,10 +401,7 @@ function mergeTree(repo: string, base: string, current: string, source: string):
   ]);
 }
 
-function expandSquashCommit(
-  repo: string,
-  squashCommit: string,
-): ReadonlyArray<{ readonly commit: string; readonly metadata: CarryContributionMetadata }> {
+function expandSquashCommit(repo: string, squashCommit: string): ReadonlyArray<CarrySourceEntry> {
   const trailers = parseCarryTrailers(commitMessage(repo, squashCommit));
   if (!trailers.sourceRef || !trailers.sourceBase || !trailers.sourceHead) {
     throw new Error(
@@ -555,8 +568,14 @@ export function expandCarrySource(input: {
   const grouped = new Map(
     CARRY_REPLAY_GROUPS.map((group) => [group, [] as CarryContributionMetadata[]]),
   );
+  const retiredByGroup = new Map(CARRY_REPLAY_GROUPS.map((group) => [group, new Set<string>()]));
   const items: ReplayItem[] = [];
-  const add = (commit: string, metadata: CarryContributionMetadata) => {
+  const add = ({ commit, metadata, retires }: CarrySourceEntry) => {
+    if (retires.length > 0) {
+      const retired = retiredByGroup.get(metadata.group)!;
+      for (const sha of retires) retired.add(sha);
+      if (resolveTree(input.repo, commit) === resolveTree(input.repo, `${commit}^`)) return;
+    }
     items.push({ commit, group: metadata.group, metadata });
     grouped.get(metadata.group)?.push(metadata);
   };
@@ -603,14 +622,12 @@ export function expandCarrySource(input: {
           grouped.get(group.group)?.push(contribution);
       }
     } else {
-      for (const entry of verifyPartitionRange(input.repo, preparedBase, preparedHead))
-        add(entry.commit, entry.metadata);
+      for (const entry of verifyPartitionRange(input.repo, preparedBase, preparedHead)) add(entry);
     }
     const tail = firstParentCommits(input.repo, representedSource, currentSource);
     assertLinearRange(input.repo, representedSource, tail);
     for (const squashCommit of tail) {
-      for (const entry of expandSquashCommit(input.repo, squashCommit))
-        add(entry.commit, entry.metadata);
+      for (const entry of expandSquashCommit(input.repo, squashCommit)) add(entry);
     }
   } else {
     if (!input.previousCompactHead) {
@@ -638,18 +655,31 @@ export function expandCarrySource(input: {
     const tail = firstParentCommits(input.repo, tailBase, source);
     assertLinearRange(input.repo, tailBase, tail);
     if (input.partitionedTail) {
-      for (const entry of verifyPartitionRange(input.repo, tailBase, source))
-        add(entry.commit, entry.metadata);
+      for (const entry of verifyPartitionRange(input.repo, tailBase, source)) add(entry);
     } else {
       for (const squashCommit of tail) {
-        for (const entry of expandSquashCommit(input.repo, squashCommit))
-          add(entry.commit, entry.metadata);
+        for (const entry of expandSquashCommit(input.repo, squashCommit)) add(entry);
       }
     }
   }
 
+  const normalized = normalizeCarryDeletions(input.repo, items, grouped);
+  for (const [group, retired] of retiredByGroup) {
+    if (retired.size === 0) continue;
+    const contributions = grouped.get(group)!;
+    for (const sha of retired) {
+      if (!contributions.some(({ sourceCommit }) => sourceCommit === sha)) {
+        throw new Error(`Carry-Retires source ${sha} is not recorded in ${group}.`);
+      }
+    }
+    grouped.set(
+      group,
+      contributions.filter(({ sourceCommit }) => !retired.has(sourceCommit)),
+    );
+  }
+
   return {
-    items: normalizeCarryDeletions(input.repo, items, grouped),
+    items: normalized,
     contributions: Object.fromEntries(
       CARRY_REPLAY_GROUPS.map((group) => [group, grouped.get(group) ?? []]),
     ) as unknown as Readonly<Record<CarryReplayGroup, ReadonlyArray<CarryContributionMetadata>>>,

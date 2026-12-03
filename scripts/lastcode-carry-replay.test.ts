@@ -1491,6 +1491,71 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
     }
   });
 
+  it.each(["upstream-bugfixes", "incubator"] as const)(
+    "checks carry retirement ownership for %s",
+    (group) => {
+      const { repo, cleanup } = initRepo();
+      try {
+        write(repo, "adopted.txt", "upstream already includes the fix\n");
+        const base = commit(repo, "upstream");
+        const adopted = commitTree(
+          repo,
+          git(repo, ["rev-parse", "HEAD^{tree}"]),
+          base,
+          "adopted fix\n\nCarry-Group: upstream-bugfixes",
+        );
+        checkout(repo, "original-source", adopted);
+        write(repo, "retained.txt", "still a fork change\n");
+        const retained = commit(repo, "retained fix", "Carry-Group: upstream-bugfixes");
+        const previousCompactHead = compileCarrySetSameBase({
+          repo,
+          worktree: repo,
+          base,
+          source: retained,
+          preparedPartition: { base, source: retained, head: retained },
+        }).head;
+        const tree = git(repo, ["rev-parse", "HEAD^{tree}"]);
+        const retirement = commitTree(
+          repo,
+          tree,
+          previousCompactHead,
+          `retire adopted fix\n\nCarry-Group: ${group}\nCarry-Retires: ${adopted}`,
+        );
+        const ref = `refs/lastcode/carry-sources/pr-1/${retirement}`;
+        git(repo, ["update-ref", ref, retirement]);
+        const source = commitTree(
+          repo,
+          tree,
+          previousCompactHead,
+          [
+            "retire adopted fix (#1)",
+            "",
+            `Carry-Source-Ref: ${ref}`,
+            `Carry-Source-Base: ${previousCompactHead}`,
+            `Carry-Source-Head: ${retirement}`,
+          ].join("\n"),
+        );
+        checkout(repo, "compile-retirement", source);
+        const compile = () =>
+          compileCarrySetSameBase({ repo, worktree: repo, base, source, previousCompactHead });
+        if (group === "incubator") {
+          assert.throws(compile, /Carry-Retires.*not recorded in incubator/u);
+          return;
+        }
+        const result = compile();
+        assert.equal(git(repo, ["rev-parse", `${result.head}^{tree}`]), tree);
+        assert.deepEqual(
+          result.groups?.flatMap(({ contributions }) =>
+            contributions.map(({ sourceCommit }) => sourceCommit),
+          ),
+          [retained],
+        );
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
   it("historical rollback starts from the latest compact result and appends the current tail", () => {
     const { repo, cleanup } = initRepo();
     try {
