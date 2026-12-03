@@ -13,7 +13,8 @@ import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import type { ThreadRowProps } from "./thread-row-props";
 import type { ThreadRowState } from "./use-thread-row-state";
 import type { ThreadRowAccessibility } from "./use-thread-row-accessibility";
-import { ThreadRowLines, type ThreadRowItemContent } from "./thread-row-lines";
+import { ThreadRowLines } from "./thread-row-lines";
+import type { ThreadRowItemContent } from "./thread-row-item-nodes";
 import type { ThreadRowMetrics } from "./use-thread-row-appearance";
 
 export function ThreadCardRowContent({

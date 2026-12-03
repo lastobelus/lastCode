@@ -1,7 +1,6 @@
 import { Pressable, View } from "react-native";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
-import type { ThreadRowItemContent } from "./thread-row-lines";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
@@ -10,6 +9,52 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { cn } from "../../lib/cn";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
+import type { ThreadRowProviderInstance } from "./thread-provider-instance";
+import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import type { ThreadListProvider } from "../../state/thread-list-environments";
+import { type ThreadPrPresentation } from "../../state/thread-pr-presentation";
+import type { ThreadRowMetrics } from "./use-thread-row-appearance";
+
+/** What a thread row shows for each layout item, so the list and the settings preview match. */
+export interface ThreadRowItemContent {
+  readonly environmentId: EnvironmentId;
+  readonly title: string;
+  readonly titleClassName: string;
+  readonly titleLeading?: ReactNode;
+  readonly project:
+    | (Pick<
+        ComponentProps<typeof ProjectFavicon>,
+        "faviconPath" | "projectIcon" | "workspaceRoot"
+      > & {
+        readonly title: string;
+      })
+    | null;
+  readonly branch: string | null;
+  readonly issues: ReadonlyArray<{ readonly displayKey: string }> | undefined;
+  readonly pr: ThreadPrPresentation | null;
+  /** Makes the pull request badge a button; the settings preview leaves it inert. */
+  readonly pullRequestAction?: { readonly label: string; readonly onPress: () => void } | null;
+  readonly environmentLabel: string | null;
+  readonly environmentMachine?: EnvironmentMachineKind | undefined;
+  readonly agents: {
+    readonly instance: ThreadRowProviderInstance;
+    readonly iconUrl: string | null | undefined;
+    readonly nameLabel: string | null;
+    /** Providers the thread was handed off from, oldest first. */
+    readonly earlier?: ReadonlyArray<ThreadListProvider>;
+  } | null;
+  /** Subagents the thread is running. */
+  readonly subagents: number;
+  readonly timeLabel: string;
+  readonly metrics: ThreadRowMetrics;
+  readonly tone: {
+    readonly text: string;
+    readonly icon: string;
+    readonly mutedIcon: string;
+    readonly time: string;
+    readonly providerSurfaceColor: string | undefined;
+  };
+}
 
 function renderTitle(content: ThreadRowItemContent, token: SidebarRowToken) {
   const { metrics } = content;

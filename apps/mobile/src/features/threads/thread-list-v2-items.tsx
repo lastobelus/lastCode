@@ -17,8 +17,8 @@ export {
   threadRowStatusLabel,
   type ThreadRowStatusValue,
 } from "./thread-row-status-badge";
-export { threadRowItemNode } from "./thread-row-item-nodes";
-export { ThreadRowLines, type ThreadRowItemContent } from "./thread-row-lines";
+export { threadRowItemNode, type ThreadRowItemContent } from "./thread-row-item-nodes";
+export { ThreadRowLines } from "./thread-row-lines";
 export { useThreadRowMetrics, type ThreadRowMetrics } from "./use-thread-row-appearance";
 export { ThreadListV2PendingRow } from "./thread-list-v2-pending-row";
 export {
