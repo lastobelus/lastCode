@@ -47,6 +47,7 @@ import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFix
 import {
   archiveThread,
   forkSideChat,
+  updateThreadMetadata,
   interruptThreadTurn,
   promoteQueuedRun,
   revertThreadCheckpoint,
@@ -1039,5 +1040,31 @@ describe("V2 environment commands", () => {
         },
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "saves creator grouping without fetching the conversation or changing its ownership",
+    () =>
+      Effect.gen(function* () {
+        const commands: OrchestrationV2Command[] = [];
+        const projectionRequests: ThreadId[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], projectionRequests });
+        for (const creatorGrouping of ["independent", "grouped"] as const) {
+          yield* updateThreadMetadata({
+            commandId: CommandId.make(`creator-placement:${creatorGrouping}`),
+            threadId: v2ThreadId,
+            creatorGrouping,
+          }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+        }
+        expect(commands).toEqual(
+          ["independent", "grouped"].map((creatorGrouping) => ({
+            type: "thread.metadata.update",
+            commandId: `creator-placement:${creatorGrouping}`,
+            threadId: v2ThreadId,
+            creatorGrouping,
+          })),
+        );
+        expect(projectionRequests).toEqual([]);
+      }).pipe(Effect.provide(layerTestCrypto)),
   );
 });

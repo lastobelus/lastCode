@@ -1,4 +1,6 @@
 import { changeRequestTermKind, type ChangeRequestTermKind } from "./pullRequest/changeRequestTerm";
+import type { LastCodeStatusIcon } from "@t3tools/contracts/settings";
+import { ThreadStatusGlyph } from "./ThreadStatusGlyph";
 import {
   scopeProjectRef,
   scopedThreadKey,
@@ -925,7 +927,7 @@ export function terminalStatusFromRunningIds(
   };
 }
 
-function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
+export function synchronizeTerminalPulse(event: AnimationEvent<SVGSVGElement>) {
   if (event.animationName !== "status-pulse") return;
 
   for (const animation of event.currentTarget.getAnimations()) {
@@ -1021,53 +1023,58 @@ export function ThreadWorktreeIndicator({
   );
 }
 
-function ThreadStatusLabel({
+export function ThreadStatusLabel({
   status,
   compact = false,
+  icon,
 }: {
   status: ThreadStatusPill;
   compact?: boolean;
+  icon?: LastCodeStatusIcon | undefined;
 }) {
   const m = useMessages();
   const label = m(status.label);
-  if (compact) {
-    return (
-      <SharedTooltipTrigger
-        render={
-          <span
-            role="img"
-            aria-label={label}
-            className={`inline-flex size-3.5 shrink-0 items-center justify-center ${status.colorClass}`}
-          />
-        }
-        label={label}
-      >
-        <span
-          className={`size-[9px] rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:animate-status-pulse" : ""
-          }`}
-        />
-      </SharedTooltipTrigger>
-    );
-  }
-
+  const accessibleLabel = status.description ? `${label}. ${status.description}` : label;
   return (
     <SharedTooltipTrigger
       render={
         <span
           role="img"
-          aria-label={label}
-          className={`inline-flex items-center gap-1 text-3xs ${status.colorClass}`}
+          aria-label={accessibleLabel}
+          className={cn(
+            compact
+              ? "inline-flex size-3.5 shrink-0 items-center justify-center"
+              : "inline-flex items-center gap-1 text-3xs",
+            !compact && icon && "min-w-0 max-w-full",
+            status.colorClass,
+          )}
         />
       }
-      label={label}
+      label={status.description ?? label}
     >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
-        }`}
-      />
-      <span className="hidden md:inline">{label}</span>
+      {status.marker ? (
+        <span
+          aria-hidden
+          data-lastcode-sidebar-unscaled-content
+          className="shrink-0 font-semibold leading-none"
+        >
+          {status.marker}
+        </span>
+      ) : icon ? (
+        <ThreadStatusGlyph icon={icon} dotClass={status.dotClass} pulse={status.pulse} />
+      ) : (
+        <span
+          data-lastcode-sidebar-unscaled-content
+          className={cn(
+            "size-1.5 rounded-full",
+            status.dotClass,
+            status.pulse && "motion-safe:animate-status-pulse",
+          )}
+        />
+      )}
+      {compact ? null : (
+        <span className={cn("hidden md:inline", icon && "min-w-0 truncate")}>{label}</span>
+      )}
     </SharedTooltipTrigger>
   );
 }
