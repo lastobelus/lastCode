@@ -180,6 +180,7 @@ it("undoes the last comment change after saving the comment unchanged", async ()
   await expect.element(comment).toHaveFocus();
   await userEvent.keyboard("{Enter}");
   await expect.element(comment).not.toBeInTheDocument();
+  // Tiptap's focus command returns DOM focus to the editor a frame after the popup closes.
   await expect.element(page.getByTestId("composer-editor")).toHaveFocus();
   await userEvent.keyboard(undo);
 
