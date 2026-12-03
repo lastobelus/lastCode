@@ -285,7 +285,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
-import { projectMutationOperation } from "./project/ProjectMutation.ts";
+import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -2199,11 +2199,7 @@ const layerCoreWsRpc = (
       );
 
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        return yield* projectMutationOperation(
-          projectService,
-          mutation,
-          projectCloneTracker.discard,
-        ).pipe(mutation.type === "project.delete" ? Effect.uninterruptible : (effect) => effect);
+        return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
       const layerOrchestrationRpc = Layer.mergeAll(
