@@ -131,16 +131,33 @@ describe("Action result timeline integration", () => {
     await using screen = await renderElement(<Chat />);
     const { container } = screen;
     const viewport = await waitForList(props);
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight;
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThanOrEqual(1));
+    const scrollTopAtEnd = viewport.scrollTop;
+    let wheelScrollFinished = false;
+    const onScrollEnd = () => {
+      if (viewport.scrollTop < scrollTopAtEnd) wheelScrollFinished = true;
+    };
+    viewport.addEventListener("scrollend", onScrollEnd);
+    using _scrollEndListener = {
+      [Symbol.dispose]: () => viewport.removeEventListener("scrollend", onScrollEnd),
+    };
+    // Playwright's wheel promise can resolve before Chromium applies the scroll.
     await userEvent.wheel(viewport, { delta: { y: -600 } });
+    await vi.waitFor(() => expect(wheelScrollFinished).toBe(true));
     const selector = '[data-message-id="action-result"]';
     await vi.waitFor(() => expect(container.querySelector(selector)).not.toBeNull());
     await act(async () =>
-      container.querySelector<HTMLElement>(selector)!.scrollIntoView({ block: "center" }),
+      container
+        .querySelector<HTMLElement>(selector)!
+        .scrollIntoView({ block: "center", behavior: "instant" }),
     );
     await vi.waitFor(() =>
       expect(container.querySelector(selector + " button[aria-expanded]")).not.toBeNull(),
     );
     const row = container.querySelector<HTMLElement>(selector)!;
+    expect(distanceFromEnd()).toBeGreaterThan(100);
     const before = row.getBoundingClientRect().top;
     const rowId = row.dataset.timelineRowId;
     const toggle = row.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
@@ -149,7 +166,7 @@ describe("Action result timeline integration", () => {
     expect(container.querySelector(selector)).toBe(row);
     expect(row.dataset.timelineRowId).toBe(rowId);
     expect(Math.abs(row.getBoundingClientRect().top - before)).toBeLessThan(3);
-    expect(viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight).toBeGreaterThan(100);
+    expect(distanceFromEnd()).toBeGreaterThan(100);
     const prompt = container.querySelector('[data-message-id="ordinary-prompt"]')!;
     expect(prompt.textContent).toContain("Automated Project Action follow-up.");
     expect(prompt.querySelector("dl")).toBeNull();
