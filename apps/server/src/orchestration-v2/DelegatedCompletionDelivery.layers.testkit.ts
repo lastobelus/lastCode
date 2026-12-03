@@ -37,8 +37,6 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -100,6 +98,15 @@ const layerTestProviderInstanceRegistry = Layer.merge(
   }),
 );
 
+export const layerLastCodeTestDependencies = Layer.mergeAll(
+  UpdateDrainAdmissionTestkit.layerOpen,
+  ProviderInstallationGate.layer,
+  SuspensionRegistryTestkit.layer,
+  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("local-test")),
+  }),
+);
+
 export const layerTest = Layer.mergeAll(
   ActionRunStore.layer,
   ProjectionStore.layer,
@@ -140,28 +147,15 @@ export const layerTest = Layer.mergeAll(
       subscribeChanges: Effect.never,
     }),
   ),
-  Layer.provide(
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("local-test")),
-    }),
-  ),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
-  Layer.provideMerge(UpdateDrainAdmissionTestkit.layerOpen),
+  Layer.provideMerge(layerLastCodeTestDependencies),
   Layer.provide(SqlitePersistence.layerMemory),
   Layer.provide(layerCheckpointStoreTest),
   Layer.provide(layerServerConfig),
   Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(layerTestProviderInstanceRegistry),
-  Layer.provide(ProviderInstallationGate.layer),
-  Layer.provide(SuspensionRegistryTestkit.layer),
   Layer.provideMerge(layerPlatformTest),
-);
-
-// ProviderContinuationService consumes the orchestrator's continuation queue, as in production.
-export const layerContinuationWorkerTest = ProviderContinuationService.layer.pipe(
-  Layer.provide(Layer.merge(ProviderContinuationRequests.layer, IdAllocator.layer)),
-  Layer.provideMerge(layerTest),
 );
 
 export const layerFollowupTest = Layer.merge(layerTest, ProviderContinuationRequests.layer);

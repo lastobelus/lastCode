@@ -8,7 +8,6 @@ import {
   ProviderThreadId,
   RunId,
   ThreadId,
-  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -179,9 +178,6 @@ export const seedParentWithTerminalTask = (input: {
 export const reconcileCommandId = (name: string) =>
   CommandId.make(`command:runtime-reconcile:${name}`);
 
-export const parentProviderThreadId = (threadId: ThreadId) =>
-  ProviderThreadId.make(`provider-thread:${String(threadId).replace("thread:", "")}`);
-
 export const runEvent = (input: {
   readonly threadId: ThreadId;
   readonly runId: RunId;
@@ -219,153 +215,6 @@ export const runEvent = (input: {
       : { delegatedCompletion: input.delegatedCompletion }),
   },
 });
-
-export const subagentTurnItemEvent = (input: {
-  readonly threadId: ThreadId;
-  readonly runId: RunId;
-  readonly taskId: NodeId;
-  readonly childThreadId: ThreadId | null;
-  readonly status: "running" | "completed";
-  readonly now: DateTime.Utc;
-}) => ({
-  id: EventId.make(`event:${input.taskId}:turn-item:${input.status}`),
-  type: "turn-item.updated" as const,
-  threadId: input.threadId,
-  runId: input.runId,
-  nodeId: input.taskId,
-  driver,
-  occurredAt: input.now,
-  payload: {
-    id: TurnItemId.make(`turn-item:${input.taskId}`),
-    threadId: input.threadId,
-    runId: input.runId,
-    nodeId: input.taskId,
-    providerThreadId: parentProviderThreadId(input.threadId),
-    providerTurnId: null,
-    nativeItemRef: null,
-    parentItemId: null,
-    ordinal: 1,
-    status: input.status,
-    title: "Review the diff",
-    startedAt: input.now,
-    completedAt: input.status === "running" ? null : input.now,
-    updatedAt: input.now,
-    type: "subagent" as const,
-    subagentId: input.taskId,
-    origin: "app_owned" as const,
-    driver,
-    providerInstanceId: modelSelection.instanceId,
-    childThreadId: input.childThreadId,
-    prompt: "Review the diff.",
-    result: input.status === "running" ? null : "child finished",
-  },
-});
-
-// A delegated child with a running task on the parent and a running run of its own.
-export const delegateChild = (input: {
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly runId: RunId;
-  readonly rootNodeId: NodeId;
-  readonly name: string;
-  readonly turnItem?: boolean;
-  readonly now: DateTime.Utc;
-}) =>
-  Effect.gen(function* () {
-    const sink = yield* EventSink.EventSinkV2;
-    const taskId = NodeId.make(`node:${input.name}`);
-    const childThreadId = ThreadId.make(`thread:${input.name}`);
-    const run = runEvent({
-      threadId: childThreadId,
-      runId: RunId.make(`run:${input.name}`),
-      ordinal: 1,
-      status: "running",
-      now: input.now,
-    });
-    yield* sink.write({
-      events: [
-        {
-          id: EventId.make(`event:${input.name}:thread`),
-          type: "thread.created",
-          threadId: childThreadId,
-          occurredAt: input.now,
-          payload: {
-            createdBy: "agent",
-            creationSource: "server",
-            id: childThreadId,
-            projectId: input.projectId,
-            title: input.name,
-            providerInstanceId: modelSelection.instanceId,
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-            activeProviderThreadId: null,
-            lineage: {
-              parentThreadId: input.threadId,
-              relationshipToParent: "subagent",
-              rootThreadId: input.threadId,
-            },
-            forkedFrom: { type: "node", nodeId: taskId },
-            createdAt: input.now,
-            updatedAt: input.now,
-            archivedAt: null,
-            settledOverride: null,
-            settledAt: null,
-            lastVisitedAt: null,
-            deletedAt: null,
-          },
-        },
-        {
-          id: EventId.make(`event:${input.name}:task`),
-          type: "subagent.updated",
-          threadId: input.threadId,
-          runId: input.runId,
-          nodeId: taskId,
-          driver,
-          providerInstanceId: modelSelection.instanceId,
-          occurredAt: input.now,
-          payload: {
-            id: taskId,
-            threadId: input.threadId,
-            runId: input.runId,
-            parentNodeId: input.rootNodeId,
-            origin: "app_owned",
-            createdBy: "agent",
-            driver,
-            providerInstanceId: modelSelection.instanceId,
-            providerThreadId: null,
-            childThreadId,
-            nativeTaskRef: null,
-            prompt: `Run ${input.name}.`,
-            title: null,
-            model: null,
-            completionWake: "always",
-            status: "running",
-            result: null,
-            startedAt: input.now,
-            completedAt: null,
-            updatedAt: input.now,
-          },
-        },
-        ...(input.turnItem === true
-          ? [
-              subagentTurnItemEvent({
-                threadId: input.threadId,
-                runId: input.runId,
-                taskId,
-                childThreadId,
-                status: "running",
-                now: input.now,
-              }),
-            ]
-          : []),
-        run,
-      ],
-    });
-    return { task: { id: taskId }, childThreadId, run: run.payload };
-  });
 
 export const seedRestartCancelledChild = (input: {
   readonly parentThreadId: ThreadId;
