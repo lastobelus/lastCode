@@ -19,6 +19,7 @@ export const ThreadAnnotationBodyInput = Schema.String.check(
 const CheckpointTrigger = {
   kind: Schema.Literal("checkpoints"),
   count: PositiveInt,
+  validateOnReveal: Schema.optionalKey(Schema.Literal(true)),
 };
 const ArchiveTrigger = {
   kind: Schema.Literal("thread-archived"),

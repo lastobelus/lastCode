@@ -229,6 +229,7 @@ import {
   allowsUnchangedAnnotation,
   applyAnnotationEdit,
   applyAnnotationTriggerCommand,
+  checkpointValidationMessage,
   isStaleStandaloneAnnotationReveal,
   updateAnnotationHistory,
   type AnnotationTriggerCommand,
@@ -5349,6 +5350,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       command: AnnotationTriggerCommand,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const thread = yield* projectionStore
         .findThread(command.threadId)
@@ -5366,6 +5368,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload,
       });
+      const followup = checkpointValidationMessage(command, payload);
+      if (followup !== undefined) yield* dispatchMessage(followup, events, effects);
     },
   );
 
@@ -20000,7 +20004,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.annotation.reveal":
       case "thread.annotation.hide-progress":
-        yield* dispatchAnnotationTrigger(command, events);
+        yield* dispatchAnnotationTrigger(command, events, effects);
         break;
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);

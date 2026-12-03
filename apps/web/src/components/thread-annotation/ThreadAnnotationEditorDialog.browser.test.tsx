@@ -29,6 +29,27 @@ const hideUntil = {
   serverVersion: "0.1.11-nightly.20261120.4979.1",
 };
 
+const armedTriggerId = CommandId.make("armed-trigger");
+const checkpointAnnotation: ThreadAnnotation = {
+  ...originalAnnotation,
+  body: "Generated label",
+  bodyGenerated: true,
+  hideUntil: {
+    id: armedTriggerId,
+    hiddenAt: originalAnnotation.createdAt,
+    kind: "checkpoints",
+    count: 1,
+    baselineVersion: hideUntil.serverVersion,
+    seenBuilds: [],
+    validateOnReveal: true,
+  },
+};
+
+const validationCheckbox = () =>
+  page.getByRole("checkbox", {
+    name: "Ask the agent to validate its work when this thread reappears",
+  });
+
 function EditorHarness(props: {
   annotation: ThreadAnnotation | null;
   onOpenChange?: (open: boolean) => void;
@@ -135,20 +156,48 @@ describe("ThreadAnnotationEditorDialog", () => {
     expect(onSave).toHaveBeenCalledWith({ body: "## Updated note\n\nNew details" });
     expect(onOpenChange).toHaveBeenLastCalledWith(false);
   });
-  it("arms a checkpoint trigger with an empty body", async () => {
+  it("opts into validation for a checkpoint trigger with an empty body", async () => {
     const onSave = vi.fn(async () => true);
     await using _screen = await render(
       <EditorHarness annotation={null} onSave={onSave} hideUntil={hideUntil} />,
     );
     await clickButton("Open editor");
     await expect.element(page.getByRole("button", { name: "Add annotation" })).toBeDisabled();
-    await page.getByRole("combobox", { name: "Hide thread until" }).click();
-    await page.getByRole("option", { name: /Checkpoints installed/ }).click();
+    const condition = page.getByRole("combobox", { name: "Hide thread until" });
+    const checkpoints = page.getByRole("option", { name: /Checkpoints installed/ });
+    const checkbox = validationCheckbox();
+    await expect.element(checkbox).not.toBeInTheDocument();
+    await condition.click();
+    await checkpoints.click();
 
     expect(annotationTextarea().value).toBe("");
     await expect
       .element(page.getByText("This environment is on 2026-11-20 • 4979.1"))
       .toBeInTheDocument();
+    await expect.element(checkbox).not.toBeChecked();
+    await checkbox.click();
+    await condition.click();
+    await page.getByRole("option", { name: "Don't hide" }).click();
+    await expect.element(checkbox).not.toBeInTheDocument();
+    await condition.click();
+    await checkpoints.click();
+    await expect.element(checkbox).not.toBeChecked();
+    await checkbox.click();
+    await page.getByRole("button", { name: "Hide thread", exact: true }).click();
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      hideUntil: { kind: "checkpoints", count: 1, validateOnReveal: true },
+    });
+  });
+
+  it("restores and clears the validation option on an armed checkpoint trigger", async () => {
+    const onSave = vi.fn(async () => true);
+    await using _screen = await render(
+      <EditorHarness annotation={checkpointAnnotation} onSave={onSave} hideUntil={hideUntil} />,
+    );
+    await clickButton("Open editor");
+    const checkbox = validationCheckbox();
+    await expect.element(checkbox).toBeChecked();
+    await checkbox.click();
     await page.getByRole("button", { name: "Hide thread", exact: true }).click();
     expect(onSave).toHaveBeenCalledExactlyOnceWith({
       hideUntil: { kind: "checkpoints", count: 1 },
@@ -157,31 +206,17 @@ describe("ThreadAnnotationEditorDialog", () => {
 
   it("shows a trigger-only thread from the editor without writing its generated body", async () => {
     const onSave = vi.fn(async () => true);
-    const id = CommandId.make("armed-trigger");
     await using _screen = await render(
-      <EditorHarness
-        annotation={{
-          ...originalAnnotation,
-          body: "Generated label",
-          bodyGenerated: true,
-          hideUntil: {
-            id,
-            hiddenAt: originalAnnotation.createdAt,
-            kind: "checkpoints",
-            count: 1,
-            baselineVersion: hideUntil.serverVersion,
-            seenBuilds: [],
-          },
-        }}
-        onSave={onSave}
-        hideUntil={hideUntil}
-      />,
+      <EditorHarness annotation={checkpointAnnotation} onSave={onSave} hideUntil={hideUntil} />,
     );
     await clickButton("Open editor");
     expect(annotationTextarea().value).toBe("");
     await page.getByRole("combobox", { name: "Hide thread until" }).click();
     await page.getByRole("option", { name: "Don't hide" }).click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    expect(onSave).toHaveBeenCalledExactlyOnceWith({ hideUntil: null, expectedHideTriggerId: id });
+    expect(onSave).toHaveBeenCalledExactlyOnceWith({
+      hideUntil: null,
+      expectedHideTriggerId: armedTriggerId,
+    });
   });
 });

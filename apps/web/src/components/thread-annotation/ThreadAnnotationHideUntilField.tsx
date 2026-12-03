@@ -40,6 +40,7 @@ import {
 } from "../pullRequest/pullRequestList.logic";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import {
   Combobox,
   ComboboxItem,
@@ -176,6 +177,16 @@ export function ThreadAnnotationHideUntilField({
               {gt`This environment is on ${{ version: formatLastCodeVersion(serverVersion) }}`}
             </p>
           )}
+          <label className="flex items-center gap-2 text-sm">
+            <Checkbox
+              checked={draft.validateOnReveal === true}
+              disabled={disabled || !checkpointAvailable}
+              onCheckedChange={(checked) =>
+                onChange({ ...draft, validateOnReveal: checked ? true : undefined })
+              }
+            />
+            <T>Ask the agent to validate its work when this thread reappears</T>
+          </label>
         </>
       ) : null}
       {draft.kind === "thread-archived" ? (

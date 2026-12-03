@@ -1,11 +1,13 @@
-import type {
-  AnnotationHideTrigger,
-  AnnotationHideTriggerInput,
-  AnnotationReveal,
-  OrchestrationV2AppThread,
-  OrchestrationV2Command,
-  OrchestrationV2InternalCommand,
-  ThreadAnnotation,
+import {
+  isProviderNativeSubagentThread,
+  MessageId,
+  type AnnotationHideTrigger,
+  type AnnotationHideTriggerInput,
+  type AnnotationReveal,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Command,
+  type OrchestrationV2InternalCommand,
+  type ThreadAnnotation,
 } from "@t3tools/contracts";
 import {
   compareLastCodeBuilds,
@@ -79,6 +81,7 @@ const armTrigger = Effect.fn("LastCodeAnnotationHide.armTrigger")(function* (
   hiddenAt: string,
   lookup: TriggerTargetLookup,
   version: string,
+  previous: AnnotationHideTrigger | undefined,
 ): Effect.fn.Return<
   AnnotationHideTrigger,
   | string
@@ -92,6 +95,15 @@ const armTrigger = Effect.fn("LastCodeAnnotationHide.armTrigger")(function* (
         return yield* Effect.fail(
           "This environment isn't running a LastCode checkpoint, so it can't count installs.",
         );
+      }
+      // Changing only the follow-up keeps the installs this wait has already counted.
+      if (
+        previous?.kind === "checkpoints" &&
+        previous.count === input.count &&
+        previous.validateOnReveal !== input.validateOnReveal
+      ) {
+        const { hiddenAt, baselineVersion, seenBuilds } = previous;
+        return { ...common, ...input, hiddenAt, baselineVersion, seenBuilds };
       }
       return { ...common, ...input, baselineVersion: version, seenBuilds: [] };
     case "date":
@@ -138,7 +150,14 @@ export const applyAnnotationEdit = Effect.fn("LastCodeAnnotationHide.applyAnnota
       return yield* Effect.fail("A resolved annotation can't hide its thread. Reopen it first.");
     }
     if (command.hideUntil) {
-      hideUntil = yield* armTrigger(command.hideUntil, command, note.updatedAt, lookup, version);
+      hideUntil = yield* armTrigger(
+        command.hideUntil,
+        command,
+        note.updatedAt,
+        lookup,
+        version,
+        hideUntil,
+      );
       reveal = undefined;
     } else if (command.hideUntil === null && matchesHideTrigger(command, previous) && hideUntil) {
       reveal = { at: note.updatedAt, by: "manual", trigger: hideUntil };
@@ -242,4 +261,40 @@ export function applyAnnotationTriggerCommand(
     reveal = { at, by: "trigger", trigger: hideUntil, outcome };
   }
   return { ...thread, updatedAt: now, annotation: { ...note, updatedAt: at, reveal } };
+}
+
+export function checkpointValidationMessage(
+  command: AnnotationTriggerCommand,
+  thread: OrchestrationV2AppThread,
+): Extract<OrchestrationV2Command, { type: "message.dispatch" }> | undefined {
+  const reveal = threadAnnotationOf(thread)?.reveal;
+  if (
+    command.type !== "thread.annotation.hide-progress" ||
+    reveal?.trigger.kind !== "checkpoints" ||
+    reveal.trigger.id !== command.triggerId ||
+    !reveal.trigger.validateOnReveal ||
+    reveal.installedVersion === undefined ||
+    thread.archivedAt !== null ||
+    thread.archivePending != null ||
+    isProviderNativeSubagentThread(thread)
+  ) {
+    return undefined;
+  }
+  const version = reveal.installedVersion;
+  return {
+    type: "message.dispatch",
+    commandId: command.commandId,
+    threadId: thread.id,
+    messageId: MessageId.make(`checkpoint-validation:${reveal.trigger.id}`),
+    text: `This thread reappeared once this environment was running checkpoint ${version}. Check whether that checkpoint includes your changes, then validate your work on it and report what you find.`,
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: "agent",
+    creationSource: "server",
+    notification: {
+      source: { kind: "system" },
+      outcome: "updated",
+      summary: "Checkpoint validation requested",
+    },
+  };
 }

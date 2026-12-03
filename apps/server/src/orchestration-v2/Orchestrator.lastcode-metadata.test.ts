@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
+import { vi } from "vite-plus/test";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ActionRunStore from "../actionResume/ActionRunStore.ts";
@@ -48,6 +49,8 @@ import type { ProviderAdapterV2 } from "@t3tools/provider-core/server/ProviderAd
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+vi.mock("../../package.json", () => ({ default: { version: "0.0.1-nightly.20261120.4980" } }));
 
 const instanceId = ProviderInstanceId.make("codex");
 const adapter = {
@@ -415,6 +418,111 @@ it.effect("counts only strictly newer observed checkpoint builds", () =>
     assert.equal(shown.annotation?.reveal?.installedVersion, finalVersion);
     assert.equal(shown.annotation?.reveal?.outcome, "installed");
   }).pipe(Effect.provide(annotationTestLayer)),
+);
+
+it.effect.each(["validation", "unchecked", "manual", "archived"] as const)(
+  "handles a checkpoint validation wait (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const { orchestrator, anchorMessageId, projections, sink, threadId, read, command } =
+        yield* annotationFixture();
+      const now = yield* DateTime.now;
+      const at = DateTime.formatIso(now);
+      const annotationId = "checkpoint-validation:note";
+      const arm = {
+        ...command("checkpoint-validation:arm"),
+        type: "thread.annotation.upsert" as const,
+        hideUntil: {
+          kind: "checkpoints" as const,
+          count: 2,
+          ...(scenario === "manual" || scenario === "archived"
+            ? { validateOnReveal: true as const }
+            : {}),
+        },
+      };
+      const annotation = yield* applyAnnotationEdit(
+        arm,
+        {
+          id: annotationId,
+          anchorMessageId,
+          createdAt: at,
+          updatedAt: at,
+          resolvedAt: null,
+        },
+        null,
+        { latestSequence: sink.latestSequence, findThread: projections.findThread },
+        "0.0.1-nightly.20261120.4979",
+      );
+      const observation = {
+        ...command("checkpoint-validation:earlier"),
+        type: "thread.annotation.hide-progress" as const,
+        annotationId,
+        triggerId: arm.commandId,
+      };
+      const progress = applyAnnotationTriggerCommand(
+        { ...(yield* read), annotation },
+        observation,
+        now,
+        "0.0.1-nightly.20261120.4979.1",
+      )!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("checkpoint-validation:seed"),
+            type: "thread.annotation-upserted",
+            threadId,
+            occurredAt: now,
+            payload: progress,
+          },
+        ],
+      });
+      if (scenario === "archived") {
+        yield* orchestrator.dispatch({
+          ...command("checkpoint-validation:archive"),
+          type: "thread.archive",
+        });
+      }
+      if (scenario === "manual") {
+        yield* orchestrator.dispatch({
+          ...command("checkpoint-validation:show-now"),
+          type: "thread.annotation.upsert",
+          hideUntil: null,
+          expectedHideTriggerId: arm.commandId,
+        });
+      }
+      let triggerId = arm.commandId;
+      if (scenario === "validation") {
+        const enable = {
+          ...arm,
+          ...command("checkpoint-validation:enable"),
+          hideUntil: { ...arm.hideUntil, validateOnReveal: true as const },
+        };
+        yield* orchestrator.dispatch(enable);
+        triggerId = enable.commandId;
+        const trigger = (yield* read).annotation?.hideUntil;
+        assert.deepEqual(trigger?.kind === "checkpoints" && trigger.seenBuilds, [
+          "20261120.4979.1",
+        ]);
+      }
+      const reveal = { ...observation, ...command("checkpoint-validation:reveal"), triggerId };
+      yield* orchestrator.dispatch(reveal);
+      yield* orchestrator.dispatch(reveal);
+      yield* orchestrator.dispatch({ ...reveal, ...command("checkpoint-validation:repeat") });
+      const observedVersion = (yield* read).annotation?.reveal?.installedVersion;
+      assert.equal(
+        observedVersion,
+        scenario === "manual" ? undefined : "0.0.1-nightly.20261120.4980",
+      );
+      const { messages, runs } = yield* projections.getThreadRecords(threadId, [
+        "messages",
+        "runs",
+      ]);
+      assert.lengthOf(runs, scenario === "validation" ? 1 : 0);
+      if (scenario !== "validation") return;
+      const prompt = messages.find((message) => message.id === runs[0]?.userMessageId);
+      assert.equal(prompt?.creationSource, "server");
+      assert.include(prompt?.text ?? "", "0.0.1-nightly.20261120.4980");
+    }).pipe(Effect.provide(annotationTestLayer)),
 );
 
 it.effect(
