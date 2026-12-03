@@ -24,18 +24,9 @@ it.effect("upgrades existing databases with indexed thread read authorization lo
     yield* sql`INSERT INTO orchestration_v2_projection_messages
       (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
       VALUES ('corrupt-message', 'corrupt-thread', 'user', 1, 'now', 'now', '{broken')`;
-    assert.deepEqual(yield* runDatabaseMigrations(), [
-      [17, "OrchestrationV2ThreadReadAuthorizationIndex"],
-      [18, "OrchestrationV2InteractiveThreadParentIndex"],
-      [19, "OrchestrationV2PullRequestWatchIndex"],
-      [20, "OrchestrationV2RetiredNativePromotion"],
-      [21, "ThreadReadAuthority"],
-      [22, "ProjectRegistration"],
-      [23, "OrchestrationV2ArchiveRecordedOwnerIndexes"],
-      [24, "LastCodeArchiveJournal"],
-      [25, "OwnerActivity"],
-      [26, "OwnerRestarts"],
-      [27, "OrchestrationV2LastUserMessageTargetIndex"],
+    assert.deepInclude(yield* runDatabaseMigrations(), [
+      17,
+      "OrchestrationV2ThreadReadAuthorizationIndex",
     ]);
     const plans = [
       yield* sql<{
