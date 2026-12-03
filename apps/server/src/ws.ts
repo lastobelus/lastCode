@@ -28,6 +28,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -285,7 +286,7 @@ import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
-import { projectMutationOperation } from "./project/ProjectMutation.ts";
+import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
 import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
@@ -309,6 +310,7 @@ import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
+import { loadTriageConfig } from "./triage/LastCodeTriageConfig.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -1518,7 +1520,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           return yield* fromSnapshot;
         }
         tail = Stream.concat(
-          toShellStream(Stream.fromIterable(replayed).pipe(Stream.map(toShellApplicationEvent))),
+          toShellStream(Stream.fromIterable(replayed.map(toShellApplicationEvent))),
           tail,
         );
       }
@@ -1577,14 +1579,16 @@ const layerCoreWsRpc = (
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const actionResume = yield* Effect.serviceOption(ActionResume.ActionResume);
       const updateDrainAdmission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-      const intakeContext = yield* Effect.context<
+      const intakeContext = (yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
         | FileSystem.FileSystem
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
-      >();
+      >()).pipe(
+        Context.add(ThreadReadAuthorization, threadReadBroker.forSession(currentSessionId)),
+      );
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
@@ -1618,7 +1622,6 @@ const layerCoreWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
-      const threadReadAuthorization = threadReadBroker.forSession(currentSessionId);
       const threadRecovery = yield* ThreadRecovery.ThreadRecoveryService;
       const threadRepair = yield* ThreadRecoveryRepair.ThreadRecoveryRepairService;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2022,16 +2025,17 @@ const layerCoreWsRpc = (
         readonly catalogDigests?: boolean;
       }) {
         const {
+          triageConfig,
           keybindingsConfig,
           currentProviders,
           currentSettings,
           environment,
           auth,
           scratchWorkspaceRoot,
-          triageCliCommand,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
+            triageConfig: loadTriageConfig(triage),
             keybindingsConfig: options.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
@@ -2040,7 +2044,6 @@ const layerCoreWsRpc = (
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
-            triageCliCommand: triage.getCliCommand(),
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2073,6 +2076,7 @@ const layerCoreWsRpc = (
         });
 
         return {
+          ...triageConfig,
           environment,
           auth,
           cwd: config.cwd,
@@ -2137,10 +2141,6 @@ const layerCoreWsRpc = (
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
-          ...Option.match(triageCliCommand, {
-            onNone: () => ({}),
-            onSome: (command) => ({ triageCliCommand: command }),
-          }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
@@ -2201,11 +2201,7 @@ const layerCoreWsRpc = (
       );
 
       const mutateProject = Effect.fn("ws.projects.mutate")(function* (mutation: ProjectMutation) {
-        return yield* projectMutationOperation(
-          projectService,
-          mutation,
-          projectCloneTracker.discard,
-        ).pipe(mutation.type === "project.delete" ? Effect.uninterruptible : (effect) => effect);
+        return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
       });
 
       const layerOrchestrationRpc = Layer.mergeAll(
@@ -2252,10 +2248,7 @@ const layerCoreWsRpc = (
                           },
                         ),
                       )
-                  ).pipe(
-                    Effect.provide(intakeContext),
-                    Effect.provideService(ThreadReadAuthorization, threadReadAuthorization),
-                  ),
+                  ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2547,7 +2540,6 @@ const layerCoreWsRpc = (
                         creationSource: input.creationSource ?? "web",
                       }),
                     ),
-                    Effect.provideService(ThreadReadAuthorization, threadReadAuthorization),
                     Effect.provide(intakeContext),
                   ),
                 )
