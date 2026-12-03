@@ -2,8 +2,20 @@ import type { ProjectAutoPullStatus } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
-import type { GitStatusFetchState } from "../vcs/GitVcsDriver.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+
+export class AutoPullFetchState extends Context.Reference<
+  GitVcsDriver.GitVcsDriver["Service"]["statusFetchState"]
+>("t3/project/AutoPullFetchState", {
+  defaultValue: () => () => Effect.succeed("pending"),
+}) {}
+
+export const layerFetchState = Layer.effect(
+  AutoPullFetchState,
+  Effect.map(GitVcsDriver.GitVcsDriver, (git) => git.statusFetchState),
+);
 
 export type AutoPullOutcome =
   | { readonly result: "pulled" | "up-to-date" }
@@ -35,7 +47,9 @@ export function autoPullSkipReason(state: AutoPullCheckoutState): string | null 
 export const AUTO_PULL_FETCH_FAILED = "could not fetch from the remote";
 
 /** What a check that found nothing to pull proves, given whether its fetch reached the remote. */
-export function autoPullCurrencyOutcome(fetchState: GitStatusFetchState): AutoPullOutcome {
+export function autoPullCurrencyOutcome(
+  fetchState: GitVcsDriver.GitStatusFetchState,
+): AutoPullOutcome {
   // Status reads old remote refs when its fetch fails, so only a fetch proves currency.
   switch (fetchState) {
     case "fetched":

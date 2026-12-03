@@ -38,7 +38,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as AutoPullStatus from "../project/AutoPullStatus.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as GitVcsDriver from "./GitVcsDriver.ts";
+import type * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
@@ -173,12 +173,8 @@ interface ActiveRemotePoller {
 
 export class VcsAutoPullPolicy extends Context.Reference<{
   readonly isEnabled: (cwd: string) => Effect.Effect<boolean, never>;
-  readonly fetchState: (cwd: string) => Effect.Effect<GitVcsDriver.GitStatusFetchState>;
 }>("t3/vcs/VcsAutoPullPolicy", {
-  defaultValue: () => ({
-    isEnabled: () => Effect.succeed(false),
-    fetchState: () => Effect.succeed("fetched"),
-  }),
+  defaultValue: () => ({ isEnabled: () => Effect.succeed(false) }),
 }) {}
 
 export const layerAutoPullPolicy = Layer.effect(
@@ -186,9 +182,7 @@ export const layerAutoPullPolicy = Layer.effect(
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
-    const git = yield* GitVcsDriver.GitVcsDriver;
     return {
-      fetchState: git.statusFetchState,
       isEnabled: Effect.fn("VcsAutoPullPolicy.isEnabled")(
         function* (cwd: string) {
           const project = yield* projects.findActiveByWorkspaceRoot(cwd);
@@ -200,7 +194,7 @@ export const layerAutoPullPolicy = Layer.effect(
       ),
     };
   }),
-);
+).pipe(Layer.merge(AutoPullStatus.layerFetchState));
 
 function remoteRefreshFailureDelay(
   consecutiveFailures: number,
@@ -268,6 +262,7 @@ export const make = Effect.gen(function* () {
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   const autoPullPolicy = yield* VcsAutoPullPolicy;
   const autoPullStatus = yield* AutoPullStatus.AutoPullStatus;
+  const autoPullFetchState = yield* AutoPullStatus.AutoPullFetchState;
   const workflow = yield* GitWorkflowService.GitWorkflowService;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const fs = yield* FileSystem.FileSystem;
@@ -706,9 +701,7 @@ export const make = Effect.gen(function* () {
         return null;
       }
       if (remote.behindCount <= 0) {
-        yield* record(
-          AutoPullStatus.autoPullCurrencyOutcome(yield* autoPullPolicy.fetchState(cwd)),
-        );
+        yield* record(AutoPullStatus.autoPullCurrencyOutcome(yield* autoPullFetchState(cwd)));
         return null;
       }
 
