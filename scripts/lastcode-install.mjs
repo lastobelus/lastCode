@@ -46,73 +46,96 @@ export function renderLauncher(modulePath) {
   return `#!/bin/sh\n# ${INSTALL_MANAGED_MARKER}\nexec env MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.13.1 -- node ${shellQuote(modulePath)} "$@"\n`;
 }
 
-export function parseOptions(argv) {
-  let artifactsDirectory;
-  let dmgPath;
-  let install = false;
-  let uninstall = false;
-  for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    if (arg === "--") continue;
-    if (arg === "--install") install = true;
-    else if (arg === "--uninstall") uninstall = true;
-    else if (arg === "--artifacts") {
-      artifactsDirectory = argv[index + 1];
-      if (!artifactsDirectory) throw new Error("Missing value for --artifacts.");
-      index += 1;
-    } else if (arg === "-h" || arg === "--help") {
-      return { artifactsDirectory, dmgPath, help: true, install, uninstall };
-    } else if (arg.startsWith("-")) {
-      throw new Error(`Unknown argument '${arg}'.`);
-    } else if (dmgPath) {
-      throw new Error(`Unexpected second DMG path '${arg}'.`);
-    } else {
-      dmgPath = arg;
-    }
-  }
-  if (uninstall && (install || artifactsDirectory || dmgPath)) {
-    throw new Error("--uninstall cannot be combined with DMG or install options.");
-  }
-  return { artifactsDirectory, dmgPath, help: false, install, uninstall };
+function readOptionValue(argv, index, flag) {
+  const value = argv[index + 1];
+  if (!value) throw new Error(`Missing value for ${flag}.`);
+  return value;
 }
 
-export function parseHandoffOptions(argv) {
-  const options = {};
+function readDmgArgument(arg, previousPath) {
+  if (arg.startsWith("-")) throw new Error(`Unknown argument '${arg}'.`);
+  if (previousPath) throw new Error(`Unexpected second DMG path '${arg}'.`);
+  return arg;
+}
+
+export function parseOptions(argv) {
+  const options = {
+    artifactsDirectory: undefined,
+    dmgPath: undefined,
+    help: false,
+    install: false,
+    uninstall: false,
+  };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
-    if (
-      ![
-        "--dmg",
-        "--expected-sha256",
-        "--expected-version",
-        "--parent-pid",
-        "--ready-fd",
-        "--target",
-      ].includes(arg)
-    ) {
-      throw new Error(`Unknown handoff argument '${arg}'.`);
+    switch (arg) {
+      case "--":
+        break;
+      case "--install":
+        options.install = true;
+        break;
+      case "--uninstall":
+        options.uninstall = true;
+        break;
+      case "--artifacts":
+        options.artifactsDirectory = readOptionValue(argv, index, arg);
+        index += 1;
+        break;
+      case "-h":
+      case "--help":
+        options.help = true;
+        return options;
+      default:
+        options.dmgPath = readDmgArgument(arg, options.dmgPath);
     }
-    const value = argv[index + 1];
-    if (!value) throw new Error(`Missing value for ${arg}.`);
-    if (arg === "--dmg") options.dmgPath = NodePath.resolve(value);
-    else if (arg === "--expected-sha256") options.expectedSha256 = value;
-    else if (arg === "--expected-version") options.expectedVersion = value;
-    else if (arg === "--parent-pid") options.parentPid = Number.parseInt(value, 10);
-    else if (arg === "--ready-fd") options.readyFd = Number.parseInt(value, 10);
-    else options.targetPath = NodePath.resolve(value);
-    index += 1;
   }
+  const hasInstallOptions = options.install || options.artifactsDirectory || options.dmgPath;
+  if (options.uninstall && hasInstallOptions) {
+    throw new Error("--uninstall cannot be combined with DMG or install options.");
+  }
+  return options;
+}
+
+function parseDecimal(value) {
+  return Number.parseInt(value, 10);
+}
+
+const HANDOFF_FLAGS = new Map([
+  ["--dmg", ["dmgPath", (value) => NodePath.resolve(value)]],
+  ["--expected-sha256", ["expectedSha256"]],
+  ["--expected-version", ["expectedVersion"]],
+  ["--parent-pid", ["parentPid", parseDecimal]],
+  ["--ready-fd", ["readyFd", parseDecimal]],
+  ["--target", ["targetPath", (value) => NodePath.resolve(value)]],
+]);
+
+function requireHandoffInteger(value, minimum, flag) {
+  if (!Number.isSafeInteger(value) || value < minimum) {
+    throw new Error(`Missing or invalid ${flag}.`);
+  }
+}
+
+function validateHandoffOptions(options) {
   if (!options.dmgPath) throw new Error("Missing --dmg.");
   if (!/^[a-f0-9]{64}$/.test(options.expectedSha256 ?? "")) {
     throw new Error("Missing or invalid --expected-sha256.");
   }
   if (!options.expectedVersion) throw new Error("Missing --expected-version.");
-  if (!Number.isSafeInteger(options.parentPid) || options.parentPid <= 0) {
-    throw new Error("Missing or invalid --parent-pid.");
+  requireHandoffInteger(options.parentPid, 1, "--parent-pid");
+  requireHandoffInteger(options.readyFd, 3, "--ready-fd");
+}
+
+export function parseHandoffOptions(argv) {
+  const options = {};
+  for (let index = 0; index < argv.length; index += 2) {
+    const arg = argv[index];
+    const flag = HANDOFF_FLAGS.get(arg);
+    if (!flag) throw new Error(`Unknown handoff argument '${arg}'.`);
+    const [key, parse] = flag;
+    const value = readOptionValue(argv, index, arg);
+    options[key] = parse ? parse(value) : value;
   }
-  if (!Number.isSafeInteger(options.readyFd) || options.readyFd < 3) {
-    throw new Error("Missing or invalid --ready-fd.");
-  }
+  validateHandoffOptions(options);
   return { ...options, targetPath: options.targetPath ?? DEFAULT_APP_PATH };
 }
 
