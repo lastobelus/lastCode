@@ -242,7 +242,15 @@ it("offers an upward jump to a loaded message the list has never measured", asyn
   await expect.element(button).toHaveAttribute("data-last-user-message", "up");
   await button.click();
   await vi.waitFor(() => expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(false));
-  await expect.element(screen.getByText("My unmeasured instruction")).toBeVisible();
+  const target = screen.getByText("My unmeasured instruction");
+  await expect.element(target).toBeVisible();
+  const viewport = listRef.current!.getScrollableNode()!;
+  await vi.waitFor(() => {
+    const targetBounds = target.element().getBoundingClientRect();
+    const viewportBounds = viewport.getBoundingClientRect();
+    expect(targetBounds.bottom).toBeGreaterThan(viewportBounds.top);
+    expect(targetBounds.top).toBeLessThan(viewportBounds.bottom - 64);
+  });
   await expect.element(button).not.toBeInTheDocument();
   expect(jump.onLoad).not.toHaveBeenCalled();
 });
