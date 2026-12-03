@@ -266,6 +266,8 @@ vi.mock("react-native-reanimated", () => {
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
+    runOnJS: (callback: () => void) => callback,
+    useAnimatedReaction: () => {},
   };
 });
 vi.mock("react-native-safe-area-context", () => ({

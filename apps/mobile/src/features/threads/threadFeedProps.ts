@@ -21,10 +21,10 @@ import type { LayoutVariant } from "../../lib/layout";
 import type { ThreadFeedEntry, ThreadFeedLatestRun } from "../../lib/threadActivity";
 import type { SelectableMarkdownSkill } from "../../native/SelectableMarkdownText";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
+import type { LastUserMessageJump } from "./lastUserMessageNavigation";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import type { ThreadStatusLineModel } from "./thread-context-divider";
 import type { WorktreeSetupCardProps } from "./worktree-setup-card";
-import type { LastUserMessageJump } from "./useLastUserMessageJump";
 
 export interface ThreadFeedHistoryControls {
   readonly hasMoreHistory: boolean;
