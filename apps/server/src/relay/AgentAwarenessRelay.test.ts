@@ -245,6 +245,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     searchThread: () => Effect.die("unused"),
     searchThreadStream: () => Stream.empty,
     getThreadHistoryPage: () => Effect.die("unused"),
+    getLastUserMessageTarget: () => Effect.die("unused"),
     getTimelinePage: () => Effect.die("Unused timeline read"),
     getMessageCount: () => Effect.die("unused message count"),
     getRunCount: () => Effect.die("unused run count"),

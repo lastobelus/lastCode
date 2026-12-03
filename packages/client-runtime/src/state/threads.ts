@@ -46,6 +46,7 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
+import { createLastUserMessageTargetAtoms } from "./lastUserMessageTarget.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   restoreCachedProjectionVisibility,
@@ -809,7 +810,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Every row the timeline lacks is older than its lowest gap, so a jump asks from there.
     const gap =
       gapSeamItemId === undefined
-        ? detach
+        ? detach && range?.fromTop !== true
           ? gaps.at(-1)
           : undefined
         : gaps.find((candidate) => candidate.seamItemId === gapSeamItemId);
@@ -1366,9 +1367,13 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const stateAtom = (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+    family(threadKey({ environmentId, threadId }));
   return {
-    stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
-      family(threadKey({ environmentId, threadId })),
+    stateAtom,
+    lastUserMessageTargetAtom: createLastUserMessageTargetAtoms(runtime, (ref) =>
+      stateAtom(ref.environmentId, ref.threadId),
+    ),
   };
 }
 

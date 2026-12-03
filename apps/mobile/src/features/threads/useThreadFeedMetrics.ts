@@ -35,7 +35,7 @@ export function useThreadFeedMetrics(
     const metrics = threadFeedEndMetrics(state, {
       settling,
       ready,
-      jumping: !!props.jumpToMessageId,
+      jumping: !!(props.jumpToMessageId || props.lastUserMessage?.jump),
     });
     if (metrics.landed) setLandedListKey(feedThreadKey);
     onIsAtEndChange?.(metrics.atEnd);

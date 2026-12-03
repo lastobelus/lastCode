@@ -23,6 +23,10 @@
       "types": "./src/userMessage.ts",
       "import": "./src/userMessage.ts"
     },
+    "./lastUserMessage": {
+      "types": "./src/lastUserMessage.ts",
+      "import": "./src/lastUserMessage.ts"
+    },
     "./threadOwnership": {
       "types": "./src/threadOwnership.ts",
       "import": "./src/threadOwnership.ts"

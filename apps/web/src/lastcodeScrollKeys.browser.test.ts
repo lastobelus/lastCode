@@ -33,7 +33,9 @@ const FIXTURE = `
   <div style="position: absolute; left: 130px; top: 0; width: 150px; height: 300px">
     <section data-workspace-area="conversation" data-testid="conversation-area" tabindex="-1" style="height: 300px">
       <div data-testid="timeline" data-workspace-focus-default tabindex="-1" style="height: 300px; overflow-y: auto">
-        <div class="chat-markdown" style="height: 3000px; line-height: 20px">Messages</div>
+        <div class="chat-markdown" style="height: 3000px; line-height: 20px">
+          <div data-testid="landed-message" data-message-role="user" tabindex="-1">User message</div>
+        </div>
       </div>
     </section>
     <div data-workspace-area="composer" data-chat-composer-overlay="true" style="position: absolute; left: 0; right: 0; bottom: 0; height: 60px">
@@ -366,5 +368,18 @@ describe("LastCode scroll keys", () => {
       new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }),
     );
     expect(dom.press("PageDown").defaultPrevented).toBe(false);
+  });
+
+  it("pages the conversation by its visible height after a keyboard jump to a user message", () => {
+    using dom = setup();
+    const node = dom.get("timeline");
+    const timeline = attachTimelineViewport(node);
+    dom.stack.defer(() => timeline.dispose());
+    const message = dom.get("landed-message");
+    message.focus();
+    expect(dom.press("PageDown").defaultPrevented).toBe(true);
+    expect(node.scrollTop).toBe(300 - 60 - 20);
+    expect(document.activeElement).toBe(message);
+    expect(dom.press("ArrowDown").defaultPrevented).toBe(false);
   });
 });

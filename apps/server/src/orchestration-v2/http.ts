@@ -66,6 +66,11 @@ function isThreadNotFound(error: unknown): boolean {
   );
 }
 
+const failThreadHistoryRead = Effect.fnUntraced(function* (cause: unknown) {
+  if (isThreadNotFound(cause)) return yield* failEnvironmentNotFound("thread_not_found");
+  return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "orchestration",
@@ -382,17 +387,18 @@ export const layer = HttpApiBuilder.group(
                 args.query.compactIds === "1" ? { ...page, idTable: true as const } : page,
               ),
               traceLocalHandlerWork,
-              Effect.catch(
-                Effect.fnUntraced(function* (cause) {
-                  if (isThreadNotFound(cause))
-                    return yield* failEnvironmentNotFound("thread_not_found");
-                  return yield* failEnvironmentInternal(
-                    "orchestration_thread_history_failed",
-                    cause,
-                  );
-                }),
-              ),
+              Effect.catch(failThreadHistoryRead),
             );
+        }),
+      )
+      .handle(
+        "threadLastUserMessageTarget",
+        Effect.fn("environment.orchestration.threadLastUserMessageTarget")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* threadManagement
+            .getLastUserMessageTarget(args.params.threadId)
+            .pipe(traceLocalHandlerWork, Effect.catch(failThreadHistoryRead));
         }),
       );
   }),
