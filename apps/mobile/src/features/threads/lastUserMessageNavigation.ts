@@ -4,11 +4,19 @@ import {
   resolveLastUserMessageDirection,
   type LastUserMessageDirection,
 } from "@t3tools/client-runtime/state/last-user-message";
+import type { OrchestrationV2LastUserMessageTarget } from "@t3tools/contracts";
 
 type ListState = ReturnType<LegendListRef["getState"]>;
 type ListAnchor = NonNullable<ReturnType<LegendListRef["anchorVisibleContent"]>>;
 
 export type LastUserMessageBounds = { readonly y: number; readonly height: number };
+
+export interface LastUserMessageJump {
+  readonly target: OrchestrationV2LastUserMessageTarget;
+  readonly isCurrent: () => boolean;
+  readonly finish: (resumeFollow?: boolean) => void;
+  readonly mayResumeFollow: () => boolean;
+}
 
 export function lastUserMessageViewport(
   scrollLength: number,

@@ -19,18 +19,12 @@ import {
 import { type ThreadFeedEntry, threadFeedEntryMatchesSource } from "../../lib/threadActivity";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentThreadDetails, lastUserMessageTargetAtom } from "../../state/threads";
+import type { LastUserMessageJump } from "./lastUserMessageNavigation";
 import type { ThreadFeedHistoryControls } from "./threadFeedProps";
 import { pendingThreadMessageJump } from "./threadMessageJump";
 
 type Target = OrchestrationV2LastUserMessageTarget;
 const NO_TARGET = Atom.make<Target | null>(null);
-
-export interface LastUserMessageJump {
-  readonly target: Target;
-  readonly isCurrent: () => boolean;
-  readonly finish: (resumeFollow?: boolean) => void;
-  readonly mayResumeFollow: () => boolean;
-}
 
 export function useLastUserMessageJump(input: {
   readonly enabled: boolean;
