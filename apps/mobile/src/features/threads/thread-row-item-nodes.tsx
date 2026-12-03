@@ -1,7 +1,7 @@
 import { Pressable, View } from "react-native";
 import type { ReactNode } from "react";
 import type { SidebarRowToken } from "@t3tools/client-runtime/thread-row-layout";
-import type { ThreadRowItemContent } from "./thread-list-v2-items";
+import type { ThreadRowItemContent } from "./thread-row-lines";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
