@@ -5,14 +5,13 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import {
   DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES,
   DESKTOP_BROWSER_DOWNLOAD_CHUNK_BYTES,
-  DesktopBrowserCommand,
+  type DesktopBrowserCommand,
   DesktopBrowserTransportError,
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
-  DesktopBrowserEvent,
+  type DesktopBrowserEvent,
   type DesktopBrowserSurfaceRequest,
   type DesktopBrowserSurfaceResponse,
-  type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
   type DesktopBrowserPresentationInput,
   type DesktopBrowserRendererRequest,
@@ -30,7 +29,6 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { createNativeBrowserLifetime } from "./NativeBrowserLifetime.ts";
 import { createNativeThreadLinkNavigation } from "./NativeThreadLinkNavigation.ts";
@@ -38,6 +36,7 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import type { resolvePartitionScope } from "./BrowserProfileScope.ts";
+import { makeBoundedSurfaceCommand } from "./BrowserSurfaceCommandDeadline.ts";
 import {
   DESKTOP_BROWSER_EVENT_CHANNEL,
   DESKTOP_BROWSER_SURFACE_REQUEST_CHANNEL,
@@ -46,6 +45,13 @@ import {
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import {
+  browserTabEventKey,
+  createDesktopBrowserEnvironmentBindings,
+  createDesktopBrowserTransport,
+  recordCdpInput,
+  type ResolveDesktopBrowserProfile,
+} from "./DesktopBrowserTransport.ts";
+import {
   type FrameDetachWatch,
   type PointerRoute,
   routeKeysToFrame,
@@ -53,12 +59,7 @@ import {
   sendPageCommand,
 } from "./GuestInput.ts";
 
-const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
-const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
-const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-/** The same commands as above, by method, for the relay's sends. */
+/** Agent commands, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
@@ -78,30 +79,6 @@ const PAINT_NUDGE_IN_FLIGHT = 2;
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const ERR_ABORTED = -3;
 const SURFACE_LAYOUT_TIMEOUT_MS = 2_500;
-
-const BOUNDED_SURFACE_COMMANDS = new Set([
-  "Page.captureScreenshot",
-  "Page.getLayoutMetrics",
-  "DOMSnapshot.captureSnapshot",
-  "Page.startScreencast",
-  "Page.stopScreencast",
-]);
-
-class DesktopBrowserCommandError extends Schema.TaggedError<DesktopBrowserCommandError>()(
-  "DesktopBrowserCommandError",
-  {
-    method: Schema.String,
-    reason: Schema.Literals(["command-failed", "timeout"]),
-    timeoutMs: Schema.Number,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message() {
-    return this.reason === "timeout"
-      ? `Desktop browser ${this.method} exceeded its ${this.timeoutMs}ms deadline.`
-      : `Desktop browser ${this.method} failed: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
-  }
-}
 
 export interface DesktopBrowserTabKey {
   readonly threadId: string;
@@ -274,7 +251,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly events: Stream.Stream<Uint8Array>;
     readonly remoteEvents: Stream.Stream<{
       readonly desktopHostId: string;
-      readonly event: DesktopBrowserEventType;
+      readonly event: DesktopBrowserEvent;
     }>;
     readonly handleRemoteCommand: (input: {
       readonly desktopHostId: string;
@@ -284,9 +261,7 @@ export class DesktopBrowserHost extends Context.Service<
     readonly bindEnvironment: (
       desktopHostId: string,
       environmentId: string,
-      resolveProfile: (
-        profileId: string,
-      ) => Effect.Effect<ReturnType<typeof resolvePartitionScope>, DesktopBrowserTransportError>,
+      resolveProfile: ResolveDesktopBrowserProfile,
     ) => Effect.Effect<void, DesktopBrowserTransportError>;
     readonly setRootFactory: (
       create: (input: {
@@ -351,7 +326,7 @@ export const make = Effect.gen(function* () {
   const now = () => Number(clock.monotonicTimeNanosUnsafe()) / 1_000_000;
   const outbox = yield* PubSub.unbounded<{
     desktopHostId: string;
-    event: DesktopBrowserEventType;
+    event: DesktopBrowserEvent;
   }>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
@@ -367,52 +342,7 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
-  const context = yield* Effect.context<never>();
-  const runFork = Effect.runForkWith(context);
-  const runPromise = Effect.runPromiseWith(context);
-  /** Native capture and stream commands must settle before the server releases their surface. */
-  const sendBoundedSurfaceCommand = <T>(
-    tab: AttachedTab,
-    method: string,
-    send: (signal?: AbortSignal) => Promise<T>,
-  ): Promise<T> => {
-    if (!BOUNDED_SURFACE_COMMANDS.has(method)) return send();
-    const deadlines = [...tab.surfaceLeases.values()]
-      .map(({ deadline }) => deadline)
-      .filter((deadline) => deadline !== null);
-    const remainingMs = Math.max(
-      0,
-      Math.min(8000, ...deadlines.map((deadline) => deadline - now())),
-    );
-    // Leave the relay time to report failure before the server's request deadline releases the surface.
-    const timeoutMs =
-      deadlines.length === 0
-        ? remainingMs
-        : Math.max(0, remainingMs - Math.min(25, remainingMs / 10));
-    const timeout = () =>
-      Effect.fail(
-        new DesktopBrowserCommandError({ method, reason: "timeout", cause: null, timeoutMs }),
-      );
-    return runPromise(
-      timeoutMs <= 0
-        ? timeout()
-        : Effect.tryPromise({
-            try: (signal) => send(signal),
-            catch: (cause) =>
-              new DesktopBrowserCommandError({
-                method,
-                reason: "command-failed",
-                cause,
-                timeoutMs,
-              }),
-          }).pipe(
-            Effect.timeoutOrElse({
-              duration: timeoutMs,
-              orElse: timeout,
-            }),
-          ),
-    );
-  };
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
   let disposed = false;
   /** Threads whose agent turn runs, by the server's account. */
@@ -422,13 +352,7 @@ export const make = Effect.gen(function* () {
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const popups = new Map<string, NativePopup>();
-  const environmentBindings = new Map<
-    string,
-    {
-      readonly environmentId: string;
-      readonly resolveProfile: Parameters<DesktopBrowserHost["Service"]["bindEnvironment"]>[2];
-    }
-  >();
+  const environmentBindings = createDesktopBrowserEnvironmentBindings();
   let createRootWindow: Parameters<DesktopBrowserHost["Service"]["setRootFactory"]>[0] | undefined;
   const rootCreationLock = yield* Semaphore.make(1);
   const canceledCreations = new Set<string>();
@@ -440,7 +364,7 @@ export const make = Effect.gen(function* () {
     JSON.stringify([keyOf(key), requestId, profileId]);
   const presentedSlots = new Map<string, number>();
   const renderingSlots = new Map<string, number>();
-  const emit = (event: DesktopBrowserEventType, desktopHostId = "local") =>
+  const emit = (event: DesktopBrowserEvent, desktopHostId = "local") =>
     runFork(PubSub.publish(outbox, { desktopHostId, event }));
   let mainWindow: Electron.BrowserWindow | null = null;
   const sendThreadLink = (
@@ -1144,6 +1068,7 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const sendBoundedSurfaceCommand = yield* makeBoundedSurfaceCommand(now);
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     tab.cancelThreadLink();
@@ -1183,7 +1108,7 @@ export const make = Effect.gen(function* () {
       {
         send: async (method, params, sessionId, owner) => {
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          return sendBoundedSurfaceCommand(tab, method, (signal) => {
+          return sendBoundedSurfaceCommand(tab.surfaceLeases, method, (signal) => {
             // A child session's screencast is not the page's, such as a late one on a detached session.
             const stream =
               sessionId === undefined && method === "Page.startScreencast"
@@ -1415,8 +1340,7 @@ export const make = Effect.gen(function* () {
     for (const listener of listeners) listener();
     syncPainting(tab);
     setViewerSize(tab, null);
-    if (announced)
-      emit({ type: "detached", threadId: key.threadId, tabId: key.tabId }, key.desktopHostId);
+    if (announced) emit({ type: "detached", ...browserTabEventKey(key) }, key.desktopHostId);
   };
 
   const attach = (
@@ -1564,7 +1488,7 @@ export const make = Effect.gen(function* () {
       );
       const shown = shownTabs.get(id);
       if (shown !== undefined)
-        emit({ type: "shown", threadId: key.threadId, tabId: key.tabId, shown }, key.desktopHostId);
+        emit({ type: "shown", ...browserTabEventKey(key), shown }, key.desktopHostId);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -1614,7 +1538,7 @@ export const make = Effect.gen(function* () {
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
     if (tabs.get(id)?.stopWaiting === null)
-      emit({ type: "shown", threadId: key.threadId, tabId: key.tabId, shown }, key.desktopHostId);
+      emit({ type: "shown", ...browserTabEventKey(key), shown }, key.desktopHostId);
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -2507,9 +2431,7 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.size);
         return Effect.void;
       }
-      if (AGENT_INPUT_COMMAND.test(command.message))
-        tab.agentInputAt =
-          command.inputSource === "viewer" ? Number.NEGATIVE_INFINITY : performance.now();
+      recordCdpInput(tab, command);
       relayFor(tab).receive(command.message);
       return Effect.void;
     });
@@ -2582,42 +2504,18 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const transport = createDesktopBrowserTransport(outbox, announceAll("local"), handleCommand);
+
   return DesktopBrowserHost.of({
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
     viewerSizes: Stream.fromPubSub(viewerSizes),
-    bindEnvironment: Effect.fn("DesktopBrowserHost.bindEnvironment")(
-      (desktopHostId, environmentId, resolveProfile) =>
-        Effect.suspend(() => {
-          const existing = environmentBindings.get(desktopHostId);
-          if (existing !== undefined && existing.environmentId !== environmentId)
-            return Effect.fail(new DesktopBrowserTransportError({ reason: "host-unavailable" }));
-          environmentBindings.set(desktopHostId, { environmentId, resolveProfile });
-          return Effect.void;
-        }),
-    ),
+    bindEnvironment: environmentBindings.bindEnvironment,
     setRootFactory: (create) => {
       createRootWindow = create;
     },
-    // Subscribes before announcing, so no attach falls between the two.
-    events: Stream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(outbox);
-        yield* announceAll("local");
-        return Stream.fromSubscription(subscription);
-      }),
-    ).pipe(
-      Stream.filter((entry) => entry.desktopHostId === "local"),
-      Stream.tap(({ event }) =>
-        event.type === "profiles"
-          ? Effect.void.pipe(
-              Effect.withSpan("desktop.browser.dequeueProfiles", {
-                attributes: { requestId: event.requestId, desktopHostId: "local" },
-              }),
-            )
-          : Effect.void,
-      ),
-      Stream.map(({ event }) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
+    ...transport,
+    events: transport.events.pipe(
       Stream.ensuring(
         Effect.sync(() => {
           for (const tab of tabs.values()) {
@@ -2626,31 +2524,6 @@ export const make = Effect.gen(function* () {
         }),
       ),
     ),
-    remoteEvents: Stream.fromPubSub(outbox).pipe(
-      Stream.filter((entry) => entry.desktopHostId !== "local"),
-    ),
-    handleRemoteCommand: Effect.fn("DesktopBrowserHost.handleRemoteCommand")(
-      ({ desktopHostId, command }) =>
-        desktopHostId === "local" ? Effect.void : handleCommand(command, desktopHostId),
-    ),
-    handleCommandLine: Effect.fn("DesktopBrowserHost.handleCommandLine")((line) => {
-      const decoded = decodeCommand(line);
-      if (Option.isNone(decoded))
-        return Effect.void.pipe(Effect.withSpan("desktop.browser.invalidCommand"));
-      const command = decoded.value;
-      return command.type === "profiles" || command.type === "reconcileRoots"
-        ? Effect.void.pipe(
-            Effect.withSpan("desktop.browser.commandReceived", {
-              attributes: {
-                commandType: command.type,
-                ...(command.type === "profiles" ? { requestId: command.requestId } : {}),
-                desktopHostId: "local",
-              },
-            }),
-            Effect.andThen(handleCommand(command)),
-          )
-        : handleCommand(command);
-    }),
     attach,
     reserveTab,
     releaseReservation,
