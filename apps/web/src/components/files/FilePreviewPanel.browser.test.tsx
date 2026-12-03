@@ -1,6 +1,7 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
+  ProjectReadFileError,
   ThreadId,
   type ClientSettings,
   type ProjectReadFileResult,
@@ -21,6 +22,7 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
@@ -174,9 +176,9 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.readError?.message ?? null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
     isFile: true,
     refresh: state.fileRefresh,
@@ -222,6 +224,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
@@ -2226,7 +2229,7 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
   }
 });
 
-it("groups a truncated preview's byte count in the app language, not the browser's", async () => {
+it("updates an open preview's byte count, controls, and read error in the app language", async () => {
   using _settings = setup();
   const { persistence } = ensureLocalApi();
   let savedSettings: ClientSettings | null = null;
@@ -2259,6 +2262,26 @@ it("groups a truncated preview's byte count in the app language, not the browser
     });
     const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
+    const toggle = screen
+      .getByRole("button", { name: /^(Mermaid-Quelltext anzeigen|Show Mermaid source)$/ })
+      .element();
+    expect.soft(toggle).toHaveAttribute("aria-label", "Mermaid-Quelltext anzeigen");
+    await setLanguage("en");
+    expect.soft(toggle).toHaveAttribute("aria-label", "Show Mermaid source");
+
+    state.file = null;
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "missing.txt",
+      failure: "operation_failed",
+    });
+    await screen.rerender(<I18nProvider>{filePreview("missing.txt")}</I18nProvider>);
+    const error = screen.getByRole("alert");
+    expect(error.element().textContent).toContain("The file could not be accessed or read.");
+    await setLanguage("de");
+    expect
+      .soft(error.element().textContent)
+      .toContain("Auf die Datei konnte nicht zugegriffen werden");
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
