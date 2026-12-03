@@ -141,8 +141,6 @@ function TooltipPopup({
   sideOffset = 4,
   side = "top",
   variant = "default",
-  viewportPadding = "default",
-  animated = true,
   anchor,
   instantPosition = false,
   children,
@@ -152,8 +150,6 @@ function TooltipPopup({
   side?: TooltipPrimitive.Positioner.Props["side"];
   sideOffset?: TooltipPrimitive.Positioner.Props["sideOffset"];
   variant?: "default" | "glass" | "code";
-  viewportPadding?: "default" | "none";
-  animated?: boolean;
   anchor?: TooltipPrimitive.Positioner.Props["anchor"];
   /** Move to a new anchor at once rather than sliding from the previous one. */
   instantPosition?: boolean;
@@ -165,7 +161,7 @@ function TooltipPopup({
         anchor={anchor}
         side={side}
         sideOffset={sideOffset}
-        instantPosition={instantPosition || !animated}
+        instantPosition={instantPosition}
       >
         <TooltipPrimitive.Popup
           className={cn(
@@ -176,16 +172,12 @@ function TooltipPopup({
             variant === "code"
               ? "max-w-120 wrap-anywhere text-left font-mono text-[11px] leading-relaxed"
               : "max-w-80 wrap-anywhere whitespace-normal leading-snug",
-            !animated && "transition-none",
             className,
           )}
           data-slot="tooltip-popup"
           {...props}
         >
-          <div
-            className={cn("min-w-0", viewportPadding === "none" ? "p-0" : "px-2 py-1")}
-            data-slot="tooltip-viewport"
-          >
+          <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">
             {children}
           </div>
         </TooltipPrimitive.Popup>

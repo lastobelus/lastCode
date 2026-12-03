@@ -1,7 +1,6 @@
 {
   "58340a699c9ec941": "Sidochatt",
   "ee478f4526b4ca8f": "Tråd",
-  "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
   "246f4ced8ab2303e": "Hämta basgren",
   "3086508951da85a5": "Checka ut filer",
@@ -1943,6 +1942,146 @@
       }
     ]
   ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
   "d0318fa3dbd215cf": [
     [
       "attachments",
@@ -2560,6 +2699,10 @@
   "bbb06b41a032f146": "Körande subagenter",
   "62d0b7045746d0a3": "Tid och status",
   "064952735a6b1186": "Mellanrum",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "c2c58c0234355f79": "Subagent",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "Komprimerar innan cachen går ut…",
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
@@ -2639,7 +2782,10 @@
   "c987a6d0235cc6c4": "Den här enheten når inte T3 Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect kunde inte nå tunneln för ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code på ", ["host"], " godtog inte den här enheten"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": ["T3 Code på ", ["host"], " svarade inte"],
   "bb54c41bcdcd711b": [
     "Öppna Inställningar > Delning och åtkomst på ",
@@ -2702,15 +2848,25 @@
   "886730f4461ac81a": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera T3 Connect.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
-  "a13e24621d73dee1": [
-    "Den här enhetens inloggning till ",
+  "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
     ["host"],
-    " har gått ut eller återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
     ["host"],
-    "."
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
   ],
   "af6e26f55b8534f4": ["Se till att T3 Code körs på ", ["host"], "."],
-  "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "d794ec1b0592d85a": "Den här enheten",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
   "77cf0dd437e97fc8": ["T3 Code på ", ["host"]],
@@ -2853,6 +3009,7 @@
   "27a6b1d0f7d6626c": "Ny tråd",
   "65a50986c7272583": "Skrivskyddad",
   "9de35f14a75f98a8": "Du har kontrollen",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "Agenten har kontrollen",
   "d7e20b83b8345d80": "En annan tittare har kontrollen",
   "19dd7c79d1e9f4bd": "Tittar",
@@ -3247,6 +3404,39 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "Arkivstatus för länkade maskiner",
+  "7fecd7c77c5bf734": "Det finns inga länkade maskiner att kontrollera för den här tråden",
+  "29a7db6b2fe1459b": "Retry archive",
+  "d2f7ebad236077a5": "Försök återställa igen",
+  "356710416286ff44": "Arkivera också trådar du har skrivit i och deras undertrådar",
+  "d83b5f3a9fe1d145": "Om en länkad maskin inte är klar kan du kontrollera status eller försöka igen under Arkiverade trådar → Arkivstatus för länkade maskiner.",
+  "d99136a4ca38b013": "Åtkomst nekad",
+  "ef47c63b0e3dfad6": "Uppdatera den här datorn för att granska dess trådar",
+  "999ed2d945af36a0": "Inte längre länkad",
+  "8334b6f35fa0ba28": "Länken går nu till en annan maskin",
+  "81ace0ac2d60443f": "Arkivvalet har ändrats",
+  "2e64cc90d4775007": "Väntar",
+  "ef9d8dfb2af74ca5": "Blockerad",
+  "75a6bdec5d1f4eb2": "Behöver granskas",
+  "512c0fd8ae5f4b68": "Arkiverad",
+  "e77628b16b240545": "Återställd",
+  "3da73251e71a30f9": "Arkiv",
+  "30acc752519ca54c": "Skicka nu",
+  "5a880d5a7ba95979": "Hoppa över komprimering och skicka",
+  "d66108db9bc55611": "Flytta kommandot först",
+  "c42b42d5e30a0e5b": "Tillämpa mål (kan stoppa turen)",
+  "4fef0e5207bd5a12": "Begär sändning efter uppstart",
+  "5e0e283de648f186": "Pågående tur behöver inmatning",
+  "1d71de619ed453a1": "Förbereder arbetsträd",
+  "5fa69daed7481765": "Pågående tur startar",
+  "2e0aa10d69c720d1": "Pågående tur körs",
+  "4e02f974ba9ee999": "Leverantören kan inte styra pågående tur",
+  "0b796045ebca55cf": "Pågående tur avslutas",
+  "f9bd4a69092f25b6": "Kön är pausad",
+  "26690e6582440adc": "Väntar på start",
+  "fd117ab71018b980": "Nyss köad",
+  "df7fdfaf0c99e003": ["Köad i ", ["duration"]],
+  "5af7323b1455e9c8": "Sändning begärd",
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
@@ -3279,11 +3469,9 @@
   "94e485621988ab44": ["Sökväg: ", ["path"]],
   "ff56417bdb195448": ["Miljö: ", ["environment"]],
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
-  "883dcb0264d65bf1": "De trådarna och eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
-  "f8991a490732b907": "Eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
-  "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -3405,6 +3593,67 @@
   "0a85b907cb9dc873": "Klar",
   "7648cd8201317d85": "Misslyckades",
   "cfc3f175863ddf0f": "Stoppad",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "De här tillfälliga projekten och deras trådhistorik raderas. Mapparna och filerna finns kvar på disken. Avarkivering återställer dem inte.",
+  "d35e15e79ab8b8eb": "Namnlös tråd",
+  "5ecf4ad2b003c0c6": "Håll öppen",
+  "a64bf8a49e0b84ca": "Arbetar",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "Du har skrivit i den här tråden",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "Trådar som är markerade för arkivering arkiveras. De som fortfarande arbetar stoppas, och deras väntande godkännanden och köade meddelanden avbryts.",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "Trådar på länkade datorer förblir öppna.",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "Arkivera trådar",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "Det finns inget att granska på den här datorn",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": ["Läser in plugins för ", ["provider"]],
   "51922e4821d3a5fd": ["Startar MCP-servrar för ", ["provider"]],
   "c357fbf49a743a2a": ["Läser in hooks för ", ["provider"]],
@@ -3504,6 +3753,21 @@
   "b194c0c461e28712": ["Feedback skickad till OpenAI.\n\nTråd-ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Kunde inte skicka feedback till OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Ett fel uppstod.",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "0311ad49db915a1c": "Repon",
   "ffb70d35dc17a8fa": "Välj repon",
   "3b547051bce84063": "Inga repon",
@@ -3733,6 +3997,13 @@
   "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
+  "349269a196f4f10e": [
+    "Codex är hastighetsbegränsad (",
+    ["progress"],
+    ") · Nytt försök efter ",
+    ["duration"]
+  ],
+  "2df72e1a2d7b1fdc": "Codex modellleverantör begränsar antalet förfrågningar (HTTP 429).",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "9993eae2878cea04": "Komprimerar kontext",
@@ -5777,6 +6048,14 @@
   "41368b7c175d0079": "Öppna eller dela bilaga",
   "ccf2eaa2a0d8c2af": "Bilagan är inte tillgänglig. Återanslut och försök igen.",
   "d0014927278c92ef": "Källa",
+  "15594e98b4702a92": "Check read permission for the source and selected machines, or remove this reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
+  "f9c26ab7f31b864b": "Tråd",
+  "f966c20ff2e9ff3a": "Source",
+  "e796c428f6934b8b": "Availability",
   "88e62b27bfc8fb32": "utkast",
   "0fd616f271df36e3": "öppen",
   "d373676784a91203": "stängd",
@@ -5791,7 +6070,6 @@
   "b75ae5933cbf7748": "Stilar",
   "034d9f50add4b39b": "Fil",
   "2b4bba10fa47d233": "Sökväg",
-  "f9c26ab7f31b864b": "Tråd",
   "c14ef1651db95d7f": "Öppna tråd",
   "9387a8d2fa579d7d": "Dator",
   "4430660a0919afca": "Färdighet",
@@ -5969,7 +6247,6 @@
   "e9425ec49c42b470": "Tanke",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " till"],
   "571efb12978c1c17": ["Kontexten komprimerades efter ", ["age"], " inaktivitet"],
-  "c2c58c0234355f79": "Subagent",
   "812f4df4864ba0f4": "Kommando",
   "2f7cc468e7ae06d8": ["Ändrade ", ["fileName"]],
   "d4471bc42477dbff": "Sökte på webben",
@@ -6112,6 +6389,10 @@
   "78d84dfb70888176": "Miljöbegäran misslyckades.",
   "7ecfc36e54bf413d": "Meddelandet har redan startat. Din redigering finns kvar i inmatningsfältet.",
   "0bb45e49433354bd": "Meddelandet har redan startat, så redigeringen kastades.",
+  "9fd11a45bfe51f12": "Stopping all previews and processes…",
+  "e1f6ed4e2f930189": "All previews and processes stopped",
+  "847f42590c95b622": "Could not confirm previews and processes stopped",
+  "7c02129844ddc56a": [["count"], " stopping"],
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
@@ -6417,6 +6698,22 @@
   ],
   "d11234c744676a1e": ["Visa ", ["label"]],
   "7a1900b7ac10f58e": ["Öppna ", ["label"]],
+  "ff492a8b7bef5c9f": "its machine",
+  "c487703f49108958": [
+    "Attached thread unavailable. Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "31dec52c55b34010": [
+    "Attached thread unavailable. Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "e983e87b319623de": [
+    "Attached thread unavailable. Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "7c2deafa0f649acf": [
     "Ta bort bilagor från utkastet innan du återställer meddelandet. Meddelanden kan innehålla högst ",
     ["max"],
@@ -6512,6 +6809,21 @@
       }
     ]
   ],
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "452f59906fb9d03b": "Lägg till ett meddelande",
   "bbc3826324ee9807": "Ett köat meddelande får inte vara tomt.",
   "42e35a6d1296e101": "För många bilagor",
@@ -6528,6 +6840,7 @@
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "38e12614234123c2": "Det kan redan ha startat. Din redigering finns kvar i inmatningsfältet.",
   "6523120a122f473a": "För mycket kontext",
+  "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
   "13e193600720c760": "Sidochatten startades inte",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
@@ -6701,7 +7014,9 @@
   "d17f0d32825215a6": "Nyaste först",
   "fec209115d4b4c5c": "Äldsta först",
   "28c0be74dd5fad3b": "Uppdatera arkiverade trådar",
+  "2ed420c2d4519556": ["Restore ", ["title"], " and its archived thread family"],
   "da15b6249d6f5e8c": ["Avarkivera ", ["title"]],
+  "51be0c46cbfc88ed": "Restore family",
   "10cef7320fb0d0e9": "Avarkivera",
   "51be347f869ce7c8": "Prova en annan sökning eller miljö.",
   "4763a31cc2958f08": "Trådar du arkiverar visas här.",
@@ -6709,6 +7024,9 @@
   "e15dec65e9af7991": "Inga arkiverade trådar",
   "ef5fd3138f95f318": "Kunde inte läsa in alla arkiv",
   "26a8e439cedbce61": "Läser in arkivet...",
+  "487572ed0f8e7a6c": "Review",
+  "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
+  "dcc89ec4135da5fd": "Trådfamiljen har ändrats. Granska arkivbekräftelsen igen.",
   "b95d1b796e53bf8f": "Stäng webbläsaren",
   "08155183d8929aa3": "Bakåt",
   "31e04598b19a2d2d": "Adress",
@@ -7220,6 +7538,8 @@
   "393214c42bc1b7a0": "Ljudet kunde inte spelas upp. Försök igen eller spara det för att öppna i en annan app.",
   "8d035762fcba998e": "Tabellen är begränsad till de första 100 raderna och 30 kolumnerna. Källa visar resten.",
   "f21cba54359bc29e": "Filen kunde inte återges.",
+  "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
+  "e84dc5292fbdadf7": "The preview could not be restored. Tap the link to retry.",
   "21737fd15a710fa9": "Öppna fil",
   "d4f11bddd5433567": "Filens lösenord",
   "bbd1f0ff713dfe01": "Lås upp",
@@ -7258,7 +7578,6 @@
   "e97a2d246812a23c": "Bilden är inte tillgänglig",
   "d7b9e42894b5f221": "Förbereder bildförhandsvisning...",
   "1ab7e046a358fe79": "Miljö",
-  "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
   "39b2599ab56ad7c3": "Filen kan saknas, inte stödjas eller inte vara tillgänglig i den här miljön.",
   "0db4c2630cd8e7d9": "Förbereder förhandsvisning...",
   "4999654db9f660b2": "Tillbaka till dokumentet",
@@ -7443,6 +7762,21 @@
   "c690eb4cecfe1ee0": "Visa trådar från alla miljöer",
   "e5680bbaf9f83c44": "Projekt",
   "95777969dc4e701b": "Visa trådar från alla projekt",
+  "48d819eee122a20e": "Server update required",
+  "a2412ead2d9184c9": "Kunde inte arkivera tråden",
+  "cd15620d82aebb2b": "Tråden kunde inte arkiveras.",
+  "785b9bf07dac760a": "The archive owner is no longer available. Refresh the thread list before retrying.",
+  "1b38a951c3fdb028": "This thread is persistent. Remove its persistent protection before archiving it.",
+  "d20a11b52a5dd921": "Back",
+  "57a3fc414db4922a": "Review agent",
+  "c11f30de6787dae8": "Ask the agent",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "32ee2d4c0c7933ca": "Review before archiving",
+  "942d37aab93a9c3c": "Review family",
+  "aa503a2e88e7bebd": "Review agent work",
+  "45403e0b093408a9": "Next agent",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
+  "76a79fdd08201548": "Close",
   "a71dbfe78544267d": ["Ta bort ", ["title"]],
   "3f60320bf9dc8087": "Ta bort",
   "c9490daa2b447b64": "Kasta utkastet?",
@@ -7453,21 +7787,21 @@
   "4aaff4a18bbcecf1": "Ta bort",
   "05c448e34ad034e3": "Kunde inte ta bort den väntande uppgiften",
   "12a912f709be37d3": "Den väntande uppgiften kunde inte tas bort.",
-  "cd15620d82aebb2b": "Tråden kunde inte arkiveras.",
   "7ce1b1a6af4ca98c": "Tråden kunde inte avarkiveras.",
   "88bfd515a4849e8f": "Tråden kunde inte tas bort.",
   "aee4f63ebd0a7bc5": "Tråden kunde inte markeras som klar.",
   "57e709214d46e57b": "Tråden kunde inte markeras som ej klar.",
-  "a2412ead2d9184c9": "Kunde inte arkivera tråden",
   "042e6c3043feea7e": "Kunde inte avarkivera tråden",
   "909243eceb30cb0f": "Kunde inte markera tråden som klar",
   "285a81db1c306669": "Kunde inte markera tråden som ej klar",
   "aaf8d3347f250eb2": "Kunde inte ta bort tråden",
-  "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
-  "1bc98082547bea7b": "Tråden arbetar. Avbryt den först och försök sedan igen.",
   "c81f48a1488d2e78": "Ta bort tråden?",
-  "64030fb4a166c441": ["”", ["title"], "” tas bort permanent, inklusive dess terminalhistorik."],
+  "d048b0d28776c264": [
+    "“",
+    ["title"],
+    "” and any of its subagents, including archived ones, will be deleted; other forks and independent threads are kept. This cannot be undone."
+  ],
   "b380e2b9067dce82": "Ta bort",
   "62665fcc9d0035d5": "Kunde inte ångra lossningen",
   "462b43405ff77a6b": "Kunde inte ångra markeringen som klar",
@@ -7573,7 +7907,6 @@
   "39fa04dde0548693": "Redigera tilldelade",
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "29a923a7d62653b4": "stänger",
-  "d35e15e79ab8b8eb": "Namnlös tråd",
   "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
   "76a4114404a71d1e": "Någon",
   "ccb1bd8c7385aa66": "Läser in ärende",
@@ -7678,6 +8011,7 @@
   "e5303c69b96c06dc": "Granska ändringar",
   "d06b4f34bb41ab30": "Kopiera PR-länk eller tråd",
   "ee6c5844f9bfa854": "Dela med en gäst",
+  "37217296b2d03faf": "Flytta till projekt…",
   "338147cdb95ab166": "Fortsätt på en annan dator",
   "4e5476e3ca5fb3ab": ["Ny tråd · ", ["environment"]],
   "f101ed3586e8039c": "Stäng kommandopaletten",
@@ -7720,6 +8054,7 @@
   "b7dc7d87177ab427": "Projektet skapades men har inte nått den här enheten än. Det visas i projektlistan när anslutningen har kommit ikapp.",
   "f547f83be0bbe900": "Skapat utan en första commit",
   "9311d191093f2b50": ["Kunde inte skapa ", ["provider"], "-repot"],
+  "3b89afbe41e33667": "Sökväg till mappen",
   "ea5758af01cd62b9": "Starta eller återanslut en miljö innan du lägger till ett projekt.",
   "e0d8f72e5eb2c0a9": [["provider"], "-repo"],
   "50202720d8a9c7b6": "Klona från en fjärr-URL",
@@ -7743,6 +8078,9 @@
   "47d6ff1f1ce9259b": "Skapa projekt",
   "773b27e0db18f18e": "Lägg till befintligt projekt",
   "ba013365eeb16a3c": "Öppna en mapp eller klona ett repo",
+  "a2b6a9bf7a33afb7": "Byt projektmapp",
+  "e7bd97e7e42f893c": "Välj en arbetsmapp",
+  "39db243430e8a76e": "Använd mapp",
   "a0f6a0dbc5d114e1": "Ett meddelande väntar fortfarande på att skickas från den här enheten. Skicka eller kasta det först.",
   "36ece9a6a959f73c": "Det gick inte att starta kloningen.",
   "314c0ce228e82d6e": "Mål för kloning",
@@ -9362,6 +9700,9 @@
   "e0f68c2e11d6a0a1": "Startar om…",
   "2db0c95613f59c24": "App",
   "18040c4f55f3b533": "Version",
+  "b694104ea13ec147": "Project icons",
+  "e65550d232b06eb0": "Rounded project icons",
+  "68a7d36ec7e4b9cd": "Round favicon corners instead of preserving each icon's original shape.",
   "89607fc089432360": ["Rensa cache för ", ["environment"], "?"],
   "439396cf73bd66d6": "Detta tar bort offlinetrådar, servermetadata och cachade grenar för den här miljön. Den sparade anslutningen och autentiseringsuppgifterna påverkas inte.",
   "8c213eeb0e2cd68e": "Rensa cache",
@@ -9460,6 +9801,18 @@
   "10de548c96c85de5": "Returtangent",
   "06cd6b2977eca575": "Gäller inmatningsfältet när ett fysiskt tangentbord är anslutet.",
   "2d305326dda2e5da": "Systemstandard",
+  "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "6b5c95d1f04eefbe": "Environment pause is not supported by the selected environments.",
+  "27763bbf63ea526a": "Pause to go offline",
+  "045d29bd1deddf9c": "Show environment pause button",
+  "5f147cb22690653f": "Show pause and resume controls on this environment's Connections card.",
+  "8ee83c144379a3eb": [
+    "Applies to ",
+    ["environments"],
+    ". This setting applies to the whole environment."
+  ],
+  "fb103ba375700ac7": "This connection does not have permission to change settings on every selected environment.",
+  "7c785ec68fc205f5": "Saving…",
   "49cdf81a7cacba8c": "Juridiskt",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "da0dc475b7661db3": "Anpassning av flikar blir tillgänglig när det finns sex avsnitt, inklusive Inställningar.",
@@ -9660,7 +10013,6 @@
   "3a062e698b951ddc": "Projektet är inte tillgängligt",
   "ee4d104c54e60bd3": "Agenter",
   "6eefc4a4a2fea182": "Kod",
-  "3da73251e71a30f9": "Arkiv",
   "e0aa6fd386bfdbbc": "Ny tråd vid varje körning",
   "2c4a1f91841daf05": "En tråd, samma konversation",
   "f6073c3a3b8a7b7a": "En tråd, ny session",
@@ -9810,7 +10162,12 @@
     }
   ],
   "ad3fe30b154b130f": "Trådar",
+  "94263a5633bbe4cf": "Custom",
   "e6535d88f90039cc": "Ärv",
+  "cb202db1d23c43ae": "Use each environment's automatic cleanup rules.",
+  "f05020f0ca11f238": "Off",
+  "527e9e5118c78ef7": "Disable all automatic worktree and dependency cleanup for this project.",
+  "698c4b66b25c90e8": "Use this project's automatic cleanup rules.",
   "daf7725a67ee91fe": "Använd repots t3.json, eller initiera rekursivt.",
   "4f2415e4e64f745b": "Rekursivt",
   "ce56f2b3158d3b23": "Initiera även nästlade submoduler.",
@@ -9828,7 +10185,6 @@
   "4049cded13bd35e9": "Visa varje stycke eller kodblock när det är klart.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "1a4a8e845b1c3a17": "Välj ett projekt med en utcheckning i en ansluten miljö.",
-  "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
   "8a0d63098b57730b": "Standardarbetsyta",
   "87116d3aa4641da2": "Standardbehörigheter",
   "6e01051c277edcf0": "Strömning av svar",
@@ -9863,8 +10219,42 @@
   "cc219dda86f357ab": "Återuppta avbrutna trådar efter en uppdatering eller omstart.",
   "ed2b58aa84b4ca1c": "Håll vaken medan agenter arbetar",
   "6422aaf10e826a7a": "Hindra datorn från att gå i viloläge medan agenter arbetar. Att stänga locket på en bärbar dator försätter den ändå i viloläge.",
+  "ad35914203cbbcf8": "Automatic worktree cleanup",
+  "0033447e646087ce": "Worktree dependencies",
+  "0aa9a814847ee5cd": "Inactive days",
+  "bb23133af9f75962": "1 to 3650 days",
   "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
   "2e07ac73a545eb58": "Valda miljöer använder olika värden",
+  "f6349c7bc12ef520": [
+    "Select ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to change this project's dependency cleanup."
+  ],
+  "02fce5a5056b500a": "Update the selected environments to configure project worktree and dependency cleanup.",
+  "4e84af440058cc36": [
+    "Choose updated ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " environments to use dependency cleanup."
+  ],
+  "ad8ab6077a1d2586": [
+    "Update older servers to configure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "3c65f5fcf5915911": "Blandat",
   "373a91e6afc23b7b": [
     "Vissa inställningar hanteras av ",
@@ -10390,6 +10780,14 @@
   "a931b140eb11a189": "Avslutad",
   "3dd825618f648e2b": "Fel",
   "d541200967925ba0": "Inte startad",
+  "8882774bede97f94": "Could not cancel Action",
+  "48c399e14eaa7f1e": "The Project Action could not be cancelled.",
+  "6ff344a4a91e4f32": "Could not resume agent",
+  "e0065cfa821079c4": "Could not discard follow-up",
+  "f9fd0ef09698e475": "The interrupted Action follow-up could not be updated.",
+  "5d4b16777d8d0444": "Cancelling…",
+  "9a55179b52dd022d": "Discarding…",
+  "108445da994290ce": "Resuming…",
   "d8253f319a36de54": "Tokendelning med ChatGPT är aktiv",
   "38686ba99bc82e59": "ChatGPT-delning är på",
   "7aa72bb35c3ece19": "Berättigad användning använder ditt ChatGPT-abonnemang. Kreditinställningar och gränser hanteras i ChatGPT.",
@@ -10408,7 +10806,9 @@
   "918cd5477d0c0e9b": "Visa hela meddelandet",
   "9291d0f6e8eeb956": "Bildbibliotek",
   "bff221736dc3a885": "Välj filer",
+  "8952c7b5414527c2": "Add to message",
   "cfa7bb72203c70a8": "Lägg till bilaga",
+  "203a1db0f6e55a8e": "Common Prompts",
   "a1959ad320a84f28": "Kommandon",
   "3625049ca3119da9": "Färdigheter",
   "f7ac5250636f5042": "Omnämnanden",
@@ -10451,6 +10851,51 @@
   "36dae310b3c1b364": "Tillgängligt efter det första meddelandet",
   "cd33167e7c49cac0": "Åtgärden kräver en sparad tråd.",
   "bd011a70a5d3a000": "Kunde inte pulla",
+  "f5367df81d216e89": "The request failed. Try again.",
+  "ddd34bf2e7c3e4f2": ["Resume ", ["environment"]],
+  "9097ff73884fd961": ["Pause ", ["environment"]],
+  "4199451a0f652495": "Reconnect to check whether all work is quiet.",
+  "7c7b341d7d13cd99": "Could not check the environment. Reconnect or try again.",
+  "3d1269852c3ba0d1": "Checking the environment…",
+  "664a291a6ff05ded": "Resuming paused threads",
+  "cd754ae24ec253b7": [
+    "Sending “",
+    ["resume"],
+    "” to the threads that received Pause. Automatic thread wake-ups are back on."
+  ],
+  "391a560ceadf91fa": "Waiting for environment work to finish",
+  "fc0cc18dc51e4c25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ],
+    " remaining"
+  ],
+  "8327e8234ec51e5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " in this pause. You can resume at any time; only threads that got the pause message receive “",
+    ["resume"],
+    "”."
+  ],
+  "627d4f73a016d239": "Message not delivered.",
+  "fde3b1b75b543ad3": "Close",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "a48c9db9a533068d": "Resume",
+  "99d408235cb29c77": "Not paused.",
+  "78061839e2d45797": "All work is quiet. Ready to go offline.",
+  "3fb7792cdaf56507": "Automatic thread wake-ups are held until you resume.",
   "840a2c62208b6191": "Ta med konversationen",
   "3c1b66a2c683daa3": "Skicka",
   "931fd6b251190295": "Skicka inte",
@@ -10486,6 +10931,7 @@
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "d9209e3f3cade31a": ["Läs in ", ["title"], " igen"],
   "12f0890f800baa7a": "Sidan är inte tillgänglig",
+  "c057295727f318ca": [["action"], ", meddelande ", ["number"], " i kön"],
   "cbb0ab0547a749c5": "Endast läsning",
   "9240bd2df689ab30": "Läs projekt och trådar. Kan inte starta, skicka meddelanden eller ändra något.",
   "a6acbdd310cb0a6e": "Länka en dator till den här miljön",
@@ -10690,19 +11136,23 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Byter gren...",
-  "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
-  "e0739762afd0b0ff": [
-    "”",
-    ["title"],
-    "” finns på en annan dator. Byt tillbaka till dess dator eller ta bort den från utkastet."
-  ],
-  "53224e9bbdc3dd86": [
-    "”",
-    ["title"],
-    "” finns på en annan dator. Byt tillbaka till ",
+  "3dfcbf0c43b7deb5": "its machine",
+  "870de7af50ee8c77": [
+    "Check that you have read access to ",
     ["owner"],
-    " eller ta bort den från utkastet."
+    " and to the machine you're sending to."
   ],
+  "da76e93990788fa3": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to."
+  ],
+  "d9b2cf662eb1af9c": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending."
+  ],
+  "fef9230a39357622": "The reference is still in your draft.",
   "355c1fda8a1cc178": "Kunde inte köa uppgiften",
   "5ed58f4bd714f5b2": "Uppgiften kunde inte sparas i utkorgen.",
   "7787148f1b8bc2dd": "Vänta tills kloningen av projektet är klar.",
@@ -10850,6 +11300,30 @@
       "v": "v"
     }
   ],
+  "d5fd5f56baf253cd": "Prompt still saving",
+  "3e8d6c78185ffb31": "Discard unsaved changes?",
+  "b2b0196ed100a298": "Unsaved changes",
+  "b7134b98f1506d31": "Save your edits first, or close this sheet to discard them.",
+  "2ee32472e6dbc1d2": "Save this prompt before dismissing it.",
+  "0bd470faf10d4936": "Common prompts",
+  "aba0cb084ea3a520": "Search common prompts",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "ebacd801d685ee5a": "Undo",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "ca7ec1adc8753893": ["Insert ", ["title"]],
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "133fea641ae461d1": "New prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "36dbf313e95240ff": "Save prompt",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "aa2d8ae1f3bf073f": "No prompts found.",
+  "7b6cfb86fed9e38e": "Search",
+  "ea1a86e07636334b": "Edit",
+  "63c843a95aca6a76": "Finding common prompts…",
+  "57dcd2f806d27815": "Title",
+  "9a67c89d7eda7994": "Prompt",
+  "3383594cc6c9e207": "Select a prompt to edit.",
   "6000c9d9d237a5f1": "Ange en sökväg i arbetsytan",
   "0cd7bc65f49511c7": "Planen sparades i arbetsytan",
   "63dd1b5421a581ed": "Kunde inte spara planen",
@@ -10994,6 +11468,7 @@
   "2d70e3b344c65591": "Konversationen kunde inte visas",
   "84f4cf2931251360": "Skicka feedback för att avböja den här begäran",
   "071b8c1c6ac06f60": "Skicka ett meddelande för att avböja och styra om agenten",
+  "4cf9f622f256004d": "Arbetsmappen saknas",
   "3931dd33281646aa": "Startar uppgiften…",
   "1e4799a24780496c": "Kopiera promptlänk",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
@@ -11001,7 +11476,10 @@
   "c2cd1abeed1da46d": "Kontextkomprimering",
   "202218c66cf95127": "Skickat av T3 Code",
   "c37f986818531665": "Redigera väntande meddelande",
+  "de655c0e00232d70": "Copy original message",
   "de5331276861cb54": "Kopiera meddelande",
+  "61d3c10d2c2bef65": "The host home directory is unknown. Ask for an absolute file link.",
+  "d42b839c78dce066": "The workspace is unavailable, so this relative file link cannot be resolved.",
   "afe99176d9110617": "Forka från det här svaret",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
   "df92dd799e6892c1": "Kunde inte bekräfta forken",
@@ -11027,6 +11505,7 @@
   "ea335a9d9bd63e36": ["Automatisering: ", ["summary"]],
   "1594d4e86e1d316e": "Dubbeltryck för att dölja prompten.",
   "11758500a6495dbb": "Dubbeltryck för att visa prompten.",
+  "437ec8e933af9bc1": "Copy automation message",
   "db44555e00604086": ["Har arbetat i ", ["duration"]],
   "bb39394924cd6ba0": "Kunde inte läsa in arbetet. Tryck för att försöka igen.",
   "30bc625b0f991ee2": [["label"], " (inte tillgänglig)"],
@@ -11047,6 +11526,7 @@
   "ded43a280aed9f20": "Öppna tråd",
   "5097fdc4275cdf52": "Automatisering",
   "7635dd64bbbe10ec": "Öppna automatisering",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "9971ae2cae1008af": "Kontrollerar status",
   "040125bbae5057f0": "Inte ett repo",
   "fbbe7bcdb2d3a858": [
@@ -11239,16 +11719,16 @@
   "4fb2612d7b539d95": "Kunde inte återuppta kön",
   "509a461bc24d0107": "Bilagor",
   "a4a5a4c55a65e00d": ["Åtgärder för köat meddelande ", ["number"]],
-  "30acc752519ca54c": "Skicka nu",
   "d6b87a22ba495d54": "Redigera",
   "7e1dfa006cfc266b": "Ta bort",
   "88fd7892a67d9bac": "Öppnar meddelandet i inmatningsfältet för redigering",
   "79dc8f0e03d92a29": "Redigeras",
-  "b5e9dcc6e500bf20": ["Skicka nu, köat meddelande ", ["number"]],
   "9ebb6f7648b9bd30": "Köade",
   "2ef0a0cae25e2ffd": "Kön är pausad",
   "62180f6d3648fd2f": "Inga meddelanden väntar i kön.",
-  "d506b798402041ab": "Skicka nu",
+  "e544353b2d8a5979": "Opening…",
+  "f4e6817faebc0e5d": "Dismiss",
+  "9f1563b5c7761ba8": "Could not recover this run.",
   "93588122692ad0be": "Öppnar tråden…",
   "9950fe1527269349": "Miljön är inte tillagd",
   "1ff116090cdf42cb": "Lägg till den för att öppna tråden.",
@@ -11354,6 +11834,16 @@
   ],
   "ad759f5617a56aad": "Dess tråd är inte tillgänglig än",
   "2a61b633ec5035a5": "Inga agenter än",
+  "16b4c53c12aac779": "Välj mapp",
+  "73ec94623d406aa9": "Fortsätt utan projekt",
+  "82bae19370780d87": "Kontrollera igen",
+  "498701a5b08b60f0": "Flytta tråden till ett projekt",
+  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
+  "6984eaf8ef935d1e": "Flytta tråd",
+  "0ee67c40e79362f8": "Arbetsmappen saknas",
+  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
+  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
+  "6837963e9a802a65": "Nuvarande mapp",
   "d78f456d2f703d4b": ["Återupptas ", ["date"], "."],
   "d9bd02973d2041d5": ["Återställdes ", ["date"], "."],
   "08dda9f2f412fd4b": ["Återställs ", ["date"], "."],
@@ -11414,6 +11904,16 @@
   "a30f05c0c2a88f23": ["Kunde inte ansluta till ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " är inte ansluten"],
   "62ded9fcbceb5b7b": [["name"], " (gäst)"],
+  "12047c170c0667e5": "Incoming message",
+  "508e313cc87522f0": [["preview"], ". ", ["attachments"]],
+  "8d00fc415b4304ba": ["Summarizing. ", ["preview"]],
+  "07ba64a85b6659a0": "Collapse message.",
+  "ced060171976cfcf": "Expand to read the full summary or original message.",
+  "19a04743a0c051ad": "Expand to read the original message.",
+  "8bb63bb2ffc21feb": "Hide original message",
+  "775e7be94f3ceff2": "Show original message",
+  "99edf3e32ce768f4": "Hide original",
+  "5cd3ae630e2f8c9a": "Show original",
   "e89422a28c0fd585": "Det delade innehållet finns inte längre i inkorgen.",
   "b0a1dc7cdfcb3222": "Serverns stöd för bilagor läses fortfarande in.",
   "d8a3d4a23e206230": [
@@ -11467,11 +11967,14 @@
   "f2c2d92538d121a6": "Misslyckades",
   "9a8534c8e2ca9b28": "Begränsad",
   "52faf41995975ee3": "Klar",
+  "33db9717f03232b4": "Oläst",
   "ceaaa8a697aee9fd": "Mål",
   "768276567a03861e": "Markera som klar",
   "52bae2226f9ab016": "Ta bort",
   "b4ed06cfd051c3f4": "Väck tråd",
   "d49a2e7210b8429e": "Arkivera",
+  "64be0eb1323e1e16": "Retry",
+  "d5a370c1b2c7f1f9": "Keep worktree",
   "d5b0e09ba936e07b": "Arbetar",
   "d6b473a058bd2034": [
     [
@@ -11510,6 +12013,24 @@
   "212c7a5ff1b4dcb4": "Fäller ihop de klara trådarna.",
   "09c38219cc596953": "Fäller ut de klara trådarna.",
   "e7de49df44a55333": "Kasta",
+  "12baf3bb9e05b579": "Action",
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
+  "f8dece01a9ee9858": "This failed archive changed. Review the conversation before retrying it.",
+  "19111dd784d328e6": "This failed archive changed. Review the conversation before dismissing it.",
+  "0b428c85a684f98a": "Could not update persistent thread",
+  "55521f2600d7ae59": "The persistent thread could not be updated.",
+  "171d2709f350ac24": "Could not stop all previews and processes",
+  "8c4b27c0f7d64f49": "The previews and processes could not be stopped.",
+  "8da87104721a1055": "Could not retry worktree cleanup",
+  "e397910fc962d72b": "The worktree cleanup could not be retried.",
+  "706a89993f8b8654": "Keep worktree?",
+  "9de34938feef3f95": [
+    ["product"],
+    " will stop trying to remove this worktree. You can remove it manually later."
+  ],
+  "98c9441264655863": "Cancel",
+  "69919bdf2472ecf7": "Could not keep worktree",
+  "2f22cc3b8b7ffbf5": "The worktree cleanup could not be dismissed.",
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
   "3b5b5a99c61ce092": "Väckt",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
@@ -11519,7 +12040,6 @@
   "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
   "9391c14f43d2300f": "Väntar på synkronisering",
   "9842880493c5d4b3": "Väntar",
-  "a64bf8a49e0b84ca": "Arbetar",
   "9b51a3499fc09585": "Anpassat…",
   "44cce1ae2a0c6181": "Ordna trådar…",
   "08a29ac62ed7b44d": "Lossa",
@@ -11530,8 +12050,10 @@
   "675a7f43fe2f3eea": "Byt namn",
   "9d28d58651b90271": "Markera som oläst",
   "be9c6f9e4e9bd781": "Gör om till projekt",
+  "da1ec0dce02afe42": ["Cancel ", ["actionName"]],
   "646a8bc95b317f8c": "Kopiera tråd",
   "90b4f7b247511d54": "Kopiera tråd-id",
+  "212acd0557abc175": "Stop all previews & processes",
   "ac0e7f48d9a9bd7e": "Snooza",
   "76381aba1fa60acd": "Försök kopiera tråden igen.",
   "feb74aaaa671c005": "Den snooze-tiden har passerat. Välj en annan tid.",
@@ -11549,11 +12071,24 @@
   "612d4933262f05d8": "Öppnar tråden. Svep åt vänster för att markera som klar.",
   "b24786c2d168ef2b": "Öppnar tråden. Svep åt vänster för att markera som klar eller snooza.",
   "b457763e63509c34": ["Välj när ", ["title"], " ska snoozas"],
+  "037d64439e9a3b26": ["Retry archive ", ["title"]],
   "898d04352debc06e": "Öppnar tråden",
+  "1118a0e1ee025987": "Opens the thread. Swipe left for wake and retry archive actions.",
+  "e9ced256d3ed42bb": "Opens the thread. Swipe left for wake and archive actions.",
+  "792776d457271655": "Opens the thread. Swipe left for un-settle and retry archive actions.",
+  "58861367f0733a65": "Opens the thread. Swipe left for un-settle and archive actions.",
+  "292ec3e76251f750": "Opens the thread. Swipe left for settle and retry archive actions.",
+  "9c919e825dee407a": "Opens the thread. Swipe left for settle and archive actions.",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
+  "ffde9f28db3a5bd9": "Thread unavailable. Long-press for worktree recovery actions",
+  "f66a00c4f290d183": "Persistent thread. Long-press to disable persistence",
   "a94f4f487f873c7c": "Utkast",
   "79e1c2414afe8ab5": "Skickas vid återanslutning",
   "b0ee53f27b5d15c8": ["Ny tråd på ", ["branch"]],
   "ab1555e69ea98628": "Ny tråd på gren",
+  "edd144ee5929d2fc": [["action"], " (disable persistence first)"],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
   "b5c3f1ccd2e94ddb": "Du:",
   "94b8ad6efba40687": "Agent:",
   "b88b311fbef74019": "Övervakat",
@@ -11564,6 +12099,14 @@
   "9fcf43f2644e7fe9": "Leverantörer som stöder det godkänner rutinåtgärder; andra frågar fortfarande.",
   "782f53e41d8cb118": "Full åtkomst",
   "6420d1b544e25bc0": "Tillåt kommandon och ändringar utan att fråga.",
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "d80c94b6e3daa949": "Deleting",
+  "57d4035a581a2fbd": "Needs Approval",
+  "1fa6718f54a57470": "Awaiting Input",
+  "1906b580fc086ade": "Connecting",
+  "e8cf9530c4cbb6c4": "Error",
+  "6268469827bc3657": "Plan Ready",
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Leverantörshanterad agent",
   "3c857a9759c68dc6": "Genererar om…",
@@ -11621,6 +12164,8 @@
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
   "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "df4264a13829e7f0": "Läser in meddelanden…",
+  "c9be47a5382f01c5": "Archive (update server first)",
+  "097bc150a0c768a0": "Dismiss archive failure",
   "99176868269d7231": "Mer",
   "d45dc451f6f567a2": "Ordna",
   "ed12ae36a17a12b7": [
@@ -11645,6 +12190,9 @@
   "fc03ea4f0b8998b7": "Samma som /side",
   "1569c234ac53787a": "Starta en ny session",
   "1dababaacd5f2de7": "Pull requests är inte tillgängliga för det här projektet.",
+  "9ae6e7372c6272c1": "Type at least two characters to search more threads.",
+  "226ffa3a8205dbce": "Some environments could not be searched. Results may be incomplete.",
+  "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
   "4c363d865e9f082e": "Välj ett projekt",
   "3b9a568cd929340c": [
     [
@@ -12157,6 +12705,30 @@
   "ae256243ff39801c": "Ett arbetsflöde knyter ihop agenter, kod, scheman och frågor till dig i en enda körning som överlever omstarter. Skriv ett på din dator, under Arbetsflöden och sedan Definitioner.",
   "4a5656545d7afcc7": "Alla typer",
   "4ac409f8bf70ce6e": "Övrigt",
+  "8de9bc82928420cc": "Thread tags on this device",
+  "cd5534e544f8db6c": "Tags button in thread header",
+  "c46a12e0dbb45c1a": "Add and remove this thread's tags from the header. Turning this off keeps tags.",
+  "c4e9525566df1c65": "Sidebar tag filter",
+  "7abf3853cc4190e9": "Filter threads by tag. A parent tag also shows its nested tags. Turning this off shows the full list and keeps tags.",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
+  "03b2c76d954826ef": "Thread tags",
+  "861a6e21a86d725d": "Filter by tag",
+  "aa2cef02fa5b9b59": "Search tags",
+  "c22b4549c50064c8": "Clear tag search",
+  "a05fca9b64b5028d": "Find or add a tag",
+  "2fc54e939a5b333f": "Find a tag",
+  "fc43bbcca0a8829f": ["Remove #", ["tag"]],
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "9f4df12005584ef5": "Loading tags…",
+  "c75e01e5485ac67b": "No matching tags.",
+  "64ad0290dcb34802": "No tags yet.",
+  "015376536340cb74": ["#", ["tag"], " and nested tags"],
+  "83272dc8934f2ce8": "Clear tag filter",
+  "96d29102aa9cd7c9": "Could not search every connection. Results may be incomplete.",
+  "6cb049118fad473a": "Finding threads…",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "76fb70f5a527746c": "No threads with this tag.",
+  "0329fab4b2274e62": "Could not load tags from every connection. This list may be incomplete.",
   "1cddd78588e82fc5": "Chattar",
   "e680f3baa388d993": "Sök ärenden",
   "f86e230035fbc5eb": "Filtrera ärenden",
@@ -12343,10 +12915,41 @@
   "ff4857d648aecb3d": "Anslut",
   "15c195c21d74e854": [["scope"], " i ", ["tracker"], " för ", ["project"]],
   "08cbda46f4044edb": "Inte kopplad",
+  "870be729cc9be853": "Automatic",
+  "e065e598dfb7657e": ["Use free local capacity, otherwise defer to ", ["host"], "."],
+  "db32e819087237f3": "Always local",
+  "39e0185db588f0b7": ["Wait for local capacity before running ", ["check"], "."],
+  "a2990d58695f45b2": [["host"], " only"],
+  "b41e47ad38022656": ["Skip local ", ["check"], " and use ", ["host"], " checks."],
+  "60976a57d38884ae": "Concurrent CI runs",
+  "a5450267001ff7fb": ["Automatic defers to ", ["host"], " when busy; explicit local runs wait."],
+  "ab371fa2305f581b": "Decrease concurrent CI runs",
+  "24af72129e3b7d1f": "Increase concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "8182458d005f36d2": "Packages checked in parallel within each run.",
+  "98f33975c9bb97c1": "Decrease packages checked at once",
+  "ddd972f1617c8512": "Increase packages checked at once",
+  "fdf1919f1eb9060f": [["language"], " compiler CPU limit"],
+  "ed11ced48296276f": ["Native ", ["language"], " compiler CPU parallelism within each run."],
+  "c921de065935ca89": ["Decrease ", ["language"], " compiler cpu limit"],
+  "5e7b0bfe0e3e660b": ["Increase ", ["language"], " compiler cpu limit"],
+  "0566f56b6f7edc7f": "Local CI",
+  "148e7cb56b96926d": [["check"], " mode · Mixed"],
+  "67338a185832a1cc": [["check"], " mode"],
+  "5e09008ff74eeec0": [["host"], " checks remain required to merge."],
+  "e1dc0285351926a4": "Mixed",
+  "ca5bb20635db76ca": "Background CI priority",
+  "06b873760f3b9c77": "Use a lower CPU priority to keep the app responsive. Applies to new runs.",
+  "f0c36ae5ffaf60e2": "Mixed",
+  "847cbb07a997ef38": "Inactive days before worktree dependency cleanup",
+  "6d59f02d3fac2774": "Enter 1 to 3650 days, then tap Save.",
+  "d95bbf535aff0286": "Save dependency retention days",
+  "f3287c4ed3bdb117": "Save",
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "Vad ska agenten göra varje gång?",
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Ändra ordning på ", ["item"]],
+  "5517dfe58a4742e8": "Filter settings environments",
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
   "2cc08647bf57a097": [
     [
@@ -12432,6 +13035,12 @@
   ],
   "052f42fe57914893": "Installera i en organisation",
   "e3a01750ea5d09a5": ["Ange ", ["code"]],
+  "0c15b603f1fb484a": "Minuter mellan städningar",
+  "d80dccf84ca5d18d": "Växla vad som städas",
+  "ecfa0c626256c2c2": "Städa beroenden och byggfiler vid en körning och resten vid nästa.",
+  "edd07be2019a0419": "Vänta på Time Machine",
+  "cfa956d91108181a": "Vänta med automatisk städning tills Time Machine har säkerhetskopierat klart.",
+  "9f4616b3c5b84414": "Automatisk städning",
   "7ff599ce2f4147af": "Grenar och worktrees",
   "bd6c96d9e7947515": "Ny gren",
   "7b43c9e41d7bb5eb": "Namn på ny gren",
@@ -12667,20 +13276,8 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Verktygsanrop i chatten",
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "37217296b2d03faf": "Flytta till projekt…",
-  "3b89afbe41e33667": "Sökväg till mappen",
-  "a2b6a9bf7a33afb7": "Byt projektmapp",
-  "e7bd97e7e42f893c": "Välj en arbetsmapp",
-  "39db243430e8a76e": "Använd mapp",
-  "4cf9f622f256004d": "Arbetsmappen saknas",
-  "16b4c53c12aac779": "Välj mapp",
-  "73ec94623d406aa9": "Fortsätt utan projekt",
-  "82bae19370780d87": "Kontrollera igen",
-  "498701a5b08b60f0": "Flytta tråden till ett projekt",
-  "fcd156036dc2d6e9": "Det gick inte att byta arbetsyta.",
-  "6984eaf8ef935d1e": "Flytta tråd",
-  "0ee67c40e79362f8": "Arbetsmappen saknas",
-  "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
-  "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
-  "6837963e9a802a65": "Nuvarande mapp"
+  "fc96d553515f4515": "Hoppa till det senaste användarmeddelandet",
+  "607cd9cb391252b3": "Ovanför det synliga området",
+  "7dfbc7644edbdfe2": "Nedanför det synliga området",
+  "83690272e2be1308": "Senaste användarmeddelandet"
 }

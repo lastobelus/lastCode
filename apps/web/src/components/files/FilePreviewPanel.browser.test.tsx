@@ -1,6 +1,7 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import {
   EnvironmentId,
+  ProjectReadFileError,
   ThreadId,
   type ClientSettings,
   type ProjectReadFileResult,
@@ -9,7 +10,7 @@ import { AsyncResult } from "effect/reactivity";
 import JSZip from "jszip";
 import { StrictMode, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import appCss from "~/index.css?inline";
 import { isMacPlatform } from "~/lib/utils";
@@ -21,6 +22,7 @@ import {
 
 const state = vi.hoisted(() => ({
   file: null as ProjectReadFileResult | null,
+  readError: null as ProjectReadFileError | null,
   fileRefresh: vi.fn(),
   optimistic: null as ProjectReadFileResult | null,
   writeFile: vi.fn(),
@@ -47,7 +49,12 @@ vi.mock(import("~/state/session"), async (original) => ({
 }));
 vi.mock(import("~/state/filesystem"), async (original) => ({
   ...(await original()),
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({
+    canReadFiles: true,
+    canReadThreadFiles: true,
+    isPending: false,
+    error: null,
+  }),
 }));
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -169,9 +176,9 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
   ...(await original()),
   useProjectFileQuery: () => ({
     data: state.file,
-    error: null,
+    error: state.readError?.message ?? null,
     isPending: false,
-    readError: null,
+    readError: state.readError,
     isNotFile: false,
     isFile: true,
     refresh: state.fileRefresh,
@@ -191,6 +198,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import {
   __resetClientSettingsPersistenceForTests,
+  ensureClientSettingsHydrated,
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
@@ -216,6 +224,7 @@ function setup() {
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
   state.file = null;
+  state.readError = null;
   state.fileRefresh.mockReset();
   state.optimistic = null;
   state.assetUrl = { _tag: "Loading" };
@@ -652,7 +661,9 @@ describe("source file scroll", () => {
       label: "keeps a downward drag whose anchor stays mounted across a window shift",
       startLine: 65,
       initialScrollLine: 65,
+      intermediateScrollLine: 115,
       direction: "down" as const,
+      targetScrollLine: 225,
       targetFirstMounted: 101,
       expectedIncludedLine: 121,
     },
@@ -660,7 +671,9 @@ describe("source file scroll", () => {
       label: "keeps a downward drag whose anchor unmounts on a window shift",
       startLine: 5,
       initialScrollLine: null,
+      intermediateScrollLine: null,
       direction: "down" as const,
+      targetScrollLine: 225,
       targetFirstMounted: 101,
       expectedIncludedLine: 121,
     },
@@ -668,7 +681,9 @@ describe("source file scroll", () => {
       label: "keeps an upward drag whose anchor unmounts on a window shift",
       startLine: 385,
       initialScrollLine: 385,
+      intermediateScrollLine: null,
       direction: "up" as const,
+      targetScrollLine: 270,
       targetFirstMounted: 201,
       expectedIncludedLine: 290,
     },
@@ -678,10 +693,18 @@ describe("source file scroll", () => {
       label,
       startLine,
       initialScrollLine,
+      intermediateScrollLine,
       direction,
+      targetScrollLine,
       targetFirstMounted,
       expectedIncludedLine,
     }) => {
+      const { innerWidth, innerHeight } = window;
+      await using _viewport = {
+        [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight),
+      };
+      // Leave room for the held pointer above and below the editor inside the test frame.
+      await page.viewport(800, 600);
       using _settings = setup();
       localStorage.setItem("t3code.renderMarkdown", "false");
       const style = document.createElement("style");
@@ -700,42 +723,43 @@ describe("source file scroll", () => {
       };
 
       await using screen = await render(
-        <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
-          {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
-          {filePreview("notes.md", null, null, { environmentId, threadId: ThreadId.make(label) })}
+        <div style={{ paddingBlock: 64 }}>
+          <div style={{ width: 560, height: 400, display: "flex", flexDirection: "column" }}>
+            {/* Each case gets its own thread so it does not resume the previous case's scroll. */}
+            {filePreview("notes.md", null, null, { environmentId, threadId: ThreadId.make(label) })}
+          </div>
         </div>,
       );
 
       const shadowRoot = () => screen.container.querySelector("diffs-container")?.shadowRoot;
-      const rows = () => shadowRoot()?.querySelectorAll<HTMLElement>("[data-line]") ?? [];
+      const row = (line: number) =>
+        shadowRoot()?.querySelector<HTMLElement>(`[data-line="${line}"]`) ?? undefined;
+      const firstMountedLine = () =>
+        Number(shadowRoot()?.querySelector("[data-line]")?.getAttribute("data-line") ?? undefined);
       await vi.waitFor(() =>
-        expect(
-          shadowRoot()?.querySelector('[data-content][contenteditable="true"]'),
-        ).not.toBeNull(),
+        expect(shadowRoot()?.querySelector('[data-content][contenteditable="true"]')).toBeTruthy(),
       );
 
       const scroller = screen.container.querySelector<HTMLElement>(".file-preview-virtualizer")!;
       if (initialScrollLine !== null) {
+        await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
         if (direction === "up") {
-          await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(5000));
           scroller.scrollTop = scroller.scrollHeight;
-          await vi.waitFor(() =>
-            expect(
-              [...rows()].some((row) => row.getAttribute("data-line") === String(startLine)),
-            ).toBe(true),
-          );
+        } else {
+          // The first virtual window can end before the anchor. The fixture has uniform rows.
+          const rowHeight = row(1)?.getBoundingClientRect().height ?? 0;
+          expect(rowHeight).toBeGreaterThan(0);
+          scroller.scrollTop = (initialScrollLine - 1) * rowHeight;
         }
-        const target = [...rows()].find(
-          (row) => row.getAttribute("data-line") === String(initialScrollLine),
-        );
-        expect(target).toBeDefined();
-        target!.scrollIntoView({ block: direction === "up" ? "end" : "start" });
+        await vi.waitFor(() => expect(row(initialScrollLine)).toBeDefined());
+        const targetRect = row(initialScrollLine)!.getBoundingClientRect();
+        const viewport = scroller.getBoundingClientRect();
+        scroller.scrollTop +=
+          direction === "up" ? targetRect.bottom - viewport.bottom : targetRect.top - viewport.top;
         await vi.waitFor(() => expect(scroller.scrollTop).toBeGreaterThan(0));
       }
 
-      const startRow = [...rows()].find(
-        (row) => row.getAttribute("data-line") === String(startLine),
-      );
+      const startRow = row(startLine);
       expect(startRow).toBeDefined();
       const startRect = startRow!.getBoundingClientRect();
       const scrollerRect = scroller.getBoundingClientRect();
@@ -753,23 +777,51 @@ describe("source file scroll", () => {
         });
 
       const startX = direction === "up" ? startRect.left + 140 : startRect.left + 2;
-      // The editor records the drag anchor on the press's selectionchange; drag only after it.
-      const anchored = new Promise((resolve) =>
-        document.addEventListener("selectionchange", resolve, { once: true }),
-      );
-      await mouse("mousePressed", startX, startRect.top + 5);
-      await anchored;
-      await mouse("mouseMoved", startRect.left + 80, nearEdgeY);
-      await mouse("mouseMoved", startRect.left + 80, outsideEdgeY);
-      await vi.waitFor(() => {
-        const firstMounted = Number(rows()[0]?.getAttribute("data-line"));
-        if (direction === "down") {
-          expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
-        } else {
-          expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
+      const dragX = startRect.left + 80;
+      const startLineOffset = scroller.scrollTop + startRect.top - scrollerRect.top;
+      const scrollToLine = (line: number) => {
+        scroller.scrollTop = startLineOffset + (line - startLine) * startRect.height;
+      };
+      let anchored = false;
+      const onSelectionChange = () => {
+        const range = document
+          .getSelection()
+          ?.getComposedRanges({ shadowRoots: [shadowRoot()!] })[0];
+        anchored ||= range?.collapsed === true && startRow!.contains(range.startContainer);
+      };
+      document.addEventListener("selectionchange", onSelectionChange);
+      try {
+        await mouse("mousePressed", startX, startRect.top + 5);
+        // The editor reads the native anchor on selectionchange.
+        await vi.waitFor(() => expect(anchored).toBe(true));
+        await mouse("mouseMoved", dragX, scrollerRect.top + scrollerRect.height / 2);
+        // Drive the window shift while the real drag is held. Native autoscroll speed varies with load.
+        if (intermediateScrollLine !== null) {
+          const beforeShift = firstMountedLine();
+          scrollToLine(intermediateScrollLine);
+          await vi.waitFor(() => {
+            expect(firstMountedLine()).toBeGreaterThan(beforeShift);
+            expect(firstMountedLine()).toBeLessThanOrEqual(startLine);
+            expect(row(startLine)).toBeDefined();
+          });
+          await mouse("mouseMoved", dragX + 1, nearEdgeY);
         }
-      });
-      await mouse("mouseReleased", startRect.left + 80, outsideEdgeY);
+        scrollToLine(targetScrollLine);
+        await vi.waitFor(() => {
+          const firstMounted = firstMountedLine();
+          if (direction === "down") {
+            expect(firstMounted).toBeGreaterThanOrEqual(targetFirstMounted);
+          } else {
+            expect(firstMounted).toBeLessThanOrEqual(targetFirstMounted);
+          }
+          expect(row(startLine)).toBeUndefined();
+        });
+        await mouse("mouseMoved", dragX + 2, nearEdgeY);
+        await mouse("mouseMoved", dragX, outsideEdgeY);
+      } finally {
+        document.removeEventListener("selectionchange", onSelectionChange);
+        await mouse("mouseReleased", dragX, outsideEdgeY);
+      }
 
       const overlayRanges = shadowRoot()!.querySelectorAll("[data-selection-range]");
       expect(overlayRanges.length).toBeGreaterThan(0);
@@ -813,16 +865,22 @@ describe("source file scroll", () => {
     };
     const scroller = () => document.querySelector<HTMLElement>(".file-preview-virtualizer");
 
-    await using _screen = await render(
+    await ensureClientSettingsHydrated();
+    await using screen = await render(
       <div style={{ width: 500, height: 400, display: "flex", flexDirection: "column" }}>
         {filePreview("wrapped.ts")}
       </div>,
     );
+    // Pin wrapping for this file regardless of the saved client preference.
+    const disableWordWrap = screen.getByRole("button", { name: "Disable word wrap" });
+    if (disableWordWrap.query()) await disableWordWrap.click();
+    await screen.getByRole("button", { name: "Enable word wrap" }).click();
     await vi.waitFor(() => expect(scroller()?.scrollHeight).toBeGreaterThan(20_000));
     const shadowRows = () =>
       [...document.querySelectorAll("*")].flatMap((host) =>
         host.shadowRoot ? [...host.shadowRoot.querySelectorAll<HTMLElement>("[data-line]")] : [],
       );
+    expect(shadowRows().find((row) => row.getAttribute("data-line") === "801")).toBeUndefined();
     await userEvent.click(shadowRows().find((row) => row.getAttribute("data-line") === "1")!);
     await vi.waitFor(() => expect(deepActiveElement()?.matches("[data-content]")).toBe(true));
     await userEvent.keyboard(
@@ -1004,6 +1062,7 @@ describe("workspace browser preview refresh", () => {
     const v1Url = `data:${mediaType},v1`;
     const v2Url = `data:${mediaType},v2`;
     if (!isPdf) {
+      state.mintUrl.mockResolvedValueOnce(v1Url).mockResolvedValueOnce(v2Url);
       state.file = {
         relativePath,
         contents: "<h1>v1</h1>",
@@ -1031,9 +1090,14 @@ describe("workspace browser preview refresh", () => {
     await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
 
     await vi.waitFor(() => expect(shownIframeSrc()?.startsWith(v2Url)).toBe(true));
-    expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
-    if (isPdf) expect(state.fileRefresh).not.toHaveBeenCalled();
-    else expect(state.fileRefresh).toHaveBeenCalledOnce();
+    if (isPdf) {
+      expect(seenRevisions.at(-1)).not.toBe(workspaceMutationId);
+      expect(state.fileRefresh).not.toHaveBeenCalled();
+    } else {
+      expect(new URL(shownIframeSrc()!).searchParams.get("preview-revision")).toBe("1");
+      expect(state.mintUrl).toHaveBeenCalledTimes(2);
+      expect(state.fileRefresh).toHaveBeenCalledOnce();
+    }
   });
 });
 
@@ -2165,7 +2229,7 @@ it("highlights Jupyter kernel languages while keeping labels and raw cells plain
   }
 });
 
-it("groups a truncated preview's byte count in the app language, not the browser's", async () => {
+it("updates an open preview's byte count, controls, and read error in the app language", async () => {
   using _settings = setup();
   const { persistence } = ensureLocalApi();
   let savedSettings: ClientSettings | null = null;
@@ -2198,6 +2262,26 @@ it("groups a truncated preview's byte count in the app language, not the browser
     });
     const byteCount = () => /einer (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"));
+    const toggle = screen
+      .getByRole("button", { name: /^(Mermaid-Quelltext anzeigen|Show Mermaid source)$/ })
+      .element();
+    expect.soft(toggle).toHaveAttribute("aria-label", "Mermaid-Quelltext anzeigen");
+    await setLanguage("en");
+    expect.soft(toggle).toHaveAttribute("aria-label", "Show Mermaid source");
+
+    state.file = null;
+    state.readError = new ProjectReadFileError({
+      cwd: "/workspace",
+      relativePath: "missing.txt",
+      failure: "operation_failed",
+    });
+    await screen.rerender(<I18nProvider>{filePreview("missing.txt")}</I18nProvider>);
+    const error = screen.getByRole("alert");
+    expect(error.element().textContent).toContain("The file could not be accessed or read.");
+    await setLanguage("de");
+    expect
+      .soft(error.element().textContent)
+      .toContain("Auf die Datei konnte nicht zugegriffen werden");
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();

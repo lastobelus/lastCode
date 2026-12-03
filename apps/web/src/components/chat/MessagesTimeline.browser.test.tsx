@@ -615,11 +615,18 @@ describe("MessagesTimeline work rows", () => {
     });
     const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
+    const waitForMeasuredEnd = (previousHeight: number) =>
+      vi.waitFor(() => {
+        expect(viewport.scrollHeight).toBeGreaterThan(previousHeight);
+        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+        expect(list.getState().isFollowingEnd).toBe(true);
+        return viewport.scrollHeight;
+      });
+    const collapsedHeight = await waitForMeasuredEnd(0);
     await heading.click();
+    const expandedHeight = await waitForMeasuredEnd(collapsedHeight);
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -629,7 +636,7 @@ describe("MessagesTimeline work rows", () => {
         ]}
       />,
     );
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await waitForMeasuredEnd(expandedHeight);
   });
 
   it.each(["delegated", "legacy", "missing"] as const)(
@@ -916,6 +923,11 @@ describe("MessagesTimeline work rows", () => {
       expect(text).not.toContain("Wrong Model");
     });
 
+    // The first tooltip can cover the second trigger.
+    await userEvent.unhover(rows[0]!);
+    await expect
+      .element(page.getByText("Verified remote checkout", { exact: true }))
+      .not.toBeInTheDocument();
     await userEvent.hover(rows[1]!);
     await vi.waitFor(() => {
       const popup = openPopup();
@@ -1244,6 +1256,8 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(viewport.scrollHeight).toBeGreaterThan(1000);
       expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      // The reading anchor hit-tests the text, which LegendList exposes after initial placement.
+      expect(getComputedStyle(target).pointerEvents).toBe("auto");
     });
     await props.listRef.current!.scrollToOffset({
       offset:
@@ -1588,9 +1602,10 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(screen.text()).toContain("Parent turn 29:");
       expect(end() - viewport.scrollTop).toBeLessThanOrEqual(1);
+      // The position can be updated before Chromium delivers the scroll event.
+      expect(shortfalls.length).toBeGreaterThan(0);
     });
 
-    expect(shortfalls.length).toBeGreaterThan(0);
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
@@ -2414,7 +2429,7 @@ describe("MessagesTimeline agent messages", () => {
         message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
         // Sent from a linked environment this client does not reach.
         message(
-          "Linked review finished",
+          "Linked review finished\n\nThe remote review is ready.",
           {
             createdBy: "agent",
             linkedSender: {
@@ -2428,7 +2443,7 @@ describe("MessagesTimeline agent messages", () => {
       ],
       { onOpenThread },
     );
-    const row = screen.button(/^Agent/);
+    const row = screen.button(/Review finished.*Show full message/);
     expect(row.textContent).toContain("Review finished");
     expect(row.getAttribute("aria-expanded")).toBe("false");
     expect(screen.text()).not.toContain("drops the index");
@@ -2439,21 +2454,13 @@ describe("MessagesTimeline agent messages", () => {
     await click(screen.button("Open thread"));
     expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
 
-    await click(screen.button(/^Agent/));
+    await click(screen.button("Show less"));
     expect(screen.text()).not.toContain("drops the index");
 
     // The linked sender shows the title it sent, and its thread cannot be opened from here.
-    await click(screen.button(/^Release lead/));
+    expect(screen.text()).toContain("Release lead");
+    await click(screen.button(/Linked review finished.*Show full message/));
     expect(screen.buttons("Open thread")).toHaveLength(0);
-  });
-
-  it("leaves messages sent by T3 Code as full bubbles", async () => {
-    setup();
-    await using screen = await renderTimeline([
-      message(AGENT_MESSAGE, { createdBy: "agent", creationSource: "server" }),
-    ]);
-    expect(screen.buttons(/^Agent/)).toHaveLength(0);
-    expect(screen.text()).toContain("drops the index");
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -2468,7 +2475,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button(/^Agent/).getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Show less").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
@@ -2486,7 +2493,7 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const row = screen.button(/^Agent/);
+    const row = screen.button(/definition\.ts has the bug.*Show full message/);
     expect(row.textContent).toContain("definition.ts has the bug");
     expect(row.textContent).not.toContain("/abs/path/definition.ts");
   });
@@ -3886,6 +3893,12 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
 });
 
 it("opens adjacent subagent previews without repeating the hover delay", async () => {
+  // Keep both rows in view so Playwright does not scroll the page between hovers.
+  const pageSize = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1200, 1400);
+  await using _pageSize = {
+    [Symbol.asyncDispose]: () => page.viewport(pageSize.width, pageSize.height),
+  };
   const entries = ["Review implementation", "Check edge cases"].map((title, index) => ({
     kind: "event" as const,
     id: `hover-agent-${index}`,
@@ -3907,10 +3920,13 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   using _timers = fakeTimers();
   const first = screen.getByRole("button", { name: "Open Review implementation" });
   const second = screen.getByRole("button", { name: "Open Check edge cases" });
-  await userEvent.hover(first);
+  // Move down the exposed edge of the rows. The centered hover card can cover
+  // the next row's midpoint when it opens below the first row.
+  const position = { x: second.element().getBoundingClientRect().width - 12, y: 8 };
+  await userEvent.hover(first, { position });
   await act(() => vi.advanceTimersByTime(200));
   expect(first.element()).toHaveAttribute("data-popup-open");
-  await userEvent.hover(second);
+  await userEvent.hover(second, { position });
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
 });

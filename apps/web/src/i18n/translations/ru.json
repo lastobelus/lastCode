@@ -1,7 +1,6 @@
 {
   "58340a699c9ec941": "Боковой чат",
   "ee478f4526b4ca8f": "Тред",
-  "e059497cb4d3306a": ["Тред на ", ["machine"]],
   "921d084f1108785b": "Машина",
   "246f4ced8ab2303e": "Получение базовой ветки",
   "3086508951da85a5": "Извлечение файлов",
@@ -2298,6 +2297,146 @@
       }
     ]
   ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
   "d0318fa3dbd215cf": [
     [
       "attachments",
@@ -3128,6 +3267,10 @@
   "bbb06b41a032f146": "Работающие субагенты",
   "62d0b7045746d0a3": "Время и статус",
   "064952735a6b1186": "Отступ",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "c2c58c0234355f79": "Субагент",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "Сжатие до истечения кеша…",
   "01072a167f10eb08": "Сжатие…",
   "cd7b04b6cf312a8e": "Автоматически сжато до истечения кеша",
@@ -3207,7 +3350,10 @@
   "c987a6d0235cc6c4": "Это устройство не может связаться с T3 Connect",
   "8f820ec6dbabefd2": ["Это устройство не может связаться с туннелем ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect не может связаться с туннелем ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code на ", ["host"], " не принял это устройство"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": ["T3 Code на ", ["host"], " не ответил"],
   "bb54c41bcdcd711b": [
     "На ",
@@ -3270,15 +3416,25 @@
   "886730f4461ac81a": "VPN, файрвол или блокировщик рекламы на этом устройстве может блокировать T3 Connect.",
   "78e71c35396e1200": "VPN, файрвол или DNS-фильтр на этом устройстве может блокировать туннель.",
   "1a91e028fcc66d25": "Попробуйте другую сеть или добавьте прямой маршрут, например адрес Tailscale.",
-  "a13e24621d73dee1": [
-    "Вход этого устройства на ",
+  "908211dc25baaa25": "Повторите попытку. Если ошибка повторяется, скопируйте диагностику.",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
     ["host"],
-    " истёк или был отозван. Выполните сопряжение заново по новой ссылке для сопряжения с ",
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
     ["host"],
-    "."
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
   ],
   "af6e26f55b8534f4": ["Убедитесь, что на ", ["host"], " запущен T3 Code."],
-  "908211dc25baaa25": "Повторите попытку. Если ошибка повторяется, скопируйте диагностику.",
   "d794ec1b0592d85a": "Это устройство",
   "febd60fc49e52e52": ["Туннель ", ["host"]],
   "77cf0dd437e97fc8": ["T3 Code на ", ["host"]],
@@ -3419,6 +3575,7 @@
   "27a6b1d0f7d6626c": "Новый тред",
   "65a50986c7272583": "Только чтение",
   "9de35f14a75f98a8": "Управление у вас",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "Управление у агента",
   "d7e20b83b8345d80": "Управление у другого зрителя",
   "19dd7c79d1e9f4bd": "Просмотр",
@@ -3838,6 +3995,39 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "Статус архивации на связанных машинах",
+  "7fecd7c77c5bf734": "Для этой ветки нет связанных машин, которые нужно проверить",
+  "29a7db6b2fe1459b": "Повторить архивацию",
+  "d2f7ebad236077a5": "Повторить восстановление",
+  "356710416286ff44": "Также архивировать ветки, в которых вы писали, и их дочерние ветки",
+  "d83b5f3a9fe1d145": "Если связанная машина ещё не завершила работу, проверьте её статус или повторите попытку в разделе Архивные ветки → Статус архивации на связанных машинах.",
+  "d99136a4ca38b013": "Доступ запрещён",
+  "ef47c63b0e3dfad6": "Обновите этот компьютер, чтобы просмотреть его чаты",
+  "999ed2d945af36a0": "Связь удалена",
+  "8334b6f35fa0ba28": "Ссылка теперь ведёт на другую машину",
+  "81ace0ac2d60443f": "Список веток для архивации изменился",
+  "2e64cc90d4775007": "Ожидание",
+  "ef9d8dfb2af74ca5": "Заблокировано",
+  "75a6bdec5d1f4eb2": "Требуется проверка",
+  "512c0fd8ae5f4b68": "В архиве",
+  "e77628b16b240545": "Восстановлено",
+  "3da73251e71a30f9": "Архивировать",
+  "30acc752519ca54c": "Отправить сейчас",
+  "5a880d5a7ba95979": "Пропустить сжатие и отправить",
+  "d66108db9bc55611": "Переместить команду в начало",
+  "c42b42d5e30a0e5b": "Применить цель (может остановить ход)",
+  "4fef0e5207bd5a12": "Запросить отправку после запуска",
+  "5e0e283de648f186": "Текущий ход ждёт ответа",
+  "1d71de619ed453a1": "Подготовка рабочего дерева",
+  "5fa69daed7481765": "Текущий ход запускается",
+  "2e0aa10d69c720d1": "Текущий ход выполняется",
+  "4e02f974ba9ee999": "Провайдер не поддерживает вмешательство в текущий ход",
+  "0b796045ebca55cf": "Текущий ход завершается",
+  "f9bd4a69092f25b6": "Очередь приостановлена",
+  "26690e6582440adc": "Ожидание запуска",
+  "fd117ab71018b980": "Только что добавлено в очередь",
+  "df7fdfaf0c99e003": ["В очереди уже ", ["duration"]],
+  "5af7323b1455e9c8": "Отправка запрошена",
   "a338ec1b5745c745": [["count"], " с"],
   "416268289fa2ef0f": [["count"], " мин"],
   "87bf9917a9349f91": [["hours"], " ч ", ["minutes"], " мин"],
@@ -3874,11 +4064,9 @@
   "94e485621988ab44": ["Путь: ", ["path"]],
   "ff56417bdb195448": ["Окружение: ", ["environment"]],
   "d4c2ae84e841347e": ["Будут удалены сгруппированные записи проекта: ", ["count"], "."],
-  "883dcb0264d65bf1": "Эти треды и все архивные треды будут удалены из T3 Code. Сеансы провайдера сохранятся.",
-  "f8991a490732b907": "Все архивные треды будут удалены из T3 Code. Сеансы провайдера сохранятся.",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "Удаляются только записи проекта, а не файлы на диске.",
   "35dbd4fa0d95b57e": "Другие записи в этом сгруппированном проекте не затрагиваются.",
-  "0e54bead1984a4c7": "Это действие нельзя отменить.",
   "fc2ffe5f298d89fa": "Сеанс этого окружения больше не действителен (invalid_credential). Обновите страницу или перезапустите T3 Code.",
   "f35ed412353e4761": "Окружение не ответило на запрос PR.",
   "fbd8f6c6e68baa18": "Окружение удалено.",
@@ -4009,6 +4197,67 @@
   "0a85b907cb9dc873": "Готово",
   "7648cd8201317d85": "Ошибка",
   "cfc3f175863ddf0f": "Остановлено",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "Эти временные проекты и история их тредов будут удалены. Их папки и файлы останутся на диске. Разархивирование не восстановит их.",
+  "d35e15e79ab8b8eb": "Тред без названия",
+  "5ecf4ad2b003c0c6": "Оставить открытым",
+  "a64bf8a49e0b84ca": "Работает",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "Вы писали в этой ветке",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "Треды, отмеченные для архивации, будут архивированы. Работающие треды будут остановлены, а их ожидающие запросы подтверждения и сообщения в очереди будут отменены.",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "Ветки на связанных компьютерах останутся открытыми.",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "Архивировать треды",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "На этом компьютере нечего просматривать",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": ["Загрузка плагинов ", ["provider"]],
   "51922e4821d3a5fd": ["Запуск MCP-серверов ", ["provider"]],
   "c357fbf49a743a2a": ["Загрузка хуков ", ["provider"]],
@@ -4118,6 +4367,21 @@
   "b194c0c461e28712": ["Отзыв отправлен в OpenAI.\n\nID треда: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Не удалось отправить отзыв в OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Произошла ошибка.",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "0311ad49db915a1c": "Репозитории",
   "ffb70d35dc17a8fa": "Выбрать репозитории",
   "3b547051bce84063": "Нет репозиториев",
@@ -4364,6 +4628,13 @@
   "83d4b58f3b272668": "Голосовые записи ограничены пятью минутами.",
   "e5dd1bc7e06d05c5": "Не удалось отправить звук с микрофона.",
   "2aa7bc5b038bc9b2": "Не удалось завершить живую расшифровку.",
+  "349269a196f4f10e": [
+    "Частота запросов Codex ограничена (",
+    ["progress"],
+    ") · Пауза перед повтором ",
+    ["duration"]
+  ],
+  "2df72e1a2d7b1fdc": "Поставщик модели Codex ограничивает частоту запросов (HTTP 429).",
   "35bce3e0c031e2f9": "Не удалось сжать контекст",
   "e6f8df86f9a695b1": "Сжатие контекста остановлено",
   "9993eae2878cea04": "Сжатие контекста",
@@ -6397,12 +6668,16 @@
     "."
   ],
   "43b5e7f50eda6595": "Это подключение не может открыть редактор в этом окружении.",
+  "dffb742cac52d863": "Local",
+  "4df54433a22e34d3": "Remote",
+  "31980b31cfae28ae": "Local sandbox",
   "0e573160f73e19bc": "Файл недоступен.",
   "6d55f7af5d5b5d2c": "Открыть",
   "6bf73d8f769e6ec7": "Открыть с помощью",
   "f3ccff9ed3620d1d": ["Не удалось открыть в ", ["editor"]],
   "2ecc2a03a970aa21": "Не удалось открыть файл",
   "b493dfbf4be54572": "Не удалось показать файл",
+  "1ddb7b8a0c05f4ba": "Отметить задачу",
   "1526b2291263031f": "Не удалось открыть ссылку.",
   "0e9bcadb0926d4dd": "Не удалось открыть системные настройки.",
   "1fa5fc7da32a345d": "Open VSX вернул некорректные данные темы.",
@@ -6501,6 +6776,8 @@
   "6e4e458bf87aab2f": "Вернитесь к провайдеру и повторите попытку.",
   "6201064c845571c1": "Переподключитесь к окружению и повторите попытку.",
   "973ddef4f49f2163": "Устройство",
+  "e30ed48a0b98a0ca": ["Повтор через ", ["delay"], " мс."],
+  "6a566abbb26c0730": ["Повтор через ", ["delay"], " с."],
   "499d4cb718be8538": "Достигнут лимит использования",
   "257edec5a125ff6e": "Ошибка провайдера",
   "8d7d4c2cb1e435e6": ["Повтор запроса к провайдеру (", ["progress"], ")"],
@@ -6541,8 +6818,6 @@
     ]
   ],
   "aa136a6a72e0aa8b": ["Повторы запроса к провайдеру остановлены (", ["progress"], ")"],
-  "e30ed48a0b98a0ca": ["Повтор через ", ["delay"], " мс."],
-  "6a566abbb26c0730": ["Повтор через ", ["delay"], " с."],
   "47f95f4de9ad6ad4": "Тред создан",
   "087a8b438583ce99": "Думает",
   "506b8c7398c3eba8": "Команда",
@@ -6649,6 +6924,7 @@
   "4b7dbf58080ff51b": "Изменить размер области просмотра с нижнего края",
   "cf35ea137abe2ac4": "Изменить размер области просмотра с нижнего левого угла",
   "040f1a995e264cab": "Изменить размер области просмотра с нижнего правого угла",
+  "63f2b1e1eac8cebf": "Could not open the link in the browser",
   "3d1db0ef8c9b40a6": "Страница скопировала текст",
   "a8dcf2b2c9819649": "Копировать",
   "58b82eb1b1c08051": ["Скачан ", ["fileName"]],
@@ -6664,11 +6940,11 @@
   "c79c264491fe6fdf": "Имя пользователя",
   "87b0b4cbe64e9021": "Пароль",
   "3d000b56e95f3150": "Отдать управление",
+  "d15d4ce9981708e9": "Отмена",
   "0633c3bcdcb95b2f": "Взять управление",
   "b8ba763621bcdd70": "Браузер сервера загрузил эту страницу, но не отрисовывает её. Попробуйте перезагрузить её или откройте страницу в браузере на этом компьютере.",
   "db4deed9433e0482": "Страница запрашивает файлы.",
   "730765790c9965e2": "Страница запрашивает файл.",
-  "d15d4ce9981708e9": "Отмена",
   "d0de6edac3c5ea25": "Выбрать файлы",
   "1f05d83c5885d069": "Выбрать файл",
   "5a8b7ed8982653e0": "Закрыть",
@@ -6909,6 +7185,8 @@
   "5654e658c8e6145e": "Важно",
   "7f9082282b6178fe": "Предупреждение",
   "26ed779f41b71a4d": "Осторожно",
+  "054ca52ab294553c": "Не удалось открыть ссылку в браузере",
+  "4a2528bddfc4b083": "Запрос не выполнен.",
   "f7f865090f468286": "API буфера обмена недоступен при копировании ссылки.",
   "79b4b9784e2e167c": "Не удалось скопировать ссылку в буфер обмена.",
   "dc1ba7aedde3017d": ["Шаблон ", ["name"]],
@@ -6918,14 +7196,11 @@
   "4d4e2fa1517a8cca": "Это подключение не может показывать файлы в этом окружении.",
   "e466d85b01957916": "Не удалось открыть в браузере",
   "c00775d498d71156": "Доступ к предпросмотру недоступен для этого клиента.",
-  "054ca52ab294553c": "Не удалось открыть ссылку в браузере",
   "ff5390ce987074ee": "Окружение не подключено.",
   "69b3ec0f3fd7f23b": "Открыть приложение",
-  "1ddb7b8a0c05f4ba": "Отметить задачу",
   "cdb305d7c5065a39": "Тред",
   "51739a26cade1165": "Не удалось привязать пул-реквест",
   "18d85c7136c84604": "Не удалось отвязать пул-реквест",
-  "4a2528bddfc4b083": "Запрос не выполнен.",
   "89345e9a975112a8": "Диаграмма Mermaid",
   "075797c48575b7e8": "Показать исходник Markdown",
   "20df453ecfaeffbd": "Показать отрисованный Markdown",
@@ -7033,15 +7308,14 @@
     ]
   ],
   "e45dcf348dd8213e": "Это подключение не может изменять треды.",
+  "4cf9f622f256004d": "Рабочая папка недоступна",
   "4a57287a5c4bd4c6": "Подготовка машины",
   "0d6d366bbbfd7ebe": "Откат беседы",
   "5fe8a6634a3529f6": "Отправка отзыва",
   "67a503b54c93e830": "Загрузка сообщений",
-  "1d71de619ed453a1": "Подготовка рабочего дерева",
   "14e47f82040ceff1": "API буфера обмена недоступен при копировании команды.",
   "fe23c9028563a843": "Не удалось скопировать команду в буфер обмена.",
   "53aa3165c34a2082": "Копировать команду",
-  "d35e15e79ab8b8eb": "Тред без названия",
   "0c4dbea074aef39c": "Связанный тред",
   "8000324897b0612e": "Архивный тред",
   "ca2d1b0ec390a5b5": "Удалённо",
@@ -7064,6 +7338,7 @@
   "864582083b8105a8": "Поиск по содержимому проекта",
   "80cd3498537b75c5": "Палитра команд",
   "302a342c960809a4": "Это подключение не может просматривать папки хоста.",
+  "67e59a0e1e209df4": [["path"], " · Unavailable"],
   "49d1fea9aeb4b81f": "Локальная папка",
   "ea32f6cc2405afb2": "Выбрать папку на диске",
   "feb51d2aa0bc4416": "Новый проект",
@@ -7083,7 +7358,7 @@
   "7ad1ff3a368cfe88": "Новый тред в...",
   "571ffaa4bc0b1432": "Новый тред без проекта",
   "9a9813c9ac981d18": "Разобрать проблему",
-  "e11e974339bb75ad": "Агент изучит проблему с T3 Code и поможет создать issue",
+  "07a77ca450f4e9c2": "An agent investigates a LastCode problem and helps file an issue",
   "f6386ab1adfc0f0a": "Найти в текущем треде",
   "0a11016604287688": "Найти на странице в браузере",
   "1e4799a24780496c": "Копировать ссылку на промпт",
@@ -7117,6 +7392,9 @@
   "e4bcec8832791e02": "Не удалось открыть проект",
   "2ec3448d40aa5a90": "Не удаётся добавить проект",
   "5082405bb2a3d920": "Это подключение не может добавлять проекты.",
+  "fcd156036dc2d6e9": "Не удалось изменить рабочую папку.",
+  "a4c53bf5d0a7ed47": "Папка проекта обновлена",
+  "89b07083f1587c13": "Рабочая папка ветки обновлена",
   "e6aeb62f76f62ea7": "Имя репозитория неполное",
   "981cff7e9d5799b3": "Не удалось найти репозиторий",
   "24f2dbfdf9fed41a": "Клонирование недоступно",
@@ -7129,6 +7407,8 @@
   "ad9786acbc987855": "Создать приватный репозиторий",
   "6e384a750c45e36f": ["Создать приватный репозиторий на ", ["host"]],
   "8fba2e6a4e322633": ["Ваш аккаунт ", ["host"]],
+  "e7bd97e7e42f893c": "Выбрать рабочую папку",
+  "39db243430e8a76e": "Использовать папку",
   "afeb64b247fd2852": "Создать и клонировать",
   "5af4328e261126f1": "Клонировать",
   "81afb4e119ef782b": "Создать и добавить",
@@ -7139,6 +7419,7 @@
   "e830dd7964291ac8": "Обновите сервер, чтобы включить его.",
   "e42d269c5e4530d6": "Не удалось выполнить команду",
   "e0e454ea066773e1": "Произошла непредвиденная ошибка.",
+  "58dcadb35e8e5fce": "Выберите папку на машине, где запущена ветка.",
   "cf90179b9f9ca510": "Не удалось добавить проект WSL",
   "8d2f1c8737f1706f": "Запустите соответствующий бэкенд WSL, затем выберите папку снова.",
   "8d74df14454ea6d5": "Выберите папку в окружении, куда клонирован репозиторий.",
@@ -7146,6 +7427,7 @@
   "50438f6f8c6a1bfd": "Создать",
   "034129c5fe38c1ab": ["Создать (", ["shortcut"], ")"],
   "b3c32a92bdd14224": [["action"], " (Enter)"],
+  "3d7f0127e2fee356": "Сохранение…",
   "3de978c3bdd21ee5": "Клонирование",
   "a43f59dc4c63b58f": "Переключить",
   "31b2ff2fd55d999b": "Выбрать",
@@ -7418,6 +7700,63 @@
   "b787aa9ced655c64": "Ноутбук",
   "1dee05196915a0c0": "Мини-ПК",
   "e72aa4c8d6e56a06": "Рабочая станция",
+  "f5367df81d216e89": "The request failed. Try again.",
+  "08b156e02de761d9": ["Resume ", ["label"]],
+  "2cafefae4e38886b": ["Pause ", ["label"]],
+  "f1194adda46f41be": "Resuming threads",
+  "61667a7c591ecfc7": "Environment is quiet",
+  "0a42e906b5bb79b3": "Pausing threads",
+  "8121778072c4ea6d": [
+    "Sending “",
+    ["message"],
+    "” to the threads on ",
+    ["label"],
+    " that received Pause."
+  ],
+  "cd94c8a18d18b5cc": ["Automatic thread wake-ups on ", ["label"], " are held until you resume."],
+  "4e541f928b150c37": "Checking thread activity…",
+  "64545ccee4e0166a": "Not paused.",
+  "a88792cd916a10c5": "Could not check thread activity. Reconnect or try again.",
+  "62fff66dde0976e6": "Waiting for the environment to reconnect. Its activity is unknown.",
+  "5ef16ea4efb996cd": "Automatic thread wake-ups are back on",
+  "66df3ddb7e3509ca": "All threads are quiet",
+  "0e6e99857977196c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread remaining"],
+        "other": [["count"], " active threads remaining"]
+      }
+    ]
+  ],
+  "cd21ec273d12005d": "Work that was held will start as threads become available.",
+  "9f6ed9464a118165": "You can go offline. Return here to resume the paused threads.",
+  "444751a1b6f2f9a9": "Waiting for background work to finish. You can resume at any time.",
+  "7589e44745326d40": "Waiting for threads to stop. You can resume at any time.",
+  "b225d0704fa8af9e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread."],
+        "other": [["count"], " active threads."]
+      }
+    ],
+    " Pause sends each one “",
+    ["message"],
+    "”."
+  ],
+  "4370227b4bdf129d": "These threads didn’t get the resume message. Press Resume to try again.",
+  "b71f30f63a1aa1a0": "These threads didn’t get the pause message and may still be running.",
+  "d21628d1274816b5": "Not resumed",
+  "3c7612aba3af8625": "No pause needed",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "cd4eff9cbbedf413": "Unfinished work",
+  "de9070f3d0aaba9e": "This connection does not have permission to send thread messages.",
+  "7a734ee4064bf14a": "Close",
+  "605fb0dc2d7afe79": "Resume",
   "02f954df6654aca8": "Получение последних изменений...",
   "d200c02e56cb9211": "Запуск действия контроля версий...",
   "ee305820609daa52": [
@@ -7783,6 +8122,7 @@
     }
   ],
   "e7f16bdbdf14c95c": "Некорректная конфигурация сочетаний клавиш",
+  "d7e8ecca12b8195f": "Привязанные машины",
   "5f1cce2a6ac695db": "Восстановление тредов…",
   "a1c67239ce1621a9": [
     [
@@ -8109,7 +8449,33 @@
       "v": "v"
     }
   ],
+  "2dc8e02d8210601e": [
+    "Hold ",
+    ["shortcut"],
+    " or press twice to quit and cancel ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running Action"],
+        "other": [["count"], " running Actions"]
+      }
+    ]
+  ],
   "cdf3e0b86fa4f6c9": ["Удерживайте ", ["shortcut"], " или нажмите дважды для выхода"],
+  "92559d5ed8f40b0f": [
+    "Press ",
+    ["shortcut"],
+    " again to quit and cancel ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " running Action"],
+        "other": [["count"], " running Actions"]
+      }
+    ]
+  ],
   "d71dae2d1974f886": ["Нажмите ", ["shortcut"], " ещё раз для выхода"],
   "95edd468c7119d8f": "Не удалось снова открыть вид",
   "158a785cabe10dda": "Панель рабочей области",
@@ -8137,6 +8503,7 @@
   "1764defd1d3b1deb": "Устройство",
   "c3117cc485d775d5": "Смотрите на iOS Simulator или Android Emulator.",
   "e00d3a5841d2ccdc": "Задайте побочный вопрос, пока тред продолжает работу.",
+  "cc7a597074e7bc7f": "Handoffs",
   "39727ba5f67a4a40": ["Тред на ", ["label"]],
   "f95dc5670367329e": "нужно подтверждение",
   "89d8a5ccb300286d": "нужен ввод",
@@ -8262,16 +8629,26 @@
   "0f653542ff9c0cae": [["action"], ": ", ["serverLabel"]],
   "f8725d62bc72896d": "Канал обновлений меняется в «О приложении → Канал обновлений»",
   "048a22fa4de22f96": "Обновите десктопное приложение на той машине, чтобы обновить этот сервер.",
+  "0dd9c50df357f591": ["Отметить непрочитанными (", ["count"], ")"],
+  "c0e96cf1afffe563": ["Mark read (", ["count"], ")"],
+  "9880288bddc83b5a": ["Archive (", ["count"], ")"],
+  "fc5b2a4b55f5fcc0": ["Удалить (", ["count"], ")"],
   "8df5e79b235d946a": ["Генерация… (", ["count"], ")"],
   "d5c00487eb087c4c": ["Сгенерировать названия заново (", ["count"], ")"],
   "b94750dcbef2bb4d": ["Открепить (", ["count"], ")"],
+  "4416056b82b0e4ea": ["Delete (", ["count"], ") (disable persistence first)"],
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "fb985d2dcf1206af": "Удаление",
   "652b166e9c350086": "Ждёт подтверждения",
   "1fa6718f54a57470": "Ждёт ввода",
+  "cd510d9826cff631": "Question",
   "058666c8064ee0d4": "Запрос гостя",
   "81637e5d81ca080e": "Подключение",
   "290697130e4e1406": "Переподключение",
   "63017a5a1c6eb4e8": "Не в сети",
   "6268469827bc3657": "План готов",
+  "33db9717f03232b4": "Не прочитано",
   "1afc6188772d29dd": "Не удалось отложить тред",
   "feb74aaaa671c005": "Это время уже прошло. Выберите другое.",
   "9fc9c45ad6a9bd17": "Действие с тредом недоступно",
@@ -8292,8 +8669,6 @@
   "4155b76a259950e4": ["Разобрать (", ["count"], ")"],
   "09c559484f1464e3": ["Отложить (", ["count"], ")"],
   "bc5ec5a92e253965": "Другое…",
-  "0dd9c50df357f591": ["Отметить непрочитанными (", ["count"], ")"],
-  "fc5b2a4b55f5fcc0": ["Удалить (", ["count"], ")"],
   "0deb66c028bd202e": [
     [
       "count",
@@ -8307,31 +8682,17 @@
     ]
   ],
   "a775ec2c21165f4b": "Не удалось отложить треды",
-  "67b15904fced4288": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Удалить ", ["count"], " треда?"],
-        "many": ["Удалить ", ["count"], " тредов?"],
-        "one": ["Удалить ", ["count"], " тред?"],
-        "other": ["Удалить ", ["count"], " треда?"]
-      }
-    ]
-  ],
-  "fda0450ccea561e4": "История бесед этих тредов будет удалена безвозвратно.",
   "2f1902bea5d4da3c": "Не удалось удалить треды",
   "d8110806b37e275e": "Не удалось создать тред",
   "d83ad0e030e11756": "Проект создан",
   "34a59f5a86403a52": "Не удалось превратить тред в проект",
   "47ceb9578c6420dc": "Не удалось обновить авторазбор",
+  "67bee33fb7b4c150": "Failed to update persistent thread",
   "d496164500ab1b6d": "Путь недоступен",
   "aed3c03f29d8a756": "У этого треда нет пути рабочей области для копирования.",
-  "4bc62b1c19ddcfc8": ["Архивировать тред «", ["title"], "»?"],
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
   "0b4cbe90b5ec4cd8": "Тред архивирован, но переход не удался",
   "bce781677dec6069": "Не удалось архивировать тред",
-  "5e26a7ec14a66804": ["Удалить тред «", ["title"], "»?"],
-  "58be89b53188dea6": "История беседы этого треда будет удалена безвозвратно.",
   "2713f967f437f01d": "Не удалось удалить тред",
   "2a75a0477e58f02c": ["Проекты: ", ["projects"]],
   "985e9f1dac7c604e": "Поиск проектов",
@@ -8417,9 +8778,28 @@
       "v": "v"
     }
   ],
+  "c6b9ccd062c8da44": "Показать временные проекты",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "47a8757ceb037be2": "The conversation could not be opened. Try again.",
+  "f5b640a6fe33fe76": "Треды для архивации или оставить открытыми",
+  "472f4971f179f649": "Threads needing attention",
+  "487572ed0f8e7a6c": "Review",
+  "a51b2461bfb19a33": "Families to review",
+  "eec1d12b2db246c1": "Agents to ask",
+  "d709f5b9ca38b7d9": "Отправка…",
+  "c11f30de6787dae8": "Ask the agent",
+  "76a79fdd08201548": "Close",
+  "51cad384cbfc1343": "Review agent",
   "4f55be1fe16f685e": "Находится на другой машине, поэтому агент этой машины не может его прочитать. Удалите его или переключитесь обратно, чтобы отправить.",
   "5bbac0e5afeec779": "Текущий тред",
   "1f5e04895bb5ed00": ["Тред, ", ["title"]],
+  "6e26d00908a5515f": "Check read permission for the source and selected machines, or remove the reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "492e2e1b78efc95a": "This thread can't be read from the selected machine. Check connections, read permissions and server updates, or remove the reference.",
+  "c14ef1651db95d7f": "Открыть тред",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
   "06bdcfa05cbfd906": "Выберите тред",
   "113f80410a1d881b": "Поиск тредов или проектов...",
   "2f664754d005d9a7": "Активные треды не найдены.",
@@ -8429,7 +8809,6 @@
   "c49b9856256d0529": "Ошибка в треде",
   "3cfff9baf0809826": "Запрос гостя",
   "fdfb7966ab932a7c": "Нужен ввод",
-  "c14ef1651db95d7f": "Открыть тред",
   "70bdebaa3d291d3b": "Тред недоступен",
   "a351ebbdcf1a3f7a": "Этот тред находится в окружении, к которому это приложение не подключено.",
   "54fccb6e1ebbd42a": [["label"], ":"],
@@ -8943,6 +9322,62 @@
   "cbbd08753f9cc234": ["Закрыть терминал (", ["shortcut"], ")"],
   "c058cbab7f260701": "Закрыть терминал",
   "9b1326a11cfe3308": "У этого треда пока нет сеансов терминала.",
+  "38b4faef37a356be": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " saved copy"],
+        "other": [["count"], " saved copies"]
+      }
+    ],
+    " · ",
+    ["current"],
+    " current · ",
+    ["historical"],
+    " historical · ",
+    ["bytes"]
+  ],
+  "3001636201a20fff": "Saved copies to discard",
+  "2b36932582c5f085": "Current",
+  "7e60de464fe201e1": "Historical",
+  "32b5e9421b80cb27": "Unsaved local files and notes in these saved copies will be permanently lost. Branches and checkpoints are kept. No restore is needed.",
+  "ed5df15c7b415486": "Keep these saved copies for recovery in Settings → Storage → Saved workspaces.",
+  "2afe7384943891c8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " shared or protected saved copy will be retained."],
+        "other": [["count"], " shared or protected saved copies will be retained."]
+      }
+    ]
+  ],
+  "852d55983f8d5cd1": "Saved copies retained",
+  "5cf540cac364c613": "Confirm and discard saved data",
+  "de3de761146878ea": "Confirm and keep for recovery",
+  "4d54c8b8a82e2ae9": "Discard saved workspace data",
+  "467ffc355d257c54": "This connection cannot discard saved workspace data. Choose Keep for recovery by clearing the checkbox.",
+  "4757b1d4ab5b4ffd": "Could not copy worktree cleanup details",
+  "80a67966e7dfb289": "Ошибка при копировании.",
+  "31c9b3c6067dcd7d": [
+    "Keep this worktree?\n",
+    ["product"],
+    " will stop trying to remove it and dismiss this cleanup failure.\nYou can still remove the worktree manually later."
+  ],
+  "49ea09bbf805b008": "Worktree cleanup failed",
+  "a3d3bf0c6b0a0ab4": [
+    "The thread is deleted, but ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " has not removed its worktree yet."
+  ],
+  "d1c751f4ebde4dc8": "Worktree",
+  "c3bd131906ea8a02": "Keep worktree",
+  "0e980eb714521612": "Copy details",
+  "9bbecec926c3b695": "Повторить",
   "f49a87f1d9610d58": "Выполняется при запуске треда в рабочем дереве и при восстановлении его папки",
   "98afc858aabb8604": "Выполняется при удалении рабочего дерева треда",
   "7e8476e7306acabe": "Разрешить этому проекту выполнять свои команды рабочих деревьев?",
@@ -9041,12 +9476,20 @@
   "f7fa423b8e364a86": "На этом Mac процессор Apple Silicon, но T3 Code всё ещё работает в сборке для Intel через Rosetta. Перезапустите приложение, чтобы установить скачанную сборку для Apple Silicon.",
   "8f474b265b1c1c18": "На этом Mac процессор Apple Silicon, но T3 Code всё ещё работает в сборке для Intel через Rosetta. Следующее обновление заменит её нативной сборкой для Apple Silicon.",
   "58403ab5a809153d": ["Обновление ", ["version"], " не применилось. Нажмите, чтобы повторить."],
+  "556ff7cac3edaf58": ["Local build failed for ", ["version"], ". Click to retry."],
   "5bfbd8914c1139f8": ["Не удалось скачать ", ["version"], ". Нажмите, чтобы повторить."],
+  "698bb9ec8fdfad15": "LastCode update ready to build",
+  "cfa3ed76446c4daa": ["LastCode ", ["version"], " ready to build"],
   "2e6c772c4d4be938": "Доступно обновление для загрузки",
   "0e1c64e5095b181a": ["Обновление ", ["version"], " готово к загрузке"],
-  "c45575c537bfaa12": ["Загрузка обновления (", ["percent"], "%)"],
+  "ebac87a40ed35e42": [["phase"], " · ", ["percent"], "% est."],
+  "61e422a6232fa6f1": "Building local nightly",
   "2a93fc6963cb16d8": "Загрузка обновления",
+  "6cd65b9f60a9455d": ["Building local nightly (", ["percent"], "%)"],
+  "c45575c537bfaa12": ["Загрузка обновления (", ["percent"], "%)"],
   "0290bf8141e1211f": ["Не удалось установить ", ["version"], ". Нажмите, чтобы повторить."],
+  "3d4506212e7faf35": "LastCode nightly built. Click to restart and install.",
+  "048e7adb7f26b7f2": ["LastCode ", ["version"], " built. Click to restart and install."],
   "4028a06ca7011326": "Обновление скачано. Нажмите, чтобы перезапустить и установить.",
   "37c66d57c4c2cc2d": [
     "Обновление ",
@@ -9061,20 +9504,87 @@
     ["track"],
     ". Проверьте канал обновлений в настройках, чтобы завершить переключение."
   ],
+  "306ea3173e15bcfd": "Checkpoint requested. Check again later to pick up the result.",
   "da7dbb06eb0521bc": "Последняя версия",
+  "dbd1df6ba1f7b7fa": "Building",
+  "dd9d2b582d4110bb": "Загрузка",
+  "c5a61f32e187efb1": ["Building · ", ["percent"], "%"],
+  "f04b03ac2e8c4853": ["Downloading · ", ["percent"], "%"],
+  "58ab4251b9b135b5": "Install failed · click to retry",
+  "b03b788e0eb1cb29": "Build failed · click to retry",
+  "7af2d24ab435466c": "Download failed · click to retry",
+  "48589067318f6f9f": "Did not apply last time · click to retry",
+  "eb7c4dde37153e39": "Ready to build",
+  "feda9c282e466ca6": "Ready to download",
+  "b9d9f4e4195fd3d8": "Built and ready to install · restart required",
+  "6492729dcc8e6439": "Downloaded and ready to install · restart required",
+  "c8ed26fc9bc41cf5": [
+    "Install update ",
+    ["version"],
+    " and restart LastCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing."
+  ],
+  "59b920388ad218d7": "Install update and restart LastCode?\n\nAny running tasks will be interrupted. Make sure you're ready before continuing.",
   "3ac5c5f3a546423a": [
     "Установить обновление ",
     ["version"],
     " и перезапустить T3 Code?\n\nВсе выполняющиеся задачи будут прерваны. Убедитесь, что вы готовы."
   ],
   "3675d866837f3ca0": "Установить обновление и перезапустить T3 Code?\n\nВсе выполняющиеся задачи будут прерваны. Убедитесь, что вы готовы.",
+  "4824b5cded38adc5": [
+    ["confirmedVersion"],
+    " could not start installing yet, for example while an update check finishes. Try again in a moment."
+  ],
+  "69907f9864f430ab": [
+    ["confirmedVersion"],
+    " was replaced by ",
+    ["current"],
+    ". Review it and try again."
+  ],
+  "822ffcee06c715f9": [["confirmedVersion"], " is no longer ready to install."],
   "592fa6b64e637926": "Автоматические обновления недоступны в этой сборке.",
   "21f3082feec7a4a3": "Обновления недоступны",
   "785d723afe13e35d": "Проверить обновления",
   "f1db4339a19ab6c7": "Не удалось открыть примечания к выпуску",
+  "9b079e9151788a21": "Local nightly built",
   "bb8efb117b692fd9": "Обновление скачано",
   "cfd874b32f0c1855": "Подробнее",
   "9592253e7bd2bc04": "Перезапустите приложение кнопкой обновления, чтобы установить его.",
+  "8069730afa666f97": "Не удалось открыть дашборды",
+  "f1c3d7fef7e2956b": "Дашборды",
+  "e6ab4a6058fb107b": ["Creator unavailable (", ["id"], ")"],
+  "db3ddcbff93577f1": ["Creator: ", ["title"]],
+  "379f53bd4b5853cd": "Creator unknown",
+  "30d3210ab334f5f6": ["Unavailable thread (", ["id"], ")"],
+  "6a758c71eb0df039": [["count"], " ", ["status"]],
+  "6e02e770e03fc564": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " subagent"],
+        "other": [["total"], " subagents"]
+      }
+    ],
+    " (",
+    ["statuses"],
+    ")"
+  ],
+  "227b046579603608": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["total"], " grouped thread"],
+        "other": [["total"], " grouped threads"]
+      }
+    ],
+    " (",
+    ["statuses"],
+    ")"
+  ],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
+  "eb3d25af07fff8fc": [["label"], " (disable persistence first)"],
   "d79fec3060cebf1f": "Запуск",
   "4bd6d5c945dae995": "Проверить",
   "e31ab43e664b6759": "Линт",
@@ -9089,6 +9599,8 @@
   "62f028f671eb6131": "Выбрать значок",
   "beb87ea1e0d728a0": "Тест",
   "c1ba0779be6482c2": "Нажмите сочетание",
+  "c8d15a56e454808b": "Existing desktop profile name",
+  "64e477376bca8ae0": "Clear terminal link profile",
   "c0018424e1f46ddb": [
     "Удалить действие «",
     {
@@ -9114,6 +9626,9 @@
     " очищает его. Сочетания действуют на всё окружение. Проекты с одним и тем же действием используют общее сочетание."
   ],
   "ac049cf1be6726fc": "Команда",
+  "2d924b0e150d8799": "Browser profile for terminal links (optional)",
+  "4f113bb0bc732b3d": "Clear",
+  "72bc440ecf50fa24": "Enter the exact name of an existing Browser profile. Open this Action's terminal links in the desktop app that owns the profile. Leave blank to use your usual link-opening settings.",
   "7de9d2f24736adbc": "URL предпросмотра (необязательно)",
   "70b6c86afbdf0aad": "Открывать этот URL во встроенном предпросмотре при запуске действия.",
   "77653142b03d1f67": "Запускать автоматически при создании рабочего дерева",
@@ -9121,6 +9636,19 @@
   "7f8696ec0b38b0db": "Запускать в рабочем дереве треда, когда тред разобран",
   "0396d0a4da08cc4f": "Останавливать это действие, когда тред разобран",
   "186de0880630db0b": "Открывать предпросмотр автоматически при запуске действия",
+  "b824e99985921bbb": [
+    "Allow ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " and ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " to run and resume"
+  ],
   "f02cb349294e714e": "Удалить",
   "7c785ec68fc205f5": "Сохранение…",
   "374caa799474ba78": "Сохранить изменения",
@@ -9136,6 +9664,7 @@
   "c5fc2d75a8e09dbd": "Путь",
   "e33e526a47f7ef55": "Ветку",
   "ab5f392a477e78d2": "Удалить черновик",
+  "212acd0557abc175": "Stop all previews & processes",
   "4764ea56fa675e1b": "Найти в треде",
   "b0ee53f27b5d15c8": ["Новый тред в ", ["branch"]],
   "b57c98da94af259e": "Открепить тред",
@@ -9147,8 +9676,11 @@
   "8b6b79702f5776bd": "Переименовать тред",
   "3c857a9759c68dc6": "Генерация…",
   "a63790d180d14271": "Сгенерировать название заново",
+  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "Отметить непрочитанным",
+  "37217296b2d03faf": "Переместить в проект…",
   "73b1134b02efda15": "Продолжить на другой машине…",
+  "2a8a775041a05483": "Mark read",
   "c3f232dde5df8094": "Показать все проекты",
   "67e4f470a455ad23": ["Фильтр: ", ["project"]],
   "be9c6f9e4e9bd781": "Превратить в проект",
@@ -9157,7 +9689,12 @@
   "8f769eaef1b7d7e8": "Никогда",
   "1f8bf7d711574275": "Тред",
   "53f81ff92ff07943": "ID треда",
+  "69cbe094246488a4": "No handoffs yet",
+  "2a81f41d4bfa3d28": "Show all…",
+  "b7d06a2da0dbeda2": "Archive thread (disable persistence first)",
   "875235e18aff9e7e": "Архивировать тред",
+  "097bc150a0c768a0": "Dismiss archive failure",
+  "37cc8e1fd458b108": "Delete (disable persistence first)",
   "22cdd22bba830acc": "Удалить",
   "6ac6617c5cc58099": "Не удалось сгенерировать название.",
   "9c3335ce1b33fac4": "Не удалось заново сгенерировать название треда",
@@ -9190,6 +9727,19 @@
   ],
   "536d19946cd9f550": "Текущие названия уже подходят этим тредам.",
   "086b6cef06dbbd41": "Эти названия уже подходят своим тредам.",
+  "bc5f60c8f0ca2654": "Saving workspace…",
+  "6f6b1a24563bfb50": "Workspace suspended",
+  "107c88e5635469c8": "Restoring workspace…",
+  "0010167b675b6043": "Discarding saved workspace…",
+  "6496b759ab2fcc65": "Saved workspace discarded",
+  "b0d08c9e7348161e": "Workspace recovery needs attention",
+  "8a73ed86d753c5e4": "Keep workspace is on",
+  "bff866979a092ce8": "Workspace active",
+  "1e54a5bde901f50d": "Restore worktree",
+  "b3a411bb80d81a23": "Create fresh worktree",
+  "b899f278066c6a3d": "Suspend worktree…",
+  "d0a25dd3b4dfe4cf": "Release Keep workspace…",
+  "b59e89be53b10237": "Keep workspace",
   "5bbacca51fb6de81": ["Не удалось подготовить SSH-окружение: ", ["message"]],
   "7961921fa0027283": "SSH-окружение не выдало учётные данные для сопряжения.",
   "5f186df546f1f73c": [
@@ -9253,6 +9803,19 @@
   "95f022c48452dc26": "Неизвестная ошибка удаления IndexedDB",
   "209af684ae725118": "Неизвестная ошибка курсора IndexedDB",
   "3d972ff4e82a7a4a": "Защищённое хранилище десктопа недоступно в этом системном контексте.",
+  "7bd3386e5f2a799f": "Unable to open handoff",
+  "dc510156360de992": ["Archive \"", ["title"], "\" and discard saved workspace?"],
+  "a9d30cdd4f7428b3": "The conversation stays in Archived threads. Saved data can be permanently discarded without restoring it.",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
+  "e51f36bb643a9055": ["Archive thread \"", ["title"], "\" and its ", ["count"], " child threads?"],
+  "4bc62b1c19ddcfc8": ["Архивировать тред «", ["title"], "»?"],
+  "b2e537bc4c17fb9a": "Thread archived",
+  "7b8235fcfdb7e86c": "Discarding the reviewed saved copies was authorized. This cannot be undone. Refresh Saved workspaces in Storage to inspect any pending disposal.",
+  "e7948a6f2bea1555": "Не удалось отменить архивацию",
+  "b57277b1bb77a643": "Saved workspace data kept",
+  "3fd4ebc5acec6504": "Archiving keeps any saved copies available in Storage.",
+  "c6496bb140e1b1af": "The archive did not complete.",
+  "0e2e73f532231b3c": ["Archive ", ["count"], " threads?"],
   "fc37d0dc21caa8aa": [
     "Разобрано: ",
     [
@@ -9386,12 +9949,22 @@
   "5c08b15651d839e7": [["shortcut"], " — отменить"],
   "c9d86f68f5e2e61f": "Отменить",
   "5516c7d05e9e9565": [["summary"], ", ", ["label"]],
+  "6157c761f7b4a211": "Some threads could not be marked unread",
+  "ad5cb962ed84f0d5": [["unsupported"], " of ", ["count"], " threads have no completed reply yet."],
+  "cfee076d23e158dc": "Read markers could not be saved",
+  "4fbe1f625cd36ee3": [
+    ["failed"],
+    " of ",
+    ["count"],
+    " read markers could not be saved. Reconnect and try again."
+  ],
   "1cb8a5dbdef2d085": ["API буфера обмена недоступен при копировании ", ["target"], "."],
   "7ee89f8b69b18700": ["Не удалось скопировать ", ["target"], " в буфер обмена."],
   "d1904a749c9a71c2": "API буфера обмена недоступен при копировании текста.",
   "609cb65aa4b24ee9": "Не удалось скопировать текст в буфер обмена.",
   "a2e88c6000ce259f": "API буфера обмена недоступен при чтении текста.",
   "29e03bbf849d87e3": "Не удалось прочитать текст из буфера обмена.",
+  "dcc89ec4135da5fd": "Семейство веток изменилось. Проверьте подтверждение архивации ещё раз.",
   "d0615e8d78797816": ["Не удалось создать репозиторий ", ["label"]],
   "5c159f439485e134": [["error"], " Повторите через «Опубликовать репозиторий» в меню Git."],
   "2b0b172fde910204": ["Опубликовано на ", ["label"]],
@@ -9432,19 +10005,21 @@
   "e75521c17d51ef09": ["Сохранено на ", ["environments"], "."],
   "5ddd22b70b76ed3e": "Открыть в боковой панели",
   "8d739f39efade9eb": ["Не удалось скопировать. Введите ", ["command"], " вручную."],
-  "5d3ec9d6b326fe06": "Не удалось начать разбор проблемы",
   "39c2d2c7b54388eb": [
     ["description"],
     " Вместо этого выполните ",
     ["command"],
     " в терминале на той машине."
   ],
-  "540d71acaee1e158": "T3 Code не удалось открыть новый тред.",
+  "5d3ec9d6b326fe06": "Не удалось начать разбор проблемы",
+  "80f63a32a085760d": "LastCode could not open a new thread.",
   "6e01e12de3f3f856": "Эта машина не может начинать треды без проекта.",
   "2154e532c4f5d9e7": "Запуск разбора проблемы…",
+  "6a3b79ca9b94d253": "Failed to mark persistent thread",
+  "b35267b46582f604": "Failed to disable persistent thread",
+  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "Действия с тредом недоступны",
   "26510fdbb3f18bcb": "Этот тред ещё не загрузился.",
-  "bc7f37aa902e403d": "Нельзя архивировать, пока провайдер активен.",
   "00fd39155f15d018": "Сервер этого окружения пока не поддерживает разбор тредов. Обновите сервер, чтобы использовать «Разобрать».",
   "2fe165f267edbf80": "Сервер этого окружения пока не поддерживает откладывание. Обновите сервер, чтобы использовать «Отложить».",
   "57496b93966ad0f7": "Этот тред ждёт вас. Ответьте на ожидающий запрос, прежде чем откладывать его.",
@@ -9456,7 +10031,10 @@
   "d76787f796274a3c": ["Открепить тред «", ["title"], "»?"],
   "6695b76e97426e7a": "Тред будет убран из раздела закреплённых.",
   "705d2c620bd5c963": "Тред удалён, но переход не удался",
-  "e7948a6f2bea1555": "Не удалось отменить архивацию",
+  "9deb13fe3e65865f": "Read marker could not be saved",
+  "8d0afe39d96de4c6": "Reconnect and try again.",
+  "eed39be10fe93918": "Nothing to mark unread",
+  "277fb60bdc0d1cd6": "This thread has no completed reply yet.",
   "99a1e8b0fadf39c2": "Только этот тред связан с этим рабочим деревом:",
   "82c8341b89d7abbf": "Удалить и рабочее дерево?",
   "0ee960d023f87dd9": "Это подключение больше не может удалять рабочие деревья.",
@@ -9467,6 +10045,37 @@
   "f61766fb193b1c87": "Не удалось отменить открепление",
   "94a54b6af4ff09a7": "Не удалось отменить разбор",
   "d87195520fdeccd9": "Удалить тред «этот тред»?",
+  "5e26a7ec14a66804": ["Удалить тред «", ["title"], "»?"],
+  "d7efe75f22c2d853": "This also deletes its subagents, including archived ones. Other forks and independent threads are kept. Conversation deletion cannot be undone.",
+  "143c2a67978bf03b": "This also deletes any of its subagents, including archived ones; other forks and independent threads are kept. This cannot be undone.",
+  "8f392daa62769952": "Threads deleted, but worktree cleanup failed",
+  "67b15904fced4288": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Удалить ", ["count"], " треда?"],
+        "many": ["Удалить ", ["count"], " тредов?"],
+        "one": ["Удалить ", ["count"], " тред?"],
+        "other": ["Удалить ", ["count"], " треда?"]
+      }
+    ]
+  ],
+  "50faf737e8e2d58a": "This also deletes their subagents, including archived ones. Unselected forks and independent threads are kept. Conversation deletion cannot be undone.",
+  "bb1b53ed3f229f1b": "Saved workspace review could not load",
+  "a4d37dccec463b98": "Review a smaller selection",
+  "d10388cadbc0d9e3": "This selection contains more than 100 saved copies. Review a smaller selection.",
+  "8ce921950f41cb61": "Workspace request queued",
+  "2daf9360b3bf4e07": "Workspace request completed",
+  "38dfa119b5fb2789": [["message"], " Request: ", ["operationId"], "."],
+  "2c658e5bca4d3b6e": "Workspace action could not run",
+  "e5b6d23d21fcdee6": "Archive and discard saved workspace…",
+  "71aa51cc6be8e32b": "Worktree cannot be suspended",
+  "d2bf2ed96fc6c441": ["Suspend the worktree for “", ["title"], "”?"],
+  "e61feabec1c4deb0": [["count"], " thread owners share this checkout."],
+  "1f5dba0f4f1e7b0e": "The conversation stays available. Continuing work restores the saved checkout.",
+  "60f106b5b1815726": "The saved workspace was deliberately discarded. Create a fresh workspace? Discarded local files and notes cannot be recovered by this action.",
+  "dd8b01cb64284495": "Release Keep workspace? Already-old resources may become eligible for automatic suspension or cleanup at the next pass.",
   "73ea724d46b688d0": "Боковая панель показана",
   "1ed74c01ee24f8c4": "Боковая панель скрыта",
   "6df8a4887307f8cb": "Слишком большой объём для копирования.",
@@ -9656,6 +10265,8 @@
   "b3036052b23a9f21": "Не удалось открыть ссылку",
   "967eb96bfc72256f": ["Переподключите ", ["label"], ", чтобы настроить его провайдеров."],
   "e005ab50ede7a5e6": "Подключите окружение, чтобы настроить его провайдеров.",
+  "2e1154216b237e4a": "The selected project cannot be resolved while environments are offline or syncing. Reconnect to check its archived threads.",
+  "b248f0d328e78d43": "Загрузка архивных тредов",
   "a960069362011d15": [
     "Для «",
     ["title"],
@@ -9745,6 +10356,9 @@
     " уже ведёт к нему."
   ],
   "c318521a16601632": "Сейчас это окружение недоступно. Попробуйте снова, когда оно переподключится.",
+  "744d49af19c8d4d6": "Stopping all previews & processes…",
+  "31f781583301d179": "All previews & processes stopped",
+  "171d2709f350ac24": "Could not stop all previews and processes",
   "e08b80d1dd34d864": "Не удалось загрузить ссылки.",
   "ee22957b5fbb641a": "Это подключение не может искать файлы на хосте.",
   "41641060bcd240e1": ["Поиск ограничен ", ["count"], " символами."],
@@ -9914,6 +10528,13 @@
   "bd43ef78050fc7b2": [["hours"], " ч ", ["minutes"], " мин"],
   "d982aa7a55f924d6": [["minutes"], " мин"],
   "288031dec53431e0": [["hours"], " ч"],
+  "c44031241a9f0679": "Open sending thread",
+  "5fabb74e8c6f432f": "Sending thread path",
+  "8291edd601f8134e": "Project unavailable",
+  "013ea326ad5fe801": "Subagent:",
+  "f0f2071820650ff2": "Sent by another agent",
+  "9ad9836772a048ea": "Sending thread unavailable",
+  "dd655df39b9fea77": "Current Thread",
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -10101,6 +10722,16 @@
   "890b662798f00182": "Нет вывода.",
   "346e42415ac6d374": "Более ранний вывод не показан",
   "c1bd3baa29cca071": "Другие элементы поля ввода",
+  "465f5ac73453fd17": "Working elapsed time",
+  "8c7b2ad8d65481c9": "Waiting elapsed time",
+  "f3e188429b431c74": "Open Action terminal",
+  "e21901a6c51f32b3": "Cancelling...",
+  "8e918791538b0914": "Cancel",
+  "23b8c1f7de1c0d65": "Открыть терминал",
+  "976c3d27d06947c2": "Discarding...",
+  "97585565390197f6": "Отменить",
+  "64760f1d1b009ba0": "Resuming...",
+  "07898a4bfb6de934": "Resume agent",
   "3276283a85b605cb": "Вложенное изображение",
   "2b42c1091a72572f": "Вложение черновика может не сохраниться",
   "92628396c558d315": "Подготовка",
@@ -10492,6 +11123,23 @@
   "39aaa5d9fd739713": "Стереть",
   "ad422c0ee1a91555": "Цвет линии",
   "e1f48e1e3fde408a": "Не удалось сохранить рисунок. Попробуйте ещё раз или отмените.",
+  "e47c89df4368e718": [["count"], " attachment"],
+  "ac36faac1884a8e6": [["count"], " attachments"],
+  "2cdcb44cf7f952dd": "Preparing summary",
+  "ef8b903996e92f0f": ["Summary by Luna: ", ["summary"], ". Show full message"],
+  "89b3145adcfc896a": [["message"], ". Show full message"],
+  "9f2c70023318a9d3": "Incoming message summary by Luna",
+  "12047c170c0667e5": "Incoming message",
+  "43c5fbd02c6f330a": "Показать меньше",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
+  "1fc973ebb229d4ce": "Automated follow-up",
+  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
+  "ae856f3417aaa603": ["Running ", ["action"]],
+  "7c339b0f80e33d97": "Show work details",
+  "e04cf2520c9ee6fe": "Current work",
+  "093b994ee2d52dc5": ["Current work · ", ["count"]],
+  "ded43a280aed9f20": "Открыть тред",
+  "145ee126152c5479": "Переместить эту команду в начало очереди",
   "a6acbdd310cb0a6e": "Привязать машину к этому окружению",
   "3b9e74970ae903b3": ["Привязать ", ["target"], " к этому окружению"],
   "6f9afd26b0a99540": "Выберите машину…",
@@ -10653,7 +11301,6 @@
       "v": "v"
     }
   ],
-  "9bbecec926c3b695": "Повторить",
   "de5331276861cb54": "Копировать сообщение",
   "e9425ec49c42b470": "Размышление",
   "eb3d2650a8b6632a": "Поиск в интернете",
@@ -10775,7 +11422,6 @@
   "c4c0a9a5a182aa6b": [["label"], ": не готов."],
   "c77fb2068a5a56ec": "Провайдеры",
   "3b205a1c17c06fbd": "Избранное",
-  "c2c58c0234355f79": "Субагент",
   "d567966a45ff32be": "Работа субагентов",
   "4740c38b2edd194d": "Только чтение. Этим субагентам нельзя отправлять сообщения.",
   "5a0125dd9241cdec": "Загрузка…",
@@ -10819,7 +11465,6 @@
   "6235ffd3f9e6e53e": "API буфера обмена недоступен при копировании плана.",
   "b2087513c8c98673": "Не удалось скопировать план в буфер обмена.",
   "4ec45d8f95fdcfe2": "Не удалось скопировать план",
-  "80a67966e7dfb289": "Ошибка при копировании.",
   "16f96e4020f1904a": "Предложенный план",
   "6daa4fed550a9d8e": "Путь рабочей области недоступен",
   "59b1319c8aabaa79": "У этого треда нет пути рабочей области для сохранения.",
@@ -10917,14 +11562,6 @@
     ]
   ],
   "6b837ae5c11a4055": ["Сообщение в очереди ", ["position"], " из ", ["total"], ", не отправлено"],
-  "6c0182b471cc57c5": ["Начать ход с этим сообщением (", ["shortcut"], ")"],
-  "26b4f468ec940d81": ["Пропустить сжатие и отправить сообщение (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Переместить эту команду в начало очереди (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Отправить в текущий ход (", ["shortcut"], ")"],
-  "4c6daf4dc3fc84a8": "Начать ход с этим сообщением",
-  "181c55b9cc91f9b9": "Пропустить сжатие и отправить сообщение",
-  "145ee126152c5479": "Переместить эту команду в начало очереди",
-  "e22cc8c6ea3fcab1": "Отправить в текущий ход",
   "916d94493a523a44": "Отменить редактирование сообщения в очереди",
   "a9c0add2f73225a3": ["Редактировать в поле ввода (", ["shortcut"], ")"],
   "36a859115a6595f4": "Редактировать в поле ввода",
@@ -10945,12 +11582,10 @@
   ],
   "5d10a3131a8d5949": "Автоматизация",
   "5582011065039481": "Агент",
-  "d506b798402041ab": "Отправить сейчас",
   "0a390286be34ef82": "Сохранение",
   "aa48b4d278b7fae5": "Редактируется в поле ввода",
   "49414ffb9aed57ab": "Убрать из очереди",
   "de5c52c3f47ff209": "Отправлено T3 Code",
-  "ded43a280aed9f20": "Открыть тред",
   "7635dd64bbbe10ec": "Открыть автоматизацию",
   "6f0e108a57a89d78": "Пул-реквесты недоступны",
   "41a63028636d3638": "Обновите сервер T3 Code этого окружения, чтобы просматривать пул-реквесты.",
@@ -11090,7 +11725,6 @@
   "0e88ab9f5175886c": [["item"], " перемещён на место ", ["target"], "."],
   "01c4c228140e4c4d": ["Переместить: ", ["name"]],
   "3ed9c97f8d57c3ee": "Сведения о треде",
-  "43c5fbd02c6f330a": "Показать меньше",
   "28d123ab4d64cf98": [
     "Показать ещё ",
     {
@@ -11481,6 +12115,20 @@
   ],
   "92347683e33e9f02": "Перенаправить на этот компьютер для любых приложений",
   "3c7763243445b28d": "Остановить сервер",
+  "98221e86b713e652": "Проверка…",
+  "82bae19370780d87": "Проверить снова",
+  "16a8dea865f34121": "Целевой проект",
+  "0ee67c40e79362f8": "Рабочая папка недоступна",
+  "32cfc1bf9dd250a7": "Изменить папку проекта",
+  "23e7449cfd05fb45": "Выбрать папку",
+  "9f7c800f44d9f94c": "Продолжить без проекта",
+  "8c9cb890056dbc1b": "Переместить ветку в проект",
+  "2df76011417604dd": "Эта ветка продолжится в пустой папке. История разговора сохранится здесь.",
+  "9ed416604a3e6a5f": "История разговора сохранится в ветке. Файлы останутся в текущей папке.",
+  "6837963e9a802a65": "Текущая папка",
+  "cf13d3cec58613fb": "Без проекта",
+  "7ac4455553fe632a": "Продолжить",
+  "dbdefddd97dbdbac": "Перенести тред",
   "2eb5dc55455e0d27": "(пустой ответ)",
   "afe99176d9110617": "Ответвить от этого ответа",
   "11fc20f20336b19a": "Ответить на этот ответ",
@@ -11488,8 +12136,11 @@
   "72f8e14b1246d224": "Ответить на этот ответ",
   "b4d65967585aebbc": ["Перейти к сообщению: ", ["text"]],
   "dcd6d2153897f9d9": "Сообщение пользователя",
+  "d686dd86174bbbbb": "Scroll for more annotations",
+  "2d4d25dd526c0b1d": "Annotation markers",
   "2e428efbedf8ca48": "Предыдущий ход",
   "97997b64983b4f64": "Следующий ход",
+  "608ab54d8df3d02e": "Attached to an earlier message",
   "570979af44ad1b2d": "Сообщение пользователя",
   "f7e17fa98210e03d": "Перетащите файлы, чтобы прикрепить",
   "05d9e1b5134052c8": "Прокрутить в конец",
@@ -11531,6 +12182,8 @@
       "v": "v"
     }
   ],
+  "88f8e4f7e8fb1881": "Summary · Luna",
+  "3dff77fa922318c1": "Summarizing…",
   "31c5a7eb89641aba": "Редактировать отсюда",
   "918cd5477d0c0e9b": "Показать сообщение полностью",
   "b11d48e47593e6a3": ["Входные данные инструмента\n", ["input"]],
@@ -11677,7 +12330,7 @@
   "75cdbffdefbbae3a": "Сверхбыстрый режим включён",
   "79c3a186139f8c86": "Быстрый режим включён",
   "a772b49a38a3db40": "Что пошло не так?",
-  "0cb5a221e9e13a4e": "Агент читает здесь логи и исходный код T3 Code и спрашивает, прежде чем применить исправление или что-либо опубликовать.",
+  "bd827977efa08dac": "The agent reads LastCode's logs and source here, and asks before it applies a fix or posts anything.",
   "b29e1856c4aab31f": "Эта машина",
   "275a97b4af3c6482": "Копировать команду для терминала",
   "e7588632064e0364": "Скопировано",
@@ -11706,7 +12359,6 @@
   "f10b3c4292c41962": "Разбудить сейчас",
   "ed41217140d59b44": "Отложить до сброса",
   "114274f13a0c0d40": "Этот контекст больше недоступен.",
-  "d709f5b9ca38b7d9": "Отправка…",
   "2209c5cc5fccb393": ["Видео, ", ["label"], ", ", ["size"]],
   "a9a8ae7460482f89": ["Файл, ", ["label"], ", ", ["size"]],
   "1856db128592c098": ["Элемент браузера, ", ["label"]],
@@ -11827,7 +12479,6 @@
   "6769d95831ddd2d2": "База",
   "8a26eab2f53bfc4e": "Путь",
   "dc60a55261658ce6": "Настройка",
-  "23b8c1f7de1c0d65": "Открыть терминал",
   "d493907255bf9f03": "Работать локально",
   "ca5397d714dca11e": [["name"], ", масштабируемое изображение"],
   "a94e7cc3467cdfec": "Нажмите, чтобы увеличить или вернуть по размеру. Сведите пальцы или Ctrl+прокрутка для масштаба, прокрутка или перетаскивание для перемещения. Enter переключает масштаб, плюс и минус меняют его, 0 — по размеру.",
@@ -11884,7 +12535,7 @@
   "4de003568e8815a2": "Проверка ресурсов машин",
   "f78afb774a96163b": "Проверка ресурсов ещё идёт. Машину можно выбрать в поле ввода.",
   "07d96b279f79c972": "Выберите машину, чтобы продолжить",
-  "bab76e798ed2c746": "Ни одна машина не может прочитать все прикреплённые треды. Выберите машину в поле ввода или удалите треды.",
+  "10c314e95e9e9b90": "No available machine can read every attached thread. Check connections, read permissions and server updates for the source and selected machines, or remove the references.",
   "9c1ce0ddc95aba57": "Ни у одной подходящей машины нет свободных ресурсов. Выберите машину в поле ввода вручную.",
   "82421569f3db4125": "Подтверждение отклонено. Ваше сообщение изменилось, поэтому оно не отправлено.",
   "7ffdc90d566b326e": "Ваше сообщение изменилось, поэтому оно не отправлено.",
@@ -11954,6 +12605,9 @@
   "42f51f3ddf0d05fa": ["Поиск в интернете: ", ["label"]],
   "d5e49858274cf431": ["Поиск: ", ["label"]],
   "d68b45e475008816": [["text"], " Подробнее в треде."],
+  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
+  "8e68553208e540bb": "Failed to resume the interrupted Action.",
+  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "Не удалось применить выбор модели",
   "7e29ccd5cb6fa639": ["Выбор модели не сохранён. ", ["detail"]],
   "47290c89be393cdb": [
@@ -12062,6 +12716,7 @@
   "0eb20c05c6f7254f": "Достигнут лимит вложений.",
   "ee0fa654072fd5eb": "Черновик отклонил это вложение (дубликат или достигнут лимит вложений).",
   "9b9e4718603d7ee4": "Сменить модель ответа для этого треда",
+  "dc1a0aa2a339da04": "Add or edit this thread's annotation",
   "7622fc5f36567f48": "Задать побочный вопрос в новом боковом чате",
   "fc03ea4f0b8998b7": "То же, что /side",
   "cdba0f49a3696806": "Начать новый сеанс; предыдущие сообщения останутся видны",
@@ -12080,19 +12735,23 @@
   "5646c41fc4410bc4": "Нет подключения: сообщение не отправлено",
   "9bdfe3b2dfeb36f3": "Переподключение к окружению. Повторите, когда подключение восстановится.",
   "13e193600720c760": "Боковой чат не начат",
-  "730c223883093527": "Прикреплённый тред находится на другой машине",
-  "062584d739230c90": [
-    "Агент этого компьютера не может прочитать «",
-    ["title"],
-    "». Удалите его или вернитесь на его компьютер, чтобы отправить."
-  ],
-  "c23bff417172c50d": [
-    "Агент этой машины не может прочитать «",
-    ["title"],
-    "». Удалите его или переключитесь обратно на ",
+  "3dfcbf0c43b7deb5": "its machine",
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
     ["owner"],
-    ", чтобы отправить."
+    " and to the machine you're sending to. The reference is still in your draft."
   ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
+  "565478f8b5fa72ea": "Attached thread is unavailable",
   "ea46833a09cc8dd7": "Удалите вложения и контекст, затем отправьте снова.",
   "d55b31cfbd775004": "Не удалось начать боковой чат.",
   "1bd98f59414358a4": "Обновите этот сервер, прежде чем запускать несколько моделей.",
@@ -12189,10 +12848,13 @@
       }
     ]
   ],
+  "f02e81287e2ed092": "Could not save Auto balance decision logs",
   "c9cebcbb002b8170": "Оставить вложения на этой машине",
   "57c5c4fe882f1167": "Удалите вложения перед выбором автоматической маршрутизации, затем прикрепите их на выбранной машине.",
   "f7f2709e6c390635": "Не удалось сменить машину",
   "1d682d16a7fd7437": "Этот проект больше недоступен.",
+  "ad7df5e49f7a88e1": ["Auto balance · ", ["machine"]],
+  "c57a63628c32b573": "Selected machine",
   "36a3e7febd54104c": "Проверка машин…",
   "74030afb758bbdd2": "Автобалансировка недоступна",
   "c1063e828b48acfd": "Не удалось принудительно остановить агента",
@@ -12249,6 +12911,7 @@
   "a2a54b44fa627376": "Ваш новый черновик не изменён. Восстановите неотправленный промпт, когда поле ввода будет пустым.",
   "027e2932ddfe5c89": "Восстановить промпт",
   "9dfc8e8321893f3b": "Вернитесь к исходному черновику и отправьте или очистите его текущий промпт перед восстановлением.",
+  "27ff62f8e81ed87f": "An attached thread can't be read. Check connections, read permissions and server updates for the source and selected machines, or remove the reference before submitting. Your answer is saved.",
   "5fe5dba1cc9d4f85": "Ответ изменился во время подготовки вложений. Проверьте его и отправьте снова.",
   "04cc8c241c47c990": "Дождитесь загрузки вложений или удалите неудавшиеся.",
   "cf08e690c050c0af": "Не удалось отправить ввод.",
@@ -12292,8 +12955,8 @@
   "b83f5703f97a76a1": "сервер",
   "d64269d2c1506700": "Скрыть треды этого сервера. Снова включить можно в «Окружения».",
   "b06850d51cab5711": [["environment"], " ждёт подтверждения этого устройства"],
-  "a6528cf818473317": [["environment"], " переподключается"],
-  "03f60bfa49fac05f": [["environment"], " не в сети"],
+  "fe966ae4414a9f63": ["Reconnecting to ", ["environment"], "…"],
+  "3ff30220a3e9459c": ["Can't connect to ", ["environment"]],
   "231ebd12f91c2ba1": "Повторить сейчас",
   "79be67c8885af022": "Переподключить",
   "48ce6c77a1a4c1a7": ["Не удалось обновить сервер ", ["environment"]],
@@ -12314,6 +12977,9 @@
   "6f1c7414253a4eeb": "Возврат из разобранных...",
   "728c07da35340d07": "Вернуть из разобранных",
   "a94e98bb5f6ae323": "Пробуждён после откладывания",
+  "9f1563b5c7761ba8": "Could not recover this run.",
+  "5b30f89a3e32fc3b": "Dismiss recovery notice",
+  "e544353b2d8a5979": "Открытие…",
   "cbf009f1ebed77fd": "Этот провайдер не поддерживает откат истории беседы. Начните новый тред.",
   "9f12d507f01db6a8": ["Переподключите ", ["environment"], " перед откатом к контрольным точкам."],
   "994ab7ae7bbd56f2": "Прервите текущий ход перед откатом к контрольным точкам.",
@@ -12382,7 +13048,6 @@
   "9a17753b519411c1": "Привязку нужно подтвердить на t3.chat.",
   "1cfb37b6d2f91c9e": "Отвязка…",
   "924e0352121dc0b3": "Отвязать",
-  "e544353b2d8a5979": "Открытие…",
   "7a4db055ee56bc24": "Привязать T3 Chat",
   "047c980f665d118c": [
     "Premier · до ",
@@ -12434,8 +13099,24 @@
     },
     ", затем нажмите «Обновить»."
   ],
-  "cf09d31e268af127": "Повторить T3 Connect",
-  "6fa695d3a822bb9e": "Войти в T3 Connect",
+  "8b0390a6b0c22427": "Could not complete the account action. Try again or reload the page.",
+  "2d3e6c9e34ad3353": ["Signed in as ", ["account"], "."],
+  "c9a752be9c03caa1": [["t3Connect"], " user"],
+  "d537ef1a4afbd9c7": ["You are not signed in to ", ["t3Connect"], "."],
+  "04dbfc1cc3bfa9a2": ["Sign in to ", ["t3Connect"]],
+  "4bc926b4984bd874": [
+    ["t3Connect"],
+    " sign-in could not load. Check your connection and browser privacy settings, then reload the page."
+  ],
+  "c091c4fb829bb8f2": [
+    ["t3Connect"],
+    " sign-in is partly unavailable right now. Some account actions may not work. Reload the page to try again."
+  ],
+  "dd2308e4e235db4b": "Reload page",
+  "961708e4d2dc347f": "Loading account…",
+  "72853db0c9ed7026": "If loading does not finish, check your connection and reload the page.",
+  "b40217dc5989ea0e": "Manage account",
+  "78a1a02732fc74e8": "Выйти",
   "e6c774f715d65012": "Дата привязки неизвестна",
   "94faa9bf76c95da8": ["Привязано ", ["date"]],
   "d72c13c30407b66f": "Управляемый туннель",
@@ -12484,7 +13165,6 @@
   "0ed43d49be8a8631": "Статус relay недоступен",
   "2972f2817ea47c52": "Подключение…",
   "8ac7383058617d75": "Доступно",
-  "98221e86b713e652": "Проверка…",
   "4e2581faaf504db5": "Проверка статуса relay",
   "26f1c8878ff5e122": "Добавление…",
   "b7839c9072cf0aa7": "Добавить маршрут",
@@ -12599,7 +13279,6 @@
     ". T3 Code передаёт ваш ответ локальному процессу SSH и хранит его в памяти для повторного использования с этим хостом. На диск T3 Code его не записывает."
   ],
   "1c26f62937f27d39": "SSH-ключи могут заменить пароль, но сервер всё равно может требовать код проверки.",
-  "7ac4455553fe632a": "Продолжить",
   "542ef10ed251b050": "Истекло время команды складывания.",
   "f3e4e502366e1243": "Не удалось изменить положение складывания.",
   "0529864c1b04faee": "Управление складыванием Android",
@@ -12722,13 +13401,11 @@
   "fe07417ad744e88c": "Доступ агентов",
   "aef0117743a4cfda": "Включить Device Hub",
   "3e49cb6102c735e1": "Разрешить агентам управлять устройствами",
-  "3d7f0127e2fee356": "Сохранение…",
   "bb13948928f4ce11": "Установка…",
   "f2a8281b4b9a0ea7": "Установка Device Hub…",
   "6167b12a3a0fa3de": "Запуск Device Hub…",
   "ddca2d2d63ab2f5e": "Обновление Device Hub…",
   "c56f3a08b145b57d": "Device Hub готов.",
-  "82bae19370780d87": "Проверить снова",
   "991c8c9cf2049469": "Установка инструментов агента…",
   "d29cec697cb73237": "Запуск инструментов агента…",
   "ac676312546f0910": "Обновление доступа агентов…",
@@ -13024,6 +13701,7 @@
   "51cbb1c3dc221ce0": "Разблокировать",
   "7cf00bd57f039338": "Файл",
   "d78cfeb7477ba03b": "Это подключение не может читать файлы на хосте.",
+  "427b31f74abef5e3": "Reload preview",
   "9fff0b93f46f5dc7": "Открыть файл в браузере предпросмотра",
   "66d2a0e6e11d4d16": "Скрыть обозреватель файлов",
   "7d27e8133c7cd702": "Показать обозреватель файлов",
@@ -13043,7 +13721,6 @@
   "ae286e68c57057fb": "Не удалось прочитать файл",
   "ef170ae189520528": "Не удалось загрузить предпросмотр файла.",
   "bc03e11dd5872fd5": "Не удалось загрузить изображение рабочей области.",
-  "078f2b8cc66de67c": "Не удалось загрузить предпросмотр файла.",
   "fa1583b41113bf2e": "Проверка доступа к файлам...",
   "94e68b57b9d38925": "Подключение только для чтения. Несохранённые правки сохранятся, пока не вернётся доступ на запись.",
   "4e6e18388a5ac6da": [
@@ -13213,6 +13890,7 @@
   "21737fd15a710fa9": "Открыть файл",
   "25a3381da355603a": "Поиск файлов…",
   "12e0b17270235916": "Откройте проект, чтобы искать по его файлам.",
+  "4659dd42acd3c3f7": "Unable to load file preview. Reload to try again.",
   "6717e2e8af697d48": "Декодирование изображения отменено.",
   "3923e90b159dc12f": "Изображение декодировалось слишком долго.",
   "2f6d3ddf55da6c24": "Не удалось загрузить декодер изображений.",
@@ -13357,6 +14035,11 @@
   "c82c2e3732669c2f": "Общий размер вложений в сообщении — не более 10 МБ.",
   "b8fa79bd3694a4d5": "Этот файл нельзя прикрепить. Изображения должны быть в формате PNG, JPEG, GIF или WebP.",
   "4ac4425e9c5460e8": "Не удалось загрузить этот элемент.",
+  "f102a0c98355596c": "Handoffs",
+  "e2bb69026c254b3a": "No handoffs yet",
+  "dccfb9658851ebd4": "Show all…",
+  "19e8b0197291920a": "Search handoffs",
+  "3315d8999f497bcf": "No matching handoffs",
   "bbb158c9f8808458": "Не удалось опубликовать комментарий",
   "c0a2d58ea50122a3": "Трекер отклонил запрос.",
   "687d9e0b04e5d23e": "Добавить комментарий",
@@ -13584,6 +14267,7 @@
   "af036929f69c9eca": ["Привязано: ", ["environments"]],
   "9ec433045537acfc": "Проверить снова",
   "88f60e3d23ebcdd8": "Проверка T3 Connect…",
+  "6fa695d3a822bb9e": "Войти в T3 Connect",
   "5492129175e04f8d": "В вашем аккаунте T3 Connect закончились туннели.",
   "303d2bfe3f92dfd1": [
     "Перезапустите T3 Code на ",
@@ -14030,6 +14714,15 @@
   "08f60905277199d4": "Предпросмотр доступен только в десктопном приложении T3 Code.",
   "4c3c081c81a78125": "Выполните сопряжение этого клиента заново с доступом к предпросмотру, чтобы управлять им.",
   "62b5ae473fdf126c": ["Удалить ", ["url"], " из истории"],
+  "4dd0da20e6af4b2f": "Restoring preview…",
+  "3984206b14064f71": "Retry preview",
+  "336c010e6844f9bd": "Sending request…",
+  "de055208aa2d32c5": "Request sent",
+  "c6652abe7f9134d4": "Ask agent to restore preview",
+  "65ef751ec6e05389": [["app"], " is reopening this preview."],
+  "07c0806eb0e4200d": "This saved preview reopens automatically. Retry when its environment is available.",
+  "a596a5abe2b9d02b": "The failed link and error were sent to this thread. Reload after the agent restores it.",
+  "6a163637d968b183": "Send this failed link and error to the agent in this thread.",
   "88520f583bd9918c": "Скрыть подробности",
   "8321ff20c739dafb": "Этот файл нельзя показать здесь",
   "b354ab9a5479dd58": [
@@ -14074,6 +14767,7 @@
   "8dde65fb15633837": "Открыть его в браузере окружения, у которого есть доступ к его сети",
   "a7cc5ea7388fc0bd": "Проверить прокси и файрвол",
   "c8e5d8e9e51be6fb": "Перезагрузить",
+  "2f7c404c9d4252e8": "Unable to restore preview",
   "765a5bd90b0d110e": "Удалённый профиль",
   "3e2baa73d40b4fe6": "Не удалось открыть этот адрес",
   "c51251c6922d0597": "Введите URL с http или https.",
@@ -14124,6 +14818,7 @@
   "02256f26e92f2669": "Имя хоста не совпадает с сертификатом",
   "2e5bc6ed57b6d15a": "Сертификат истёк или ещё не действителен",
   "b876ee71d05a685c": "Слишком много перенаправлений",
+  "2ee047631e50c31f": "The app restarted before confirming this request. Retry safely.",
   "38227f5b6b4c543f": "Открыть этот промпт",
   "167cf684e9d85641": "Он откроется как черновик. Ничего не запустится, пока вы не нажмёте «Отправить».",
   "7c0f0bd5e505a698": "Открыть этот тред",
@@ -14166,6 +14861,7 @@
   "2053d7c11214c657": "Продолжить здесь",
   "5765f408ae142259": "Установить T3 Code",
   "d2e48075c05360e5": "Запомнить выбор",
+  "540d71acaee1e158": "T3 Code не удалось открыть новый тред.",
   "f3498c9e655a4498": [
     "Ссылка запрашивала ",
     ["provider"],
@@ -16339,7 +17035,6 @@
       }
     ]
   ],
-  "dd9d2b582d4110bb": "Загрузка",
   "2511766c65226760": "Подготовка",
   "a8a9cf4dbacb6fa0": ["О ", ["name"]],
   "7bad506049b1cd9a": [["name"], " уже добавлен"],
@@ -16386,7 +17081,6 @@
   "0de5bb0237ad2aac": "Импортирована",
   "d76b0cdb99764c73": "Импорт",
   "d732f806391636c1": "Импортировать",
-  "fb985d2dcf1206af": "Удаление",
   "c6ab5df45811c818": "Удалить",
   "d39f4427827563b3": "Загрузить ещё",
   "cf976c825778a4fd": "Показать провайдеров",
@@ -16580,11 +17274,13 @@
   "ac6cda4a07280973": "Не удалось разархивировать тред",
   "d63271c7d563fbea": "Удалить",
   "a71dbfe78544267d": ["Удалить ", ["title"]],
+  "51be0c46cbfc88ed": "Restore family",
   "e2bc2d1444889418": "Действие с архивным тредом не выполнено",
-  "b248f0d328e78d43": "Загрузка архивных тредов",
   "27c561953cf60eb0": "Не удалось загрузить архивные треды",
+  "b8c667c7ce3adae3": "No connected environments",
   "e15dec65e9af7991": "Нет архивных тредов",
   "d0091af66f464127": "Проверка подключённых окружений.",
+  "429d632aaa4cf6de": "Connect an environment in this scope to view archived threads.",
   "733f2678bd120c7e": "Здесь появятся архивные треды.",
   "d0f1c09ce8cffc05": [
     "Архивирован ",
@@ -16598,6 +17294,7 @@
       "v": "rt"
     }
   ],
+  "a739d668989cef68": "Archived with family",
   "71b051cc106b540c": [
     [
       "count",
@@ -16666,6 +17363,14 @@
   "cbff27b770de81c2": "Требуется настройка",
   "1c5879d287821457": "Сделать по умолчанию",
   "4082cde5252183e6": "Доступен по адресу",
+  "8098f88abf245639": ["Pulled at ", ["time"], "."],
+  "16bc4f1e8b12e86f": ["Up to date as of ", ["time"], "."],
+  "8e52c5831b759fe9": "no reason given",
+  "e78fe54df3fc6f2d": ["Last skipped at ", ["time"], ": ", ["reason"], "."],
+  "6651d4cc62d9a408": ["Last failed at ", ["time"], ": ", ["reason"], "."],
+  "31c1dd55de517342": "Not confirmed current since the server started.",
+  "9a0805b711e43a09": ["Last current at ", ["time"], "."],
+  "09049cedbc3667e3": "Not checked since the server started.",
   "61918b75e76d6335": "Сбалансированный",
   "60be730d7d5032dc": "Производительность",
   "1cf82eac83527dee": "Экономия заряда",
@@ -17158,6 +17863,19 @@
   "ee07cdc25d1562d0": "Обновить Codex",
   "c4e68ca143d1cb28": "Сменить аккаунт",
   "d356add77d113720": "Отключить",
+  "a8dc3105dfb40992": [
+    "Manage your ",
+    ["t3Connect"],
+    " account here. Signing in does not turn on a tunnel or make any host reachable. To let other devices reach a host, turn on ",
+    ["t3Connect"],
+    " in Sharing & access settings on that host."
+  ],
+  "096d8b14428062ef": [
+    ["t3Connect"],
+    " sign-in is unavailable at this address or in this build. To sign in, use the desktop app or the hosted ",
+    ["t3Code"],
+    " app."
+  ],
   "a7c971fa72a5be93": "Устройства T3 Connect",
   "9cadf972da80c2d7": ["Отозвать ", ["name"], "?"],
   "495adccdce09ec07": "Не удалось отозвать устройство",
@@ -17820,7 +18538,6 @@
       }
     ]
   ],
-  "d7e8ecca12b8195f": "Привязанные машины",
   "211599bb644d7351": ["Привязка от ", ["source"], " к ", ["target"], ": ", ["summary"]],
   "69e9a5dbd807cdd4": [
     "Двусторонняя привязка между ",
@@ -18176,6 +18893,9 @@
   "9eae463720500113": "Хранится на сервере.",
   "b6e27ab2537ef874": "Создать",
   "6d8e4ebc889bace9": "Добавить аккаунт",
+  "64a2e9563926b126": "Не удалось сохранить проект",
+  "aea085f4c04fa98c": "Временный проект",
+  "bceb2af1367288c6": "Сохранить проект",
   "efcff280a5c896b4": "Очистить все условия",
   "f9acaf4dcbd2ad74": "Удалить условие",
   "5e4f65d543e41b85": "Удалить группу и её условия",
@@ -18189,10 +18909,13 @@
   "e576e5296c0e150a": "Поле ввода: запустить в фоне",
   "306462f7543ee037": "Поле ввода: отправить и начать новый тред",
   "b5bff551bd7a6858": "Поле ввода: начать или закончить диктовку",
+  "2e5dcc889e2a8060": "Composer: Common Prompts",
+  "e37bb15fb7741010": "Composer: Edit Common Prompts",
   "2f33fd4ba878579a": "Очередь: отправить первое сообщение в очереди",
   "f86dc7ceaa1160a9": "Очередь: изменить последнее сообщение в очереди",
   "e0d3d1518b158237": "Пул-реквест: скопировать ссылку или тред",
   "7becdc6f3255bcdb": "Боковая панель: показать/скрыть",
+  "f8ecf8fddf2e9a49": "Sidebar: Toggle Presentation",
   "1f7a97cb2d7aeefd": "Навигация: назад",
   "c772c85d5f2f8eea": "Навигация: вперёд",
   "4cedf35251137750": "Терминал: показать/скрыть",
@@ -18372,6 +19095,436 @@
     },
     ". Альфа-версия, может измениться или сломаться. T3 Code никогда не устанавливает Simlock."
   ],
+  "0cc934b1c0e5ec6b": "Show annotations in full above the composer when added or edited. A collapsed annotation stays collapsed until you expand or edit it.",
+  "c48ceb46ad6b381d": "Expand thread annotations by default",
+  "4a03b5413c772edd": ["Local · ", ["provider"]],
+  "3584ab9ac8499427": ["Remote · ", ["provider"]],
+  "cf90421a4073c18b": "Show the thread's provider logo at the lower-right of its machine icon in the sidebar. Badges also show machine icons for local threads when Show local icon is off.",
+  "8761d229e19e7fd5": "Show thread provider badges",
+  "b47cf3a966c2f78e": "Provider badge size as a percentage of the machine icon.",
+  "3baa6acf5e9774b0": "Provider badge size",
+  "511981c60a736946": "0% keeps the provider logo opaque; 100% makes it fully transparent.",
+  "34dd29e5e8cb2834": "Provider badge transparency",
+  "648321f5b7ff0d0b": "Primary machine",
+  "d632b8df10163a00": "Saved remote environment",
+  "f81f2c8c3965f135": "Цвет значка",
+  "671043f193563d8a": "Used for this environment in sidebars and thread details.",
+  "3bd50829c4ece788": "Show local icon",
+  "7f2a2e43aecf7db2": "Show this environment's machine icon for local threads even when provider badges are off.",
+  "246b766a908fb04d": "Environment controls",
+  "051e1446f95835e2": "Enable pause and resume controls for this environment in Connections. The sidebar control pauses only the environment running on this computer.",
+  "d0efb6ae49d5a3ff": "Update the environment to enable this feature.",
+  "4bb75eb0bceec0b4": "Reset environment pause button to default",
+  "c98f47607fd0a51a": "Environment pause button",
+  "eca95b22c8aab8d9": "Choose how many recently opened handoffs appear in thread menus.",
+  "9e141ebb1bc0e4a9": "Handoffs shown in menus",
+  "b582c77cdd58a716": ["Could not inspect ", ["t3Code"], " settings"],
+  "774a326b733423cc": "Settings preview failed.",
+  "8a09bef1958285f6": [["t3Code"], " settings imported"],
+  "857762c13ff70277": [
+    "Backed up the previous ",
+    ["lastCode"],
+    " settings to ",
+    ["backupDirectory"],
+    ". Restarting ",
+    ["lastCode"],
+    "…"
+  ],
+  "5614a347f3e64a8e": ["Could not import ", ["t3Code"], " settings"],
+  "a016b4de1f95be0c": "Settings import failed.",
+  "1d7ac097c09ad36a": ["Open this page in the ", ["lastCode"], " desktop app to import settings."],
+  "b099ca6b04f9f7ee": ["Inspecting ", ["sourceDirectory"], "…"],
+  "2a91ec844e9df4f1": ["Import from ", ["t3Code"]],
+  "7e264bfa2872ecdb": [
+    "Copy selected preferences into ",
+    ["lastCode"],
+    " once, back up the current ",
+    ["lastCode"],
+    " files, then restart. The two apps remain independent after the import."
+  ],
+  "1a0a7393b3d126e1": [
+    "Source: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "20cfc692382a7cfa": [
+    "Not imported: ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "7a3455f130772964": "Import and restart",
+  "bf13290ea2fcec17": ["Could not load ", ["lastCode"], " settings"],
+  "e2091a01a3dfbaee": "Desktop settings read failed.",
+  "a59fe842a9e89d3e": "Could not change local nightly updates",
+  "ab98f48569316719": "Desktop settings write failed.",
+  "e5627753dd493ee7": "Не удалось запросить контрольную точку",
+  "d8a1da98d0d3ad7b": "Проверка не была выполнена.",
+  "3b29ac3323da7d86": "Запрошена контрольная точка",
+  "3727cb6ba592ba32": "Проверка обновлений завершена",
+  "87007b54fff442fe": "Служба контрольных точек работает. Проверьте обновления позже, чтобы получить результат.",
+  "e33089fc84fac5e3": "Служба контрольных точек не установлена на этом Mac. Проверены только уже выпущенные версии.",
+  "c062d9f3fb712071": "Не удалось выполнить запрос контрольной точки.",
+  "a199bb3cf9cff0ed": [
+    "Open this page in the ",
+    ["lastCode"],
+    " desktop app to configure local builds."
+  ],
+  "f6064b41ea86a09b": [
+    "A local update build is running. Progress and failures are recorded in ",
+    ["buildLog"],
+    "."
+  ],
+  "8632569b2d5a6bf2": [
+    "Enabled. ",
+    ["lastCode"],
+    " checks your local repository and shows new checkpoints and ",
+    ["lastCode"],
+    " revisions in the sidebar."
+  ],
+  "47615e29b71a8a1a": "Off by default. No local repositories, builds, or installers are touched while disabled.",
+  "4caab2c4d73ec292": [
+    "Show local ",
+    ["lastCode"],
+    " checkpoints and revisions as app updates. The first sidebar click runs full local CI and builds and validates a DMG; the second restarts and installs it."
+  ],
+  "6218f19d3c83aaab": "Show and install local nightlies",
+  "a844328c9ca9b969": "Запросите у службы новую контрольную точку прямо сейчас. При проверке обновлений находятся только уже собранные версии.",
+  "8b9ea0291dadfa18": "Запросить контрольную точку",
+  "5bf2e6d8ef678723": "Choose how agent and automation messages appear in the conversation.",
+  "61215c290f139811": "Reset incoming message style to default",
+  "7cbdc5a126edc763": "Incoming message style",
+  "fb6c08df7c8aaf0c": "Neutral fill",
+  "9ccd9545e6fd231e": "Outline",
+  "fb2ea7dea23a726e": "Experiment with a fill color for agent and automation messages. Automatic follows your theme.",
+  "e0437d4cf18015a8": "Reset incoming message fill color to default",
+  "269330a94ee0c3b3": "incoming messages",
+  "f6e7d7abb176b80a": "Fill color",
+  "bd552766bcbbe3b3": "Десктопное приложение",
+  "91b2507cf21becbe": "Мобильное приложение",
+  "9a6a92ab1cdae8df": "Другое приложение",
+  "bea200016fc6bf98": "Активность и перезапуски",
+  "dd42653c6d9d30f3": "Для изменения этих настроек нужно разрешение на управление доступом.",
+  "e1584b861c4f29d1": ["Проверяется доступ к среде ", ["environment"], "…"],
+  "4c520ad6c60daff7": "Подключитесь к этой среде, чтобы изменить настройки.",
+  "4a8a210341306bae": "Чтобы изменить эти настройки, выберите одну среду в области действия настроек.",
+  "dca31f2232c4c26e": [
+    "Удалить историю активности в среде ",
+    ["environment"],
+    "? Ожидающие перезапуски тоже будут отменены."
+  ],
+  "3761f8da1205393e": "Отслеживать вашу активность",
+  "7dc84d42273bf919": [
+    "Записывает, когда вы вводите текст, щёлкаете, прокручиваете или касаетесь экрана в приложениях LastCode, подключённых к среде ",
+    ["environment"],
+    ". Открытое приложение без действий не учитывается. История остаётся в среде ",
+    ["environment"],
+    " и никогда не отправляется в службы аналитики. Пока отслеживание включено, локальные агенты с полным доступом могут видеть последнее записанное действие и наличие отчётов. Отключение отслеживания отменяет ожидающие перезапуски."
+  ],
+  "1ce483a90af73eba": "Загружаются данные об активности…",
+  "8ba27e5609e2ef19": "Активность пока не записана.",
+  "4122e97c113e254b": ["Последняя активность в ", ["time"]],
+  "c691a5d367d34431": "Ожидающие перезапуски",
+  "ce7da7cd1276a50f": "Загружаются перезапуски…",
+  "b18e3e588eda37c4": "Подтверждён",
+  "522faaa830214ad6": "Ожидание отчёта от обязательного приложения",
+  "74403f0ab8df49e9": "Ожидание 30 минут бездействия",
+  "ba5fdb56790549b1": "Результаты недавних перезапусков",
+  "d9e1765307098ba6": "Запущен",
+  "29dee37f2f93f5d4": "Отменён",
+  "44ef2b556d98b0f6": [
+    "Подтвердить запуск «",
+    ["title"],
+    "» в среде ",
+    ["environment"],
+    " сейчас? Перезапуск не будет ждать ни вашей неактивности, ни отчётов от всех обязательных приложений."
+  ],
+  "1ca625aac4bc6896": "Перезапуск после бездействия",
+  "c7f39bc50441cd07": "Запускает новый тред с вашим запросом в рабочем пространстве исходного треда после 30 минут бездействия и не раньше чем через 30 минут после планирования. Всё это время все обязательные приложения должны оставаться подключёнными и отправлять отчёты. Если одно из них отключится, 30 минут отсчитываются заново с момента повторного подключения. Вы также можете сами подтвердить или отменить перезапуск.",
+  "c5605ee863c09928": "Выберите исходный тред",
+  "9a8a0c544bb8ed18": ["Отправляет отчёты с ", ["time"]],
+  "5f2f4a72b619c610": "Не отправляет отчёты",
+  "690b79b0b11fcb53": [
+    "Приложение ",
+    ["id"],
+    " перестало отправлять отчёты. Если оно перезагрузилось, выберите его новую запись."
+  ],
+  "33cada972da09932": "Очистить историю активности",
+  "a86fb64cd42cae6c": "Нет ожидающих перезапусков.",
+  "39678ec6a1ceecb4": "Подтвердить сейчас",
+  "0a3afb9f5ae71e9f": "Отменить перезапуск",
+  "8dd0e7b79df436bd": "Исходный тред",
+  "f9970d6333d4794f": "Запрос для нового треда",
+  "e5ba045957d50f0e": "Треды не найдены.",
+  "5cf09d77bd482543": "Обязательные приложения",
+  "a5325320a4c88f3d": "Одно из открытых приложений не может полностью сообщать о вашей активности, поэтому автоматические перезапуски отложены. На некоторых экранах мобильного приложения действия пользователя не отслеживаются.",
+  "5737ad887983ef72": "Приложения пока не сообщали об активности.",
+  "d792640c66c82436": "Название нового треда",
+  "809ea5a95eaa6c2b": "Запланировать перезапуск",
+  "276f6a708c7d9e2c": [["pageUp"], "/", ["pageDown"], " Behaviour"],
+  "c84fe29120560ad0": "Keep 1 line when scrolling page-at-a-time",
+  "13696b1f31780325": "Pull request watches",
+  "6fa42b0a7ecf257d": "Wake a waiting agent once after this many minutes without PR updates, and report pending requested reviews as stalled. New and restarted waits use this value; running waits keep their deadline.",
+  "0dc466a734c3ce9b": "Update the selected environments to configure watch deadlines.",
+  "61e6c8fa173fbf23": "Choose an environment to configure its watch deadline.",
+  "3eaff382120a8f19": "Reset PR watch quiet deadline to default",
+  "4a19442ef47655b3": "Decrease PR watch quiet minutes",
+  "decb6d966fc52822": "PR watch quiet minutes",
+  "a9ed74b3862c92c5": "Increase PR watch quiet minutes",
+  "85d994fc10bf1da8": "Как часто проверять, объединены ли PR, которых ждут скрытые ветки. Пока это окружение приостановлено, проверки тоже приостановлены.",
+  "e188a85ac7b9e6f4": "Выберите окружение, чтобы задать, как часто оно проверяет PR скрытых веток.",
+  "55d3352b223a9a86": "Сбросить проверки PR скрытых веток к значению по умолчанию",
+  "160f8b30fbdc9f3a": "Уменьшить интервал проверки PR для аннотаций (мин)",
+  "92ecc5bee7013313": "Интервал проверки PR для аннотаций (мин)",
+  "1583647ed6efb346": "Увеличить интервал проверки PR для аннотаций (мин)",
+  "5b84a18217645fca": "Make scrollbar thumbs easier to grab. Margin keeps the thumb clear of pane resize handles.",
+  "ae3ba88f36e700ef": [
+    "Exact native scrollbar width and margin require ",
+    ["lastCode"],
+    " desktop or a ",
+    ["chromium"],
+    "-based browser. ",
+    ["firefox"],
+    " uses its larger system scrollbar; styled app scroll areas still follow both sliders."
+  ],
+  "3f449f69f6cec405": "Larger scrollbars",
+  "15bce036e48fad2d": "Scrollbar width",
+  "f456a1c94af11d4a": "Set the visible scrollbar thumb width in one-pixel increments.",
+  "0dda1866c3f8606c": "Reset scrollbar width to default",
+  "bec7050b6fb5c75a": "Scrollbar margin",
+  "47218f0cc446f9d6": "Set the clear space between a scrollbar thumb and the pane edge.",
+  "7052f864f6898513": "Reset scrollbar margin to default",
+  "009d54a3c33f470b": "Storage",
+  "964f421ab97bd3f4": "Storage settings",
+  "8c29e3c360761edf": "Configure worktree suspension, saved workspaces, cleanup and permanent deletion in one place.",
+  "05c816a92c9bcb02": "Open Storage",
+  "b0af6ccc18ff2ba5": [
+    "Scale ",
+    ["lastCode"],
+    " project and thread rows without changing the sidebar header, Search field, or Projects heading. The 75% marker matches the normalized version of the original compact-sidebar patch."
+  ],
+  "13d4cbef3f72b11b": "Reset LastCode sidebar scale to default",
+  "ee77ad572453f35c": ["Scale ", ["lastCode"], " sidebar"],
+  "a8b41606b4a68d82": "Minimal",
+  "958b3c3dd0e5667b": "Typed groups",
+  "ee6d97ce82146ecf": [
+    "Choose how the ",
+    ["lastCode"],
+    " sidebar distinguishes subagents from ordinary threads created by an agent. This changes presentation, not thread relationships."
+  ],
+  "4c744dd70f8c1880": "Reset thread grouping style to default",
+  "1f4e9837b916cff4": "Thread grouping style",
+  "afedc23111d97bee": "Show a separate subagent count and status row for more visibility. Turn this off for a compact status indicator and +N count on the parent thread.",
+  "d5d713f91516783e": "Family status subheaders",
+  "b1c963787c8d16ee": "Round the corners of project favicon images. Leave this off to show each icon's original shape.",
+  "e65550d232b06eb0": "Rounded project icons",
+  "00ec73a8af3dba91": "Show only the status icon, hiding labels like “Working” and “Completed.”",
+  "0187a673e52fc0cb": "Compact status indicators",
+  "a81b6bcda6415703": [
+    "Show the worktree icon beside threads that use a dedicated worktree in the ",
+    ["lastCode"],
+    " sidebar."
+  ],
+  "f21585007f027278": ["Show worktree indicators (", ["lastCode"], " sidebar)"],
+  "4692d23c4b4e2a71": [
+    "Use the ",
+    ["lastCode"],
+    " project and thread tree instead of the v2 sidebar. While on, the tree button switches between ",
+    ["lastCode"],
+    " and v2 without changing this setting."
+  ],
+  "e61739604fc088a9": [["lastCode"], " sidebar"],
+  "8aa4848ade853203": "Title",
+  "8a4a550bd285e058": "Choose a shape for each agent status. Colors and meanings stay the same. New statuses start with a solid circle.",
+  "3c6631058037818d": "Reset status icons to default",
+  "0ef8625c27b6661f": [["status"], " status icon"],
+  "a9506fde3c79cc48": "Inherit",
+  "a833ef0ed8d6be92": "Off",
+  "d426baa3a3e87f0d": "Custom",
+  "424b74a19466c1a6": "Finished subagents",
+  "a5a504fd6f8cc909": [
+    "Suspend work that was delegated to a subagent and is now finished. A worktree in use, or one with ",
+    ["keepWorkspace"],
+    " on, is not suspended."
+  ],
+  "b857428ef0bc21eb": "Child threads you haven’t joined",
+  "4239553d02ce3caf": [
+    "Threads an agent started that you haven’t taken part in. Reading one does not count as joining it. If ",
+    ["appName"],
+    " can’t tell, the worktree stays."
+  ],
+  "37ab804ac716e6d9": "Top-level threads and threads you’ve joined",
+  "1c089d19f71f69b4": "Includes threads you created, adopted or participated in, including former subagents. Leave this off so this policy never suspends their worktrees. Other cleanup rules you have turned on can still remove them.",
+  "8d6868caa6907de1": "Inherit the environment’s policy. Automatic suspension is Off.",
+  "68e916ce23947fe4": "Inherit the environment’s policy. No thread types are enabled for automatic suspension.",
+  "a6c83b336b090c3c": [
+    "Inherit the environment’s policy. Enabled for ",
+    [
+      "scopeCount",
+      "plural",
+      {
+        "one": [["scopeCount"], " thread type"],
+        "other": [["scopeCount"], " thread types"]
+      }
+    ],
+    " after ",
+    [
+      "days",
+      "plural",
+      {
+        "one": [["days"], " day"],
+        "other": [["days"], " days"]
+      }
+    ],
+    " settled or archived and unused."
+  ],
+  "fae55d78d3448b19": "Choose how many days to wait and which kinds of threads to include, then save. Your other cleanup rules stay as they are.",
+  "e42ebb8375a6367c": "Inherit each selected environment’s policy; their values differ.",
+  "7c6ca7c66abe9fbc": [
+    "Save local work and put away eligible checkouts without archiving the conversation. ",
+    ["appName"],
+    " saves each worktree’s work on this machine, removes the folder, and restores it when you continue."
+  ],
+  "392b242af2d85b0c": "Suspend worktrees automatically",
+  "abf59b3d1dcd7b5a": "Mixed",
+  "352801ffd0314ed8": "Suspend after",
+  "8c7df554c9c92af6": "Suspend after [1 – 3650] days since settlement (or archive if never settled), workspace use or restore, whichever is later. Status updates do not restart the count.",
+  "1af02e0cd7123883": "Suspension delay in days",
+  "edb7531049cc753c": "Choose days",
+  "f0a5d37d8f905d6e": "Choose a whole number from 1 to 3650.",
+  "e8ec4769d59f93f7": "Apply suspension policy",
+  "e74f8edcd7d5136d": "All thread types start disabled. Nothing is suspended until you save a delay and at least one thread type.",
+  "b7dff570023cfe2d": "Update every selected connected environment to configure worktree suspension.",
+  "0bdd12d2535b656b": "An explicit project cleanup Off override protects a selected project, so its worktrees will not suspend automatically.",
+  "f463310f98c87935": "Offline environments will not get this setting.",
+  "ae7039ac4fc1c4b4": [
+    "Choose ",
+    ["keepWorkspace"],
+    " in a thread’s menu to protect its checkout from automatic suspension and cleanup. Worktrees currently in use are also left alone; this is detected automatically."
+  ],
+  "e6556441229d22a4": "Saved workspaces remain until you explicitly discard them. Restore or discard a saved copy here.",
+  "a2b8f8fab0802f0c": [
+    "Saved workspaces are local recovery, not an off-machine backup. A saved scratch workspace needs only this environment’s saved data. A saved ",
+    ["git"],
+    " worktree also needs the repository’s ",
+    ["git"],
+    " data."
+  ],
+  "0884536e92c74837": "Suspend inactive worktrees",
+  "cdc5fc4d2cdf859b": "days",
+  "757f214567a28bf3": "Save suspension policy",
+  "5abf848b243d0e4e": "Manage saved workspaces",
+  "17bd1895fcb0f5bf": "Tags appear below the thread title, where you can add or remove them. Turning this off keeps tags.",
+  "4c04c71497ddcb1a": "Show thread tags in chat header",
+  "3ec5564cac8649ee": "Adds a tag filter to the sidebar. A parent tag also shows its nested tags, so work includes work/client. Turning this off shows the full sidebar and keeps tags.",
+  "995c9116c08b2ed8": "Show tag filter in sidebar",
+  "70968f5632503c68": "Hover over status text to see the full work list. The info button works either way.",
+  "02fa0b340c6bd4cd": "Show work details on hover",
+  "fe7fd104a863e5b1": "Automatic dependency and build cleanup is Off. Approval does not enable it.",
+  "19059f41a0062540": "Archived owners are eligible immediately while automatic cleanup is enabled, subject to active-consumer checks.",
+  "20b52bf28dda5c10": ["Eligible after ", ["date"], ", subject to active-consumer checks."],
+  "aba01e24d878ac95": [
+    "Without a trusted use date, this build starts the full ",
+    ["days"],
+    "-day delay. An old folder date does not make it eligible sooner."
+  ],
+  "3cde8fee06c1c8ca": ["Could not load this build. Reload to review again. ", ["error"]],
+  "f01f08130c4620cd": [
+    ["message"],
+    " ",
+    ["count"],
+    " files approved. Saving does not delete files."
+  ],
+  "aa48466589b88bac": [
+    "Approval was not saved. Reload this root and select files again. ",
+    ["error"]
+  ],
+  "e20a0742c0c6d7f1": "No branch",
+  "f2fb27da0f68fa00": [
+    ["files"],
+    " files · ",
+    ["logical"],
+    " logical · ",
+    ["allocated"],
+    " allocated estimate. Previously approved: ",
+    ["previous"],
+    ". This review: ",
+    ["selected"],
+    " selected."
+  ],
+  "f8343af9d547125c": ["Approve ", ["path"]],
+  "3884aed6452d553c": "No files",
+  "adde13ee0ea12b14": [["first"], "–", ["last"], " of ", ["total"]],
+  "368b7bdebcbf50ea": "Clear approval and keep protected",
+  "0e6cece3d9005629": ["Approve ", ["count"], " selected files"],
+  "720011cf94b742c5": "Project, worktree and build root",
+  "e2ecbb125ea889b9": "Choose a project, worktree and build root",
+  "070e1b3be73b8f21": "Choose exact files from older builds to approve for the existing automatic cleanup policy. Reviewing and saving do not delete files.",
+  "fbdab653c7608c4c": "Build review environment",
+  "5f373b95acbc4eff": "Choose an environment",
+  "8a5c90e443c46540": [
+    "Worktree:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "83aa50a8c8c2d591": [
+    "Build root:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "a713eff63a090bec": "Review is limited to 1,000 files and 512 MiB per root, in pages of 200. Only unchanged files you explicitly select can be reclaimed by the current automatic dependency and build cleanup policy. Source and other files remain protected.",
+  "a9784d3b5bdddbbe": "Loading build files…",
+  "92ece5aec614b3d9": "Reload root",
+  "e8d6c1c2af9f6f0f": "Select this page",
+  "b651fd680443ad6e": "Clear this page",
+  "db0af04c8ed35018": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " logical ·",
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " allocated"
+  ],
+  "d972dfeb16897b6a": "Previous page",
+  "d109f7bbda29eaab": "Next page",
+  "02e839ec7edd3925": "Saving replaces the previous approval for this root. An empty selection clears approval and keeps the root protected. New, changed and unselected files stay protected. A later build or actual use can invalidate approval.",
+  "4448aac4dec4e900": "Settings write permission is required on this environment.",
+  "d20fae84ae1432fe": "Finding build roots…",
+  "cf92cbc13ae6ebce": [
+    "Could not load build roots: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "8b5eeded33b5f896": "Reload targets",
+  "3b2241d433c711ef": "No reviewable older build roots in this scope.",
+  "7f0da2aac5800528": "Review older builds",
+  "764d87ea24b63404": "Choose a connected environment and build root, then explicitly select files to approve.",
+  "370df44428053389": "Close",
   "3836976622328d61": "Что агенты отсюда могут делать там",
   "b20c269e7ad96f42": "Агент там никогда не получает больше доступа, чем в своём режиме здесь. Без полного доступа он может менять только треды, запущенные через эту привязку, но не собственные треды, проекты или настройки той машины.",
   "3aea27773d2ebc38": "Другой адрес…",
@@ -18510,10 +19663,51 @@
   "96fd7b15a8863857": [["environment"], ": предпочитать"],
   "bf2c60bedab84daa": [["environment"], ": реже"],
   "5013d99244264f02": [["environment"], ": только вручную"],
+  "84b8eff8d35f330b": "Could not save Auto balance logging settings",
   "cba32673d613be50": "Выкл.",
   "7cbf6648fc51999c": "Автоматически распределять нагрузку",
   "0437f14dc850d81d": ["Приоритет нагрузки для ", ["environment"]],
-  "a49a651079f9664d": "Новые треды в общих проектах запускаются на машине с наибольшим запасом CPU и памяти с учётом приоритета каждой машины.",
+  "6e5d6db6f9332c6b": "Stop logging",
+  "2858d5624312b795": "Log decisions for 24 hours",
+  "3d1db2a5f2b5b41a": ["Logging until ", ["time"], "."],
+  "975a439689f4b59a": [
+    ["count"],
+    " decisions saved on this device. Keeps the latest 200, including scores and excluded machines."
+  ],
+  "21d6aed7d4ba446d": "New threads in shared projects go to the highest score: spare CPU capacity × available-memory percentage × preference. Prefer gives a machine twice the weight of Normal. CPU capacity includes logical core count. Existing threads stay on their machine.",
+  "9cda11b96ffd9e66": "Download decision logs",
+  "870be729cc9be853": "Automatic",
+  "db32e819087237f3": "Always local",
+  "a2990d58695f45b2": [["host"], " only"],
+  "ed179b56328f8418": [
+    "Limit local CI runs across worktrees on this machine. Automatic defers to ",
+    ["host"],
+    " when busy; explicit local runs wait."
+  ],
+  "0ce9e7c7df3904a7": "Limit packages checked in parallel within each CI run.",
+  "c0b5234435a76f80": [
+    "Limit native ",
+    ["language"],
+    " compiler CPU parallelism within each CI run."
+  ],
+  "95e2dbc011342486": ["Уменьшить ", ["label"]],
+  "e1dc0285351926a4": "Mixed",
+  "878dfa56ffa95ed2": ["Увеличить ", ["label"]],
+  "0566f56b6f7edc7f": "Local CI",
+  "c0ddad38483aeb5c": "Local CI settings apply to all projects on an environment. Choose a connected environment that supports Local CI to configure them.",
+  "7ab9b440a7a1ade6": "Update the selected environments to configure Local CI, or choose a connected environment that supports it.",
+  "49edf96da681c11b": [
+    "Automatic uses free local capacity, otherwise defers to ",
+    ["host"],
+    ". Always local waits for capacity. ",
+    ["host"],
+    " checks remain required to merge."
+  ],
+  "c99c48142c3b0eeb": "Reset Quick CI mode to default",
+  "6e11ada4882f9154": "Quick CI mode",
+  "eabe3ce28c4a654e": ["Reset ", ["label"], " to default"],
+  "746a5d1685600cb4": "Run CI at a lower CPU priority so agents and the app stay responsive. Applies to new CI runs.",
+  "ca5bb20635db76ca": "Background CI priority",
   "eee9cceb562f819c": "Не удалось изменить эту настройку.",
   "d05c902c7595fac6": "Запускать агентов на этом компьютере. Выключите, чтобы использовать T3 Code только с удалёнными окружениями.",
   "6dae9abc78e31699": "Выключено. Агенты работают только в удалённых окружениях.",
@@ -18678,7 +19872,6 @@
   "e79dec7f0ce21466": ["Открыть в ", ["fileManager"]],
   "b4325276a4aec612": "Поиск изображений…",
   "9818db0d6372ba41": "Тип значка",
-  "f81f2c8c3965f135": "Цвет значка",
   "da3bebd127e59f24": "Поиск значков Lucide",
   "63863985398eafbb": "Поиск по всем значкам Lucide",
   "226f216d4807b637": "Свой эмодзи",
@@ -18725,6 +19918,9 @@
   "fcb3e06b291f007b": "Название проекта не может быть пустым",
   "beb08f0a87c17a7a": "Не удалось переименовать проект",
   "fcd608ad734737d9": "Не удалось обновить значок проекта",
+  "ad5bf0b551fd79be": "Persistent thread protected",
+  "08ad6720e8b68d3c": "Disable persistence or move it to another thread before removing this project.",
+  "4711fc50e73bb196": "Remove project?",
   "e74d12d1f5e705c4": ["Не удалось удалить «", ["title"], "»"],
   "f6847180c0cc3391": ["Удалить копию ", ["path"]],
   "4e7cdd98c9610cee": "Удалить",
@@ -18739,7 +19935,6 @@
   "93e0eb836924340b": "Выберите файл значка проекта",
   "107ff5d9c23c6c12": "Закрепить",
   "d2c450be66287f70": "Закреплённые проекты показываются первыми при выборе проекта.",
-  "3da73251e71a30f9": "Архивировать",
   "cae1a7e34f4bb4f7": "Скрыт из выбора проектов. Треды и файлы сохраняются.",
   "ae211d5b43d0bd29": "Скрывает проект из выбора проектов. Треды и файлы сохраняются.",
   "40149cfc72f02040": "Не удалось архивировать проект",
@@ -18777,6 +19972,7 @@
     ]
   ],
   "d179fae673996bf1": "Удаляет запись проекта и его треды. Файлы на диске не затрагиваются.",
+  "c25e902443d89354": "Disable persistence first",
   "c10045b02d70533f": "Удалить все записи",
   "49336f518559291d": "Использовать глобальное значение",
   "fc1af5f5b59bca35": "Эта копия больше недоступна в выбранном проекте и окружении.",
@@ -18809,9 +20005,14 @@
   "067beea7d8f6e2c9": "Показать все окружения",
   "eb576a5feda7b535": "Открыть",
   "e134599f9e75ef5e": "Оттенок акцентного цвета",
+  "3c8d7447f0ca2b4e": ["Оттенок ", ["label"]],
   "340fc68974240080": "Свой акцентный цвет в HEX",
+  "d1b291a95c916c41": ["Custom hex ", ["label"]],
   "85d7a63aefd8fb99": ["Изменить акцентный цвет для ", ["provider"]],
   "df9aaa22af7d85f6": ["Добавить акцентный цвет для ", ["provider"]],
+  "973e89eb83e511f3": ["Change ", ["label"], " for ", ["provider"]],
+  "b3250c30023aae0b": ["Add ", ["label"], " for ", ["provider"]],
+  "dca62654109a3c63": ["Change ", ["label"]],
   "6dfc513ab89edf28": "Добавить цвет",
   "b6475c221b0fa725": "Изменить акцентный цвет",
   "68f5659ea150ca22": "Очистить цвет",
@@ -18864,7 +20065,6 @@
   "366e370da9d8b04c": "Открыть браузер",
   "50c877d9fa8db3ec": "Копировать ссылку для входа",
   "663df6ba60de573b": "Открыть документацию",
-  "78a1a02732fc74e8": "Выйти",
   "cc3ba9e67fbfaf2b": [
     "Введите код",
     " ",
@@ -19439,6 +20639,164 @@
   "ffd3cdd328e21c9d": "Копировать",
   "8693499e957364d1": "Получить больше туннелей",
   "903d91cbbe864b52": "Нет сохранённых удалённых окружений",
+  "dd6e70ecd29d533a": [
+    ["message"],
+    " Request ",
+    ["operationId"],
+    " was queued. Refresh to inspect the current state."
+  ],
+  "7114c7b6d02baa4b": [["message"], " Request ", ["operationId"], " completed."],
+  "557a78f60b995117": ["Could not load saved workspaces. ", ["error"]],
+  "5426e2c234ccab46": ["Restore was not completed. ", ["error"]],
+  "a87a14ca8d7b19c4": ["Could not prepare discard confirmation. ", ["error"]],
+  "ab234b2def231338": ["Recovery restore was not completed. ", ["error"]],
+  "7bbe56de5a55ca60": [
+    "Saved workspace data was not discarded. Review a fresh preview to try again. ",
+    ["error"]
+  ],
+  "1c2f09c993a17e4d": [["keepWorkspace"], " was not released. ", ["error"]],
+  "6245a7337dfdb1e8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " saved copy shown"],
+        "other": [["count"], " saved copies shown"]
+      }
+    ]
+  ],
+  "a1830ccc770fd16c": [
+    "Restore puts the exact saved checkout back and enables ",
+    ["keepWorkspace"],
+    " for inspection. Saved copies stay until you discard them. Their size is storage used, not a measurement of free disk space."
+  ],
+  "6dd10e1e10668c78": "Working on the requested operation…",
+  "6f742d2e19870f45": "Loading saved workspaces…",
+  "c67785633ed9bf12": ["Current saved copy · ", ["state"]],
+  "1eed56075422c9b0": ["Historical saved copy · ", ["state"]],
+  "dc474418ccc4bd06": "Kept for recovery after deletion",
+  "8dab3714bac2d8bf": [["bytes"], " saved · ", ["fileCount"], " files · Saved ", ["savedAt"]],
+  "05f43a8b115353ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread owner"],
+        "other": [["count"], " thread owners"]
+      }
+    ]
+  ],
+  "d1e5a780d871c3c4": [
+    ["keepWorkspace"],
+    " is on. Releasing it makes already-old resources eligible at the next automatic cleanup."
+  ],
+  "2f8a9a1e599fb52d": "Retry recovery",
+  "33203dccfcdeef93": ["Release ", ["keepWorkspace"]],
+  "8782bf58c8249a51": "Restore scratch workspace",
+  "e552828424f7d6f8": "Restore at another location",
+  "6e8e2b4207862d9c": "Restore a separate recovery worktree",
+  "dfd8f0379824a348": "Restore the saved files for this workspace's existing threads. Choose an unused folder directly inside the managed scratch location.",
+  "6804c951ef019556": [
+    "Restore the saved files into a new ",
+    ["noProject"],
+    " thread. Enter an unused folder directly inside the managed scratch location, or leave the path empty to choose one automatically."
+  ],
+  "09aa097ef03d03b8": [
+    "Restore this exact saved copy at an unused managed worktree path for its existing threads. Choose another location when the original path is occupied. ",
+    ["keepWorkspace"],
+    " starts on."
+  ],
+  "2f5e7ddd76595138": [
+    "Create a new recovery thread and checkout from this exact saved copy. Choose an existing project and an unused path inside a managed worktree location. The active checkout stays unchanged. ",
+    ["keepWorkspace"],
+    " starts on."
+  ],
+  "0e5430024722d53f": ["Saved copy: ", ["snapshotId"]],
+  "be15f6c9e6a7294a": "Recovery project",
+  "80f65e616f6a2123": "Alternate managed worktree path",
+  "37a5f3bbe6613017": "New recovery worktree path",
+  "36a740b1cb9f16a4": "Unused managed scratch path",
+  "6569e57c3604fb48": "Unused managed worktree path",
+  "b5c11d0b1f1b7c1e": "Restore at alternate location",
+  "2491879edeb328c5": "Restore recovery worktree",
+  "d9364cf7dbd4b5f0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " saved copy"],
+        "other": [["count"], " saved copies"]
+      }
+    ],
+    " · ",
+    ["bytes"],
+    " of saved data"
+  ],
+  "ce585440909b81e3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " shared or retained copy stays protected."],
+        "other": [["count"], " shared or retained copies stay protected."]
+      }
+    ]
+  ],
+  "3917a2293397767e": "Current",
+  "77c6dbe9ba0ba5aa": "Historical",
+  "feeecea10eef3990": "Saved workspace environment",
+  "c8a92378179912d9": "This connection lacks permission to read saved workspaces on this environment.",
+  "ed7c846c279173f1": "Refresh saved workspaces",
+  "7dda480a7e381443": "No saved workspaces for this selection.",
+  "4a27f8354b5ec847": [
+    "Checkout:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
+  "1ce377be5321afef": [
+    "Saved copy:",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "6253cb91f8b1e40e": "Environment maintenance permission is required to restore or discard this orphaned saved copy.",
+  "f4a8813c6081662b": "Request queued. Refresh to inspect this checkout’s current state.",
+  "f3bf6ab3daa3f657": "Restore to another location",
+  "8ddef76b17568450": "Restore as recovery worktree",
+  "967456bfbdd320d1": "Discard saved workspace",
+  "4a1a7a0c429f7cd7": "Load more saved workspaces",
+  "c54f5173ca60b1b8": "Discard saved workspace data?",
+  "190806195c60989a": [
+    "This permanently deletes the saved copies listed below, including their uncommitted files and local notes. ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " branches and ordinary checkpoint history are kept. Restoration is not required to discard a saved copy."
+  ],
+  "1c7bd3204e68d867": "Keep saved data",
+  "5dbaa29d6c2d3eec": "Saved workspaces",
+  "29c1c7c9505eea06": "Choose the environment whose saved data you want to inspect. Project scope filters this list to that project.",
   "b7ea7dfbb8ca647c": "Вс",
   "eaa3e59bdbab5a0c": "Пн",
   "e18b319fd0e2ab91": "Вт",
@@ -19621,7 +20979,6 @@
   "97528ac911519be9": "URL появится после сохранения.",
   "6402ef271989506f": "Сменить",
   "3c09847599f21f92": "Изменить в разделе «Общий доступ»",
-  "e5ba045957d50f0e": "Треды не найдены.",
   "3099b310230e538b": "При удалении треда эта задача тоже удалится.",
   "f225597751185044": "Автоматически запускать промпт с интервалом, в определённое время, один раз в заданную дату или при вызове вебхука.",
   "fa1c2d60bf41ddc8": "Переподключите это окружение перед сохранением.",
@@ -19798,11 +21155,18 @@
   "a0d235e2e38f9a13": "Вручную",
   "cf75eca753221a56": "12-часовой",
   "c9c17730fd1e34cc": "24-часовой",
+  "3505776aeddd9e42": "Ваши треды",
+  "a5c510be6394cee8": "Все треды",
   "b20f155f055c7bce": "Друг под другом",
   "81d62ef87a847a55": "Бок о бок",
   "f636a06002e8be68": "Одно нажатие",
   "3f661cf6f276edfa": "Удержание",
   "555bc7814e684f24": "Двойное нажатие",
+  "2fcaef7c15ea7ab2": "Не удалось подтвердить обновление",
+  "a03f1edc7c67a30c": "Не удалось подтвердить обновление.",
+  "3757059a01a7d0a0": "Update not installed",
+  "d37284be709c98cf": "Не удалось установить обновление",
+  "922783a6b2755f58": "Установка не удалась.",
   "99143ca58211f28b": "Скрывать успешные",
   "729aee320c60dae6": "Скрывать все",
   "4163cfa6a394f351": "Дзен",
@@ -19810,10 +21174,6 @@
   "f3941fb9826ff5bc": "Статус и сообщения",
   "a6256e93c82bea1a": "Всё",
   "44f0287ad13c4ac1": "Никогда",
-  "2fcaef7c15ea7ab2": "Не удалось подтвердить обновление",
-  "a03f1edc7c67a30c": "Не удалось подтвердить обновление.",
-  "d37284be709c98cf": "Не удалось установить обновление",
-  "922783a6b2755f58": "Установка не удалась.",
   "3ef224a6d1edb064": "Не удалось проверить обновления",
   "3bd99f4244a51051": "Проверка обновлений не удалась.",
   "a2574f8f3909bcee": "Скачать",
@@ -19849,6 +21209,7 @@
   "4289aa2fe13992f5": "Язык",
   "3ac964c639e5b2de": "Формат времени",
   "6a994710fa6038b8": "Уведомления в приложении",
+  "fefb5df933e10ff5": "Оповещения о завершённых тредах",
   "34e6a30e96e3a25c": "Группировка проектов",
   "c1ad7ceaf68ebad5": "Порядок проектов",
   "557a6e22489fb58d": "Раздел «В работе»",
@@ -20027,6 +21388,7 @@
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "Последняя",
   "cbf6a6bbc17e75e1": "Показывает всплывающее уведомление, если другой тред завершился, столкнулся с ошибкой или ждёт ввода либо подтверждения, пока приложение в фокусе.",
+  "f36fe70ddf163463": "Какие треды оповещают, когда завершаются, завершаются с ошибкой или достигают лимита использования. Ваши треды — те, которые вы начали или в которые отправили сообщение. Запросы ввода или одобрения оповещают всегда.",
   "83ca942c7163904f": "Объединяет одинаковые репозитории из разных окружений.",
   "609da998ca13521e": "Порядок проектов в меню выбора проекта на боковой панели и в палитре команд.",
   "b4c541137a76b351": "Сворачивает выполняющиеся и отслеживающие треды в раздел «В работе». Они возвращаются наверх входящих, когда требуется ваше участие. В простой боковой панели из раздела «Эксперименты» раздела «В работе» нет.",
@@ -20878,6 +22240,12 @@
     " ",
     "/ 30 с"
   ],
+  "0c15b603f1fb484a": "Интервал между очистками в минутах",
+  "d80dccf84ca5d18d": "Чередовать объекты очистки",
+  "ecfa0c626256c2c2": "За один запуск очищаются зависимости и результаты сборки, за следующий — всё остальное.",
+  "edd07be2019a0419": "Дождаться Time Machine",
+  "cfa956d91108181a": "Автоматическая очистка ждёт завершения резервного копирования Time Machine.",
+  "9f4616b3c5b84414": "Автоматическая очистка",
   "cabd8a3de13ec801": "Любые локальные файлы",
   "4d6851557ad60082": "Незакоммиченные изменения",
   "768b9a26068535b1": "Изменённые отслеживаемые файлы",
@@ -20885,12 +22253,15 @@
   "a075d846d0c9faef": "Папка, в которой создаются новые рабочие деревья, на любом диске, например D:\\worktrees или ~/worktrees. Существующие рабочие деревья остаются на месте. Оставьте пустым, чтобы использовать домашнюю папку T3.",
   "d8db23c37e3b4683": "Сбросить расположение рабочих деревьев к значению по умолчанию",
   "06488e13efb35ebc": "Расположение рабочих деревьев",
-  "95e2dbc011342486": ["Уменьшить ", ["label"]],
   "d3f2820b22c3cd5c": [["label"], " в днях"],
-  "878dfa56ffa95ed2": ["Увеличить ", ["label"]],
+  "a0baebeaf942335a": ["Dependencies: ", ["worktree"]],
+  "d1bd69a5bfa7946a": "worktree",
+  "5790044b3a7d34ed": ["Build outputs: ", ["worktree"]],
   "643ce90b70e3e880": "Рабочие деревья",
   "6b24800eb19dce6d": "Ротированные логи",
   "d2ec244eb75fd586": "Артефакты браузера",
+  "9866fc5f1dda0777": [["size"], " estimated"],
+  "f27201be340972ae": "Size unknown",
   "13e7faef464f6529": [
     [
       "omitted",
@@ -20912,51 +22283,33 @@
     ["failed"]
   ],
   "4892f236ea587340": ["Удалено: ", ["removed"], ", сохранено: ", ["kept"]],
-  "a34c210fdd0ac8e8": [
+  "930eba82c74ba993": [
     [
       "count",
       "plural",
       {
-        "few": [
-          "Последний запуск ",
-          ["when"],
-          ". Освобождено ",
-          ["bytes"],
-          ". Не удалось удалить ",
-          ["count"],
-          " элемента."
-        ],
-        "many": [
-          "Последний запуск ",
-          ["when"],
-          ". Освобождено ",
-          ["bytes"],
-          ". Не удалось удалить ",
-          ["count"],
-          " элементов."
-        ],
         "one": [
-          "Последний запуск ",
+          "Last run ",
           ["when"],
-          ". Освобождено ",
+          ". Estimated space recovered: ",
           ["bytes"],
-          ". Не удалось удалить ",
+          ". ",
           ["count"],
-          " элемент."
+          " item couldn't be removed."
         ],
         "other": [
-          "Последний запуск ",
+          "Last run ",
           ["when"],
-          ". Освобождено ",
+          ". Estimated space recovered: ",
           ["bytes"],
-          ". Не удалось удалить ",
+          ". ",
           ["count"],
-          " элемента."
+          " items couldn't be removed."
         ]
       }
     ]
   ],
-  "25e962f28e8be4fb": ["Последний запуск ", ["when"], ". Освобождено ", ["bytes"], "."],
+  "f311227cc2005345": ["Last run ", ["when"], ". Estimated space recovered: ", ["bytes"], "."],
   "04c843c8b869cb4d": "Не удалось загрузить последний запуск.",
   "1225c4b6cfbd1c9c": "Загрузка последнего запуска…",
   "6614c00a9291c96a": "Очистка ещё не запускалась.",
@@ -20969,27 +22322,58 @@
   "658e08b27c9e0eeb": "Последний запуск",
   "4b2f52e1b5de48cb": "Обновите выбранные окружения, чтобы использовать очистку хранилища, или выберите машину, которая её поддерживает.",
   "322ac4ef68a717f0": "На выбранных машинах по-разному",
+  "fff831e913637808": "Remove inactive dependencies and build outputs",
+  "38e7c53c671ddd1e": "Remove inactive worktree dependencies",
+  "3faefd74ac24413b": "Remove recognized dependencies and unchanged verified build outputs on supported selected environments.",
+  "a2c4415c7cbdcff8": "Remove recognized dependencies where supported. Build outputs are reclaimed only on selected environments with build cleanup support.",
+  "8a19832342c39a74": "Remove recognized npm or pnpm dependencies where supported. Build outputs are kept.",
+  "59fc1eb1cbd3d739": "When this rule is enabled, every shared owner must be archived for immediate cleanup. Unarchived and ownerless worktrees use the configured delay since actual use.",
+  "c97aecff9dccff78": "Updated environments clean archived owners immediately when every owner is archived and cleanup is enabled; unarchived and ownerless worktrees use the configured delay since actual use. Older selected environments use their existing thread-inactivity rule.",
+  "7262397f13ead8a9": "Selected environments use their existing thread-inactivity rule.",
+  "fa9675f21dd40319": [
+    ["resources"],
+    " ",
+    ["timing"],
+    " This rule keeps source and other files. Active consumers prevent cleanup. Reinstall or rebuild before resuming work."
+  ],
+  "97621237b21a3d6f": "Verified generated files are reclaimed separately on environments that support their cleanup.",
+  "02c502c122ea4f86": "Edits, untracked files and unknown ignored files keep the checkout.",
+  "3a8efe91af5691da": "Включая игнорируемые файлы, кроме node_modules.",
+  "57b6da999c6ba69d": "Удаляет неотслеживаемые и игнорируемые файлы, включая .env.",
+  "1076a32182269155": "Сохраняет правки и неотслеживаемые файлы. Удаляет игнорируемые файлы, включая .env.",
   "5fbcb53641bf6fa4": "Обновите выбранные машины, чтобы настроить очистку рабочих деревьев проекта.",
+  "32084f9d468d5f7e": "Worktree settings",
   "ad35914203cbbcf8": "Автоматическая очистка рабочих деревьев",
   "a086e2c3cf2cb8b4": "Хранить рабочие деревья этого проекта, пока вы не удалите их вручную.",
   "aefb897336d83a00": "Использовать эти правила для этого проекта.",
   "4b79ca149209a529": "Использовать настройки очистки рабочих деревьев каждой машины.",
   "7d8ffe2859155d11": "Свои",
+  "66b719f871ac2c31": "Dependencies and verified builds",
+  "0d533cf0209e5857": [
+    "Choose updated macOS or Linux machines to change this rule. ",
+    ["description"]
+  ],
+  "abe915e764a636c1": "Permanent deletion",
   "152b32038c047f5d": "Удалять рабочие деревья вместе с удалёнными тредами",
   "b56e53355a6f79d5": "Удалять неиспользуемые рабочие деревья при удалении активных или архивных тредов. Рабочие деревья с локальными изменениями сохраняются.",
   "cc60f718e80871cf": "Удалять слитые рабочие деревья",
   "a13c935d29f2427f": "Удалять рабочие деревья, чей пул-реквест слит, а коммиты вошли в ветку по умолчанию.",
   "bea353d916b41c16": "Удалять неактивные рабочие деревья",
-  "637c45d691822ab4": "Удалять рабочие деревья, если их треды неактивны указанное число дней. Ветки и история тредов сохраняются.",
+  "261e5c5091ccc3da": "Clean archived worktrees are eligible immediately; others use this delay. Scratch workspaces wait for every thread to be archived or deleted and the delay to pass, then are saved before removal.",
+  "8d9cbbe5a6eaf61a": "Updated environments make clean archived worktrees eligible immediately when enabled and delay unarchived ones. Older environments keep their inactivity rule. Branches and thread history are kept.",
+  "75383ef323cfbd38": "Remove worktrees using the selected environment’s inactivity rule. Branches and thread history are kept.",
   "7050cd507ede0fab": "Удалять рабочие деревья разобранных тредов",
   "9ecd713745bf4623": "Офлайн-машины не получат эту настройку",
   "3d0e295b86d9e213": "Удалять рабочие деревья через указанное число дней после разбора их треда. Укажите 0 дней, чтобы удалять их при следующей очистке. Ветки и история тредов сохраняются.",
   "4b1741f3c194a123": "Удалять неизменённые рабочие деревья",
   "c05ccb338ab7c6a5": "Удалять рабочие деревья без коммитов сверх ветки по умолчанию.",
-  "3a8efe91af5691da": "Включая игнорируемые файлы, кроме node_modules.",
-  "57b6da999c6ba69d": "Удаляет неотслеживаемые и игнорируемые файлы, включая .env.",
-  "1076a32182269155": "Сохраняет правки и неотслеживаемые файлы. Удаляет игнорируемые файлы, включая .env.",
   "574584b1cd0a6a88": "Сохранять рабочие деревья с локальными изменениями",
+  "8b9a2be879e19671": [
+    ["olderEnvironments"],
+    " Updated environments preserve unknown local files regardless of this preference."
+  ],
+  "89feda5d32288815": "Older selected environments use their own local-file preferences.",
+  "da1a42eca8e6bf3d": ["Older selected environments: ", ["description"]],
   "4c9d23857ae8ff93": "Артефакты и логи",
   "e065d797ff57c64b": "Удалять старые артефакты браузера",
   "bd4222786f070821": "Удалять сохранённые захваты браузера через указанное число дней. Старые ссылки на захваты перестанут открываться.",
@@ -21007,6 +22391,7 @@
   ],
   "9e2be427e443b069": "Наследовать",
   "d292627e33bc2cc2": "Свои",
+  "453f2ba56d11dca5": "These rules are separate from suspension. They delete eligible Git worktrees without saving a copy; branches and thread history are kept. Scratch workspaces are always saved first and can be restored from Saved workspaces.",
   "a899361f5deb3476": "Любые локальные файлы",
   "8c92f29a2b29adb5": "Незакоммиченные изменения",
   "deb572d6e83f3818": "Изменённые отслеживаемые файлы",
@@ -21061,7 +22446,6 @@
       }
     }
   ],
-  "97585565390197f6": "Отменить",
   "9d751177d2dfe094": "Подключение",
   "1be0173cb31a7f78": "Использовать",
   "55691ca2a2110600": "Заголовки тредов и другой генерируемый текст",
@@ -21187,7 +22571,6 @@
   "7bb03b6223c421ed": "Фон предупреждения",
   "01ae7bfcc27aa6eb": "Текст обновления",
   "d724ac4919368a30": "Фон обновления",
-  "3c8d7447f0ca2b4e": ["Оттенок ", ["label"]],
   "d4e97aac7756bb9e": ["HEX-значение ", ["label"], " в палитре"],
   "62f9b4da00c123a0": ["RGB-значение ", ["label"], " в палитре"],
   "654059c6cbe0581c": ["Выбрать цвет ", ["label"]],
@@ -21732,6 +23115,7 @@
       }
     ]
   ],
+  "7e4975e5bdddbe0c": "The build files or cleanup policy changed. Reload this root and select files again.",
   "abf30d2b57772b3b": "Низкий",
   "bba997742bff6876": "Средний",
   "822b2e379e3b5146": "Высокий",
@@ -21868,6 +23252,7 @@
   "65be55ab7a5695a0": "Эксперименты",
   "b9048fe222bb7936": "О приложении",
   "c9fdb65e43b1029c": "Голос",
+  "977caf600149ccd5": "LastCode",
   "b9bb3d505fb6423f": "Контроль версий и issue",
   "b5833e5aa46f8faa": "Общий доступ",
   "aba29d437ae25c42": "Параметры",
@@ -21875,10 +23260,32 @@
   "b35682794f0edef1": "Подключения",
   "b9ffed6cd6a28aed": ["Аккаунты и токен ", ["label"]],
   "867dca6444e71536": ["Учётные данные ", ["label"]],
+  "56d96d5f5b2a0751": "T3 Connect account",
+  "3c543ee5539567df": "account sign in login log in sign out logout manage profile authentication",
+  "7748c51e3f974bbd": "LastCode suspend settled worktrees restore saved workspace delay days subagents children untouched joined adopted keep workspace inherit off custom",
+  "585acb1574e07060": "Saved workspaces",
+  "25aa9a8e63e38587": "LastCode suspension recovery restore discard saved local work snapshot",
+  "cf972e04598cf003": "storage cleanup dependencies builds dist compiler cargo npm pnpm node_modules",
+  "4690880c8792aea8": "Local work is preserved",
   "02c2801b9dccd002": "любые локальные файлы незакоммиченные изменения изменённые отслеживаемые файлы игнорируемые env сборка вывод очистка",
+  "35bc0ed146dd8c1b": "local files uncommitted changes notes ignored env build output cleanup preserved",
+  "2d0d8ae4d6cb7bde": "Review older builds",
+  "1e475d2870afe740": "legacy build files exact selection approval protected cleanup",
   "12c1de79bb31a6e0": "хранилище очистка запустить сейчас результаты отчёт удалено сохранено ошибка",
+  "250ae2fe68437e51": "Import settings from T3 Code",
+  "b3ab1ba87eca4094": "width margin resize handle pane drag thumb",
+  "27477b51ebe7e512": "current work status full list info button tooltip",
+  "886d9ad35129b583": "page up page down pageup pagedown overlap scrolling composer conversation",
+  "27050bba18a712cb": "annotation note composer eyebrow expand collapse edited",
+  "9124796ef099b299": "tag label hashtag nested hierarchy chat title",
+  "81ac1ae9fe14713a": "tag label hashtag nested hierarchy parent filter search",
+  "d95a47537557ec1b": "agent assistant messages neutral fill outline bubble background appearance",
+  "730855c21157e448": "Incoming message fill color",
+  "70eda50fa7d22156": "agent assistant messages neutral background color automatic experimental picker",
+  "2dde6dae59964063": "handoffs history recent links files menu count",
   "97338960aeefa5d8": "Очистка рабочих деревьев",
   "28bd74dbcf420b82": "диск хранилище автоматически удалить удалённые архивные треды старые неактивные слитые разобранные неизменённые рабочие деревья хранение дни проект наследовать выкл свой",
+  "32dcdc18a0242e8c": "disk storage automatic delete deleted archived threads old inactive merged settled unchanged worktrees dependencies builds dist compiler cargo npm pnpm node_modules retention days project inherit off custom",
   "f144f369ccedfeb3": "расположение рабочих деревьев папка каталог путь диск внешний",
   "4bd0a9f2670abf4d": "диск хранилище удалить старые артефакты браузера снимки экрана записи ротация логов очистка хранение",
   "86ec9e3898be8799": "Значения по умолчанию и переопределения проектов",
@@ -21956,6 +23363,7 @@
   "06fc34ffaa476b64": "уведомление звук сигнал завершение ввод подтверждение рабочий стол",
   "e53926e46882fb86": "уведомление всплывающее окно завершение ввод подтверждение ошибка",
   "5ac8ffe5a0115823": "локаль перевод english английский deutsch немецкий español испанский français французский português португальский brasil бразильский chinese китайский 中文 japanese японский 日本語 korean корейский 한국어 russian русский шведский swedish svenska sprache idioma langue 语言 言語 언어 язык",
+  "f4d25cbc70993cd3": "уведомление оповещение завершён готово агент mcp делегированный eval мои все notification toast",
   "c07429ef849c64c3": "отметка времени часы локаль система браузер ос 12 часов 24 часа",
   "91e5a5c66217e7d0": "вывод токен абзац буферизация ждать ход устаревший",
   "70b8c36ffa9244b8": "дифф игнорировать пробелы правки по умолчанию",
@@ -21968,6 +23376,11 @@
   "f4746c09bca05263": "очередь корректировка выполняющийся ход отправить поведение по умолчанию поле ввода",
   "638e14382e89a758": "субагент боковой чат привязанный тред щелчок правая панель боковая панель основное окно command ctrl средняя кнопка",
   "dc537c6650e2c7b3": "установленные cli версии новее доступно codex claude cursor grok fx kiro opencode",
+  "92051b57ec1b99cc": "pause resume offline active threads sidebar environment",
+  "b96e41e9009b49a3": "PR watch quiet deadline",
+  "34de85275468f134": "pull request review timeout stalled waiting minutes wake",
+  "660be3d37e12426f": "Проверки PR для скрытых веток",
+  "f04214f9c897a6ed": "аннотация скрыть ветку до pull request pr объединён интервал минуты",
   "e53f6cbec5550e10": "возобновить выполняющаяся активная прерванная работа перезапуск перезагрузка компьютер сбой обновление десктоп автоматически",
   "613eaeb9848690c9": "caffeinate сон не давать уснуть бодрствование питание ноутбук крышка блокировать",
   "97da9f198299a802": "сбалансированный производительность экономия батареи дополнительно git fetch проверка провайдеров обновление питание хоста монитор простой политика",
@@ -21989,7 +23402,6 @@
   "44d8a71d6a8af6ff": "канал выпусков стабильный latest nightly предварительный",
   "57e546f4a6e5972e": "Команда t3",
   "53950e7deed2d40e": "cli терминал оболочка путь установка командная строка",
-  "91b2507cf21becbe": "Мобильное приложение",
   "9fd00997254ee3c0": "телефон планшет iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Страница приветствия",
   "52cc0414cbdbfbcf": "онбординг настройка первый запуск начало работы агенты импорт проекты",
@@ -22073,6 +23485,16 @@
   "59dec694d3e79544": "1password хранилище учётные данные api-ключ",
   "1530004d22f67c92": "Добавить провайдер секретов",
   "f1d6eafab620f7a8": "новое хранилище 1password op cli аккаунт",
+  "72900a77f7fb5c09": "Запросить контрольную точку",
+  "d1612b643722a075": "локальная ночная сборка служба контрольных точек запустить сейчас",
+  "16bf5b6822be444e": "LastCode sidebar",
+  "a54e0e3da706e60d": "Scale LastCode sidebar",
+  "60976a57d38884ae": "Concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "98d98e0a54f76c56": "TypeScript compiler CPU limit",
+  "adb71d86a5703c9a": "Status icons",
+  "947e264619e60ce9": "Show worktree indicators (LastCode sidebar)",
+  "ecf8fa230dca38b5": "Environment icons",
   "3ef2f40a87c9dfca": "Архивные треды",
   "bdf0ae3b21ae39bf": "восстановить открыть снова удалённые история проекты",
   "671bbeb40c37e051": "Добавить динамические сценарии в мобильное приложение",
@@ -22159,6 +23581,129 @@
   "a294d1740aa48375": "Нажмите сочетание…",
   "9648647691fbd9e4": "Изменить сочетание",
   "5d79960ab601b701": "Выбрать сочетание",
+  "52d84eb24511bb39": "Projects from the same repository share one sidebar row.",
+  "31f38e93e6cb616a": "Projects group only when both the repository and repo-relative path match.",
+  "0d7b5127215ed511": "Every project path gets its own sidebar row.",
+  "d2f7ca66a63f09ce": "Project grouping rule",
+  "9158258ed65fa11e": ["Use global default (", ["mode"], ")"],
+  "eca5037182ad40a4": "Project grouping",
+  "e968c07620261a61": [
+    "Choose how ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " should be grouped in the sidebar."
+  ],
+  "84fd3558f4ebba8f": "Choose how this project should be grouped in the sidebar.",
+  "c2d89ffda145a3be": "Grouping rule",
+  "9a4299828dfd4fd8": ["Project environments: ", ["environments"]],
+  "eb2ecc33d23722d8": [
+    [
+      "count",
+      "plural",
+      {
+        "other": [["count"], " more project environments"]
+      }
+    ]
+  ],
+  "9f5aa0831bb38b3a": "Could not choose environment",
+  "5a0e69fdf6457488": ["Create new thread in ", ["project"]],
+  "689aaab6a2ebc383": ["Новый тред (", ["shortcut"], ")"],
+  "2d9556adf95c0dbd": "Project title",
+  "bd9f182a772e54f1": "Rename project",
+  "b275c34239db7d03": [
+    "Update the title for ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "6900740371282994": "Update the project title.",
+  "bd4e0af019da8891": "Project title",
+  "bcc59dc904642296": [
+    "Environment: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "2b42e35a02d84cb9": "This connection cannot change projects.",
+  "0b67771b945e6003": [
+    "Connecting ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "16dd7e5c282e6457": [
+    "Couldn't connect ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "161e29aea8df8224": "The backend didn't respond.",
+  "8a6112baa6e80125": ["Download ", ["architecture"], " build"],
+  "5d33831e995ccc87": ["Install ", ["architecture"], " build"],
+  "970593839e45a2bb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " build on ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "b7930e2d6ca2dfb8": "Manual",
+  "1417f19e13b71a6d": "Sidebar options",
+  "1d6a0a60c941f695": "Visible thread count",
+  "8e37aba01b3b81fc": "Decrease visible thread count",
+  "f84ce1caa681b841": "Increase visible thread count",
+  "db8611e92259d671": "Sidebar options",
+  "f1b74ff244d99d41": "Sort projects",
+  "2ceb5dea10ff1900": "Sort threads",
+  "e1211c901c2ae6d4": "Visible threads",
+  "87edde05e1655c42": "Временные проекты",
+  "3a16e63273d7d383": "Projects",
+  "d05f56d2129e990b": "Search",
+  "5af4230878dbf1a5": "New thread in",
+  "c22ecea364e0acbf": ["Run ", ["project"], " on"],
+  "b0163c869173ce38": "New thread in…",
+  "4f706e35f1199c67": "Auto balance",
+  "8e9aca1c0f8aa280": "Persistent thread not archived",
+  "a966e0efca22c262": "Disable persistence or move it to another thread first.",
+  "83386b46a15453ff": ["Confirm archive ", ["title"]],
+  "b824dc7196e552ef": ["Archive ", ["title"]],
+  "c6e1d4f94545dc5a": "Archive",
+  "5f8b875f0abf1f85": [["title"], " cleanup details"],
+  "76876009c348e51c": ["Collapse children and return to ", ["title"]],
+  "1ca472e87b1874f2": ["Collapse children of ", ["title"]],
+  "6a4d282b95a7aa5b": ["Expand children of ", ["title"]],
+  "f34669469aa4ff09": "Collapse children and return to this thread",
+  "c800c547c44f269e": "Collapse children; keep the selected conversation visible",
+  "53f8ea731ee6d4c7": ["Collapse subagents and return to ", ["title"]],
+  "26f036d68be70d05": ["Collapse subagents of ", ["title"]],
+  "0a19b74187e2180c": ["Expand subagents of ", ["title"], " · ", ["status"]],
+  "a93ae8d24fe88d1a": ["Expand subagents of ", ["title"]],
+  "61a88ab747d01127": "Open creator thread",
+  "78fd6b4fbfd33603": "Subagents",
+  "f86e7170e38e9329": "Agent-created",
+  "b5c742f17013d6f4": "Load older threads",
+  "58a56cb3f0905132": "Show more",
+  "16be04f83de01bda": [["shortcut"], "; show annotation for ", ["title"]],
+  "1a2109bf7283d0e0": ["Show annotation for ", ["title"]],
+  "5673890742229660": "The preview could not be opened.",
+  "0cd65deb55aac586": ["Open ", ["address"]],
+  "d5a4e6fc56fae5de": ["Open ", ["address"], " (+", ["count"], ")"],
+  "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
+  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
+  "32e140df3fcc9e6b": "Protected",
+  "26d6e20b43e88239": "Protected",
+  "006db2a55e440246": "Protected from archive and deletion",
   "2fbd421139ce3c29": "Назад",
   "c4828c33d09ed09c": "Вперёд",
   "18600b36873c0a35": "Главная T3 Code",
@@ -22264,13 +23809,14 @@
   "4845d80ee1fe19a3": "Пока не пройдёт",
   "8ecce321b138f497": "На 1 час",
   "ade891d044b9530c": "До завтра",
+  "bb4ad42054687885": [["product"], " sidebar"],
+  "1050066800676ff6": ["Switch to ", ["mode"], " sidebar"],
   "7737f15cc36390b8": ", ждёт вас",
   "47b0ec14afc8d78e": ", ошибка",
   "d65c42826207b5ea": ", готово",
   "ed6d7d499e49f776": ", в работе",
   "e2d530b6975f1016": "Скрыть уведомление об обновлении провайдера",
   "3cef7762c22f5fb1": "Скрыть до изменения статуса провайдера",
-  "689aaab6a2ebc383": ["Новый тред (", ["shortcut"], ")"],
   "fb3e47fd490abb12": "Очистить поиск тредов",
   "dc86c8aff6df73a3": ["Новый тред в текущем проекте: Shift+клик (", ["shortcut"], ")"],
   "632c589328065f7f": "Новый тред в текущем проекте: Shift+клик",
@@ -22296,15 +23842,26 @@
       }
     ]
   ],
+  "a239d0b59aab57f1": "Thread metadata",
   "5b43574dce682f85": "Произошла ошибка",
+  "a04e0f7a41523244": "Persistent thread · protected from archive and deletion",
+  "aca5896600bf173e": "Сейчас у вас выбрана другая ветка.",
+  "f3e8ac2b1320c301": [
+    "Передано из ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "372991ecaf65bf88": "Deleting worktree",
+  "86fd00fd2b984117": "Waiting for cleanup",
   "f923e3ed6cf7fd31": "Отложить тред",
-  "9440a93941cd8f94": "Настройка",
-  "9d97a7f9e1151ede": "Цель",
-  "a64bf8a49e0b84ca": "Работает",
-  "9842880493c5d4b3": "Ожидает",
   "4e36ecfa529e06a6": "Подтверждение",
   "853f8ef3cf7eddc8": "Ввод",
   "6a2627f2d443b9d1": "Запрос",
+  "9440a93941cd8f94": "Настройка",
+  "9d97a7f9e1151ede": "Цель",
+  "9842880493c5d4b3": "Ожидает",
   "4e2cda7e59c8b279": "Лимит",
   "f2c2d92538d121a6": "Ошибка",
   "615d2fdc0a93bb24": "Проснулся",
@@ -22336,18 +23893,25 @@
       }
     ]
   ],
+  "498e51e9836465a1": [
+    [
+      "state",
+      "select",
+      {
+        "other": "Waiting on Action:",
+        "working": "Working on Action:"
+      }
+    ],
+    " ",
+    ["actionName"],
+    ". ",
+    ["summary"]
+  ],
   "4eee0e126aaba815": "Скрыть уведомление о пробуждении",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "Разбудить тред сейчас",
   "a8f30f631e2b010e": "Ожидает синхронизации со своей средой",
   "374dac09151d4578": "Ожидает",
-  "aca5896600bf173e": "Сейчас у вас выбрана другая ветка.",
-  "f3e8ac2b1320c301": [
-    "Передано из ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "4b53176b7af3d87a": "Отложить тред",
   "9f20632581a1de90": "Закрепить",
   "fcd14f3717170dae": "Открепить",
@@ -22356,6 +23920,8 @@
   "5c3e33c17a1c7cf2": "Разбудить",
   "f8fec76a8dea38d4": "Неотправленный черновик",
   "b0b811c800c8af57": "Открепить тред",
+  "24972124dfee44e1": "Open Terminal",
+  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "Скрыть уведомление о пробуждении",
   "4fca00950ff1db87": "Обновление заголовка",
   "6bf3499c98fc67f2": "Проснулся",
@@ -22434,15 +24000,32 @@
   "e821adbeb7085e2f": "Позже",
   "d6a3ce01f1a7330f": "Это приложение",
   "013b586a2034d312": "Перезапустить для обновления",
+  "b7c7d268b097346a": "Could not build local nightly",
   "bf51e139bf7b5f36": "Не удалось загрузить обновление",
+  "2eb229ea5771fd7b": "Could not start local nightly build",
   "f2b9f0ec0a0cdd88": "Не удалось начать загрузку обновления",
+  "9ed6d39474c21cdf": ["Also: ", ["updates"]],
+  "502745eb5c73a86a": "Local build failure details copied",
+  "71ad4b080af458da": "Copy local build failure details",
+  "2a1bb6d6e945a5e9": "Copy details",
+  "6e2705bc3ed59048": "Build failure details copied",
+  "03f7f1efaea5d182": "Could not copy build failure details",
   "090e7070ddac5217": "Проверка обновлений…",
   "8c7ca771b5379228": "Не удалось обновить всё",
+  "27001850cd1e7672": "Only update this app",
+  "dda4fab04e59d91e": "Only build this app",
+  "f1daaeef980fca86": "Only download this app",
   "59872434619c8cae": [["tooltip"], ": ", ["detail"]],
-  "27800417c1db21cd": "Примечания к обновлению",
+  "a5ad917bd322d013": "Local build failure details",
+  "c25747356e7ccd34": "Update details",
+  "6cc891dce83f233a": "Local build failed",
   "9dd53d8800e2c835": "Сборка Intel на Apple Silicon",
   "e5c53813e256fccc": "сегодня",
   "9775810a912ece0a": [["days"], " д назад"],
+  "f2005ff2300b594c": "What's changed",
+  "00f4c5ada2729c12": ["Changes in ", ["version"]],
+  "227bc19353a4f818": ["Latest check failed: ", ["failure"]],
+  "dd5c0adb3a244147": ["Released ", ["age"]],
   "1e6116e85bb1f518": "Открыть релиз на GitHub",
   "bc16a7ddd4f105fc": [
     [
@@ -22468,7 +24051,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Обновление готово к загрузке",
   "bf9b64067962d8fa": "Что изменилось",
   "bfb881c6040ecffa": [
     "Изменения в ",
@@ -22477,7 +24059,6 @@
       "v": "v"
     }
   ],
-  "bd552766bcbbe3b3": "Десктопное приложение",
   "d34613bf880c6c24": "Нечего обновлять",
   "9f1635a2f4fa4dad": [
     [
@@ -22568,6 +24149,66 @@
   "3d9a2f6b9c114039": "Провайдеры",
   "f4baf8deafbb227d": "Пропущено",
   "f938bb483eb3d189": "перезапуск последним",
+  "8d8b0e129dd2f920": "Failed to archive threads",
+  "0483f099657dd8fd": [
+    "Delete ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    "?"
+  ],
+  "89eee59f552c83c7": "This also deletes any of its subagents, including archived ones; unselected forks and independent threads are kept. This cannot be undone.",
+  "b7761bce25271a99": "This also deletes any of their subagents, including archived ones; unselected forks and independent threads are kept. This cannot be undone.",
+  "87581d836c4ee75e": [["project"], " (disable persistence first)"],
+  "85b28dc8391592dd": "Rename",
+  "8f4628016c73e7b5": "Group into...",
+  "ad08322d1059b49a": "Copy Path",
+  "ca2d889ea042c3da": "Remove (disable persistence first)",
+  "0325cfcb0fe86647": "Remove",
+  "34a9d95a5e8ecfa5": [
+    "Remove project \"",
+    ["title"],
+    "\" and delete its ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    "?"
+  ],
+  "d41225c7f193165d": ["Remove project \"", ["title"], "\"?"],
+  "b34a2ff21dc3f501": "This deletes all threads in this project, including archived threads, forks, independent threads, and subagents. This cannot be undone.",
+  "1ffdec6a4430b099": "This removes only this project entry.",
+  "3618aa5ed16db212": "Unknown error removing project.",
+  "5b99abed214687b5": "Project is not empty",
+  "6f28bbb74212729b": "Delete all threads in this project before removing it.",
+  "508ce022178d3e24": "Delete anyway",
+  "0d32e54040646a3a": "Persistent thread not deleted",
+  "34f17082e3c8375d": "Edit Annotation…",
+  "9c8d2b1f5c45c820": "Annotate thread…",
+  "314c522d6b374eff": "Resolve Annotation…",
+  "7d7ac887e18608c0": "Move to top level",
+  "9a1aeaac858f7248": "Group with creator thread",
+  "c995238487fcef9b": "Copy Thread ID",
+  "817fcd2d162fe798": "Повысить",
+  "a03e4cf9a849bf2e": "Вернуть владельцу",
+  "29352562e95bfff1": "Владелец находится на другом компьютере. Его состояние там не проверялось.",
+  "e6d90e00fdbeead6": "У этой ветки нельзя изменить владельца.",
+  "2f3e56d01d9fab61": "Вернуть нельзя: ветка-владелец отсутствует, уже в архиве или архивируется.",
+  "744392e18bdf25c7": "Задача ещё выполняется для ветки, которая её запросила. Дождитесь завершения или отмените задачу, а затем повысьте ветку.",
+  "81f392d5160e4088": "Не удалось изменить владельца ветки",
+  "5dcb2bf67dc8f743": "Thread action failed",
+  "9863399116869969": [["terminal"], " (preview sleeps ", ["expiry"], ")"],
+  "bcc42b4192464e7c": [["host"], " (preview starting)"],
+  "cd09de6717ba701d": [["host"], " (preview reopens when viewed)"],
   "c7a96a282279387e": "обновите T3 Code на этом компьютере",
   "4a537961b4c9ed6d": "не подключено",
   "b65827a0bb2842d9": "нужно обновить вручную",
@@ -22630,7 +24271,9 @@
   "702991d004304b1c": "ожидание",
   "ff69810de5340bfb": "готово",
   "165a1c9ccc2ccb64": "ошибка",
+  "6c4407d8092074b1": "Not updated: it was already updating, the update was interrupted, or this session can no longer update it.",
   "34a97cfcb55a8a1b": ["Это приложение: ", ["failure"]],
+  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
   "ade9e9a774a9731d": [
     [
       "count",
@@ -22844,8 +24487,16 @@
     ]
   ],
   "98fa843b3d894abe": ["Обновить: ", ["items"]],
-  "e419a0d544b3220c": "Не удалось начать обновление",
-  "ef55990f7990c126": [["machine"], ": ", ["failure"]],
+  "5489b92da6e10f8b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " server update"],
+        "other": [["count"], " server updates"]
+      }
+    ]
+  ],
   "a7be9c004ebea0fa": ["Не вернулся через ", ["minutes"], " мин"],
   "2d7f09fb99b5c4a9": "Обновление не применилось",
   "03deefc7f37055c1": [
@@ -22855,7 +24506,202 @@
     ["version"],
     " снова с помощью кнопки обновления."
   ],
-  "9e415f0ae5ad30e1": "Обновление провайдера прервано",
+  "3221101c38c16210": "Path copied",
+  "294c9a28966fd1fe": "Annotations unavailable",
+  "411c2ce126e12930": "This environment needs a newer LastCode server to annotate threads.",
+  "253fc04525937193": "Failed to save annotation",
+  "224492711b76e977": "Failed to resolve annotation",
+  "9986257094b914d8": "Не удалось показать ветку",
+  "d52aa1da12e43104": "Thread ID copied",
+  "734572659a8a2604": ["Subagent · ", ["status"], " · ", ["unavailableParent"]],
+  "3d2245868ee5d264": ["Subagent · ", ["status"]],
+  "7f5923407489d7a6": "Agent-created",
+  "58abf0f582844166": "Failed to update creator grouping",
+  "b2c238387e16b334": ["Resolved ", ["time"]],
+  "8e20b5af172d2f89": ["Edited ", ["time"]],
+  "008d077d84135de3": "СКРЫТА:",
+  "179e5ccbdaa3e831": "NOTE:",
+  "6140079981f4b58c": "Annotation",
+  "6190b6a30daf4af5": "Edit annotation",
+  "11eb43caafb2764c": "Annotate thread",
+  "dd9469d1f3f31e02": "Thread annotation",
+  "360200c1818708e4": "При скрытии необязательно: зачем возвращаться к ветке?",
+  "a183cb839151429b": "Save",
+  "db215e875a3d7fa6": "Add annotation",
+  "157b6261c31dee1b": "Reopen",
+  "a979addb52296a0c": "Resolve",
+  "bd2921f1ac38e266": "Collapse annotation",
+  "7570abb47065f3fe": "Expand annotation",
+  "db2f6073fd4caf8d": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " supports headings, lists, task lists, links, and tags."
+  ],
+  "114c80de6dc8e9fb": "Скрыть ветку",
+  "851c7af9972f94be": "Показать сейчас",
+  "243e605ddb751544": "Resolve the current annotation to reopen this one, or copy what you need into it.",
+  "2673a78b82e673f1": ["Показана вручную ", ["dateTime"], ". ", ["reason"]],
+  "d5efc6fccd3f9202": ["Появилась снова ", ["dateTime"], ". ", ["reason"]],
+  "739a9482c4f6e647": ["Скрыта с ", ["dateTime"]],
+  "d9d6fc32102b7e46": ["PR № ", ["number"], " открыт · проверки ещё идут"],
+  "4f6199a68ce6c999": ["PR № ", ["number"], " открыт"],
+  "2fb289a4caec5011": [
+    "Установлено ",
+    ["seen"],
+    " из ",
+    ["count"],
+    " · текущая версия ",
+    ["version"]
+  ],
+  "858feecdaec3d22a": ["Скрыта ", ["trigger"]],
+  "f4c33602759ac74a": "Ветка выполняется",
+  "a64f36e1c0c123cf": ["Показана вручную ", ["dateTime"]],
+  "7574c5738396a62f": ["Появилась снова ", ["dateTime"]],
+  "0968dd344db2261a": ["скрыта с ", ["from"], " до ", ["to"]],
+  "2bce7b3319e1fc2c": "Не скрывать",
+  "81e48b68b7c43ab1": "Установлены контрольные точки",
+  "b7f418906812d9fc": "Появится снова после заданного числа установок LastCode",
+  "dca3894281a0b90a": "Ветка архивирована",
+  "14fd66e80db609e1": "Ждёт завершения другой ветки",
+  "d84739a2a03fb67e": "PR объединён",
+  "19e61e1a019f7594": "Сначала PR этой ветки, затем открытые PR",
+  "1a78a049c87bca93": "Дата и время",
+  "9b9cd20ed65b3293": [
+    [
+      "count",
+      "plural",
+      {
+        "few": "контрольные точки будут установлены",
+        "many": "контрольных точек будет установлено",
+        "one": "контрольная точка будет установлена",
+        "other": "контрольной точки будет установлено"
+      }
+    ]
+  ],
+  "e9c830f874f1fcb6": ["В этом окружении установлена версия ", ["version"]],
+  "65acb2ad23d2a8eb": "Дата",
+  "9af30506fb3e6f7c": "Время",
+  "8812ad296d15e255": "Через час",
+  "62fde31652a8cc6b": "Сегодня вечером",
+  "63e4b731ad3388d4": "Завтра в 9:00",
+  "1055728e39da5e31": "В понедельник в 9:00",
+  "3b3463350f32c263": "Через неделю",
+  "86bf69fc3f608db2": "Уменьшить число контрольных точек",
+  "43bbf2318383051d": "Число контрольных точек",
+  "de21ea5f160b497b": "Увеличить число контрольных точек",
+  "1aea87f8fa55c790": "Выберите ветку…",
+  "f5f040b994ee26b8": "Выбранная ветка",
+  "1f143c857175283b": "Активные ветки не найдены",
+  "79ab411c81057236": "Выберите PR…",
+  "d9d9a3d7a0cf8739": ["PR № ", ["number"]],
+  "583546d18bccc5b6": "У проекта нет репозитория для PR",
+  "cbfec98cfb7088bb": "Не удалось загрузить PR",
+  "e9cde5840fa897e0": "Скрыть ветку до события",
+  "25ab3376c2fa2da6": "Требуется установленная контрольная точка LastCode",
+  "a9f3d343462e937b": [
+    "Ещё",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
+  "b36c5dba9d7c2e09": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "архивируется"
+  ],
+  "035ebd72239934b1": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ",
+    "объединяется"
+  ],
+  "d48cacbacf5257bd": "Выберите будущие дату и время.",
+  "952e006f6834e792": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["до установки следующих ", 0, " контрольных точек"],
+        "many": ["до установки следующих ", 0, " контрольных точек"],
+        "one": "до установки следующей контрольной точки",
+        "other": ["до установки следующих ", 0, " контрольных точек"]
+      }
+    ]
+  ],
+  "c94c6b5158044fa7": ["до архивации ветки «", ["thread"], "»"],
+  "11540c562700fa2e": "Выбранная ветка",
+  "4144fa840088c2d3": ["до объединения PR № ", ["number"]],
+  "dc47bba77ebd5881": ["до ", ["dateTime"]],
+  "b9feea817bb9e8a1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Ожидала установки следующих ", 0, " контрольных точек"],
+        "many": ["Ожидала установки следующих ", 0, " контрольных точек"],
+        "one": "Ожидала установки следующей контрольной точки",
+        "other": ["Ожидала установки следующих ", 0, " контрольных точек"]
+      }
+    ]
+  ],
+  "a90b404bcb607f9c": ["Ожидала архивации ветки «", ["thread"], "»"],
+  "b640c6ef4c20ee18": ["Была скрыта до объединения PR № ", ["number"]],
+  "72fc7ca6a37701c7": ["Была скрыта до ", ["dateTime"]],
+  "187d8b66a5e94d2c": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Установлены ", 0, " контрольные точки"],
+        "many": ["Установлено ", 0, " контрольных точек"],
+        "one": ["Установлена ", 0, " контрольная точка"],
+        "other": ["Установлено ", 0, " контрольных точек"]
+      }
+    ]
+  ],
+  "70cd952cf0855eb1": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Установлены ", 0, " контрольные точки"],
+        "many": ["Установлено ", 0, " контрольных точек"],
+        "one": ["Установлена ", 0, " контрольная точка"],
+        "other": ["Установлено ", 0, " контрольных точек"]
+      }
+    ],
+    ", текущая версия ",
+    ["version"]
+  ],
+  "3b1c82be887e360f": "Выбранная ветка",
+  "07e944d7a960b899": ["Ветка «", ["thread"], "» удалена"],
+  "131a5dddb735b582": ["Ветка «", ["thread"], "» архивирована"],
+  "ce61cbeab89edbf5": ["PR № ", ["number"], " закрыт без объединения"],
+  "968743fd054dbcdb": ["PR № ", ["number"], " объединён"],
+  "bfe37fd3341a4e68": "Наступило запланированное время",
+  "d97d2e4e84e002d7": "Failed to reopen annotation",
+  "4c908372d7543b14": "Dismiss thread annotation",
+  "9405e66c6c44feae": "Send a message first",
+  "f33ee3ebadbaf3ca": [
+    "This environment needs a newer ",
+    ["product"],
+    " server to annotate threads."
+  ],
+  "7a4fc89d6e41bac1": "Annotations can be added after the thread has its first message.",
   "aed147971ae54e39": "Не удалось скопировать",
   "6f1987ad33d55517": ["Насыщенность и яркость ", ["label"]],
   "7370efcc114209eb": ["Насыщенность ", ["label"]],
@@ -23540,6 +25386,79 @@
   "eeb1387135b7fac1": "Истекло время ожидания аутентифицированного сеанса после начальной загрузки.",
   "aee0d3fc14ca731a": "Введите токен сопряжения, чтобы продолжить.",
   "819c3ca502415a0b": "Локальное окружение отключено.",
+  "b36baadbadc841b5": "Edit selected prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "1fd4402136aba80c": "Cancel",
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "1c2a46527dc9e2c8": "Save",
+  "3ac8ed47fe50bd34": "Title",
+  "3c6e7b02cb4c62de": "Prompt",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "bc31e2c959909c00": "Undo",
+  "133fea641ae461d1": "New prompt",
+  "826729fcfa472443": "Edit common prompts",
+  "0bd470faf10d4936": "Common prompts",
+  "471d603cc7cadde3": "Search common prompts…",
+  "aba0cb084ea3a520": "Search common prompts",
+  "2d7b1872af44992b": "Insert",
+  "8cbb74c3948109cf": "Finding prompts…",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "d01855c17be295d5": "Edit prompts",
+  "03a0ed6d8c3380e6": "Search prompts",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "9ea37279be7cc24e": "Finding common prompts in your conversations…",
+  "ea445b3ad5996631": "No matching prompts.",
+  "f5dd8f09ef9c17b5": "No common prompts yet. They're found in your conversations once a day.",
+  "89b585f966505a58": "New prompt",
+  "e9462ee28378b8ff": "Choose a prompt to edit.",
+  "ad874f429ec352d0": "Discard unsaved changes?",
+  "23c5572aeb0e26ba": "Your unsaved prompt edits will be lost.",
+  "abac141768d80661": "Keep editing",
+  "e58ace32da3bf425": "Discard changes",
+  "2c2b7c8630c43c01": "Insert a common prompt",
+  "d768d8734071c937": "Prompts",
+  "cc5b4c37eaf94b11": ["Edit tags: ", ["tag"]],
+  "c1fdf153780cfba3": ["Remove tag ", ["tag"]],
+  "051339fc5e6bfa3a": "Add thread tag",
+  "03b2c76d954826ef": "Thread tags",
+  "c18fee9149448cc3": "+Tag",
+  "a9c744b211a180ea": "Tags",
+  "c053f8310e0e86e8": "Filter threads by tag",
+  "861a6e21a86d725d": "Filter by tag",
+  "9fe1747f095147e2": "Archived only",
+  "aa2cef02fa5b9b59": "Search tags",
+  "6a0c3ed0dd32a8e7": "Find or add a tag…",
+  "05ecf689bda52bdc": "Find a tag…",
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "a9ded47ebf29fde2": [["count"], " threads with this tag or nested tags"],
+  "2eb7a1a34fbc5211": "No matching tags",
+  "38ee19520cd925db": "No tags yet",
+  "983f6dc4ce715688": "Showing tags from this project. Switch to all projects.",
+  "0357e49b500c0b0f": "Showing tags from all projects. Switch to this project.",
+  "9df697d5f989cd8f": "This project",
+  "9f4df12005584ef5": "Loading tags…",
+  "22e60031d9379df1": "Could not load tags from every connection. This list may be incomplete.",
+  "9eda62107551fc6d": "All projects",
+  "bd135b36652c2d2e": "Search tagged threads",
+  "97d5129dc2c6f78d": "Search threads…",
+  "83272dc8934f2ce8": "Clear tag filter",
+  "1540ffbf659dfe1f": "No matching threads.",
+  "bddd81bb0d904c3e": "No archived threads with this tag",
+  "87d7241f5b532e93": "No threads with this tag",
+  "e13121c85b52f04a": "Unknown project",
+  "22cd37fe645452b0": "and nested tags",
+  "6cb049118fad473a": "Finding threads…",
+  "8aae390ef4a4ce4d": "Could not search every connection. Results may be incomplete.",
+  "aa39c8d4b0caedfb": "Previous",
+  "67fd47f8c7f4f2a2": "Manage archived threads",
+  "8e4718c779c60cce": "Settled",
+  "5d91deb6e6c5cb88": "Ready",
+  "b0682a61894cc9c4": "Tags…",
+  "9f691ef2eab43439": "Thread tag suggestions",
+  "b3bfd356d1a0fba3": "Threads with tag",
+  "29c56239f486828c": "Update thread tag",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
   "79183ccad52902e4": "Ввод терминала",
   "44d5235a44eca3e1": "Прокрутка терминала",
   "b10c32722fb81062": ["Слайд ", ["number"]],
@@ -23703,23 +25622,7 @@
   "6d7f7e9d1c304fbf": "Не удалось создать гид по ревью",
   "3c0251c48f1b09b1": "Открыть гид",
   "f105ebba00bd4f07": "Не удалось запустить гид по ревью",
-  "4cf9f622f256004d": "Рабочая папка недоступна",
-  "fcd156036dc2d6e9": "Не удалось изменить рабочую папку.",
-  "a4c53bf5d0a7ed47": "Папка проекта обновлена",
-  "89b07083f1587c13": "Рабочая папка ветки обновлена",
-  "e7bd97e7e42f893c": "Выбрать рабочую папку",
-  "39db243430e8a76e": "Использовать папку",
-  "58dcadb35e8e5fce": "Выберите папку на машине, где запущена ветка.",
-  "37217296b2d03faf": "Переместить в проект…",
-  "16a8dea865f34121": "Целевой проект",
-  "0ee67c40e79362f8": "Рабочая папка недоступна",
-  "32cfc1bf9dd250a7": "Изменить папку проекта",
-  "23e7449cfd05fb45": "Выбрать папку",
-  "9f7c800f44d9f94c": "Продолжить без проекта",
-  "8c9cb890056dbc1b": "Переместить ветку в проект",
-  "2df76011417604dd": "Эта ветка продолжится в пустой папке. История разговора сохранится здесь.",
-  "9ed416604a3e6a5f": "История разговора сохранится в ветке. Файлы останутся в текущей папке.",
-  "6837963e9a802a65": "Текущая папка",
-  "cf13d3cec58613fb": "Без проекта",
-  "dbdefddd97dbdbac": "Перенести тред"
+  "fc96d553515f4515": "Перейти к последнему сообщению пользователя",
+  "607cd9cb391252b3": "Выше видимой области",
+  "7dfbc7644edbdfe2": "Ниже видимой области"
 }

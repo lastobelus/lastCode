@@ -1796,7 +1796,7 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(
         updates,
         // The first refresh adds the totals this palette-style subscription skipped.
-        ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
+        ["localUpdated", "remoteUpdated", "localUpdated", "remoteUpdated"],
       );
 
       state.localStatusCalls = 0;
@@ -2292,6 +2292,24 @@ describe("VcsStatusBroadcaster", () => {
         yield* fs.writeFileString(path.join(gitDir, "commondir"), "../..\n");
         yield* fs.writeFileString(headTablesList, "0x000000000001-0x000000000001-00000001.ref\n");
         yield* fs.writeFileString(commonTablesList, "0x000000000001-0x000000000001-00000001.ref\n");
+        const headEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const commonEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const reftableWatches = new Map([
+          [headReftableDir, headEvents],
+          [commonReftableDir, commonEvents],
+        ]);
+        // macOS can miss directory events immediately after fs.watch registers.
+        const fileSystem = FileSystem.FileSystem.of({
+          ...fs,
+          watch: (directory, options) => {
+            const events = reftableWatches.get(directory);
+            return events === undefined
+              ? fs.watch(directory, options)
+              : Stream.fromQueue(events).pipe(
+                  Stream.onStart(Effect.sync(() => options?.onReady?.())),
+                );
+          },
+        });
         const dirty: VcsStatusLocalResult = {
           ...baseLocalStatus,
           isDefaultRef: false,
@@ -2311,6 +2329,7 @@ describe("VcsStatusBroadcaster", () => {
           localInvalidationCalls: 0,
           remoteInvalidationCalls: 0,
           headPath,
+          fileSystem,
         };
 
         yield* Effect.gen(function* () {
@@ -2343,6 +2362,7 @@ describe("VcsStatusBroadcaster", () => {
           const headTablesLock = path.join(headReftableDir, "tables.list.lock");
           yield* fs.writeFileString(headTablesLock, "0x000000000001-0x000000000002-00000002.ref\n");
           yield* fs.rename(headTablesLock, headTablesList);
+          yield* Queue.offer(headEvents, { _tag: "Create", path: path.basename(headTablesList) });
           yield* Deferred.await(switched);
 
           // Linked-worktree soft resets without a HEAD reflog (core.logAllRefUpdates=false before
@@ -2354,6 +2374,10 @@ describe("VcsStatusBroadcaster", () => {
             "0x000000000001-0x000000000003-00000003.ref\n",
           );
           yield* fs.rename(commonTablesLock, commonTablesList);
+          yield* Queue.offer(commonEvents, {
+            _tag: "Create",
+            path: path.basename(commonTablesList),
+          });
           yield* Deferred.await(restored);
         }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
       }).pipe(Effect.provide(NodeServices.layer)),

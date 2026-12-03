@@ -13,6 +13,7 @@ import {
   waitingOnSubagentsLabel,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import { codexRetryCopy } from "@t3tools/client-runtime/work-log/codex-retry-copy";
 import {
   turnItemDetailRevision,
   turnItemHasDetail,
@@ -53,6 +54,7 @@ import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ExecutionNode,
+  OrchestrationV2IncomingMessageSummary,
   OrchestrationMessageContext,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2RunAttempt,
@@ -63,7 +65,13 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCodexRetryNotice,
+  isCompactionCommandMessage,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -150,6 +158,7 @@ export interface ThreadFeedMessage {
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
   readonly createdBy?: OrchestrationV2Actor;
+  readonly incomingSummary?: OrchestrationV2IncomingMessageSummary;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
@@ -519,6 +528,7 @@ function itemIsToolLike(item: OrchestrationV2TurnItem): boolean {
 
 function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   return (
+    isCodexRetryNotice(item) ||
     item.type === "fork" ||
     item.type === "thread_created" ||
     item.type === "system_notice" ||
@@ -932,8 +942,10 @@ function toFeedActivity(
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
-  const summary = itemSummary(item, toolPresentation, resolve);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const diagnostic = item.type === "error" ? codexRetryCopy(item, resolve) : undefined;
+  const summary = diagnostic?.label ?? itemSummary(item, toolPresentation, resolve);
+  const detail =
+    diagnostic?.detail ?? (item.type === "notification" ? null : itemPreview(item, resolve));
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
   const readPaths =
@@ -1645,6 +1657,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     item.type === "compaction" ||
     item.type === "handoff" ||
     item.type === "notification" ||
+    isCodexRetryNotice(item) ||
     (item.type === "error" && item.status !== "completed")
   );
 }
@@ -2743,6 +2756,7 @@ export function buildThreadFeed(
                 inputIntent: item.inputIntent,
                 createdBy: item.createdBy,
                 creationSource: item.creationSource,
+                ...(item.incomingSummary ? { incomingSummary: item.incomingSummary } : {}),
                 ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),

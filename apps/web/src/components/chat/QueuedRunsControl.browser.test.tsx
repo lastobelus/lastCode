@@ -107,6 +107,7 @@ function setup() {
 const baseProps = {
   environmentId: "environment:test" as never,
   optimisticMessages: [],
+  canOperate: true,
   threadId: "thread:test" as never,
   editingRunId: null,
   editBlockedReason: null,
@@ -211,7 +212,6 @@ it("links queued assistant quotes to their source and preserves the citation whe
   });
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: "run:quote-and-text", userMessageId: "message:quote-and-text" },
@@ -263,7 +263,6 @@ it("shows who sent a queued message and folds automation and agent prompts", asy
   });
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       [
         "run:automation",
@@ -338,7 +337,6 @@ it("stays inside the timeline scroller instead of growing the chat column", asyn
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
@@ -367,7 +365,6 @@ it("does not re-render while assistant text streams into the thread", async () =
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     canReorder: true,
     queuedRuns: [
       {
@@ -423,16 +420,16 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
-it("tells the user why Send now was rejected", async () => {
+it("tells the user why steering was rejected", async () => {
   setup();
   const reason = "Target run run:active is stopping and cannot be steered.";
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
         text: "Follow up",
+        sendAction: "steer",
         attachments: [],
       },
     ],
@@ -461,11 +458,11 @@ it("keeps the send shortcut from the composer while Stop blocks the queued messa
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
         text: "Follow up",
+        sendAction: "steer",
         attachments: [],
         stopBlocksPromotion: true,
       },
@@ -479,16 +476,75 @@ it("keeps the send shortcut from the composer while Stop blocks the queued messa
   expect(state.commandCalls).toBe(0);
 });
 
+it.each(["editing", "read-only"] as const)("keeps a %s queue row from sending", async (mode) => {
+  setup();
+  const runId = "run:queued" as ComponentProps<typeof QueuedRunsControl>["editingRunId"];
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    queuedRuns: [
+      {
+        run: {
+          id: runId,
+          userMessageId: "message:queued",
+          requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+        },
+        text: "Follow up",
+        attachments: [],
+        waitReason: "running_turn",
+        sendAction: "steer",
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({
+    ref,
+    canOperate: mode !== "read-only",
+    editingRunId: mode === "editing" ? runId : null,
+  });
+
+  await expect.element(page.getByText("Current turn running", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+  expect(ref.current?.steerNext(false)).toBe(false);
+  expect(state.commandCalls).toBe(0);
+});
+
+it("explains that Move command to front moves the queued command ahead", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    queuedRuns: [
+      {
+        run: { id: "run:command", userMessageId: "message:command" },
+        text: "/compact",
+        attachments: [],
+        sendAction: "move-command",
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} steerShortcutLabel="Ctrl+Enter" />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Move command to front" }).element());
+  await act(() => vi.advanceTimersByTime(600));
+  await expect
+    .element(page.getByText("Move this command to the front of the queue (Ctrl+Enter)"))
+    .toBeVisible();
+});
+
 it("shares the hover tooltip between Remove and Edit and keeps it when Edit is disabled", async () => {
   setup();
   const reason = "Answer the question to edit queued messages";
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
         text: "Follow up",
+        sendAction: "steer",
         attachments: [],
       },
     ],

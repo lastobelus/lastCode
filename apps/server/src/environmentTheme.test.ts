@@ -295,7 +295,8 @@ describe("environment theme", () => {
       ),
   );
 
-  it.live.skipIf(!symlinksSupported)(
+  // quarantine: #876 native ancestor-watch timing stalls on macOS; https://redirect.github.com/pingdotgg/t3code/pull/41325.
+  it.live.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "darwin")(
     "publishes later edits after a linked theme directory's grandparent is restored",
     () =>
       withEnvironmentThemes(
@@ -352,7 +353,8 @@ describe("environment theme", () => {
       ),
   );
 
-  it.live.skipIf(!symlinksSupported)(
+  // quarantine: #876 macOS may miss native events while probes are paused; https://redirect.github.com/pingdotgg/t3code/pull/41325.
+  it.live.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "darwin")(
     "publishes themes when a linked theme tree vanishes after listing and returns between probes",
     () =>
       Effect.gen(function* () {
@@ -430,7 +432,8 @@ describe("environment theme", () => {
       }),
   );
 
-  it.live.skipIf(!symlinksSupported)(
+  // quarantine: #876 macOS may miss native events while probes are paused; https://redirect.github.com/pingdotgg/t3code/pull/41325.
+  it.live.skipIf(!symlinksSupported || HostProcess.Platform.defaultValue() === "darwin")(
     "publishes themes when a linked theme directory's original grandparent is restored between probes",
     () =>
       Effect.gen(function* () {

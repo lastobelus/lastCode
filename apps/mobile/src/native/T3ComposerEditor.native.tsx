@@ -34,6 +34,7 @@ import { useNativePaste } from "../lib/useNativePaste";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
+import { recordMobileOwnerInteraction } from "../connection/owner-interaction";
 import {
   acknowledgeComposerNativeEvent,
   assumeComposerControlledState,
@@ -353,6 +354,7 @@ export function ComposerEditor({
         maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
         style={{ flex: 1, minHeight: 0 }}
         onComposerChange={(event) => {
+          recordMobileOwnerInteraction();
           const acknowledgedEventCount = acceptNativeEvent(
             event.nativeEvent.eventCount,
             event.nativeEvent.value,
@@ -420,7 +422,10 @@ export function ComposerEditor({
         onComposerSubmit={
           onSubmit === undefined
             ? undefined
-            : (event) => onSubmit(event.nativeEvent.alternate === true)
+            : (event) => {
+                recordMobileOwnerInteraction();
+                onSubmit(event.nativeEvent.alternate === true);
+              }
         }
       />
     </TextInputWrapper>

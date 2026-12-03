@@ -1,7 +1,6 @@
 {
   "58340a699c9ec941": "サイドチャット",
   "ee478f4526b4ca8f": "スレッド",
-  "e059497cb4d3306a": [["machine"], " 上のスレッド"],
   "921d084f1108785b": "マシン",
   "246f4ced8ab2303e": "ベースブランチをフェッチ",
   "3086508951da85a5": "ファイルをチェックアウト",
@@ -1770,6 +1769,146 @@
       }
     ]
   ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
   "d0318fa3dbd215cf": [
     [
       "attachments",
@@ -2288,6 +2427,10 @@
   "bbb06b41a032f146": "実行中のサブエージェント",
   "62d0b7045746d0a3": "時間とステータス",
   "064952735a6b1186": "スペーサー",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "c2c58c0234355f79": "サブエージェント",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "キャッシュの期限切れ前に圧縮しています…",
   "01072a167f10eb08": "圧縮しています…",
   "cd7b04b6cf312a8e": "キャッシュの期限切れ前に自動圧縮しました",
@@ -2370,7 +2513,10 @@
   "c987a6d0235cc6c4": "このデバイスから T3 Connect に接続できません",
   "8f820ec6dbabefd2": ["このデバイスから ", ["host"], " のトンネルに接続できません"],
   "5ec39810fe974f5c": ["T3 Connect が ", ["host"], " のトンネルに接続できませんでした"],
-  "51ae508ed80acee6": [["host"], " の T3 Code がこのデバイスを受け付けませんでした"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": [["host"], " の T3 Code が応答しませんでした"],
   "bb54c41bcdcd711b": [
     ["host"],
@@ -2431,15 +2577,25 @@
   "886730f4461ac81a": "このデバイスの VPN、ファイアウォール、広告ブロッカーが T3 Connect をブロックしている可能性があります。",
   "78e71c35396e1200": "このデバイスの VPN、ファイアウォール、DNS フィルターがトンネルをブロックしている可能性があります。",
   "1a91e028fcc66d25": "別のネットワークを試すか、Tailscale アドレスなどの直接ルートを追加してください。",
-  "a13e24621d73dee1": [
-    "このデバイスの ",
+  "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
     ["host"],
-    " へのサインインは期限切れか、取り消されました。",
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
     ["host"],
-    " の新しいペアリングリンクでもう一度ペアリングしてください。"
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
   ],
   "af6e26f55b8534f4": [["host"], " で T3 Code が実行中であることを確認してください。"],
-  "908211dc25baaa25": "再試行してください。失敗が続く場合は、診断情報をコピーしてください。",
   "d794ec1b0592d85a": "このデバイス",
   "febd60fc49e52e52": [["host"], " のトンネル"],
   "77cf0dd437e97fc8": [["host"], " の T3 Code"],
@@ -2573,6 +2729,7 @@
   "27a6b1d0f7d6626c": "新しいスレッド",
   "65a50986c7272583": "読み取り専用",
   "9de35f14a75f98a8": "あなたが操作中",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "エージェントが操作中",
   "d7e20b83b8345d80": "別の閲覧者が操作中",
   "19dd7c79d1e9f4bd": "視聴中",
@@ -2992,6 +3149,39 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "リンク先のアーカイブ状況",
+  "7fecd7c77c5bf734": "このスレッドで確認するリンク先マシンはありません",
+  "29a7db6b2fe1459b": "Retry archive",
+  "d2f7ebad236077a5": "復元を再試行",
+  "356710416286ff44": "自分が書き込んだスレッドとその子スレッドもアーカイブする",
+  "d83b5f3a9fe1d145": "処理が終わっていないリンク先がある場合は、アーカイブ済みスレッド → リンク先のアーカイブ状況で確認または再試行できます。",
+  "d99136a4ca38b013": "アクセスが拒否されました",
+  "ef47c63b0e3dfad6": "このマシンを更新してスレッドを確認してください",
+  "999ed2d945af36a0": "リンク解除済み",
+  "8334b6f35fa0ba28": "リンク先が別のマシンになりました",
+  "81ace0ac2d60443f": "アーカイブ対象が変更されました",
+  "2e64cc90d4775007": "保留中",
+  "ef9d8dfb2af74ca5": "ブロック中",
+  "75a6bdec5d1f4eb2": "要確認",
+  "512c0fd8ae5f4b68": "アーカイブ済み",
+  "e77628b16b240545": "復元済み",
+  "3da73251e71a30f9": "アーカイブ",
+  "30acc752519ca54c": "今すぐ送信",
+  "5a880d5a7ba95979": "圧縮をスキップして送信",
+  "d66108db9bc55611": "コマンドを先頭に移動",
+  "c42b42d5e30a0e5b": "目標を適用（ターンが停止する場合があります）",
+  "4fef0e5207bd5a12": "起動後の送信をリクエスト",
+  "5e0e283de648f186": "現在のターンは入力待ち",
+  "1d71de619ed453a1": "作業ツリーを準備中",
+  "5fa69daed7481765": "現在のターンを開始中",
+  "2e0aa10d69c720d1": "現在のターンを実行中",
+  "4e02f974ba9ee999": "プロバイダーは現在のターンへの介入に対応していません",
+  "0b796045ebca55cf": "現在のターンを終了処理中",
+  "f9bd4a69092f25b6": "キューを一時停止中",
+  "26690e6582440adc": "開始待ち",
+  "fd117ab71018b980": "キューに追加したばかり",
+  "df7fdfaf0c99e003": ["キューに追加してから", ["duration"]],
+  "5af7323b1455e9c8": "送信をリクエスト済み",
   "a338ec1b5745c745": [["count"], "秒"],
   "416268289fa2ef0f": [["count"], "分"],
   "87bf9917a9349f91": [["hours"], " 時間 ", ["minutes"], " 分"],
@@ -3034,11 +3224,9 @@
   "94e485621988ab44": ["パス: ", ["path"]],
   "ff56417bdb195448": ["環境: ", ["environment"]],
   "d4c2ae84e841347e": ["グループ化された ", ["count"], " 件のプロジェクトエントリを削除します。"],
-  "883dcb0264d65bf1": "それらのスレッドとアーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
-  "f8991a490732b907": "アーカイブ済みのスレッドは T3 Code から削除されます。プロバイダーのセッションは保持されます。",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "削除されるのはプロジェクトのエントリだけで、ディスク上のファイルは削除されません。",
   "35dbd4fa0d95b57e": "このグループ化されたプロジェクト内の他のエントリには影響しません。",
-  "0e54bead1984a4c7": "この操作は元に戻せません。",
   "fc2ffe5f298d89fa": "この環境のセッションは無効になりました (invalid_credential)。ページを再読み込みするか、T3 Code を終了して開き直してください。",
   "f35ed412353e4761": "環境が PR のリクエストに応答しませんでした。",
   "fbd8f6c6e68baa18": "環境が削除されました。",
@@ -3157,6 +3345,67 @@
   "0a85b907cb9dc873": "完了",
   "7648cd8201317d85": "失敗",
   "cfc3f175863ddf0f": "停止",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "これらの一時プロジェクトとそのスレッド履歴は削除されます。フォルダーとファイルはディスクに残ります。アーカイブを解除しても復元されません。",
+  "d35e15e79ab8b8eb": "無題のスレッド",
+  "5ecf4ad2b003c0c6": "開いたままにする",
+  "a64bf8a49e0b84ca": "作業中",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "このスレッドに書き込みました",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "アーカイブ対象のスレッドはアーカイブされます。実行中のスレッドは停止し、承認待ちのリクエストとキュー内のメッセージはキャンセルされます。",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "リンク済みのマシン上のスレッドは開いたままになります。",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "スレッドをアーカイブ",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "このマシンに確認するスレッドはありません",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": [["provider"], " のプラグインを読み込み中"],
   "51922e4821d3a5fd": [["provider"], " の MCP サーバーを起動中"],
   "c357fbf49a743a2a": [["provider"], " のフックを読み込み中"],
@@ -3255,6 +3504,21 @@
   ],
   "a1dbcb6bfbe48af8": ["OpenAI にフィードバックを送信できませんでした。\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "エラーが発生しました。",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "0311ad49db915a1c": "リポジトリ",
   "ffb70d35dc17a8fa": "リポジトリを選択",
   "3b547051bce84063": "リポジトリなし",
@@ -3466,6 +3730,13 @@
   "83d4b58f3b272668": "音声の録音は 5 分までです。",
   "e5dd1bc7e06d05c5": "マイクの音声を送信できませんでした。",
   "2aa7bc5b038bc9b2": "ライブ文字起こしを完了できませんでした。",
+  "349269a196f4f10e": [
+    "Codex にリクエスト制限 (",
+    ["progress"],
+    ") · 再試行までの待機時間 ",
+    ["duration"]
+  ],
+  "2df72e1a2d7b1fdc": "Codex のモデルプロバイダーがリクエストを制限しています (HTTP 429)。",
   "35bce3e0c031e2f9": "コンテキストの圧縮に失敗しました",
   "e6f8df86f9a695b1": "コンテキストの圧縮を停止しました",
   "9993eae2878cea04": "コンテキストを圧縮しています",
@@ -5497,6 +5768,14 @@
   "41368b7c175d0079": "添付ファイルを開くまたは共有",
   "ccf2eaa2a0d8c2af": "添付ファイルを利用できません。再接続してもう一度お試しください。",
   "d0014927278c92ef": "ソース",
+  "15594e98b4702a92": "Check read permission for the source and selected machines, or remove this reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
+  "f9c26ab7f31b864b": "スレッド",
+  "f966c20ff2e9ff3a": "Source",
+  "e796c428f6934b8b": "Availability",
   "88e62b27bfc8fb32": "下書き",
   "0fd616f271df36e3": "オープン",
   "d373676784a91203": "クローズ",
@@ -5511,7 +5790,6 @@
   "b75ae5933cbf7748": "スタイル",
   "034d9f50add4b39b": "ファイル",
   "2b4bba10fa47d233": "パス",
-  "f9c26ab7f31b864b": "スレッド",
   "c14ef1651db95d7f": "スレッドを開く",
   "9387a8d2fa579d7d": "マシン",
   "4430660a0919afca": "スキル",
@@ -5684,7 +5962,6 @@
   "e9425ec49c42b470": "思考",
   "7e2c9d593ebbeb07": [["path"], " 他 ", ["count"], " 件"],
   "571efb12978c1c17": [["age"], " アイドル後にコンテキストを圧縮しました"],
-  "c2c58c0234355f79": "サブエージェント",
   "812f4df4864ba0f4": "コマンド",
   "2f7cc468e7ae06d8": [["fileName"], " を変更しました"],
   "d4471bc42477dbff": "Web を検索しました",
@@ -5825,6 +6102,10 @@
   "78d84dfb70888176": "環境へのリクエストに失敗しました。",
   "7ecfc36e54bf413d": "そのメッセージはすでに開始されています。編集内容は入力欄に戻しました。",
   "0bb45e49433354bd": "そのメッセージはすでに開始されているため、編集内容は破棄されました。",
+  "9fd11a45bfe51f12": "Stopping all previews and processes…",
+  "e1f6ed4e2f930189": "All previews and processes stopped",
+  "847f42590c95b622": "Could not confirm previews and processes stopped",
+  "7c02129844ddc56a": [["count"], " stopping"],
   "463fcb12d9b63828": "モデルの選択を適用できませんでした",
   "7e29ccd5cb6fa639": ["このモデルの選択は保存されませんでした。", ["detail"]],
   "e2255e49d1938b75": "このサーバーはファイルの添付をサポートしていません。",
@@ -6046,6 +6327,22 @@
   ],
   "d11234c744676a1e": [["label"], " を表示"],
   "7a1900b7ac10f58e": [["label"], " を開く"],
+  "ff492a8b7bef5c9f": "its machine",
+  "c487703f49108958": [
+    "Attached thread unavailable. Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "31dec52c55b34010": [
+    "Attached thread unavailable. Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "e983e87b319623de": [
+    "Attached thread unavailable. Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "7c2deafa0f649acf": [
     "このメッセージを復元する前に、下書きから添付ファイルを削除してください。メッセージに含められる添付ファイルは最大 ",
     ["max"],
@@ -6133,6 +6430,21 @@
       }
     ]
   ],
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "452f59906fb9d03b": "メッセージを追加",
   "bbc3826324ee9807": "キュー内のメッセージを空にすることはできません。",
   "42e35a6d1296e101": "添付ファイルが多すぎます",
@@ -6149,6 +6461,7 @@
   "bec1ad1f8e0c8823": "編集内容は入力欄に残っています。",
   "38e12614234123c2": "すでに開始されている可能性があります。編集内容は入力欄に残っています。",
   "6523120a122f473a": "コンテキストが多すぎます",
+  "2bc2042ad0d9099f": "添付されたスレッドを利用できません",
   "13e193600720c760": "サイドチャットが開始されていません",
   "41eefa9664feb838": "横から質問する",
   "a2d531704cf91055": [["command"], " の後に質問を入力して送信してください。"],
@@ -6320,7 +6633,9 @@
   "d17f0d32825215a6": "新しい順",
   "fec209115d4b4c5c": "古い順",
   "28c0be74dd5fad3b": "アーカイブ済みのスレッドを更新",
+  "2ed420c2d4519556": ["Restore ", ["title"], " and its archived thread family"],
   "da15b6249d6f5e8c": [["title"], " のアーカイブを解除"],
+  "51be0c46cbfc88ed": "Restore family",
   "10cef7320fb0d0e9": "アーカイブ解除",
   "51be347f869ce7c8": "別の検索語句や環境を試してください。",
   "4763a31cc2958f08": "アーカイブしたスレッドはここに表示されます。",
@@ -6328,6 +6643,9 @@
   "e15dec65e9af7991": "アーカイブ済みのスレッドはありません",
   "ef5fd3138f95f318": "一部のアーカイブを読み込めませんでした",
   "26a8e439cedbce61": "アーカイブを読み込んでいます...",
+  "487572ed0f8e7a6c": "Review",
+  "e45dcf348dd8213e": "この接続ではスレッドを変更できません。",
+  "dcc89ec4135da5fd": "会話のグループが変更されました。アーカイブの内容をもう一度確認してください。",
   "b95d1b796e53bf8f": "ブラウザーを閉じる",
   "08155183d8929aa3": "戻る",
   "31e04598b19a2d2d": "アドレス",
@@ -6825,6 +7143,8 @@
   "393214c42bc1b7a0": "この音声を再生できませんでした。もう一度試すか、保存して別のアプリで開いてください。",
   "8d035762fcba998e": "表は最初の 100 行と 30 列に限られます。残りは「ソース」で表示できます。",
   "f21cba54359bc29e": "ファイルを描画できませんでした。",
+  "8ee720af9d54a762": "プレビューを利用できません",
+  "e84dc5292fbdadf7": "The preview could not be restored. Tap the link to retry.",
   "21737fd15a710fa9": "ファイルを開く",
   "d4f11bddd5433567": "ファイルのパスワード",
   "bbd1f0ff713dfe01": "ロックを解除",
@@ -6863,7 +7183,6 @@
   "e97a2d246812a23c": "画像を利用できません",
   "d7b9e42894b5f221": "画像のプレビューを準備しています...",
   "1ab7e046a358fe79": "環境",
-  "8ee720af9d54a762": "プレビューを利用できません",
   "39b2599ab56ad7c3": "このファイルは存在しないか、未対応か、この環境では利用できない可能性があります。",
   "0db4c2630cd8e7d9": "プレビューを準備しています...",
   "4999654db9f660b2": "ドキュメントに戻る",
@@ -7040,6 +7359,21 @@
   "c690eb4cecfe1ee0": "すべての環境のスレッドを表示",
   "e5680bbaf9f83c44": "プロジェクト",
   "95777969dc4e701b": "すべてのプロジェクトのスレッドを表示",
+  "48d819eee122a20e": "Server update required",
+  "a2412ead2d9184c9": "スレッドをアーカイブできませんでした",
+  "cd15620d82aebb2b": "スレッドをアーカイブできませんでした。",
+  "785b9bf07dac760a": "The archive owner is no longer available. Refresh the thread list before retrying.",
+  "1b38a951c3fdb028": "This thread is persistent. Remove its persistent protection before archiving it.",
+  "d20a11b52a5dd921": "Back",
+  "57a3fc414db4922a": "Review agent",
+  "c11f30de6787dae8": "Ask the agent",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "32ee2d4c0c7933ca": "Review before archiving",
+  "942d37aab93a9c3c": "Review family",
+  "aa503a2e88e7bebd": "Review agent work",
+  "45403e0b093408a9": "Next agent",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
+  "76a79fdd08201548": "Close",
   "a71dbfe78544267d": [["title"], " を削除"],
   "3f60320bf9dc8087": "削除",
   "c9490daa2b447b64": "下書きを破棄しますか？",
@@ -7054,21 +7388,21 @@
   "4aaff4a18bbcecf1": "削除",
   "05c448e34ad034e3": "保留中のタスクを削除できませんでした",
   "12a912f709be37d3": "保留中のタスクを削除できませんでした。",
-  "cd15620d82aebb2b": "スレッドをアーカイブできませんでした。",
   "7ce1b1a6af4ca98c": "スレッドのアーカイブを解除できませんでした。",
   "88bfd515a4849e8f": "スレッドを削除できませんでした。",
   "aee4f63ebd0a7bc5": "スレッドを対応済みにできませんでした。",
   "57e709214d46e57b": "スレッドの対応済みを解除できませんでした。",
-  "a2412ead2d9184c9": "スレッドをアーカイブできませんでした",
   "042e6c3043feea7e": "スレッドのアーカイブを解除できませんでした",
   "909243eceb30cb0f": "スレッドを対応済みにできませんでした",
   "285a81db1c306669": "スレッドの対応済みを解除できませんでした",
   "aaf8d3347f250eb2": "スレッドを削除できませんでした",
-  "e45dcf348dd8213e": "この接続ではスレッドを変更できません。",
   "00fd39155f15d018": "この環境のサーバーはまだ対応済みをサポートしていません。対応済みを使うにはサーバーを更新してください。",
-  "1bc98082547bea7b": "このスレッドは作業中です。先に中断してから、もう一度お試しください。",
   "c81f48a1488d2e78": "スレッドを削除しますか？",
-  "64030fb4a166c441": ["「", ["title"], "」はターミナルの履歴を含めて完全に削除されます。"],
+  "d048b0d28776c264": [
+    "“",
+    ["title"],
+    "” and any of its subagents, including archived ones, will be deleted; other forks and independent threads are kept. This cannot be undone."
+  ],
   "b380e2b9067dce82": "削除",
   "62665fcc9d0035d5": "ピン留めの解除を元に戻せませんでした",
   "462b43405ff77a6b": "対応済みを元に戻せませんでした",
@@ -7172,7 +7506,6 @@
   "39fa04dde0548693": "担当者を編集",
   "c8d9ad531533cb32": [["status"], "のプルリクエスト ", ["number"], "、", ["title"]],
   "29a923a7d62653b4": "クローズ予定",
-  "d35e15e79ab8b8eb": "無題のスレッド",
   "ef739f0494c3851b": ["スレッド ", ["title"], " を開く"],
   "76a4114404a71d1e": "誰か",
   "ccb1bd8c7385aa66": "Issue を読み込んでいます",
@@ -7270,6 +7603,7 @@
   "e5303c69b96c06dc": "変更を確認",
   "d06b4f34bb41ab30": "PR のリンクまたはスレッドをコピー",
   "ee6c5844f9bfa854": "ゲストと共有",
+  "37217296b2d03faf": "プロジェクトに移動…",
   "338147cdb95ab166": "別のマシンで続ける",
   "4e5476e3ca5fb3ab": ["新しいスレッド · ", ["environment"]],
   "f101ed3586e8039c": "コマンドパレットを閉じる",
@@ -7312,6 +7646,7 @@
   "b7dc7d87177ab427": "プロジェクトは作成されましたが、まだこのデバイスに届いていません。接続が追いつくとプロジェクト一覧に表示されます。",
   "f547f83be0bbe900": "最初のコミットなしで作成されました",
   "9311d191093f2b50": [["provider"], " のリポジトリを作成できませんでした"],
+  "3b89afbe41e33667": "フォルダーのパス",
   "ea5758af01cd62b9": "プロジェクトを追加する前に、環境を起動または再接続してください。",
   "e0d8f72e5eb2c0a9": [["provider"], " のリポジトリ"],
   "50202720d8a9c7b6": "リモート URL からクローン",
@@ -7335,6 +7670,9 @@
   "47d6ff1f1ce9259b": "プロジェクトを作成",
   "773b27e0db18f18e": "既存のプロジェクトを追加",
   "ba013365eeb16a3c": "フォルダーを開くか、リポジトリをクローン",
+  "a2b6a9bf7a33afb7": "プロジェクトフォルダーを変更",
+  "e7bd97e7e42f893c": "作業フォルダーを選択",
+  "39db243430e8a76e": "このフォルダーを使用",
   "a0f6a0dbc5d114e1": "このデバイスに送信待ちのメッセージがあります。先に送信するか破棄してください。",
   "36ece9a6a959f73c": "クローンを開始できませんでした。",
   "314c0ce228e82d6e": "クローン先",
@@ -8843,6 +9181,9 @@
   "e0f68c2e11d6a0a1": "再起動しています…",
   "2db0c95613f59c24": "アプリ",
   "18040c4f55f3b533": "バージョン",
+  "b694104ea13ec147": "Project icons",
+  "e65550d232b06eb0": "Rounded project icons",
+  "68a7d36ec7e4b9cd": "Round favicon corners instead of preserving each icon's original shape.",
   "89607fc089432360": [["environment"], " のキャッシュを消去しますか？"],
   "439396cf73bd66d6": "この環境のオフラインのスレッド、サーバーのメタデータ、キャッシュされたブランチを削除します。保存された接続と認証情報はそのまま残ります。",
   "8c213eeb0e2cd68e": "キャッシュを消去",
@@ -8934,6 +9275,18 @@
   "10de548c96c85de5": "Return キー",
   "06cd6b2977eca575": "ハードウェアキーボードが接続されているときの入力欄に適用されます。",
   "2d305326dda2e5da": "システムのデフォルト",
+  "3df28e6504fad0c4": "上のフィルターで接続済みの環境を選択してください。",
+  "6b5c95d1f04eefbe": "Environment pause is not supported by the selected environments.",
+  "27763bbf63ea526a": "Pause to go offline",
+  "045d29bd1deddf9c": "Show environment pause button",
+  "5f147cb22690653f": "Show pause and resume controls on this environment's Connections card.",
+  "8ee83c144379a3eb": [
+    "Applies to ",
+    ["environments"],
+    ". This setting applies to the whole environment."
+  ],
+  "fb103ba375700ac7": "This connection does not have permission to change settings on every selected environment.",
+  "7c785ec68fc205f5": "Saving…",
   "49cdf81a7cacba8c": "法的情報",
   "594e7e2af13a8e52": "スマートフォンでは有効なセクションの最初の 4 つが表示され、Android タブレットのレールでは有効なセクションがすべて表示されます。残りのセクションは設定の上部に表示されます。非表示のセクションはここにのみ表示されます。設定は常に最後になります。このデバイスに保存されます。",
   "da0dc475b7661db3": "設定を含めてセクションが 6 つになると、タブをカスタマイズできるようになります。",
@@ -9123,7 +9476,6 @@
   "3a062e698b951ddc": "利用できないプロジェクト",
   "ee4d104c54e60bd3": "エージェント",
   "6eefc4a4a2fea182": "コード",
-  "3da73251e71a30f9": "アーカイブ",
   "e0aa6fd386bfdbbc": "実行ごとに新しいスレッド",
   "2c4a1f91841daf05": "1 つのスレッド、同じ会話",
   "f6073c3a3b8a7b7a": "1 つのスレッド、新しいセッション",
@@ -9273,7 +9625,12 @@
     }
   ],
   "ad3fe30b154b130f": "スレッド",
+  "94263a5633bbe4cf": "Custom",
   "e6535d88f90039cc": "継承",
+  "cb202db1d23c43ae": "Use each environment's automatic cleanup rules.",
+  "f05020f0ca11f238": "Off",
+  "527e9e5118c78ef7": "Disable all automatic worktree and dependency cleanup for this project.",
+  "698c4b66b25c90e8": "Use this project's automatic cleanup rules.",
   "daf7725a67ee91fe": "リポジトリの t3.json を使用するか、再帰的に初期化します。",
   "4f2415e4e64f745b": "再帰的",
   "ce56f2b3158d3b23": "入れ子になったサブモジュールも初期化します。",
@@ -9291,7 +9648,6 @@
   "4049cded13bd35e9": "段落やコードブロックが完成するたびに表示します。",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "1a4a8e845b1c3a17": "接続済みの環境にチェックアウトがあるプロジェクトを選択してください。",
-  "3df28e6504fad0c4": "上のフィルターで接続済みの環境を選択してください。",
   "8a0d63098b57730b": "デフォルトのワークスペース",
   "87116d3aa4641da2": "デフォルトの権限",
   "6e01051c277edcf0": "応答のストリーミング",
@@ -9325,8 +9681,42 @@
   "cc219dda86f357ab": "更新や再起動の後、中断されたスレッドを再開します。",
   "ed2b58aa84b4ca1c": "エージェントの作業中はスリープしない",
   "6422aaf10e826a7a": "エージェントの作業中はコンピューターがスリープしないようにします。ノートパソコンの蓋を閉じた場合はスリープします。",
+  "ad35914203cbbcf8": "Automatic worktree cleanup",
+  "0033447e646087ce": "Worktree dependencies",
+  "0aa9a814847ee5cd": "Inactive days",
+  "bb23133af9f75962": "1 to 3650 days",
   "5debd2174f396089": "選択したプロジェクトのチェックアウトで値が異なります",
   "2e07ac73a545eb58": "選択した環境で値が異なります",
+  "f6349c7bc12ef520": [
+    "Select ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to change this project's dependency cleanup."
+  ],
+  "02fce5a5056b500a": "Update the selected environments to configure project worktree and dependency cleanup.",
+  "4e84af440058cc36": [
+    "Choose updated ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " environments to use dependency cleanup."
+  ],
+  "ad8ab6077a1d2586": [
+    "Update older servers to configure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "3c65f5fcf5915911": "混在",
   "373a91e6afc23b7b": [
     "一部の設定は ",
@@ -9859,6 +10249,14 @@
   "a931b140eb11a189": "終了",
   "3dd825618f648e2b": "エラー",
   "d541200967925ba0": "未開始",
+  "8882774bede97f94": "Could not cancel Action",
+  "48c399e14eaa7f1e": "The Project Action could not be cancelled.",
+  "6ff344a4a91e4f32": "Could not resume agent",
+  "e0065cfa821079c4": "Could not discard follow-up",
+  "f9fd0ef09698e475": "The interrupted Action follow-up could not be updated.",
+  "5d4b16777d8d0444": "Cancelling…",
+  "9a55179b52dd022d": "Discarding…",
+  "108445da994290ce": "Resuming…",
   "d8253f319a36de54": "ChatGPT のトークン共有が有効です",
   "38686ba99bc82e59": "ChatGPT の共有はオンです",
   "7aa72bb35c3ece19": "対象となる使用量には ChatGPT のプランが使われます。クレジットの設定と上限は ChatGPT で管理します。",
@@ -9877,7 +10275,9 @@
   "918cd5477d0c0e9b": "メッセージ全体を表示",
   "9291d0f6e8eeb956": "写真ライブラリ",
   "bff221736dc3a885": "ファイルを選択",
+  "8952c7b5414527c2": "Add to message",
   "cfa7bb72203c70a8": "添付ファイルを追加",
+  "203a1db0f6e55a8e": "Common Prompts",
   "a1959ad320a84f28": "コマンド",
   "3625049ca3119da9": "スキル",
   "f7ac5250636f5042": "メンション",
@@ -9920,6 +10320,51 @@
   "36dae310b3c1b364": "最初のメッセージの後に利用できます",
   "cd33167e7c49cac0": "この操作には保存済みのスレッドが必要です。",
   "bd011a70a5d3a000": "プルできませんでした",
+  "f5367df81d216e89": "The request failed. Try again.",
+  "ddd34bf2e7c3e4f2": ["Resume ", ["environment"]],
+  "9097ff73884fd961": ["Pause ", ["environment"]],
+  "4199451a0f652495": "Reconnect to check whether all work is quiet.",
+  "7c7b341d7d13cd99": "Could not check the environment. Reconnect or try again.",
+  "3d1269852c3ba0d1": "Checking the environment…",
+  "664a291a6ff05ded": "Resuming paused threads",
+  "cd754ae24ec253b7": [
+    "Sending “",
+    ["resume"],
+    "” to the threads that received Pause. Automatic thread wake-ups are back on."
+  ],
+  "391a560ceadf91fa": "Waiting for environment work to finish",
+  "fc0cc18dc51e4c25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ],
+    " remaining"
+  ],
+  "8327e8234ec51e5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " in this pause. You can resume at any time; only threads that got the pause message receive “",
+    ["resume"],
+    "”."
+  ],
+  "627d4f73a016d239": "Message not delivered.",
+  "fde3b1b75b543ad3": "Close",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "a48c9db9a533068d": "Resume",
+  "99d408235cb29c77": "Not paused.",
+  "78061839e2d45797": "All work is quiet. Ready to go offline.",
+  "3fb7792cdaf56507": "Automatic thread wake-ups are held until you resume.",
   "840a2c62208b6191": "会話を含める",
   "3c1b66a2c683daa3": "送信",
   "931fd6b251190295": "送信しない",
@@ -9955,6 +10400,7 @@
   "8ecb601325fea12b": [["title"], " を開く"],
   "d9209e3f3cade31a": [["title"], " を再読み込み"],
   "12f0890f800baa7a": "ページを利用できません",
+  "c057295727f318ca": [["action"], "、キュー内のメッセージ", ["number"]],
   "cbb0ab0547a749c5": "読み取り専用",
   "9240bd2df689ab30": "プロジェクトとスレッドを読み取ります。開始、メッセージ送信、変更はできません。",
   "a6acbdd310cb0a6e": "この環境にマシンをリンク",
@@ -10153,19 +10599,23 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "ブランチを切り替えています...",
-  "2bc2042ad0d9099f": "添付されたスレッドを利用できません",
-  "e0739762afd0b0ff": [
-    "「",
-    ["title"],
-    "」は別のマシンにあります。そのマシンに切り替えるか、下書きから削除してください。"
-  ],
-  "53224e9bbdc3dd86": [
-    "「",
-    ["title"],
-    "」は別のマシンにあります。",
+  "3dfcbf0c43b7deb5": "its machine",
+  "870de7af50ee8c77": [
+    "Check that you have read access to ",
     ["owner"],
-    " に切り替えるか、下書きから削除してください。"
+    " and to the machine you're sending to."
   ],
+  "da76e93990788fa3": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to."
+  ],
+  "d9b2cf662eb1af9c": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending."
+  ],
+  "fef9230a39357622": "The reference is still in your draft.",
   "355c1fda8a1cc178": "タスクをキューに追加できませんでした",
   "5ed58f4bd714f5b2": "タスクを送信トレイに保存できませんでした。",
   "7787148f1b8bc2dd": "プロジェクトのクローンが完了するまでお待ちください。",
@@ -10297,6 +10747,30 @@
     },
     " をクローン中"
   ],
+  "d5fd5f56baf253cd": "Prompt still saving",
+  "3e8d6c78185ffb31": "Discard unsaved changes?",
+  "b2b0196ed100a298": "Unsaved changes",
+  "b7134b98f1506d31": "Save your edits first, or close this sheet to discard them.",
+  "2ee32472e6dbc1d2": "Save this prompt before dismissing it.",
+  "0bd470faf10d4936": "Common prompts",
+  "aba0cb084ea3a520": "Search common prompts",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "ebacd801d685ee5a": "Undo",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "ca7ec1adc8753893": ["Insert ", ["title"]],
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "133fea641ae461d1": "New prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "36dbf313e95240ff": "Save prompt",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "aa2d8ae1f3bf073f": "No prompts found.",
+  "7b6cfb86fed9e38e": "Search",
+  "ea1a86e07636334b": "Edit",
+  "63c843a95aca6a76": "Finding common prompts…",
+  "57dcd2f806d27815": "Title",
+  "9a67c89d7eda7994": "Prompt",
+  "3383594cc6c9e207": "Select a prompt to edit.",
   "6000c9d9d237a5f1": "ワークスペースのパスを入力してください",
   "0cd7bc65f49511c7": "プランをワークスペースに保存しました",
   "63dd1b5421a581ed": "プランを保存できませんでした",
@@ -10442,6 +10916,7 @@
   "2d70e3b344c65591": "会話を表示できませんでした",
   "84f4cf2931251360": "このリクエストを拒否するにはフィードバックを送信してください",
   "071b8c1c6ac06f60": "メッセージを送信して拒否し、エージェントに別の指示を出します",
+  "4cf9f622f256004d": "作業フォルダーが見つかりません",
   "3931dd33281646aa": "タスクを開始しています…",
   "1e4799a24780496c": "プロンプトのリンクをコピー",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " トークン"],
@@ -10449,7 +10924,10 @@
   "c2cd1abeed1da46d": "コンテキストの圧縮",
   "202218c66cf95127": "T3 Code から送信",
   "c37f986818531665": "送信待ちのメッセージを編集",
+  "de655c0e00232d70": "Copy original message",
   "de5331276861cb54": "メッセージをコピー",
+  "61d3c10d2c2bef65": "The host home directory is unknown. Ask for an absolute file link.",
+  "d42b839c78dce066": "The workspace is unavailable, so this relative file link cannot be resolved.",
   "afe99176d9110617": "この応答からフォーク",
   "6742616f8bdf1698": [["title"], " のフォーク"],
   "df92dd799e6892c1": "フォークを確認できませんでした",
@@ -10475,6 +10953,7 @@
   "ea335a9d9bd63e36": ["自動化: ", ["summary"]],
   "1594d4e86e1d316e": "ダブルタップでプロンプトを非表示にします。",
   "11758500a6495dbb": "ダブルタップでプロンプトを表示します。",
+  "437ec8e933af9bc1": "Copy automation message",
   "db44555e00604086": [["duration"], " 作業中"],
   "bb39394924cd6ba0": "作業を読み込めませんでした。タップして再試行してください。",
   "30bc625b0f991ee2": [["label"], " (利用不可)"],
@@ -10495,6 +10974,7 @@
   "ded43a280aed9f20": "スレッドを開く",
   "5097fdc4275cdf52": "自動化",
   "7635dd64bbbe10ec": "自動化を開く",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "9971ae2cae1008af": "ステータスを確認中",
   "040125bbae5057f0": "リポジトリではありません",
   "fbbe7bcdb2d3a858": [
@@ -10687,16 +11167,16 @@
   "4fb2612d7b539d95": "キューを再開できませんでした",
   "509a461bc24d0107": "添付ファイル",
   "a4a5a4c55a65e00d": ["キュー内のメッセージ ", ["number"], " の操作"],
-  "30acc752519ca54c": "今すぐ送信",
   "d6b87a22ba495d54": "編集",
   "7e1dfa006cfc266b": "削除",
   "88fd7892a67d9bac": "このメッセージを入力欄で開いて編集します",
   "79dc8f0e03d92a29": "編集中",
-  "b5e9dcc6e500bf20": ["今すぐ送信、キュー内のメッセージ ", ["number"]],
   "9ebb6f7648b9bd30": "キュー内",
   "2ef0a0cae25e2ffd": "キューは一時停止中",
   "62180f6d3648fd2f": "このキューで待機中のメッセージはありません。",
-  "d506b798402041ab": "今すぐ送信",
+  "e544353b2d8a5979": "Opening…",
+  "f4e6817faebc0e5d": "Dismiss",
+  "9f1563b5c7761ba8": "Could not recover this run.",
   "93588122692ad0be": "スレッドを開いています…",
   "9950fe1527269349": "環境が追加されていません",
   "1ff116090cdf42cb": "追加するとこのスレッドが開きます。",
@@ -10799,6 +11279,16 @@
   ],
   "ad759f5617a56aad": "スレッドはまだ利用できません",
   "2a61b633ec5035a5": "エージェントはまだいません",
+  "16b4c53c12aac779": "フォルダーを選択",
+  "73ec94623d406aa9": "プロジェクトなしで続ける",
+  "82bae19370780d87": "再確認",
+  "498701a5b08b60f0": "スレッドをプロジェクトに移動",
+  "fcd156036dc2d6e9": "作業場所を変更できませんでした。",
+  "6984eaf8ef935d1e": "スレッドを移動",
+  "0ee67c40e79362f8": "作業フォルダーが見つかりません",
+  "2df76011417604dd": "このスレッドは空のフォルダーで続きます。会話履歴はここに残ります。",
+  "9ed416604a3e6a5f": "会話履歴はスレッドに残ります。ファイルは現在のフォルダーに残ります。",
+  "6837963e9a802a65": "現在のフォルダー",
   "d78f456d2f703d4b": [["date"], " に再開します。"],
   "d9bd02973d2041d5": [["date"], " にリセットされました。"],
   "08dda9f2f412fd4b": [["date"], " にリセットされます。"],
@@ -10857,6 +11347,16 @@
   "a30f05c0c2a88f23": [["environmentLabel"], " に接続できませんでした"],
   "0e1985c09057bc8d": [["environmentLabel"], " は接続されていません"],
   "62ded9fcbceb5b7b": [["name"], " (ゲスト)"],
+  "12047c170c0667e5": "Incoming message",
+  "508e313cc87522f0": [["preview"], ". ", ["attachments"]],
+  "8d00fc415b4304ba": ["Summarizing. ", ["preview"]],
+  "07ba64a85b6659a0": "Collapse message.",
+  "ced060171976cfcf": "Expand to read the full summary or original message.",
+  "19a04743a0c051ad": "Expand to read the original message.",
+  "8bb63bb2ffc21feb": "Hide original message",
+  "775e7be94f3ceff2": "Show original message",
+  "99edf3e32ce768f4": "Hide original",
+  "5cd3ae630e2f8c9a": "Show original",
   "e89422a28c0fd585": "共有されたコンテンツは受信トレイにありません。",
   "b0a1dc7cdfcb3222": "サーバーの添付ファイル対応状況をまだ読み込んでいます。",
   "d8a3d4a23e206230": [
@@ -10910,11 +11410,14 @@
   "f2c2d92538d121a6": "失敗",
   "9a8534c8e2ca9b28": "上限",
   "52faf41995975ee3": "完了",
+  "33db9717f03232b4": "未読",
   "ceaaa8a697aee9fd": "ゴール",
   "768276567a03861e": "対応済みにする",
   "52bae2226f9ab016": "削除",
   "b4ed06cfd051c3f4": "スヌーズを解除",
   "d49a2e7210b8429e": "アーカイブ",
+  "64be0eb1323e1e16": "Retry",
+  "d5a370c1b2c7f1f9": "Keep worktree",
   "d5b0e09ba936e07b": "作業中",
   "d6b473a058bd2034": [
     [
@@ -10950,6 +11453,24 @@
   "212c7a5ff1b4dcb4": "対応済みのスレッドを折りたたみます。",
   "09c38219cc596953": "対応済みのスレッドを展開します。",
   "e7de49df44a55333": "破棄",
+  "12baf3bb9e05b579": "Action",
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
+  "f8dece01a9ee9858": "This failed archive changed. Review the conversation before retrying it.",
+  "19111dd784d328e6": "This failed archive changed. Review the conversation before dismissing it.",
+  "0b428c85a684f98a": "Could not update persistent thread",
+  "55521f2600d7ae59": "The persistent thread could not be updated.",
+  "171d2709f350ac24": "Could not stop all previews and processes",
+  "8c4b27c0f7d64f49": "The previews and processes could not be stopped.",
+  "8da87104721a1055": "Could not retry worktree cleanup",
+  "e397910fc962d72b": "The worktree cleanup could not be retried.",
+  "706a89993f8b8654": "Keep worktree?",
+  "9de34938feef3f95": [
+    ["product"],
+    " will stop trying to remove this worktree. You can remove it manually later."
+  ],
+  "98c9441264655863": "Cancel",
+  "69919bdf2472ecf7": "Could not keep worktree",
+  "2f22cc3b8b7ffbf5": "The worktree cleanup could not be dismissed.",
   "4eee0e126aaba815": "再開の通知を閉じる",
   "3b5b5a99c61ce092": "再開",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
@@ -10959,7 +11480,6 @@
   "2e185af8a72e4ed3": "環境に再接続すると送信します。タスクを開いて編集します。左にスワイプすると削除します。",
   "9391c14f43d2300f": "同期待ち",
   "9842880493c5d4b3": "待機中",
-  "a64bf8a49e0b84ca": "作業中",
   "9b51a3499fc09585": "カスタム…",
   "44cce1ae2a0c6181": "スレッドを並べ替え…",
   "08a29ac62ed7b44d": "ピン留めを解除",
@@ -10970,8 +11490,10 @@
   "675a7f43fe2f3eea": "名前を変更",
   "9d28d58651b90271": "未読にする",
   "be9c6f9e4e9bd781": "プロジェクトに変換",
+  "da1ec0dce02afe42": ["Cancel ", ["actionName"]],
   "646a8bc95b317f8c": "スレッドをコピー",
   "90b4f7b247511d54": "スレッド ID をコピー",
+  "212acd0557abc175": "Stop all previews & processes",
   "ac0e7f48d9a9bd7e": "スヌーズ",
   "76381aba1fa60acd": "このスレッドをもう一度コピーしてください。",
   "feb74aaaa671c005": "そのスヌーズ時刻は過ぎています。別の時刻を選択してください。",
@@ -10989,11 +11511,24 @@
   "612d4933262f05d8": "スレッドを開きます。左にスワイプすると対応済みにします。",
   "b24786c2d168ef2b": "スレッドを開きます。左にスワイプすると対応済みとスヌーズの操作を表示します。",
   "b457763e63509c34": [["title"], " をスヌーズするタイミングを選択"],
+  "037d64439e9a3b26": ["Retry archive ", ["title"]],
   "898d04352debc06e": "スレッドを開きます",
+  "1118a0e1ee025987": "Opens the thread. Swipe left for wake and retry archive actions.",
+  "e9ced256d3ed42bb": "Opens the thread. Swipe left for wake and archive actions.",
+  "792776d457271655": "Opens the thread. Swipe left for un-settle and retry archive actions.",
+  "58861367f0733a65": "Opens the thread. Swipe left for un-settle and archive actions.",
+  "292ec3e76251f750": "Opens the thread. Swipe left for settle and retry archive actions.",
+  "9c919e825dee407a": "Opens the thread. Swipe left for settle and archive actions.",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
+  "ffde9f28db3a5bd9": "Thread unavailable. Long-press for worktree recovery actions",
+  "f66a00c4f290d183": "Persistent thread. Long-press to disable persistence",
   "a94f4f487f873c7c": "下書き",
   "79e1c2414afe8ab5": "再接続時に送信",
   "b0ee53f27b5d15c8": [["branch"], " で新しいスレッド"],
   "ab1555e69ea98628": "ブランチで新しいスレッド",
+  "edd144ee5929d2fc": [["action"], " (disable persistence first)"],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
   "b5c3f1ccd2e94ddb": "自分:",
   "94b8ad6efba40687": "エージェント:",
   "b88b311fbef74019": "要承認",
@@ -11004,6 +11539,14 @@
   "9fcf43f2644e7fe9": "対応しているプロバイダーは日常的な操作を承認し、それ以外は確認します。",
   "782f53e41d8cb118": "フルアクセス",
   "6420d1b544e25bc0": "確認なしでコマンドと編集を許可します。",
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "d80c94b6e3daa949": "Deleting",
+  "57d4035a581a2fbd": "Needs Approval",
+  "1fa6718f54a57470": "Awaiting Input",
+  "1906b580fc086ade": "Connecting",
+  "e8cf9530c4cbb6c4": "Error",
+  "6268469827bc3657": "Plan Ready",
   "e42976095384db57": [["label"], "、", ["summary"]],
   "ae34c537dfc5679e": "プロバイダーが管理するエージェント",
   "3c857a9759c68dc6": "再生成しています…",
@@ -11059,6 +11602,8 @@
   "b93a0fc300745519": "メッセージを同期できませんでした",
   "31bba4f1e8eedc76": "メッセージを同期しています…",
   "df4264a13829e7f0": "メッセージを読み込んでいます…",
+  "c9be47a5382f01c5": "Archive (update server first)",
+  "097bc150a0c768a0": "Dismiss archive failure",
   "99176868269d7231": "その他",
   "d45dc451f6f567a2": "並べ替え",
   "ed12ae36a17a12b7": [
@@ -11082,6 +11627,9 @@
   "fc03ea4f0b8998b7": "/side と同じ",
   "1569c234ac53787a": "新しいセッションを開始",
   "1dababaacd5f2de7": "このプロジェクトではプルリクエストを利用できません。",
+  "9ae6e7372c6272c1": "Type at least two characters to search more threads.",
+  "226ffa3a8205dbce": "Some environments could not be searched. Results may be incomplete.",
+  "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
   "4c363d865e9f082e": "プロジェクトを選択",
   "3b9a568cd929340c": [
     [
@@ -11579,6 +12127,30 @@
   "ae256243ff39801c": "ワークフローは、エージェント、コード、スケジュール、あなたへの質問を、再起動後も継続する 1 つの実行にまとめます。コンピューターで「ワークフロー」→「定義」から作成してください。",
   "4a5656545d7afcc7": "すべての種類",
   "4ac409f8bf70ce6e": "その他",
+  "8de9bc82928420cc": "Thread tags on this device",
+  "cd5534e544f8db6c": "Tags button in thread header",
+  "c46a12e0dbb45c1a": "Add and remove this thread's tags from the header. Turning this off keeps tags.",
+  "c4e9525566df1c65": "Sidebar tag filter",
+  "7abf3853cc4190e9": "Filter threads by tag. A parent tag also shows its nested tags. Turning this off shows the full list and keeps tags.",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
+  "03b2c76d954826ef": "Thread tags",
+  "861a6e21a86d725d": "Filter by tag",
+  "aa2cef02fa5b9b59": "Search tags",
+  "c22b4549c50064c8": "Clear tag search",
+  "a05fca9b64b5028d": "Find or add a tag",
+  "2fc54e939a5b333f": "Find a tag",
+  "fc43bbcca0a8829f": ["Remove #", ["tag"]],
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "9f4df12005584ef5": "Loading tags…",
+  "c75e01e5485ac67b": "No matching tags.",
+  "64ad0290dcb34802": "No tags yet.",
+  "015376536340cb74": ["#", ["tag"], " and nested tags"],
+  "83272dc8934f2ce8": "Clear tag filter",
+  "96d29102aa9cd7c9": "Could not search every connection. Results may be incomplete.",
+  "6cb049118fad473a": "Finding threads…",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "76fb70f5a527746c": "No threads with this tag.",
+  "0329fab4b2274e62": "Could not load tags from every connection. This list may be incomplete.",
   "1cddd78588e82fc5": "チャット",
   "e680f3baa388d993": "Issue を検索",
   "f86e230035fbc5eb": "Issue を絞り込む",
@@ -11762,10 +12334,41 @@
   "ff4857d648aecb3d": "接続",
   "15c195c21d74e854": [["project"], " の ", ["tracker"], " ", ["scope"]],
   "08cbda46f4044edb": "未バインド",
+  "870be729cc9be853": "Automatic",
+  "e065e598dfb7657e": ["Use free local capacity, otherwise defer to ", ["host"], "."],
+  "db32e819087237f3": "Always local",
+  "39e0185db588f0b7": ["Wait for local capacity before running ", ["check"], "."],
+  "a2990d58695f45b2": [["host"], " only"],
+  "b41e47ad38022656": ["Skip local ", ["check"], " and use ", ["host"], " checks."],
+  "60976a57d38884ae": "Concurrent CI runs",
+  "a5450267001ff7fb": ["Automatic defers to ", ["host"], " when busy; explicit local runs wait."],
+  "ab371fa2305f581b": "Decrease concurrent CI runs",
+  "24af72129e3b7d1f": "Increase concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "8182458d005f36d2": "Packages checked in parallel within each run.",
+  "98f33975c9bb97c1": "Decrease packages checked at once",
+  "ddd972f1617c8512": "Increase packages checked at once",
+  "fdf1919f1eb9060f": [["language"], " compiler CPU limit"],
+  "ed11ced48296276f": ["Native ", ["language"], " compiler CPU parallelism within each run."],
+  "c921de065935ca89": ["Decrease ", ["language"], " compiler cpu limit"],
+  "5e7b0bfe0e3e660b": ["Increase ", ["language"], " compiler cpu limit"],
+  "0566f56b6f7edc7f": "Local CI",
+  "148e7cb56b96926d": [["check"], " mode · Mixed"],
+  "67338a185832a1cc": [["check"], " mode"],
+  "5e09008ff74eeec0": [["host"], " checks remain required to merge."],
+  "e1dc0285351926a4": "Mixed",
+  "ca5bb20635db76ca": "Background CI priority",
+  "06b873760f3b9c77": "Use a lower CPU priority to keep the app responsive. Applies to new runs.",
+  "f0c36ae5ffaf60e2": "Mixed",
+  "847cbb07a997ef38": "Inactive days before worktree dependency cleanup",
+  "6d59f02d3fac2774": "Enter 1 to 3650 days, then tap Save.",
+  "d95bbf535aff0286": "Save dependency retention days",
+  "f3287c4ed3bdb117": "Save",
   "86d681e02962bb29": "プロンプト",
   "386970de589b9a12": "実行のたびにエージェントに何をさせますか？",
   "3c6e7b02cb4c62de": "プロンプト",
   "640ef61ba6165793": [["item"], " を並べ替え"],
+  "5517dfe58a4742e8": "Filter settings environments",
   "cad1b4daa85f3b10": "設定の環境とプロジェクトを絞り込む",
   "2cc08647bf57a097": [
     [
@@ -11849,6 +12452,12 @@
   ],
   "052f42fe57914893": "組織にインストール",
   "e3a01750ea5d09a5": [["code"], " を入力"],
+  "0c15b603f1fb484a": "クリーンアップの間隔（分）",
+  "d80dccf84ca5d18d": "クリーンアップ対象を交互に切り替える",
+  "ecfa0c626256c2c2": "依存関係とビルドの生成物をクリーンアップし、次の回はそれ以外をクリーンアップします。",
+  "edd07be2019a0419": "Time Machine を待つ",
+  "cfa956d91108181a": "Time Machine のバックアップが完了してから自動クリーンアップを実行します。",
+  "9f4616b3c5b84414": "自動クリーンアップ",
   "7ff599ce2f4147af": "ブランチとワークツリー",
   "bd6c96d9e7947515": "新しいブランチ",
   "7b43c9e41d7bb5eb": "新しいブランチ名",
@@ -12080,20 +12689,8 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "チャット内のツール呼び出し",
   "8d545d54c0a9e950": "エージェントが実行するコマンド、編集、検索を非表示にします。「成功したものを非表示」では失敗は表示されます。Zen では最終的な回答だけを表示します。承認、質問、エラーは常に表示されます。",
-  "37217296b2d03faf": "プロジェクトに移動…",
-  "3b89afbe41e33667": "フォルダーのパス",
-  "a2b6a9bf7a33afb7": "プロジェクトフォルダーを変更",
-  "e7bd97e7e42f893c": "作業フォルダーを選択",
-  "39db243430e8a76e": "このフォルダーを使用",
-  "4cf9f622f256004d": "作業フォルダーが見つかりません",
-  "16b4c53c12aac779": "フォルダーを選択",
-  "73ec94623d406aa9": "プロジェクトなしで続ける",
-  "82bae19370780d87": "再確認",
-  "498701a5b08b60f0": "スレッドをプロジェクトに移動",
-  "fcd156036dc2d6e9": "作業場所を変更できませんでした。",
-  "6984eaf8ef935d1e": "スレッドを移動",
-  "0ee67c40e79362f8": "作業フォルダーが見つかりません",
-  "2df76011417604dd": "このスレッドは空のフォルダーで続きます。会話履歴はここに残ります。",
-  "9ed416604a3e6a5f": "会話履歴はスレッドに残ります。ファイルは現在のフォルダーに残ります。",
-  "6837963e9a802a65": "現在のフォルダー"
+  "fc96d553515f4515": "最後のユーザーメッセージに移動",
+  "607cd9cb391252b3": "表示領域の上",
+  "7dfbc7644edbdfe2": "表示領域の下",
+  "83690272e2be1308": "最後のユーザーメッセージ"
 }

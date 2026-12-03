@@ -2,7 +2,7 @@ import type { Editor, EditorEvents } from "@tiptap/core";
 import {
   flatToMarkdown,
   flatToPm,
-  markdownToFlat,
+  expandedMarkdownToFlat,
   pmToFlat,
   serializeEditorDoc,
 } from "../composer-rich-text-doc";
@@ -30,7 +30,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
     const before = serializeEditorDoc(doc);
     const after = serializeEditorDoc(current);
     const carry = (pos: number) =>
-      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+      flatToPm(after, expandedMarkdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
     lost ||= before.value !== after.value;
     from = carry(from);
     to = carry(to);
@@ -88,7 +88,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
           ])
         : [editor.schema.text(edit.text)];
       if (acceptsReference && edit.text.startsWith(" ")) content.unshift(editor.schema.text(" "));
-      const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const replaceEnd = flatToPm(map, expandedMarkdownToFlat(map, edit.end));
       const tr = editor.state.tr.replaceWith(from, replaceEnd, content);
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
