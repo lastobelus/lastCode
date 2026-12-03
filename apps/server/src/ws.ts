@@ -309,6 +309,7 @@ import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
+import { loadTriageConfig } from "./triage/LastCodeTriageConfig.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -2022,16 +2023,17 @@ const layerCoreWsRpc = (
         readonly catalogDigests?: boolean;
       }) {
         const {
+          triageConfig,
           keybindingsConfig,
           currentProviders,
           currentSettings,
           environment,
           auth,
           scratchWorkspaceRoot,
-          triageCliCommand,
           lastEventLoopStall,
         } = yield* Effect.all(
           {
+            triageConfig: loadTriageConfig(triage),
             keybindingsConfig: options.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
@@ -2040,7 +2042,6 @@ const layerCoreWsRpc = (
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
-            triageCliCommand: triage.getCliCommand(),
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
           },
           { concurrency: "unbounded" },
@@ -2073,6 +2074,7 @@ const layerCoreWsRpc = (
         });
 
         return {
+          ...triageConfig,
           environment,
           auth,
           cwd: config.cwd,
@@ -2136,10 +2138,6 @@ const layerCoreWsRpc = (
           ...Option.match(scratchWorkspaceRoot, {
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
-          }),
-          ...Option.match(triageCliCommand, {
-            onNone: () => ({}),
-            onSome: (command) => ({ triageCliCommand: command }),
           }),
           newProjectsRoot: managedFolders.namedProjectsRoot,
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
