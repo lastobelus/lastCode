@@ -6,6 +6,7 @@ import {
   type AnnotationReveal,
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2InternalCommand,
   type ThreadAnnotation,
 } from "@t3tools/contracts";
@@ -263,10 +264,31 @@ export function applyAnnotationTriggerCommand(
   return { ...thread, updatedAt: now, annotation: { ...note, updatedAt: at, reveal } };
 }
 
+const CHECKPOINT_VALIDATION_MESSAGE_PREFIX = "checkpoint-validation:";
+
+export function isCheckpointValidationMessage(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "id" | "creationSource" | "createdBy" | "notification"
+  >,
+): boolean {
+  return (
+    message.createdBy === "agent" &&
+    message.creationSource === "server" &&
+    message.notification?.source.kind === "system" &&
+    message.id.startsWith(CHECKPOINT_VALIDATION_MESSAGE_PREFIX)
+  );
+}
+
 export function checkpointValidationMessage(
   command: AnnotationTriggerCommand,
   thread: OrchestrationV2AppThread,
-): Extract<OrchestrationV2Command, { type: "message.dispatch" }> | undefined {
+):
+  | Pick<
+      OrchestrationV2ConversationMessage,
+      "id" | "text" | "createdBy" | "creationSource" | "notification"
+    >
+  | undefined {
   const reveal = threadAnnotationOf(thread)?.reveal;
   if (
     command.type !== "thread.annotation.hide-progress" ||
@@ -282,13 +304,8 @@ export function checkpointValidationMessage(
   }
   const version = reveal.installedVersion;
   return {
-    type: "message.dispatch",
-    commandId: command.commandId,
-    threadId: thread.id,
-    messageId: MessageId.make(`checkpoint-validation:${reveal.trigger.id}`),
+    id: MessageId.make(`${CHECKPOINT_VALIDATION_MESSAGE_PREFIX}${reveal.trigger.id}`),
     text: `This thread reappeared once this environment was running checkpoint ${version}. Check whether that checkpoint includes your changes, then validate your work on it and report what you find.`,
-    attachments: [],
-    dispatchMode: { type: "queue_after_active" },
     createdBy: "agent",
     creationSource: "server",
     notification: {

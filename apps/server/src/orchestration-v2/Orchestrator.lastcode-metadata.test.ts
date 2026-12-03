@@ -63,15 +63,38 @@ const adapter = {
 } as ProviderAdapterV2["Service"];
 const database = SqlitePersistence.layerMemory;
 const settingsLayer = ServerSettings.layerTest();
+const alternateInstanceId = ProviderInstanceId.make("alternate-codex");
+const metadataRegistry = ProviderAdapterRegistry.layerFromAdapters([
+  adapter,
+  { ...adapter, instanceId: alternateInstanceId },
+]);
 const testLayer = Layer.mergeAll(
   database,
   settingsLayer,
   ProjectionStore.layer.pipe(Layer.provide([database, NodeCrypto.layerDigest])),
   ActionRunStore.layer.pipe(Layer.provide(database)),
+  ProviderReplayHarness.layerWithRegistry({ name: "lastcode-metadata" }, metadataRegistry, {
+    databaseLayer: database,
+    runEffectWorker: false,
+    serverSettingsLayer: settingsLayer,
+  }),
+);
+const ceilingTestLayer = Layer.mergeAll(
+  database,
+  settingsLayer,
+  ProjectionStore.layer.pipe(Layer.provide([database, NodeCrypto.layerDigest])),
   ProviderReplayHarness.layerWithRegistry(
-    { name: "lastcode-metadata" },
-    ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: database, runEffectWorker: false, serverSettingsLayer: settingsLayer },
+    { name: "checkpoint-validation-ceiling" },
+    metadataRegistry,
+    {
+      databaseLayer: database,
+      runEffectWorker: false,
+      managedPolicy: {
+        schemaVersion: 1,
+        organization: "Example Corp",
+        limits: { maxRuntimeMode: "auto-accept-edits" },
+      },
+    },
   ),
 );
 
@@ -102,13 +125,15 @@ const decodeEventJson = Schema.decodeUnknownEffect(OrchestrationV2DomainEventJso
 const encodeThreadJson = Schema.encodeEffect(OrchestrationV2AppThreadJson);
 const decodeStoredThread = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AppThreadJson));
 
-const annotationFixture = Effect.fn("lastcodeMetadata.annotationFixture")(function* () {
+const annotationFixture = Effect.fn("lastcodeMetadata.annotationFixture")(function* (
+  runtimeMode: "full-access" | "auto-accept-edits" = "full-access",
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSink.EventSinkV2;
   const threadId = ThreadId.make("hidden:carrier");
   const projectId = ProjectId.make("hidden:project");
-  yield* orchestrator.dispatch(create(threadId, projectId));
+  yield* orchestrator.dispatch({ ...create(threadId, projectId), runtimeMode });
   const now = yield* DateTime.now;
   const anchorMessageId = MessageId.make("hide:anchor");
   yield* sink.write({
@@ -430,10 +455,15 @@ it.effect.each([
   "archived",
   "provider disabled",
   "held queue",
+  "queued provider switch",
+  "missing provider",
+  "runtime ceiling",
 ] as const)("handles a checkpoint validation wait (%s)", (scenario) =>
   Effect.gen(function* () {
     const { orchestrator, anchorMessageId, projections, sink, threadId, projectId, read, command } =
-      yield* annotationFixture();
+      yield* annotationFixture(
+        scenario === "runtime ceiling" ? "auto-accept-edits" : "full-access",
+      );
     const now = yield* DateTime.now;
     const at = DateTime.formatIso(now);
     const annotationId = "checkpoint-validation:note";
@@ -510,7 +540,7 @@ it.effect.each([
       const trigger = (yield* read).annotation?.hideUntil;
       assert.deepEqual(trigger?.kind === "checkpoints" && trigger.seenBuilds, ["20261120.4979.1"]);
     }
-    if (scenario === "held queue") {
+    if (scenario === "held queue" || scenario === "queued provider switch") {
       for (const type of ["start_immediately", "queue_after_active"] as const) {
         yield* orchestrator.dispatch({
           ...command(`checkpoint-validation:seed-${type}`),
@@ -519,23 +549,63 @@ it.effect.each([
           text: "An earlier request",
           attachments: [],
           dispatchMode: { type },
+          ...(scenario === "queued provider switch" && type === "queue_after_active"
+            ? { modelSelection: { instanceId: alternateInstanceId, model: "gpt-6" } }
+            : {}),
           createdBy: "user",
           creationSource: "web",
         });
       }
-      yield* orchestrator.dispatch({
-        ...command("checkpoint-validation:stop"),
-        type: "thread.stop",
-      });
+      if (scenario === "held queue") {
+        yield* orchestrator.dispatch({
+          ...command("checkpoint-validation:stop"),
+          type: "thread.stop",
+        });
+      }
     }
     const settings = yield* ServerSettings.ServerSettingsService;
     const setProviderEnabled = (enabled: boolean) =>
       settings.updateSettings({
         projectSettingsOverrides: {
-          [projectId]: { providerInstances: { [instanceId]: { enabled } } },
+          [projectId]: {
+            providerInstances: {
+              [instanceId]: { enabled },
+              [alternateInstanceId]: { enabled: true },
+            },
+          },
         },
       });
-    if (scenario === "provider disabled") yield* setProviderEnabled(false);
+    if (scenario === "provider disabled" || scenario === "queued provider switch")
+      yield* setProviderEnabled(false);
+    if (scenario === "runtime ceiling" || scenario === "missing provider") {
+      const thread = yield* read;
+      const missingProvider = ProviderInstanceId.make("removed-codex");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("checkpoint-validation:seed-thread-settings"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload:
+              scenario === "runtime ceiling"
+                ? { ...thread, runtimeMode: "full-access" }
+                : {
+                    ...thread,
+                    providerInstanceId: missingProvider,
+                    modelSelection: { ...thread.modelSelection, instanceId: missingProvider },
+                  },
+          },
+        ],
+      });
+      if (scenario === "missing provider") {
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [missingProvider]: { enabled: true } } },
+          },
+        });
+      }
+    }
     const reveal = { ...observation, ...command("checkpoint-validation:reveal"), triggerId };
     yield* orchestrator.dispatch(reveal);
     yield* orchestrator.dispatch(reveal);
@@ -550,12 +620,75 @@ it.effect.each([
       (run) => run.userMessageId === `checkpoint-validation:${triggerId}`,
     );
     const held = scenario === "provider disabled" || scenario === "held queue";
-    assert.lengthOf(validation, scenario === "validation" || held ? 1 : 0);
+    assert.lengthOf(
+      validation,
+      scenario === "unchecked" || scenario === "archived" || scenario === "manual" ? 0 : 1,
+    );
     if (validation.length === 0) return;
     const [run] = validation;
     const prompt = messages.find((message) => message.id === run!.userMessageId);
     assert.equal(prompt?.creationSource, "server");
     assert.include(prompt?.text ?? "", "0.0.1-nightly.20261120.4980");
+    if (scenario === "validation") assert.equal(run!.status, "starting");
+    const readValidationRun = () =>
+      projections
+        .getThreadRecords(threadId, ["runs"])
+        .pipe(Effect.map(({ runs }) => runs.find((candidate) => candidate.id === run!.id)));
+    if (scenario === "runtime ceiling") {
+      assert.equal(run!.status, "queued");
+      assert.notEqual(run!.queueHeld, true);
+      yield* orchestrator.dispatch({
+        ...command("checkpoint-validation:lower-mode"),
+        type: "thread.runtime-mode.set",
+        runtimeMode: "auto-accept-edits",
+      });
+      assert.equal((yield* readValidationRun())?.status, "starting");
+    }
+    if (scenario === "missing provider") {
+      assert.equal(run!.status, "queued");
+      yield* orchestrator.dispatch({
+        ...command("checkpoint-validation:select-provider"),
+        type: "thread.model-selection.set",
+        modelSelection: { instanceId, model: "gpt-6" },
+      });
+      yield* orchestrator.dispatch({
+        ...command("checkpoint-validation:resume"),
+        type: "queue.resume",
+      });
+      const resumed = yield* readValidationRun();
+      assert.equal(resumed?.status, "starting");
+      assert.equal(resumed?.providerInstanceId, instanceId);
+    }
+    if (scenario === "queued provider switch") {
+      assert.equal(run!.status, "queued");
+      assert.notEqual(run!.queueHeld, true);
+      const earlier = runs.filter((candidate) => candidate.id !== run!.id);
+      assert.deepEqual(
+        earlier.map((candidate) => candidate.status),
+        ["starting", "queued"],
+      );
+      for (const [index, previous] of earlier.entries()) {
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"]);
+        const current = runs.find((candidate) => candidate.id === previous.id)!;
+        assert.equal(current.status, "starting");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`checkpoint-validation:complete-${index}`),
+              type: "run.updated",
+              threadId,
+              runId: current.id,
+              occurredAt: now,
+              payload: { ...current, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.resumeQueuedRuns;
+      }
+      const started = yield* readValidationRun();
+      assert.equal(started?.status, "starting");
+      assert.equal(started?.providerInstanceId, alternateInstanceId);
+    }
     if (!held) return;
     assert.equal(run!.status, "queued");
     assert.isTrue(run!.queueHeld);
@@ -568,7 +701,7 @@ it.effect.each([
     const resumedValidation = resumed.find((candidate) => candidate.id === run!.id);
     assert.equal(resumedValidation?.status, scenario === "held queue" ? "queued" : "starting");
     assert.notEqual(resumedValidation?.queueHeld, true);
-  }).pipe(Effect.provide(annotationTestLayer)),
+  }).pipe(Effect.provide(scenario === "runtime ceiling" ? ceilingTestLayer : annotationTestLayer)),
 );
 
 it.effect(

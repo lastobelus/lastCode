@@ -230,6 +230,7 @@ import {
   applyAnnotationEdit,
   applyAnnotationTriggerCommand,
   checkpointValidationMessage,
+  isCheckpointValidationMessage,
   isStaleStandaloneAnnotationReveal,
   updateAnnotationHistory,
   type AnnotationTriggerCommand,
@@ -3144,6 +3145,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === queuedRun.userMessageId,
       );
+      const checkpointValidation =
+        queuedMessage !== undefined && isCheckpointValidationMessage(queuedMessage);
+      if (
+        checkpointValidation &&
+        (pendingMergeBackTransfersForThread(projection).length > 0 ||
+          (projection.thread.worktreePath === null &&
+            (worktreeSetupPending(projection) ||
+              (yield* worktreeSetupTracker.workspaceIsHeld(threadId)))))
+      ) {
+        return;
+      }
       // A message queued behind a worktree that was cancelled or never created
       // would run in the project checkout instead, so it waits for the user.
       const failedRun = latestExecutedRun(projection.runs);
@@ -3163,11 +3175,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failedRun.workspacePreparation?.type === "worktree" &&
         projection.thread.worktreePath === null;
       const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-      const instanceDisabled = instanceDisabledForProject(
-        settings,
-        projection.thread.projectId,
-        queuedRun.providerInstanceId,
-      );
+      const instanceDisabled = checkpointValidation
+        ? !resolveProjectProviderInstanceEnabled(
+            settings,
+            projection.thread.projectId,
+            queuedRun.providerInstanceId,
+          )
+        : instanceDisabledForProject(
+            settings,
+            projection.thread.projectId,
+            queuedRun.providerInstanceId,
+          );
       const providerFailed =
         failureClass !== undefined &&
         failureClass !== "validation_error" &&
@@ -3218,9 +3236,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const ordinal = startedAhead ? nextRunOrdinal(projection) : queuedRun.ordinal;
       const commandId = CommandId.make(`command:system:start-queued:${queuedRun.id}`);
       const rootNodeId = queuedRun.rootNodeId;
-      const attemptId = queuedRun.activeAttemptId;
       const providerThreadId = queuedRun.providerThreadId;
-      if (rootNodeId === null || attemptId === null || providerThreadId === null) {
+      const needsProviderBinding =
+        checkpointValidation && providerThreadId === null && queuedRun.activeAttemptId === null;
+      const attemptId =
+        queuedRun.activeAttemptId ??
+        (needsProviderBinding
+          ? idAllocator.derive.runAttempt({ runId: queuedRun.id, attemptOrdinal: 1 })
+          : null);
+      if (
+        rootNodeId === null ||
+        attemptId === null ||
+        (providerThreadId === null && !needsProviderBinding)
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId,
           commandType: "message.dispatch",
@@ -3246,9 +3274,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         rootNode === undefined ||
-        attempt === undefined ||
+        (attempt === undefined && !needsProviderBinding) ||
         queuedMessage === undefined ||
-        storedProviderThread === undefined ||
+        (storedProviderThread === undefined && !needsProviderBinding) ||
         (rootNode.checkpointScopeId !== null && storedCheckpointScope === undefined)
       ) {
         return yield* new OrchestratorDispatchError({
@@ -3266,6 +3294,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const now = yield* DateTime.now;
       const targetAdapter = yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
+        Effect.catchTags({
+          ProviderAdapterRegistryLookupError: (cause) =>
+            checkpointValidation ? Effect.undefined : Effect.fail(cause),
+        }),
         Effect.mapError(
           (cause) =>
             new OrchestratorDispatchError({
@@ -3275,6 +3307,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+      if (targetAdapter === undefined) return;
       const followsCurrent = followsCurrentConversation(queuedMessage);
       const freshContext = queuedRun.freshContext === true;
       // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
@@ -3288,7 +3321,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const followsLatestContext =
         !freshContext &&
         (followsCurrent ||
-          storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+          storedProviderThread?.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
       const targetProviderThread = followsLatestContext
         ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
@@ -3297,7 +3330,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
         : freshContext &&
             // The reserved row belongs to the instance the run queued on, which may have changed.
-            (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+            (storedProviderThread?.providerInstanceId !== queuedRun.providerInstanceId ||
               storedProviderThread.firstRunOrdinal !== null ||
               storedProviderThread.nativeThreadRef !== null)
           ? undefined
@@ -3309,7 +3342,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // that moved the run to another instance of the same driver must not replace that row.
           nativeThreadId: freshContext
             ? `pending:${queuedRun.id}:fresh`
-            : storedProviderThread.providerInstanceId === queuedRun.providerInstanceId
+            : storedProviderThread === undefined ||
+                storedProviderThread.providerInstanceId === queuedRun.providerInstanceId
               ? `pending:${queuedRun.id}`
               : `pending:${queuedRun.id}:${queuedRun.providerInstanceId}`,
         }),
@@ -3660,6 +3694,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
         providerThreadId: queuedProviderThread.id,
+        activeAttemptId: attemptId,
         ordinal,
         status: "starting",
         queuePosition: null,
@@ -3763,8 +3798,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             };
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
         reusableCheckpointScope === undefined ||
-        storedProviderThread.id !== queuedProviderThread.id ||
-        attempt.providerInstanceId !== queuedRun.providerInstanceId
+        storedProviderThread?.id !== queuedProviderThread.id ||
+        attempt?.providerInstanceId !== queuedRun.providerInstanceId
           ? [
               {
                 type: "checkpoint-scope.created",
@@ -3789,14 +3824,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               },
               {
-                type: "run-attempt.updated",
+                type: attempt === undefined ? "run-attempt.created" : "run-attempt.updated",
                 threadId,
                 runId: queuedRun.id,
                 nodeId: rootNodeId,
                 providerInstanceId: queuedRun.providerInstanceId,
                 occurredAt: now,
                 payload: {
-                  ...attempt,
+                  ...(attempt ?? {
+                    id: attemptId,
+                    runId: queuedRun.id,
+                    attemptOrdinal: 1,
+                    rootNodeId,
+                    providerTurnId: null,
+                    reason: "initial",
+                    status: "pending",
+                    startedAt: null,
+                    completedAt: null,
+                  }),
                   providerInstanceId: queuedRun.providerInstanceId,
                   providerThreadId: queuedProviderThread.id,
                 },
@@ -5350,7 +5395,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (
       command: AnnotationTriggerCommand,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-      effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     ) {
       const thread = yield* projectionStore
         .findThread(command.threadId)
@@ -5369,15 +5413,99 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload,
       });
       const followup = checkpointValidationMessage(command, payload);
-      if (followup !== undefined)
-        yield* dispatchMessage(
-          followup,
-          events,
-          effects,
-          undefined,
-          undefined,
-          "checkpoint-validation",
-        );
+      if (followup === undefined) return;
+      // A reveal records the request even when this thread can't start provider work yet.
+      const projection = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+        recentCommandRuns: { keepRunIds: [] },
+      });
+      const modelSelection = queueTailModelSelection(projection);
+      const threadId = command.threadId;
+      const ordinal = nextRunOrdinal(projection);
+      const runId = idAllocator.derive.run({ threadId, ordinal });
+      const nodeId = idAllocator.derive.rootNode({ runId });
+      const queued = projection.runs.filter((run) => run.status === "queued");
+      const emitEvent = emit(events, command);
+      if (payload.settledOverride !== null) {
+        yield* emitEvent({
+          type: "thread.unsettled",
+          threadId,
+          providerInstanceId: payload.providerInstanceId,
+          occurredAt: now,
+          payload: {
+            ...payload,
+            settledOverride: null,
+            settledAt: null,
+            unsettledAt: payload.settledOverride === "active" ? (payload.unsettledAt ?? null) : now,
+          },
+        });
+      }
+      const eventContext = {
+        threadId,
+        runId,
+        nodeId,
+        providerInstanceId: modelSelection.instanceId,
+        occurredAt: now,
+      };
+      yield* emitEvent({
+        ...eventContext,
+        type: "run.created",
+        payload: {
+          id: runId,
+          threadId,
+          ordinal,
+          providerInstanceId: modelSelection.instanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: followup.id,
+          rootNodeId: nodeId,
+          activeAttemptId: null,
+          status: "queued",
+          queuePosition: Math.max(0, ...queued.map((run) => run.queuePosition ?? run.ordinal)) + 1,
+          ...(queued.some((run) => run.queueHeld === true) ? { queueHeld: true } : {}),
+          requestedAt: now,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      yield* emitEvent({
+        ...eventContext,
+        type: "node.updated",
+        payload: {
+          id: nodeId,
+          threadId,
+          runId,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "root_turn",
+          status: "pending",
+          countsForRun: true,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      yield* emitEvent({
+        ...eventContext,
+        type: "message.updated",
+        payload: {
+          ...followup,
+          threadId,
+          runId,
+          nodeId,
+          role: "user",
+          attachments: [],
+          streaming: false,
+          followsThreadSelection: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
     },
   );
 
@@ -8077,14 +8205,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: ReadonlyArray<OrchestrationV2DomainEvent>,
   ) {
     if (runtimeModeCeiling === undefined) return;
+    // The checkpoint command records a request; startNextQueuedRun checks the ceiling at delivery.
+    const executionEvents =
+      command.type === "thread.annotation.hide-progress"
+        ? events.filter(
+            (event) => event.type !== "run.created" || event.payload.status !== "queued",
+          )
+        : events;
     const runtimeModes = new Map<ThreadId, RuntimeMode>();
-    for (const threadId of threadsStartingWork(events)) {
+    for (const threadId of threadsStartingWork(executionEvents)) {
       const thread = yield* findThread(threadId);
       if (thread !== null) runtimeModes.set(threadId, thread.runtimeMode);
     }
     const refusal = runtimeModeCeilingRefusal(
       runtimeModeCeiling.maxRuntimeMode,
-      events,
+      executionEvents,
       runtimeModes,
     );
     if (refusal === undefined) return;
@@ -9375,7 +9510,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     acceptedThreadReadContext?: OrchestrationV2ConversationMessage["threadReadContext"],
     continuationSource?: OrchestrationV2Run,
-    origin?: "checkpoint-validation",
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
@@ -10397,19 +10531,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const queueIsHeld = projection.runs.some(
       (run) => run.status === "queued" && run.queueHeld === true,
     );
-    const checkpointProviderDisabled =
-      origin === "checkpoint-validation" &&
-      !resolveProjectProviderInstanceEnabled(
-        yield* serverSettings.getSettings.pipe(Effect.orDie),
-        projection.thread.projectId,
-        modelSelection.instanceId,
-      );
-    const checkpointValidationHeld =
-      origin === "checkpoint-validation" && (queueIsHeld || checkpointProviderDisabled);
     const shouldQueue =
       pausedAutomaticWake ||
       (queueBehindRun !== undefined && startsOrQueuesRun) ||
-      checkpointValidationHeld ||
       (watch !== undefined && queueIsHeld);
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or restart
     // command that stops the active run goes first, so nothing queued applies before it.
@@ -10479,7 +10603,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerThreads.find(
           (candidate) => candidate.id === queueBehindRun?.providerThreadId,
         );
-      if (queueProviderThread === undefined && !pausedAutomaticWake && !checkpointValidationHeld) {
+      if (queueProviderThread === undefined && !pausedAutomaticWake) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -10616,7 +10740,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
-        checkpointProviderDisabled ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
@@ -20023,7 +20146,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "thread.annotation.reveal":
       case "thread.annotation.hide-progress":
-        yield* dispatchAnnotationTrigger(command, events, effects);
+        yield* dispatchAnnotationTrigger(command, events);
         break;
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -21847,6 +21970,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
           }),
         );
+      }
+      if (
+        command.type === "thread.annotation.hide-progress" &&
+        committed.committed &&
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "message.updated" && isCheckpointValidationMessage(event.payload),
+        )
+      ) {
+        yield* mapDispatchError(command)(startNextQueuedRun(command.threadId));
       }
       if (
         command.type === "notification.delivery.accept" ||
