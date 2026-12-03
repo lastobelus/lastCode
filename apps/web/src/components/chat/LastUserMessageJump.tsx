@@ -227,7 +227,7 @@ export function useLastUserMessageJump({
             historyGapRows: gapsByRow,
           });
     if (direction === null) {
-      if (!active) setPosition(null);
+      if (activation.current === null) setPosition(null);
       return;
     }
     const layout = positionButton(composer, bounds);
