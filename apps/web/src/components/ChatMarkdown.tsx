@@ -99,7 +99,7 @@ import React, {
 } from "react";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { parseThreadLinkReference } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { AssistantCitationEmbed } from "./chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "./chat/MarkdownThreadLink";
 import { artifactTemplateFromHastProperties } from "@t3tools/shared/codexArtifactTemplates";
@@ -470,7 +470,7 @@ function safeUrl(value: string): string {
 function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
-  if (parseThreadLinkReference(href)) return href;
+  if (parseThreadLinkHref(href)) return href;
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
@@ -1521,17 +1521,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
-    const linkedThread = href ? parseThreadLinkReference(href) : null;
+    const linkedThread = href ? parseThreadLinkHref(href) : null;
     if (linkedThread) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
-      const label = written && parseThreadLinkReference(written) === null ? written : null;
+      const label = written && parseThreadLinkHref(written) === null ? written : null;
       const messageEnvironmentId = environmentId ?? linkedThread.environmentId;
       return messageEnvironmentId ? (
         <MarkdownThreadLink
           environmentId={messageEnvironmentId}
           threadRef={threadRef}
-          reference={linkedThread}
+          link={linkedThread}
           label={label}
         />
       ) : (
