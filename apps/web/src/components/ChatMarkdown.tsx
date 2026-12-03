@@ -1211,8 +1211,6 @@ function useChatMarkdownState(
         isAppBundle={isAppBundle}
         workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
         panelPath={isAppBundle ? null : panelPath}
-        isBareFilename={fileLinkMeta.isBareFilename}
-        authoredLabel={authoredLabel}
         line={fileLinkMeta.line}
         label={fileLinkLabel(
           {
@@ -1246,7 +1244,7 @@ function useChatMarkdownState(
         resolveCopyPaths={async () =>
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
-        onOpenInPanel={(path, _line, label) => openFileInPanel(fileLinkMeta, path, label)}
+        onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path, authoredLabel)}
         onOpenMedia={
           threadRef && canPreviewMedia
             ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)

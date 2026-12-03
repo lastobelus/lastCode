@@ -8,9 +8,9 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ContextMenuSource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { useGT } from "gt-react";
 import { FolderIcon } from "lucide-react";
-import { memo, useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import { contextMenuSourceOf, openContextMenuFromKeyboard } from "../../contextMenuSource";
 import { readLocalApi } from "../../localApi";
@@ -32,26 +32,19 @@ import { WorkspaceEntryTooltip } from "./WorkspaceEntryIcon";
 
 interface MarkdownFileLinkProps {
   environmentId: EnvironmentId | null;
-  authoredLabel?: string | undefined;
   href: string;
   targetPath: string;
   iconPath: string;
   isAppBundle?: boolean;
   workspaceRelativePath: string | null;
   panelPath: string | null;
-  isBareFilename: boolean;
   line?: number | undefined;
   label: string;
   copyMarkdown: string;
   theme: "light" | "dark";
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
-  onOpenInPanel: (
-    panelPath: string,
-    line: number | undefined,
-    label: string | undefined,
-    isBareFilename: boolean,
-  ) => void;
+  onOpenInPanel: (panelPath: string, line: number | undefined) => void;
   resolveDragPath: () => Promise<string>;
   resolveCopyPaths: () => Promise<ReturnType<typeof markdownFileCopyPaths>>;
   openInEditorMenuLabel: string;
@@ -66,14 +59,12 @@ const MARKDOWN_FILE_LINK_CLASS_NAME = "chat-markdown-file-link";
 
 export const MarkdownFileLink = memo(function MarkdownFileLink({
   environmentId,
-  authoredLabel,
   href,
   targetPath,
   iconPath,
   isAppBundle = false,
   workspaceRelativePath,
   panelPath,
-  isBareFilename,
   line,
   label,
   copyMarkdown,
@@ -133,7 +124,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
 
   const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
-      onOpenInPanel(panelPath, line, authoredLabel, isBareFilename);
+      onOpenInPanel(panelPath, line);
       return;
     }
     if (onOpenMedia) {
@@ -439,14 +430,12 @@ function areMarkdownFileLinkPropsEqual(
   next: Readonly<MarkdownFileLinkProps>,
 ): boolean {
   return (
-    previous.authoredLabel === next.authoredLabel &&
     previous.href === next.href &&
     previous.targetPath === next.targetPath &&
     previous.iconPath === next.iconPath &&
     previous.environmentId === next.environmentId &&
     previous.workspaceRelativePath === next.workspaceRelativePath &&
     previous.panelPath === next.panelPath &&
-    previous.isBareFilename === next.isBareFilename &&
     previous.line === next.line &&
     previous.label === next.label &&
     previous.copyMarkdown === next.copyMarkdown &&
