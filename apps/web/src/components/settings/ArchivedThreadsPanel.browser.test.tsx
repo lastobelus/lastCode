@@ -47,6 +47,8 @@ const state = vi.hoisted(() => ({
   contextMenu: vi.fn(),
   unarchiveThread: vi.fn(),
   confirmAndDeleteThread: vi.fn(),
+  showLinkedArchiveStatus: vi.fn(),
+  linkedArchiveStatusEnabled: false,
 }));
 
 vi.mock("./SettingsScopeContext", () => ({
@@ -114,6 +116,15 @@ vi.mock("../../hooks/useThreadActions", () => ({
     unarchiveThread: state.unarchiveThread,
     confirmAndDeleteThread: state.confirmAndDeleteThread,
   }),
+}));
+
+vi.mock("../../hooks/useLastCodeLinkedArchiveRecovery", () => ({
+  LINKED_ARCHIVE_STATUS_ACTION: "linked-archive-status",
+  linkedArchiveStatusMenuItem: () =>
+    state.linkedArchiveStatusEnabled
+      ? [{ id: "linked-archive-status", label: "Linked archive status" }]
+      : [],
+  useLastCodeLinkedArchiveRecovery: () => state.showLinkedArchiveStatus,
 }));
 
 vi.mock("../../localApi", () => ({
@@ -235,10 +246,11 @@ function text(panel: Screen): string {
 }
 
 describe("ArchivedThreadsPanel", () => {
-  it.each([true, false])(
-    "restores a surviving family when its owner exists=%s",
-    async (ownerExists) => {
+  it.each(["same archive", "missing owner", "newer archive"] as const)(
+    "restores and reviews the right family for %s",
+    async (ownerArchive) => {
       setup();
+      state.linkedArchiveStatusEnabled = true;
 
       const family: (typeof state.archive.snapshots)[number] = snapshot(
         envA,
@@ -255,28 +267,59 @@ describe("ArchivedThreadsPanel", () => {
       };
       family.snapshot.threads[0] = { ...family.snapshot.threads[0]!, archivedWith: cohort };
       family.snapshot.threads[1] = { ...family.snapshot.threads[1]!, archivedWith: cohort };
-      if (!ownerExists)
+      if (ownerArchive === "missing owner") {
         family.snapshot.threads = family.snapshot.threads.filter(
           (thread) => thread.id !== "parent",
         );
+      } else if (ownerArchive === "newer archive") {
+        family.snapshot.threads[0] = {
+          ...family.snapshot.threads[0]!,
+          archivedWith: { ...cohort, commandId: CommandId.make("new-family-archive") },
+        };
+      }
       state.archive.snapshots = [family];
       state.unarchiveThread.mockResolvedValue(AsyncResult.success(undefined));
       await using renderer = await renderPanel();
 
+      const hasFamily = ownerArchive === "same archive";
       expect(text(renderer)).toBe(
-        ownerExists ? "Earlier archive Family parent Family child" : "Earlier archive Family child",
+        hasFamily
+          ? "Earlier archive Family parent Family child"
+          : ownerArchive === "missing owner"
+            ? "Earlier archive Family child"
+            : "Earlier archive Family child Family parent",
       );
       const childRow = renderer.container.querySelectorAll('[data-testid="settings-row"]')[
-        ownerExists ? 2 : 1
+        hasFamily ? 2 : 1
       ]!;
-      const restore = childRow.querySelector("button")!;
+      const restore = childRow.querySelector<HTMLButtonElement>(
+        'button[aria-label="Unarchive Family child"]',
+      )!;
+      const status = childRow.querySelector<HTMLButtonElement>(
+        'button[aria-label="Linked archive status"]',
+      );
+      expect(status === null).toBe(hasFamily);
+      const target = { environmentId: envA, threadId: hasFamily ? "parent" : "child" };
+
+      state.contextMenu.mockResolvedValue("linked-archive-status");
+      await act(async () => {
+        childRow.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
+      });
+      expect(state.contextMenu.mock.calls[0]?.[0]).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: "unarchive",
+            label: hasFamily ? "Restore family" : "Unarchive",
+          }),
+          expect.objectContaining({ id: "linked-archive-status" }),
+        ]),
+      );
+      expect(state.showLinkedArchiveStatus).toHaveBeenCalledExactlyOnceWith(target);
+
       await act(async () => {
         restore.click();
       });
-      expect(state.unarchiveThread).toHaveBeenCalledWith({
-        environmentId: envA,
-        threadId: ownerExists ? "parent" : "child",
-      });
+      expect(state.unarchiveThread).toHaveBeenCalledExactlyOnceWith(target);
       expect(state.archive.refresh).toHaveBeenCalledOnce();
     },
   );
@@ -749,5 +792,7 @@ function setup() {
   state.contextMenu.mockReset();
   state.unarchiveThread.mockReset();
   state.confirmAndDeleteThread.mockReset();
+  state.showLinkedArchiveStatus.mockReset();
+  state.linkedArchiveStatusEnabled = false;
   state.requestedEnvironmentIds = [];
 }

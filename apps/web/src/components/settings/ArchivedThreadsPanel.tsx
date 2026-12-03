@@ -1,4 +1,3 @@
-import { LastCodeLinkedArchiveStatusButton } from "../LastCodeLinkedArchiveStatusButton";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ContextMenuSource } from "@t3tools/contracts";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -6,7 +5,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, Trash2Icon } from "lucide-react";
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   type AtomCommandResult,
@@ -16,18 +15,11 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
-import {
-  linkedArchiveStatusMenuItem,
-  LINKED_ARCHIVE_STATUS_ACTION,
-  useLastCodeLinkedArchiveRecovery,
-} from "../../hooks/useLastCodeLinkedArchiveRecovery";
 import { readLocalApi } from "../../localApi";
-import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
-import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import {
-  createArchivedThreadRestoreTarget,
-  groupArchivedThreadFamilies,
-} from "./archiveFamilyOrder";
+  indexArchivedThreadsByProject,
+  useLastCodeArchivedThreads,
+} from "./useLastCodeArchivedThreads";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -99,37 +91,24 @@ export function ArchivedThreadsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { scope, groups: projectGroups, environments, isReady: isScopeReady } = useSettingsScope();
-  // Archive reads need a connection, not the server config required by settings writes.
-  const environmentIds = environments
-    .filter((environment) => environment.connection.phase === "connected")
-    .map((environment) => environment.environmentId);
+  const settingsScope = useSettingsScope();
+  const { groups: projectGroups, environments } = settingsScope;
+  const lastCode = useLastCodeArchivedThreads(settingsScope);
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
-  const showLinkedArchiveStatus = useLastCodeLinkedArchiveRecovery();
   const pendingActionsRef = useRef(new Set<string>());
   const [pendingKeys, setPendingKeys] = useState<ReadonlySet<string>>(() => new Set());
   const {
     snapshots: archivedSnapshots,
     error: archiveError,
-    isLoading: isLoadingSnapshots,
+    isLoading: isLoadingArchive,
     refresh: refreshArchivedThreads,
-  } = useArchivedThreadSnapshots(environmentIds);
-  const isLoadingArchive = !isScopeReady || isLoadingSnapshots;
-  const restoreThreadId = createArchivedThreadRestoreTarget(archivedSnapshots);
+  } = lastCode.archive;
 
   const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
-    const selectedProjectKeys =
-      scope.kind === "project" || scope.kind === "checkout"
-        ? new Set(scope.members.map((member) => member.physicalProjectKey))
-        : null;
     const projectsByEnvironmentAndId = new Map(
       archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
         snapshot.projects
-          .filter(
-            (project) =>
-              selectedProjectKeys === null ||
-              selectedProjectKeys.has(derivePhysicalProjectKey({ ...project, environmentId })),
-          )
+          .filter((project) => lastCode.includesProject(environmentId, project))
           .map(
             (project) => [`${environmentId}:${project.id}`, { ...project, environmentId }] as const,
           ),
@@ -163,14 +142,6 @@ export function ArchivedThreadsPanel() {
       ),
     );
 
-    const threadsByProject = new Map<string, Array<(typeof threads)[number]>>();
-    for (const thread of threads) {
-      const key = `${thread.environmentId}:${thread.projectId}`;
-      const projectThreads = threadsByProject.get(key);
-      if (projectThreads) projectThreads.push(thread);
-      else threadsByProject.set(key, [thread]);
-    }
-
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
     const groups = new Map<
       string,
@@ -180,9 +151,10 @@ export function ArchivedThreadsPanel() {
         readonly threads: Array<(typeof threads)[number]>;
       }
     >();
+    const threadsByProject = indexArchivedThreadsByProject(threads);
     for (const project of archivedProjects) {
       const projectThreads = threadsByProject.get(`${project.environmentId}:${project.id}`);
-      if (projectThreads && projectThreads.length > 0) {
+      if (projectThreads) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
         const logicalGroup = hasMultipleEnvironments
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
@@ -203,15 +175,19 @@ export function ArchivedThreadsPanel() {
     const sortedGroups = [];
     let firstRow = 0;
     for (const [key, group] of groups) {
-      const threads = groupArchivedThreadFamilies(
-        group.threads.toSorted((left, right) => {
-          const leftKey = left.archivedAt ?? left.createdAt;
-          const rightKey = right.archivedAt ?? right.createdAt;
-          return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
-        }),
-      );
-      sortedGroups.push({ ...group, key, firstRow, threads });
-      firstRow += threads.length;
+      sortedGroups.push({
+        ...group,
+        key,
+        firstRow,
+        threads: lastCode.orderThreads(
+          group.threads.toSorted((left, right) => {
+            const leftKey = left.archivedAt ?? left.createdAt;
+            const rightKey = right.archivedAt ?? right.createdAt;
+            return rightKey.localeCompare(leftKey) || right.id.localeCompare(left.id);
+          }),
+        ),
+      });
+      firstRow += group.threads.length;
     }
     return { groups: sortedGroups, hasMultipleEnvironments };
   })();
@@ -234,33 +210,17 @@ export function ArchivedThreadsPanel() {
   };
 
   const handleThreadAction = async (action: ArchiveAction, thread: ArchivedThread) => {
-    const target = scopeThreadRef(
-      thread.environmentId,
-      action === "unarchive" ? restoreThreadId(thread) : thread.id,
-    );
+    const target = lastCode.actionTarget(thread, action);
     const key = scopedThreadKey(target);
     // Context menus can outlive their render, so checks and cleanup use the live set.
     const pending = pendingActionsRef.current;
-    if (
-      pending.has(key) ||
-      pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))) ||
-      pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, restoreThreadId(thread))))
-    )
-      return;
+    if (lastCode.isPending(thread, pending)) return;
     pending.add(key);
     setPendingKeys(new Set(pending));
     const result = await settlePromise(async () => {
       const result = await (action === "unarchive"
         ? unarchiveThread(target)
-        : confirmAndDeleteThread(target, {
-            archivedThreads: archivedSnapshots
-              .filter((entry) => entry.environmentId === thread.environmentId)
-              .flatMap(({ environmentId, snapshot }) =>
-                snapshot.threads.map((archivedThread) =>
-                  presentThreadShell(environmentId, archivedThread),
-                ),
-              ),
-          }));
+        : confirmAndDeleteThread(target, lastCode.deleteOptions(thread.environmentId)));
       if (result._tag === "Success") refreshArchivedThreads();
       return result;
     }).finally(() => {
@@ -279,104 +239,76 @@ export function ArchivedThreadsPanel() {
     source: ContextMenuSource,
   ) => {
     const pending = pendingActionsRef.current;
-    if (
-      pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))) ||
-      pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, restoreThreadId(thread))))
-    )
-      return;
+    if (lastCode.isPending(thread, pending)) return;
     const result = await settlePromise(async () => {
       const clicked = await readLocalApi()?.contextMenu.show(
-        [
-          ...ARCHIVE_ACTIONS.map(({ action, label }) => ({
+        lastCode.contextMenuItems(
+          thread,
+          ARCHIVE_ACTIONS.map(({ action, label }) => ({
             id: action,
-            label:
-              action === "unarchive" && restoreThreadId(thread) !== thread.id
-                ? gt`Restore family`
-                : m(label),
+            label: m(label),
             destructive: action === "delete",
           })),
-          ...linkedArchiveStatusMenuItem(thread.environmentId),
-        ],
+        ),
         position,
         source,
       );
       if (clicked === "unarchive" || clicked === "delete")
         await handleThreadAction(clicked, thread);
-      if (clicked === LINKED_ARCHIVE_STATUS_ACTION) {
-        await showLinkedArchiveStatus(
-          scopeThreadRef(thread.environmentId, restoreThreadId(thread)),
-        );
-      }
+      else await lastCode.handleContextMenuAction(clicked, thread);
     });
     reportFailure(result, gt`Archived thread action failed`);
   };
 
   const renderRow = (thread: ArchivedThread) => {
-    const threadRef = scopeThreadRef(thread.environmentId, thread.id);
-    const threadKey = scopedThreadKey(threadRef);
-    const restoreId = restoreThreadId(thread);
-    const restoreKey = scopedThreadKey(scopeThreadRef(thread.environmentId, restoreId));
-    const isFamilyMember = restoreId !== thread.id;
-    return (
-      <div key={threadKey} className={isFamilyMember ? "pl-4" : undefined}>
-        <SettingsRow
-          className="rounded-none"
-          onContextMenu={(event) => {
-            event.preventDefault();
-            void handleContextMenu(
-              thread,
-              { x: event.clientX, y: event.clientY },
-              contextMenuSourceOf(event),
-            );
-          }}
-          title={thread.title}
-          description={
-            <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
-              {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
-              <T>
-                Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
-                {" \u00b7 Created "}
-                <RelativeTime timestamp={thread.createdAt} />
-              </T>
-              {isFamilyMember ? (
-                <>
-                  {" · "}
-                  <T>Archived with family</T>
-                </>
-              ) : null}
-            </span>
-          }
-          control={
-            <div className="flex shrink-0 items-center gap-2">
-              {!isFamilyMember && (
-                <LastCodeLinkedArchiveStatusButton
-                  thread={threadRef}
-                  disabled={pendingKeys.has(threadKey)}
-                  onShow={showLinkedArchiveStatus}
-                />
-              )}
-              {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
-                <SharedTooltipTrigger
-                  key={action}
-                  render={
-                    <Button
-                      type="button"
-                      variant={action === "delete" ? "destructive-outline" : "outline"}
-                      size="icon-sm"
-                      aria-label={m(threadLabel({ title: thread.title }))}
-                      disabled={pendingKeys.has(threadKey) || pendingKeys.has(restoreKey)}
-                      onClick={() => void handleThreadAction(action, thread)}
-                    />
-                  }
-                  label={m(label)}
-                >
-                  <Icon className="size-3.5" />
-                </SharedTooltipTrigger>
-              ))}
-            </div>
-          }
-        />
-      </div>
+    const row = lastCode.row(thread, pendingKeys);
+    return row.wrap(
+      <SettingsRow
+        className="rounded-none"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          void handleContextMenu(
+            thread,
+            { x: event.clientX, y: event.clientY },
+            contextMenuSourceOf(event),
+          );
+        }}
+        title={thread.title}
+        description={
+          <span className={hasMultipleEnvironments ? "block truncate" : undefined}>
+            {hasMultipleEnvironments ? `${thread.environmentLabel} · ` : null}
+            <T>
+              Archived <RelativeTime timestamp={thread.archivedAt ?? thread.createdAt} />
+              {" \u00b7 Created "}
+              <RelativeTime timestamp={thread.createdAt} />
+            </T>
+            {row.description}
+          </span>
+        }
+        control={
+          <div className="flex shrink-0 items-center gap-2">
+            {row.control}
+            {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
+              <SharedTooltipTrigger
+                key={action}
+                render={
+                  <Button
+                    type="button"
+                    variant={action === "delete" ? "destructive-outline" : "outline"}
+                    size="icon-sm"
+                    aria-label={m(threadLabel({ title: thread.title }))}
+                    disabled={row.disabled}
+                    onClick={() => void handleThreadAction(action, thread)}
+                  />
+                }
+                label={m(label)}
+              >
+                <Icon className="size-3.5" />
+              </SharedTooltipTrigger>
+            ))}
+          </div>
+        }
+      />,
     );
   };
 
@@ -399,18 +331,13 @@ export function ArchivedThreadsPanel() {
                   ? gt`Loading archived threads`
                   : archiveError
                     ? gt`Could not load archived threads`
-                    : environmentIds.length === 0
-                      ? gt`No connected environments`
-                      : gt`No archived threads`}
+                    : lastCode.emptyState.title}
               </span>
             }
             description={
               isLoadingArchive
                 ? gt`Checking connected environments.`
-                : (archiveError ??
-                  (environmentIds.length === 0
-                    ? gt`Connect an environment in this scope to view archived threads.`
-                    : gt`Archived threads will appear here.`))
+                : (archiveError ?? lastCode.emptyState.description)
             }
           />
         </SettingsSection>
