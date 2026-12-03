@@ -1,5 +1,6 @@
 // Each case is one row of the behaviour table in docs/lastcode/keyboard-scrolling.md.
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { attachTimelineViewport } from "./components/chat/timelineViewport";
 import * as settings from "./hooks/useSettings";
 import { startLastCodeScrollKeys } from "./lastcodeScrollKeys";
@@ -308,7 +309,7 @@ describe("LastCode scroll keys", () => {
     expect(dom.get("timeline").scrollTop).toBe(0);
   });
 
-  it("release timeline follow and page the conversation above the composer", () => {
+  it("releases timeline follow and pages the conversation above the composer", async () => {
     using dom = setup();
     const timelineNode = dom.get("timeline");
     const timeline = attachTimelineViewport(timelineNode);
@@ -337,6 +338,9 @@ describe("LastCode scroll keys", () => {
     expect(dom.press("ArrowDown").defaultPrevented).toBe(false);
     expect(dom.press("PageDown").defaultPrevented).toBe(true);
     expect(timelineNode.scrollTop).toBe(20 + visible);
+    const beforeArrowUp = timelineNode.scrollTop;
+    await userEvent.keyboard("{ArrowUp}");
+    await vi.waitFor(() => expect(timelineNode.scrollTop).toBeLessThan(beforeArrowUp));
   });
 
   it("scroll a focused workspace region's content when no pointer is known", () => {
