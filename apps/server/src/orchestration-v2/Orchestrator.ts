@@ -5369,7 +5369,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload,
       });
       const followup = checkpointValidationMessage(command, payload);
-      if (followup !== undefined) yield* dispatchMessage(followup, events, effects);
+      if (followup !== undefined)
+        yield* dispatchMessage(
+          followup,
+          events,
+          effects,
+          undefined,
+          undefined,
+          "checkpoint-validation",
+        );
     },
   );
 
@@ -9367,6 +9375,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     acceptedThreadReadContext?: OrchestrationV2ConversationMessage["threadReadContext"],
     continuationSource?: OrchestrationV2Run,
+    origin?: "checkpoint-validation",
   ) {
     yield* ensureWithinTurnInputLimit(command, command.text);
     // Every run is read, but attempts, nodes, messages, provider turns and prompts only for the
@@ -10385,11 +10394,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
+    const queueIsHeld = projection.runs.some(
+      (run) => run.status === "queued" && run.queueHeld === true,
+    );
+    const checkpointProviderDisabled =
+      origin === "checkpoint-validation" &&
+      !resolveProjectProviderInstanceEnabled(
+        yield* serverSettings.getSettings.pipe(Effect.orDie),
+        projection.thread.projectId,
+        modelSelection.instanceId,
+      );
+    const checkpointValidationHeld =
+      origin === "checkpoint-validation" && (queueIsHeld || checkpointProviderDisabled);
     const shouldQueue =
       pausedAutomaticWake ||
       (queueBehindRun !== undefined && startsOrQueuesRun) ||
-      (watch !== undefined &&
-        projection.runs.some((run) => run.status === "queued" && run.queueHeld === true));
+      checkpointValidationHeld ||
+      (watch !== undefined && queueIsHeld);
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or restart
     // command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
@@ -10458,7 +10479,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.providerThreads.find(
           (candidate) => candidate.id === queueBehindRun?.providerThreadId,
         );
-      if (queueProviderThread === undefined && !pausedAutomaticWake) {
+      if (queueProviderThread === undefined && !pausedAutomaticWake && !checkpointValidationHeld) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -10545,9 +10566,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   }),
               ),
             );
-      const queueIsHeld = projection.runs.some(
-        (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
-      );
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
       const wakeSkipsHold =
@@ -10598,6 +10616,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
+        checkpointProviderDisabled ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
