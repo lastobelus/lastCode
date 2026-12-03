@@ -28,6 +28,7 @@ import * as PeerLinks from "./peer/PeerLinks.ts";
 import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
 import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Base64 from "effect/encoding/Base64";
@@ -1519,7 +1520,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           return yield* fromSnapshot;
         }
         tail = Stream.concat(
-          toShellStream(Stream.fromIterable(replayed).pipe(Stream.map(toShellApplicationEvent))),
+          toShellStream(Stream.fromIterable(replayed.map(toShellApplicationEvent))),
           tail,
         );
       }
@@ -1578,14 +1579,16 @@ const layerCoreWsRpc = (
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const actionResume = yield* Effect.serviceOption(ActionResume.ActionResume);
       const updateDrainAdmission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-      const intakeContext = yield* Effect.context<
+      const intakeContext = (yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
         | FileSystem.FileSystem
         | ServerConfig.ServerConfig
         | ServerSettings.ServerSettingsService
         | DocumentText.DocumentText
-      >();
+      >()).pipe(
+        Context.add(ThreadReadAuthorization, threadReadBroker.forSession(currentSessionId)),
+      );
       const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
       const projectStore = yield* ProjectStore.ProjectStoreV2;
       const projectService = yield* ProjectService.ProjectService;
@@ -1619,7 +1622,6 @@ const layerCoreWsRpc = (
       const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
       const commandOutputHub = yield* CommandOutputHub.CommandOutputHub;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
-      const threadReadAuthorization = threadReadBroker.forSession(currentSessionId);
       const threadRecovery = yield* ThreadRecovery.ThreadRecoveryService;
       const threadRepair = yield* ThreadRecoveryRepair.ThreadRecoveryRepairService;
       const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
@@ -2246,10 +2248,7 @@ const layerCoreWsRpc = (
                           },
                         ),
                       )
-                  ).pipe(
-                    Effect.provide(intakeContext),
-                    Effect.provideService(ThreadReadAuthorization, threadReadAuthorization),
-                  ),
+                  ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2541,7 +2540,6 @@ const layerCoreWsRpc = (
                         creationSource: input.creationSource ?? "web",
                       }),
                     ),
-                    Effect.provideService(ThreadReadAuthorization, threadReadAuthorization),
                     Effect.provide(intakeContext),
                   ),
                 )
