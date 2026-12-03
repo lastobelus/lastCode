@@ -15,7 +15,7 @@ import {
 
 // Source editing uses the fence decoration, but the picker mounts in its own React root.
 vi.mock(import("./chat/ComposerCodeBlockLanguagePicker"), () => ({
-  ComposerCodeBlockLanguagePicker: () => null,
+  ComposerCodeBlockLanguagePicker: () => <span hidden />,
 }));
 
 async function setup() {
@@ -25,7 +25,7 @@ async function setup() {
   function Composer({
     source,
     preview = true,
-    onCommandKeyDown,
+    onCommandKeyDown = () => false,
   }: {
     source: string;
     preview?: boolean;
