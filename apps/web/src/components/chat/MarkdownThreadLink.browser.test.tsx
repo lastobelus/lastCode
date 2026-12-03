@@ -14,7 +14,7 @@ import {
   createRouter,
   RouterProvider,
 } from "@tanstack/react-router";
-import { parseThreadLinkReference } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type { ReactNode } from "react";
@@ -47,7 +47,6 @@ const state = await vi.hoisted(async () => {
       { environmentId: "remote" as EnvironmentId },
       { environmentId: "saved-vm" as EnvironmentId },
     ]).pipe(Atom.keepAlive),
-    remote: null as Shell | null,
     linked: new Map<string, string>(),
     connected: [] as Array<string>,
     threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive),
@@ -63,20 +62,20 @@ vi.mock(import("../../state/threads"), () => ({
       state.threadShellAtom(JSON.stringify([ref.environmentId, ref.threadId])),
   } as never,
 }));
-vi.mock(import("../../state/query"), () => ({
-  useEnvironmentQuery: (() => ({ data: null, isPending: false })) as never,
-}));
-vi.mock(import("../../state/entities"), () => ({
-  useThreadShell: ((ref: { environmentId: string } | null) =>
-    ref?.environmentId === "remote" ? state.remote : null) as never,
-  useProject: (ref: { projectId: string } | null) =>
-    ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useProject: (ref) => (ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null),
 }));
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
   useConnectedEnvironmentIds: () => state.connected as never,
+  useEnvironmentIdentities: () => [
+    { environmentId: EnvironmentId.make("environment"), label: "Here" },
+    { environmentId: EnvironmentId.make("remote"), label: "Remote" },
+    { environmentId: EnvironmentId.make("saved-vm"), label: "Saved machine" },
+  ],
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: ((environmentId: string | null) =>
@@ -141,7 +140,6 @@ function setup() {
       relationshipToParent: null,
     },
   };
-  state.remote = remote;
   const registry = AtomRegistry.make();
   const remoteRef = { environmentId: remote.environmentId, threadId: remote.id };
   registry.set(state.threadRefsAtom, [remoteRef]);
@@ -189,17 +187,17 @@ it.each([
     const { reply, registry } = setup();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     const environmentId = EnvironmentId.make("environment");
-    const reference = parseThreadLinkReference(
+    const linkTarget = parseThreadLinkHref(
       legacy
         ? "t3-thread://v1/older-thread"
         : encoded
           ? "t3-thread://v1/environment/older%2Dthread"
           : "t3-thread://v2/environment/older-thread",
     )!;
-    const { threadId } = reference;
+    const { threadId } = linkTarget;
     await using screen = await renderThreadLink(
       <RegistryContext value={registry}>
-        <MarkdownThreadLink environmentId={environmentId} reference={reference} label={null} />
+        <MarkdownThreadLink environmentId={environmentId} link={linkTarget} label={null} />
       </RegistryContext>,
     );
     await expect
@@ -273,7 +271,7 @@ it("names a thread on a machine this client has no connection to, without waitin
     <RegistryContext value={registry}>
       <MarkdownThreadLink
         environmentId={EnvironmentId.make("environment")}
-        reference={{
+        link={{
           environmentId: EnvironmentId.make("peer"),
           threadId: ThreadId.make("peer-thread"),
           version: 2,
@@ -299,12 +297,7 @@ it.for([
   const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
   await using screen = await renderThreadLink(
     <RegistryContext value={registry}>
-      <MarkdownThreadLink
-        environmentId={environmentId}
-        threadRef={HERE}
-        reference={{ ...link, version: 2 }}
-        label={null}
-      />
+      <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
     </RegistryContext>,
   );
   const chip = screen.getByRole("button", { name: "Thread, Thread on fs-17" });
@@ -342,12 +335,7 @@ it("reads through the link when a disconnected machine's thread is only cached h
   });
   await using screen = await renderThreadLink(
     <RegistryContext value={registry}>
-      <MarkdownThreadLink
-        environmentId={environmentId}
-        threadRef={HERE}
-        reference={{ ...link, version: 2 }}
-        label={null}
-      />
+      <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
     </RegistryContext>,
   );
   await screen.getByRole("button", { name: "Thread, Cached title" }).click();
@@ -372,7 +360,7 @@ it("opens a linked machine's thread directly once this client is connected to it
       <MarkdownThreadLink
         environmentId={EnvironmentId.make("environment")}
         threadRef={HERE}
-        reference={parseThreadLinkReference("t3-thread://v2/saved-vm/there")!}
+        link={parseThreadLinkHref("t3-thread://v2/saved-vm/there")!}
         label={null}
       />
     </RegistryContext>,
@@ -402,7 +390,7 @@ it("keeps a linked environment thread label when copying a table", async () => {
               <MarkdownThreadLink
                 environmentId={EnvironmentId.make("environment")}
                 threadRef={HERE}
-                reference={{
+                link={{
                   version: 2,
                   environmentId: EnvironmentId.make("linked-vm"),
                   threadId: ThreadId.make("there"),
