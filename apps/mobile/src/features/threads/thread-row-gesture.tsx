@@ -52,15 +52,9 @@ export function ThreadRowGesture({
   const canArchive = archiveAvailable && thread.persistent !== true;
   const archiveSwipeDisabled = swipeActions.primary === "archive" && !canArchive;
 
-  const pressable = (close: () => void) => (
-    <ThreadRowPressable
-      row={props}
-      state={state}
-      metrics={metrics}
-      accessibility={accessibility}
-      close={close}
-    />
-  );
+  // Menu clones its direct child to install the platform's press handlers.
+  const pressable = (close: () => void) =>
+    renderThreadRowPressable({ row: props, state, metrics, accessibility, close });
   if (!canSwipe) return <View style={rowAppearance.swipeContainerStyle}>{pressable(noop)}</View>;
 
   const visibleMenuActions = triageOnly
@@ -107,7 +101,7 @@ export function ThreadRowGesture({
   );
 }
 
-function ThreadRowPressable({
+function renderThreadRowPressable({
   row: props,
   state,
   metrics,
