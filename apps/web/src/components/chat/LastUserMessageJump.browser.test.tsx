@@ -244,18 +244,34 @@ it("offers an upward jump to a loaded message the list has never measured", asyn
   });
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "up");
+  const viewport = listRef.current!.getScrollableNode()!;
+  const scrollTo = viewport.scrollTo.bind(viewport);
+  const smoothDistances: number[] = [];
+  using _scroll = vi
+    .spyOn(viewport, "scrollTo")
+    .mockImplementation((options?: number | ScrollToOptions, y?: number) => {
+      if (typeof options === "number") {
+        scrollTo(options, y ?? 0);
+      } else {
+        if (options?.behavior === "smooth" && options.top !== undefined) {
+          smoothDistances.push(Math.abs(options.top - viewport.scrollTop));
+        }
+        scrollTo(options);
+      }
+    });
   await button.click();
   await settled.promise;
   expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(false);
   const target = screen.getByText("My unmeasured instruction");
   await expect.element(target).toBeVisible();
-  const viewport = listRef.current!.getScrollableNode()!;
   await vi.waitFor(() => {
     const targetBounds = target.element().getBoundingClientRect();
     const viewportBounds = viewport.getBoundingClientRect();
     expect(targetBounds.bottom).toBeGreaterThan(viewportBounds.top);
     expect(targetBounds.top).toBeLessThan(viewportBounds.bottom - 64);
   });
+  expect(smoothDistances.some((distance) => distance > 1)).toBe(true);
+  expect(Math.max(...smoothDistances)).toBeLessThan(viewport.clientHeight - 64);
   await expect.element(button).not.toBeInTheDocument();
   expect(jump.onLoad).not.toHaveBeenCalled();
 });
