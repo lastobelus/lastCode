@@ -357,6 +357,12 @@ function threadOriginOf(thread: FakeThread) {
   };
 }
 
+function settledStateOf(thread: FakeThread) {
+  return thread.olderSettled
+    ? { settledOverride: "settled" as const, settledAt: AT }
+    : { settledOverride: null, settledAt: null };
+}
+
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
@@ -388,8 +394,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     createdAt: AT,
     updatedAt: AT,
     archivedAt: null,
-    settledOverride: thread.olderSettled ? "settled" : null,
-    settledAt: thread.olderSettled ? AT : null,
+    ...settledStateOf(thread),
     lastVisitedAt: AT,
     deletedAt: null,
   };
