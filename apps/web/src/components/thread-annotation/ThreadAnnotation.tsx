@@ -328,8 +328,14 @@ export function threadAnnotationBannerPresentation(
     .map((line) => line.trim())
     .find(Boolean)
     ?.replace(/^#{1,6}\s+/, "");
+  const collapsedWithAutoValidation =
+    !props.expanded && trigger?.kind === "checkpoints" && trigger.validateOnReveal === true;
   return {
-    title: trigger ? resolve(msg("HIDDEN:")) : resolve(msg("NOTE:")),
+    title: collapsedWithAutoValidation
+      ? resolve(msg("HIDDEN (AUTO-VALIDATION ON):"))
+      : trigger
+        ? resolve(msg("HIDDEN:"))
+        : resolve(msg("NOTE:")),
     description:
       props.expanded && (trigger || reveal) ? undefined : trigger ? (
         <span className="flex min-w-0 items-center gap-1">
