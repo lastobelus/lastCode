@@ -7,6 +7,7 @@ import {
   EnvironmentAuthorizationError,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
@@ -38,7 +39,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "../../test/fakeEnvironment";
-import { act, render } from "../../test/render";
+import { act, render, stubGlobal } from "../../test/render";
 
 vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -52,7 +53,30 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
   await page.viewport(1480, 900);
   const main = threadWithHistory("main-pane-host", 1);
-  const target = threadWithHistory("ordinary-pane-target", 1);
+  const history = threadWithHistory("ordinary-pane-target", 1);
+  const run = history.runs[0]!;
+  const template = assistantItem(history.id, run.id, "work-template", 1, "");
+  const work = {
+    ...template,
+    id: TurnItemId.make("pane-work-1"),
+    type: "command_execution" as const,
+    input: "echo first work item",
+  };
+  const restoredWork = {
+    ...work,
+    id: TurnItemId.make("pane-work-2"),
+    ordinal: 2,
+    input: "echo restored work item",
+  };
+  const cursor = "deferred-work-cursor";
+  const target = {
+    ...history,
+    items: [
+      history.items[0]!,
+      { ...work, deferredWork: { cursor, itemCount: 2, lastOrdinal: restoredWork.ordinal } },
+      { ...history.items[1]!, ordinal: 3 },
+    ],
+  };
   // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
   const cached = {
     ...threadWithHistory("disk-cached-pane-target", 1),
@@ -65,6 +89,29 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
   const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
   using _environment = installFakeEnvironment([main, target, restored, cached]);
+  const workRequest = Promise.withResolvers<URL>();
+  const fetchWithFixture = globalThis.fetch;
+  using _fetchWork = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (!url.pathname.endsWith("/history")) return fetchWithFixture(input, init);
+    workRequest.resolve(url);
+    return Promise.resolve(
+      Response.json({
+        snapshotSequence: 0,
+        items: [
+          {
+            position: 2,
+            visibility: "local",
+            sourceThreadId: target.id,
+            sourceItemId: restoredWork.id,
+            item: restoredWork,
+          },
+        ],
+        nextCursor: null,
+        hasMoreHistory: false,
+      }),
+    );
+  });
   using _familyRead = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
     Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Family lookup failed" })),
   );
@@ -95,12 +142,41 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(mainEditor).toBeVisible();
   expect(router.state.location.pathname).toBe(mainUrl);
 
-  const firstRun = target.runs[0]!;
+  const restoredPage = Promise.withResolvers<void>();
+  using _workRead = {
+    [Symbol.dispose]: appAtomRegistry.subscribe(
+      environmentThreadStateAtom(ENVIRONMENT_ID, target.id),
+      (state) => {
+        if (
+          AsyncResult.isSuccess(state) &&
+          Option.exists(state.value.data, (projection) =>
+            projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
+          )
+        ) {
+          restoredPage.resolve();
+        }
+      },
+      { immediate: true },
+    ),
+  };
+  const fold = pane.getByRole("button", { name: /^Worked for/ });
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
+  const historyUrl = await workRequest.promise;
+  expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
+  expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
+    cursor,
+    view: "work",
+    throughEntryId: work.id,
+  });
+  await restoredPage.promise;
+  await expect.element(fold).toHaveAttribute("aria-busy", "false");
+
   const update = assistantItem(
     target.id,
-    firstRun.id,
+    run.id,
     `${target.id}-assistant-0`,
-    1,
+    3,
     "A live update",
     true,
   );

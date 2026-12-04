@@ -171,6 +171,7 @@ export function ConnectedReadOnlyThreadPane({
           projection={projection}
           turnItemSource={turnItemSource}
           historyControls={historyControls}
+          deferredWorkThreadRef={threadRef}
           attachmentUrls={() => attachmentUrls}
           onImageExpand={setImagePreview}
           onFileOpen={setFilePreview}

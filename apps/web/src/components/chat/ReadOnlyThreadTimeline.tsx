@@ -9,6 +9,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadProjection,
+  type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useRef, useState, type ReactNode } from "react";
 
@@ -42,6 +43,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  readonly deferredWorkThreadRef?: ScopedThreadRef;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
@@ -116,6 +118,7 @@ export function ReadOnlyThreadTimeline(props: {
             renderHtmlRender={props.renderHtmlRender}
             turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}
+            deferredWorkThreadRef={props.deferredWorkThreadRef}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}
