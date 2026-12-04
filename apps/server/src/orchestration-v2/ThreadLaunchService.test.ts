@@ -2113,6 +2113,29 @@ it.effect("keeps a `:/` commit-search base instead of re-basing", () =>
   ),
 );
 
+it.effect("discards an exact-base flag supplied in an in-process launch", () => {
+  const harness = makeHarness({
+    hasCommit: () => Effect.succeed(true),
+    git: { fetchExactWorktreeBase: () => Effect.die("Public launch requested an exact fetch") },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const workspace = { type: "worktree", baseRef: "local-topic" } as const;
+    const legacyWorkspace = { ...workspace, requireExactBase: true };
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "public-launch-extra-field",
+        thread: "public-launch-extra-field",
+        message: "Continue local work",
+        workspace: legacyWorkspace,
+      }),
+    );
+    assert.deepEqual(launched.projection.runs[0]?.workspacePreparation, workspace);
+    const prepared = yield* preparationSettled(launched.threadId);
+    assert.equal(prepared.runs[0]?.status, "starting");
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect("skips a stale tracking ref when the remote reports the base branch is gone", () =>
   withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
     Effect.gen(function* () {

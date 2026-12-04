@@ -16,7 +16,7 @@ import {
   type RemoteDelegationAssociation,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2WorkspacePreparationStrategy,
   type ProviderDriverKind,
   type ProviderInteractionMode,
@@ -83,6 +83,10 @@ import { ThreadReadAuthorization } from "./ThreadReadAuthorization.ts";
 const BRANCH_NAME_TIMEOUT = "20 seconds";
 
 export type ThreadLaunchWorkspaceStrategy = OrchestrationV2ThreadLaunchWorkspaceStrategy;
+
+const decodeWorkspaceStrategy = Schema.decodeUnknownEffect(
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
+);
 
 export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
@@ -1824,13 +1828,19 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
+      const strategy = yield* decodeWorkspaceStrategy(request.workspaceStrategy).pipe(
+        Effect.mapError(mapError(request, "provision-worktree")),
+      );
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
-      const input: ThreadLaunchInput =
-        request.workspaceStrategy.type === "worktree" &&
-        (yield* managedFolders.isScratchProject(request.projectId))
-          ? { ...request, workspaceStrategy: { type: "root" } }
-          : request;
+      const input: ThreadLaunchInput = {
+        ...request,
+        workspaceStrategy:
+          strategy.type === "worktree" &&
+          (yield* managedFolders.isScratchProject(request.projectId))
+            ? { type: "root" }
+            : strategy,
+      };
       yield* ProjectCloneTracker.rejectCommandsDuringClone(cloneTracker, {
         type: "thread.create",
         projectId: input.projectId,
