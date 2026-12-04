@@ -118,10 +118,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   } = input;
 
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const onToggleDiff = () => {
+  const notifyDiffPanelOpening = () => {
     if (!diffOpen) {
       onDiffPanelOpen?.();
     }
+  };
+  const onToggleDiff = () => {
+    notifyDiffPanelOpening();
     if (activeThreadRef) {
       useRightPanelStore.getState().toggle(activeThreadRef, "diff");
     }
@@ -239,8 +242,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     if (surface.kind === "thread") {
       focusPanelThread(scopeThreadRef(activeThreadRef.environmentId, surface.threadId));
     }
-    if (surface.kind === "diff" && !diffOpen) {
-      onDiffPanelOpen?.();
+    if (surface.kind === "diff") {
+      notifyDiffPanelOpening();
     }
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
