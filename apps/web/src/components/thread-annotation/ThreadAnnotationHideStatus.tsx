@@ -4,7 +4,7 @@ import { projectChangeRequestUrl } from "@t3tools/client-runtime/change-request-
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { formatLastCodeVersion } from "@t3tools/shared/lastcodeVersionLabel";
 import { Link } from "@tanstack/react-router";
-import { msg, useLocale, useMessages } from "gt-react";
+import { msg, n as gtPound, part, plural, useLocale, useMessages } from "gt-react";
 import { EyeIcon, EyeOffIcon } from "lucide-react";
 import { useServerConfigs, useProject, useQuietThreadShell } from "../../state/entities";
 import { useSharedPullRequestSummary } from "../../state/pullRequests";
@@ -167,8 +167,20 @@ export function ThreadAnnotationHiddenLine({
   const resolve = useMessages();
   const locale = useLocale();
   const target = useArchiveTarget(threadRef, trigger);
-  const when = annotationTriggerSummary(trigger, target?.title, locale, resolve);
-  const label = resolve(msg`Hidden ${{ trigger: when }}`);
+  const label =
+    trigger.kind === "checkpoints" && trigger.validateOnReveal === true
+      ? resolve(
+          msg`${plural(
+            { count: trigger.count },
+            {
+              "=1": "Hidden until the next checkpoint is installed, with auto-validation on",
+              other: part`Hidden until the next ${gtPound} checkpoints are installed, with auto-validation on`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Hidden ${{ trigger: annotationTriggerSummary(trigger, target?.title, locale, resolve) }}`,
+        );
 
   return (
     <div className="flex items-start gap-1.5 text-xs text-warning-foreground">

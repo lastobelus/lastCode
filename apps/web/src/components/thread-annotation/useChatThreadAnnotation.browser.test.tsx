@@ -222,7 +222,16 @@ describe("chat annotation ownership", () => {
     await fixture.render({ annotation: hidden });
     expect(fixture.controls.banner?.title).toBe("HIDDEN:");
     expect(fixture.container.textContent).toContain("until the next checkpoint is installed");
+    expect(fixture.container.textContent).not.toMatch(/auto-validation on/i);
     expect(fixture.container.textContent).not.toContain("Generated fallback");
+
+    const validationTrigger = { ...trigger, validateOnReveal: true } as const;
+    await fixture.render({ annotation: { ...hidden, hideUntil: validationTrigger } });
+    expect(fixture.container.textContent).toMatch(/auto-validation on/i);
+    await fixture.click("Expand annotation");
+    expect(fixture.container.textContent).toContain(
+      "Hidden until the next checkpoint is installed, with auto-validation on",
+    );
 
     await fixture.click("Show now");
     expect(state.save).toHaveBeenCalledExactlyOnceWith({
@@ -239,7 +248,7 @@ describe("chat annotation ownership", () => {
     await fixture.render({
       annotation: {
         ...visible,
-        reveal: { by: "manual", at: note.updatedAt, trigger },
+        reveal: { by: "manual", at: note.updatedAt, trigger: validationTrigger },
       },
     });
     expect(fixture.container.textContent).toContain("Shown manually");

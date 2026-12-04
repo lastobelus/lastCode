@@ -23107,6 +23107,7 @@
   "58abf0f582844166": "Failed to update creator grouping",
   "b2c238387e16b334": ["Resolved ", ["time"]],
   "8e20b5af172d2f89": ["Edited ", ["time"]],
+  "c89eae131096cd80": "OCULTA (VALIDAÇÃO AUTOMÁTICA ATIVADA):",
   "008d077d84135de3": "OCULTA:",
   "179e5ccbdaa3e831": "NOTE:",
   "6140079981f4b58c": "Annotation",
@@ -23136,6 +23137,20 @@
   "d9d6fc32102b7e46": ["A PR nº ", ["number"], " está aberta · verificações pendentes"],
   "4f6199a68ce6c999": ["A PR nº ", ["number"], " está aberta"],
   "2fb289a4caec5011": [["seen"], " de ", ["count"], " instalados · versão atual ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Oculta até a instalação do próximo checkpoint, com a validação automática ativada",
+        "other": [
+          "Oculta até a instalação dos próximos ",
+          0,
+          " checkpoints, com a validação automática ativada"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Oculta ", ["trigger"]],
   "f4c33602759ac74a": "Essa conversa está em execução",
   "a64f36e1c0c123cf": ["Mostrada manualmente em ", ["dateTime"]],

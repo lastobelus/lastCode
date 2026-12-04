@@ -22979,6 +22979,7 @@
   "58abf0f582844166": "Failed to update creator grouping",
   "b2c238387e16b334": ["Resolved ", ["time"]],
   "8e20b5af172d2f89": ["Edited ", ["time"]],
+  "c89eae131096cd80": "DOLD (AUTOMATISK VALIDERING AKTIVERAD):",
   "008d077d84135de3": "DOLD:",
   "179e5ccbdaa3e831": "NOTE:",
   "6140079981f4b58c": "Annotation",
@@ -23008,6 +23009,20 @@
   "d9d6fc32102b7e46": ["PR #", ["number"], " är öppen · kontroller väntar"],
   "4f6199a68ce6c999": ["PR #", ["number"], " är öppen"],
   "2fb289a4caec5011": [["seen"], " av ", ["count"], " installerade · nu ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Dold tills nästa kontrollpunkt installeras, med automatisk validering aktiverad",
+        "other": [
+          "Dold tills nästa ",
+          0,
+          " kontrollpunkter installeras, med automatisk validering aktiverad"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Dold ", ["trigger"]],
   "f4c33602759ac74a": "Den tråden körs",
   "a64f36e1c0c123cf": ["Visades manuellt ", ["dateTime"]],

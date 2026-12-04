@@ -23157,6 +23157,7 @@
   "58abf0f582844166": "Failed to update creator grouping",
   "b2c238387e16b334": ["Resolved ", ["time"]],
   "8e20b5af172d2f89": ["Edited ", ["time"]],
+  "c89eae131096cd80": "AUSGEBLENDET (AUTOMATISCHE VALIDIERUNG AN):",
   "008d077d84135de3": "AUSGEBLENDET:",
   "179e5ccbdaa3e831": "NOTE:",
   "6140079981f4b58c": "Annotation",
@@ -23186,6 +23187,20 @@
   "d9d6fc32102b7e46": ["PR #", ["number"], " ist offen · Prüfungen laufen"],
   "4f6199a68ce6c999": ["PR #", ["number"], " ist offen"],
   "2fb289a4caec5011": [["seen"], " von ", ["count"], " installiert · jetzt ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ausgeblendet, bis der nächste Checkpoint installiert ist, mit aktivierter automatischer Validierung",
+        "other": [
+          "Ausgeblendet, bis die nächsten ",
+          0,
+          " Checkpoints installiert sind, mit aktivierter automatischer Validierung"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Ausgeblendet ", ["trigger"]],
   "f4c33602759ac74a": "Dieser Thread ist aktiv",
   "a64f36e1c0c123cf": ["Manuell eingeblendet: ", ["dateTime"]],
