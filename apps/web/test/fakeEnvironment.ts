@@ -633,6 +633,21 @@ const encodedDescriptor = Schema.encodeSync(ExecutionEnvironmentDescriptor)(
   Schema.decodeUnknownSync(ExecutionEnvironmentDescriptor)(descriptor),
 );
 
+function fixtureHttpResponse(pathname: string): Response | undefined {
+  if (pathname === "/.well-known/t3/environment") return json(encodedDescriptor);
+  if (pathname === "/api/auth/session") {
+    return json({
+      authenticated: true,
+      auth,
+      scopes: AuthStandardClientScopes,
+      sessionMethod: "browser-session-cookie",
+      expiresAt: "2099-01-01T00:00:00.000Z",
+    });
+  }
+  // Snapshot endpoints fall back to the socket, which serves the same fixtures.
+  return /^\/(api|oauth|\.well-known)\//.test(pathname) ? json({}, 404) : undefined;
+}
+
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
@@ -669,19 +684,7 @@ export function installFakeEnvironment(
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
-    if (url.pathname === "/.well-known/t3/environment") return json(encodedDescriptor);
-    if (url.pathname === "/api/auth/session") {
-      return json({
-        authenticated: true,
-        auth,
-        scopes: AuthStandardClientScopes,
-        sessionMethod: "browser-session-cookie",
-        expiresAt: "2099-01-01T00:00:00.000Z",
-      });
-    }
-    // Snapshot endpoints fall back to the socket, which serves the same fixtures.
-    if (/^\/(api|oauth|\.well-known)\//.test(url.pathname)) return json({}, 404);
-    return realFetch(input, init);
+    return fixtureHttpResponse(url.pathname) ?? realFetch(input, init);
   };
   releaseFirstDiscovery();
   return {
