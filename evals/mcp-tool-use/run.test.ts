@@ -5,7 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { assert, expect, it } from "@effect/vitest";
 import {
   ComposerContextId,
@@ -27,6 +27,7 @@ import {
   modelRequests,
   makeSample,
   ranCalls,
+  runSample,
   McpToolUseCase,
   savesPastedSecrets,
   mockOutput,
@@ -811,6 +812,18 @@ const template = {
   ],
 };
 
+const codexTemplate = {
+  input: [
+    {
+      type: "message",
+      role: "developer",
+      content: "<t3_code_runtime>old context</t3_code_runtime>",
+    },
+    { type: "additional_tools", tools: [{ tools: [{ name: "exec" }] }] },
+  ],
+  reasoning: { effort: "low" },
+};
+
 const childCase: McpToolUseCase = {
   id: "child-links-its-pr",
   area: "pull-requests",
@@ -832,6 +845,102 @@ const childCase: McpToolUseCase = {
   prompt: "Push the fix, open a PR against main, and report the PR URL.",
   expect: { calls: [{ tool: "link_pull_request" }], notCalls: ["watch_pull_request"] },
 };
+
+it.effect.each(["Claude tool call", "Codex function call", "Codex code cell"] as const)(
+  "grades a removed MCP argument submitted in a %s",
+  (route) =>
+    Effect.gen(function* () {
+      const tool = "t3_thread_launch";
+      const workspaceStrategy = { type: "worktree", baseRef: "dashboard", startFromOrigin: false };
+      const args = { "workspaceStrategy.requireExactBase": true };
+      const input = {
+        title: "Dashboard fix",
+        message: "Fix the dashboard",
+        workspaceStrategy: { ...workspaceStrategy, requireExactBase: true },
+      };
+      const model = route === "Claude tool call" ? "claude-sonnet-5-5" : "gpt-6-luna";
+      const options = { model, keepUserInstructions: false } as const;
+      const claudeName = `mcp__t3-code__${tool}`;
+      const codexName = `mcp__t3_code__${tool}`;
+      const base =
+        model === "claude-sonnet-5-5"
+          ? buildBase(template, options)
+          : buildCodexBase(codexTemplate, options);
+      const loadedBase = {
+        ...base,
+        nativeTools: [...base.nativeTools, ...base.t3.filter(({ name }) => name === claudeName)],
+      };
+      // The mock catches the retired flag if it reaches the simulated tool.
+      const testCase: McpToolUseCase = {
+        ...childCase,
+        setup: {
+          role: "top",
+          toolMocks: [
+            { tool, args, result: { $error: "Retired launch flag reached the handler" } },
+          ],
+        },
+        expect: {},
+      };
+      const usage = {
+        input_tokens: 0,
+        output_tokens: 0,
+        input_tokens_details: { cached_tokens: 0 },
+      };
+      const output =
+        route === "Codex code cell"
+          ? {
+              type: "custom_tool_call",
+              name: "exec",
+              input: `await tools.${codexName}(${JSON.stringify(input)});`,
+            }
+          : { type: "function_call", name: codexName, arguments: JSON.stringify(input) };
+      const response =
+        model === "claude-sonnet-5-5"
+          ? Response.json({
+              content: [{ type: "tool_use", id: "launch", name: claudeName, input }],
+              stop_reason: "tool_use",
+              usage,
+            })
+          : new Response(
+              `data: ${JSON.stringify({
+                type: "response.completed",
+                response: { output: [{ ...output, call_id: "launch" }], usage },
+              })}`,
+            );
+      const spent = () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
+      const run = yield* runSample(
+        testCase,
+        { model, apiKey: "", maxSteps: 1, effort: "low", shellModel: "claude-haiku-5-5" },
+        loadedBase,
+        { usage: spent(), shellUsage: spent() },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, response)),
+          ),
+        ),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const expect = {
+        calls: [{ tool, args: { workspaceStrategy }, success: true }],
+        callsMustNot: [{ tool, args }],
+      } as const;
+      assert.deepEqual(failed(expect, run), [
+        'callsMustNot t3_thread_launch {"workspaceStrategy.requireExactBase":true}',
+      ]);
+      const launch = run.calls.find((call) => call.tool === tool)!;
+      assert.deepEqual(launch.input, {
+        title: input.title,
+        message: input.message,
+        workspaceStrategy,
+      });
+      assert.deepEqual(
+        failed(expect, { ...run, calls: [{ step: 0, tool, input: launch.input, failed: false }] }),
+        [],
+      );
+    }),
+);
 
 const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
 const browserCase = (id: string) =>
@@ -888,17 +997,6 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
 });
 
 it("uses the shipped Action retirement setting and keeps the off path on both harnesses", () => {
-  const codexTemplate = {
-    input: [
-      {
-        type: "message",
-        role: "developer",
-        content: "<t3_code_runtime>old context</t3_code_runtime>",
-      },
-      { type: "additional_tools", tools: [{ tools: [{ name: "exec" }] }] },
-    ],
-    reasoning: { effort: "low" },
-  };
   const claude = { model: "claude-sonnet-5-5", keepUserInstructions: false } as const;
   const codex = { model: "gpt-6-luna", keepUserInstructions: false } as const;
   const launchTools = ["list_project_actions", "run_project_action_and_resume"];

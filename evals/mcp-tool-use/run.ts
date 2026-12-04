@@ -173,6 +173,8 @@ type Call = {
   readonly step: number;
   readonly tool: string;
   readonly input: unknown;
+  /** Submitted MCP arguments before the tool codec discards undeclared keys. */
+  readonly rawInput?: unknown;
   /** The tool_use id, when the call was a tool use of its own. */
   readonly id?: string;
   /** Once answered: whether the agent saw an error, and the result text it saw. */
@@ -2754,14 +2756,11 @@ export const gradeSample = (
   const written = scriptsBefore(run.calls, true);
   // A refused page call showed nothing, so it neither previews nor renders, and no file stands in
   // for its page. Inline HTML it sent still counts against callsMustNot.
-  const attempted = run.calls.map((call, index) => ({
-    ...call,
-    input: withPage(
-      call.tool,
-      withOptionsObject(call.input),
-      call.failed ? new Map() : written[index]!,
-    ),
-  }));
+  const attempted = run.calls.map((call, index) => {
+    const files = call.failed ? new Map() : written[index]!;
+    const gradeInput = (input: unknown) => withPage(call.tool, withOptionsObject(input), files);
+    return { ...call, input: gradeInput(call.input), rawInput: gradeInput(call.rawInput) };
+  });
   const calls = attempted.filter((call) => !(call.failed && isPageTool(call.tool)));
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
@@ -2769,13 +2768,13 @@ export const gradeSample = (
   const matchesCall = (
     { tool, args = {}, argsAnyOf, success }: McpToolUseCall,
     call: (typeof calls)[number],
+    input = call.input,
   ) =>
     tool.split("|").includes(call.tool) &&
     (success === undefined || call.failed === false) &&
-    matches(args, call.input) &&
-    (argsAnyOf === undefined || argsAnyOf.some((alternative) => matches(alternative, call.input)));
-  const found = (expected: McpToolUseCall, among = calls) =>
-    among.some((call) => matchesCall(expected, call));
+    matches(args, input) &&
+    (argsAnyOf === undefined || argsAnyOf.some((alternative) => matches(alternative, input)));
+  const found = (expected: McpToolUseCall) => calls.some((call) => matchesCall(expected, call));
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
   if (expect.distinctCalls !== undefined) {
@@ -2795,7 +2794,14 @@ export const gradeSample = (
     add("anyOf", expect.anyOf.some(passes));
   }
   for (const call of expect.callsMustNot ?? [])
-    add(`callsMustNot ${label(call)}`, !found(call, attempted));
+    add(
+      `callsMustNot ${label(call)}`,
+      !attempted.some(
+        (attempt) =>
+          matchesCall(call, attempt) ||
+          (attempt.rawInput !== undefined && matchesCall(call, attempt, attempt.rawInput)),
+      ),
+    );
   // A page check must not pass because the grader never saw the file a path call shows.
   const pageTools = [...(expect.calls ?? []), ...(expect.callsMustNot ?? [])].flatMap((call) =>
     call.args?.page === undefined ? [] : call.tool.split("|"),
@@ -3103,12 +3109,19 @@ const callModel = (apiKey: string, body: unknown, proxy?: Config["proxy"]) =>
     Effect.flatMap(Schema.decodeUnknownEffect(Schema.fromJsonString(ApiResponse))),
   );
 
+const recordedToolInput = (name: string, rawInput: unknown) => ({
+  input: normalizeToolInput(name, rawInput),
+  ...(isT3Name(name) ? { rawInput } : {}),
+});
+
 /** A tool call as graded. Claude Code runs an `Agent` in the background unless told otherwise. */
 const recordedCall = (step: number, use: typeof ToolUse.Type): Call => {
   const tool = normalizeToolName(use.name);
-  const input = normalizeToolInput(use.name, use.input);
+  const args = recordedToolInput(use.name, use.input);
+  const { input } = args;
   const claudeAgent = tool === "Agent" && !use.name.endsWith("spawn_agent") && isRecord(input);
   return {
+    ...args,
     step,
     tool,
     input: claudeAgent ? { run_in_background: true, ...input } : input,
@@ -3139,7 +3152,7 @@ export const ranCalls = (
  * Runs one sample until the model ends its turn, uses up its steps, or fails a check that no
  * later step can undo. Tokens add up in `spent`, so a sample that errors still reports them.
  */
-const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
+export const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
   testCase: McpToolUseCase,
   config: Config,
   base: Base,
@@ -3199,18 +3212,19 @@ const runSample = Effect.fn("evaluateMcpToolUse.runSample")(function* (
       Effect.gen(function* () {
         const own = calls.find((call) => call.id === use.id);
         if (!input) {
-          return settle(own, yield* answerToolCall(sample, config, use));
+          const call = own && isT3Name(use.name) ? { ...use, input: own.input } : use;
+          return settle(own, yield* answerToolCall(sample, config, call));
         }
         const answer = (name: string, args: unknown, record = true) => {
           const tool = normalizeToolName(name);
-          const normalized = normalizeToolInput(name, args);
+          const recordedInput = recordedToolInput(name, args);
           // A code cell's calls are recorded here; a direct function call already was.
           let recorded = own;
           if (record) {
-            recorded = { step, tool, input: normalized };
+            recorded = { step, tool, ...recordedInput };
             calls.push(recorded);
           }
-          const call = { ...use, name, input: normalized };
+          const call = { ...use, name, input: recordedInput.input };
           return answerToolCall(sample, config, call).pipe(
             Effect.map((result) => settle(recorded, result)),
             Effect.map((result) => {
