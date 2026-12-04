@@ -598,6 +598,10 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
     send,
   };
   const pictureInPictureWindow = {
+    on: vi.fn(),
+    off: vi.fn(),
+    isVisible: () => true,
+    isMinimized: () => false,
     isDestroyed: vi.fn(() => destroyed),
     once: vi.fn((event: string, listener: () => void) => {
       listeners.set(event, listener);
@@ -693,6 +697,9 @@ describe("PreviewManager", () => {
             }
             return found;
           });
+        const unexpectedBrowserHostCall = () => {
+          throw new Error("Unexpected browser host access in download test.");
+        };
         const manager = yield* PreviewManager.make.pipe(
           Effect.provideService(FileSystem.FileSystem, { ...fs, exists }),
           Effect.provide(
@@ -700,6 +707,15 @@ describe("PreviewManager", () => {
               layerEnvironment,
               layerBrowserSession,
               Layer.mock(DesktopBrowserHost.DesktopBrowserHost)({
+                setRootFactory: () => {},
+                reserveTab: unexpectedBrowserHostCall,
+                releaseReservation: unexpectedBrowserHostCall,
+                registerPopup: unexpectedBrowserHostCall,
+                surfaceResponse: unexpectedBrowserHostCall,
+                setPresentation: unexpectedBrowserHostCall,
+                setMainWindow: unexpectedBrowserHostCall,
+                setPictureInPictureWindow: unexpectedBrowserHostCall,
+                setBackgroundThrottling: unexpectedBrowserHostCall,
                 attach: () => {},
                 detach: () => {},
                 setShown: () => {},
@@ -2126,6 +2142,10 @@ describe("PreviewManager", () => {
             .mockReturnValueOnce(second.promise);
           const hostThrottling = vi.fn();
           yield* manager.setMainWindow({
+            on: vi.fn(),
+            off: vi.fn(),
+            isVisible: () => true,
+            isMinimized: () => false,
             isDestroyed: () => false,
             once: vi.fn(),
             webContents: { setBackgroundThrottling: hostThrottling },
@@ -2241,6 +2261,10 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_capture_throttling_1", 41);
         yield* manager.registerWebview("tab_capture_throttling_2", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: { setBackgroundThrottling },
@@ -2278,6 +2302,10 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_capture_throttling_failure");
         yield* manager.registerWebview("tab_capture_throttling_failure", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: { setBackgroundThrottling },
@@ -2328,6 +2356,10 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_shutdown");
         yield* manager.registerWebview("tab_shutdown", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: (event: string, listener: () => void) => windowEvents.set(event, listener),
           webContents: { setBackgroundThrottling: vi.fn() },
@@ -2400,6 +2432,10 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_replaced_window_close");
         yield* manager.registerWebview("tab_replaced_window_close", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn((event: string, listener: () => void) => {
             if (event === "closed") closeFirstWindow = listener;
@@ -2407,6 +2443,10 @@ describe("PreviewManager", () => {
           webContents: { setBackgroundThrottling: firstWindowThrottling },
         } as never);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: { setBackgroundThrottling: replacementWindowThrottling },
@@ -2446,6 +2486,10 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_window_close_recording", 42);
         yield* manager.registerWebview("tab_window_close_race", 43);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn((event: string, listener: () => void) => {
             if (event === "closed") closeMainWindow = listener;
@@ -2472,6 +2516,10 @@ describe("PreviewManager", () => {
         expect(grants).toEqual([{}]);
 
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: { setBackgroundThrottling: replacementWindowThrottling },
@@ -2507,6 +2555,10 @@ describe("PreviewManager", () => {
         yield* manager.createTab("tab_window_close_warmup");
         yield* manager.registerWebview("tab_window_close_warmup", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn((event: string, listener: () => void) => {
             if (event === "closed") closeMainWindow = listener;
@@ -2658,6 +2710,10 @@ describe("PreviewManager", () => {
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: mainWebContents,

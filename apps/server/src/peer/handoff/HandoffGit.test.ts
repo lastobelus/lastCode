@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
 
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -439,10 +440,32 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
   it.effect("runs no repository hooks, and its undo keeps a branch someone moved since", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const home = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-handoff-home-" });
+        const globalHooks = path.join(home, "hooks");
+        const sentinelHook = path.join(globalHooks, "post-checkout");
+        const sentinel = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
+        yield* fileSystem.makeDirectory(globalHooks);
+        yield* fileSystem.writeFile(sentinelHook, sentinel);
+        yield* fileSystem.chmod(sentinelHook, 0o755);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            vi.stubEnv("HOME", home);
+            vi.stubEnv("GIT_CONFIG_GLOBAL", path.join(home, "gitconfig"));
+            vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+          }),
+          () => Effect.sync(() => vi.unstubAllEnvs()),
+        );
+        yield* sh(home, ["config", "--global", "core.hooksPath", globalHooks]);
+        assert.equal(yield* sh(home, ["config", "--global", "core.hooksPath"]), globalHooks);
+
         const handoff = yield* HandoffGit.HandoffGit;
-        const { laptop, box, outDir } = yield* repos;
+        const { root, laptop, box, outDir } = yield* repos;
         yield* workOnLaptop(laptop);
         const packed = yield* handoff.pack({ cwd: laptop, handoffId: "h7", outDir });
+        const fixtureHooks = path.join(yield* fileSystem.realPath(root), "box-hooks");
+        yield* sh(box, ["config", "--local", "core.hooksPath", fixtureHooks]);
         // A checkout hook would run with this machine's rights on content another one sent.
         const hooks = yield* sh(box, [
           "rev-parse",
@@ -450,17 +473,16 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           "--git-path",
           "hooks",
         ]);
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const ran = path.join(path.dirname(box), "hook-ran");
+        assert.equal(hooks, fixtureHooks, "Git must resolve hooks inside the test fixture");
+        const ran = path.join(root, "hook-ran");
         const hook = path.join(hooks, "post-checkout");
-        yield* fileSystem.makeDirectory(hooks, { recursive: true });
+        yield* fileSystem.makeDirectory(hooks);
         yield* fileSystem.writeFileString(hook, `#!/bin/sh\ntouch "${ran}"\nexit 1\n`);
         yield* fileSystem.chmod(hook, 0o755);
 
         const applied = yield* handoff.apply({
           repoRoot: box,
-          worktreePath: path.join(path.dirname(box), "box-worktree"),
+          worktreePath: path.join(root, "box-worktree"),
           handoffId: "h7",
           bundlePath: packed.bundlePath,
           branch: packed.branch,
@@ -474,6 +496,7 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         yield* sh(box, ["update-ref", "refs/heads/fix/login", moved]);
         yield* applied.undo;
         assert.equal(yield* sh(box, ["rev-parse", "fix/login"]), moved);
+        assert.deepEqual(yield* fileSystem.readFile(sentinelHook), sentinel);
       }),
     ),
   );
