@@ -18,6 +18,8 @@ export type ThreadHistoryRangeRequest = {
   readonly detach?: boolean;
   /** Load the newest unloaded rows of the gap before this row. */
   readonly gapSeamItemId?: string;
+  /** Load from the top stretch even when a lower gap exists. */
+  readonly fromTop?: true;
 };
 
 export type ThreadHistoryHandler = {

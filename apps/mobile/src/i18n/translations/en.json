@@ -1,7 +1,6 @@
 {
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
-  "e059497cb4d3306a": ["Thread on ", ["machine"]],
   "921d084f1108785b": "Machine",
   "246f4ced8ab2303e": "Fetch base branch",
   "3086508951da85a5": "Check out files",
@@ -1918,6 +1917,146 @@
       }
     ]
   ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
   "d0318fa3dbd215cf": [
     [
       "attachments",
@@ -2523,6 +2662,10 @@
   "bbb06b41a032f146": "Running subagents",
   "62d0b7045746d0a3": "Time and status",
   "064952735a6b1186": "Spacer",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "c2c58c0234355f79": "Subagent",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "Compacting before the cache expires…",
   "01072a167f10eb08": "Compacting…",
   "cd7b04b6cf312a8e": "Auto-compacted before cache expiry",
@@ -2602,7 +2745,10 @@
   "c987a6d0235cc6c4": "This device can't reach T3 Connect",
   "8f820ec6dbabefd2": ["This device can't reach ", ["host"], "'s tunnel"],
   "5ec39810fe974f5c": ["T3 Connect could not reach ", ["host"], "'s tunnel"],
-  "51ae508ed80acee6": ["T3 Code on ", ["host"], " did not accept this device"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": ["T3 Code on ", ["host"], " did not answer"],
   "bb54c41bcdcd711b": [
     "On ",
@@ -2659,15 +2805,25 @@
   "886730f4461ac81a": "A VPN, firewall, or ad blocker on this device can block T3 Connect.",
   "78e71c35396e1200": "A VPN, firewall, or DNS filter on this device can block the tunnel.",
   "1a91e028fcc66d25": "Try another network, or add a direct route such as a Tailscale address.",
-  "a13e24621d73dee1": [
-    "This device's sign-in to ",
+  "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
     ["host"],
-    " expired or was revoked. Pair it again with a new pairing link from ",
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
     ["host"],
-    "."
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
   ],
   "af6e26f55b8534f4": ["Make sure T3 Code is running on ", ["host"], "."],
-  "908211dc25baaa25": "Retry. If it keeps failing, copy the diagnostics.",
   "d794ec1b0592d85a": "This device",
   "febd60fc49e52e52": [["host"], " tunnel"],
   "77cf0dd437e97fc8": ["T3 Code on ", ["host"]],
@@ -2798,6 +2954,7 @@
   "27a6b1d0f7d6626c": "New thread",
   "65a50986c7272583": "Read-only",
   "9de35f14a75f98a8": "You have control",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "Agent has control",
   "d7e20b83b8345d80": "Another viewer has control",
   "19dd7c79d1e9f4bd": "Watching",
@@ -3191,6 +3348,39 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "Linked archive status",
+  "7fecd7c77c5bf734": "No linked machines to check for this thread",
+  "29a7db6b2fe1459b": "Retry archive",
+  "d2f7ebad236077a5": "Retry restore",
+  "356710416286ff44": "Also archive threads you’ve written in, and their child threads",
+  "d83b5f3a9fe1d145": "If a linked machine hasn’t finished, check or retry it in Archived threads → Linked archive status.",
+  "d99136a4ca38b013": "Access denied",
+  "ef47c63b0e3dfad6": "Update this machine to review its threads",
+  "999ed2d945af36a0": "No longer linked",
+  "8334b6f35fa0ba28": "Link now reaches a different machine",
+  "81ace0ac2d60443f": "Archive choices changed",
+  "2e64cc90d4775007": "Pending",
+  "ef9d8dfb2af74ca5": "Blocked",
+  "75a6bdec5d1f4eb2": "Needs review",
+  "512c0fd8ae5f4b68": "Archived",
+  "e77628b16b240545": "Restored",
+  "3da73251e71a30f9": "Archive",
+  "30acc752519ca54c": "Send now",
+  "5a880d5a7ba95979": "Skip compaction and send",
+  "d66108db9bc55611": "Move command to front",
+  "c42b42d5e30a0e5b": "Apply goal (may stop turn)",
+  "4fef0e5207bd5a12": "Request send after startup",
+  "5e0e283de648f186": "Current turn needs input",
+  "1d71de619ed453a1": "Preparing worktree",
+  "5fa69daed7481765": "Current turn starting",
+  "2e0aa10d69c720d1": "Current turn running",
+  "4e02f974ba9ee999": "Provider can't steer the current turn",
+  "0b796045ebca55cf": "Current turn finishing",
+  "f9bd4a69092f25b6": "Queue on hold",
+  "26690e6582440adc": "Waiting to start",
+  "fd117ab71018b980": "Just queued",
+  "df7fdfaf0c99e003": ["Queued for ", ["duration"]],
+  "5af7323b1455e9c8": "Delivery requested",
   "a338ec1b5745c745": [["count"], "s"],
   "416268289fa2ef0f": [["count"], "m"],
   "87bf9917a9349f91": [["hours"], "h ", ["minutes"], "m"],
@@ -3223,11 +3413,9 @@
   "94e485621988ab44": ["Path: ", ["path"]],
   "ff56417bdb195448": ["Environment: ", ["environment"]],
   "d4c2ae84e841347e": ["This removes ", ["count"], " grouped project entries."],
-  "883dcb0264d65bf1": "Those threads and any archived threads are deleted from T3 Code. Provider sessions are kept.",
-  "f8991a490732b907": "Any archived threads are deleted from T3 Code. Provider sessions are kept.",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "This removes only the project entries, not the files on disk.",
   "35dbd4fa0d95b57e": "Other entries in this grouped project are unaffected.",
-  "0e54bead1984a4c7": "This action cannot be undone.",
   "fc2ffe5f298d89fa": "This environment session is no longer valid (invalid_credential). Refresh the page or quit and reopen T3 Code.",
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
@@ -3349,6 +3537,67 @@
   "0a85b907cb9dc873": "Done",
   "7648cd8201317d85": "Failed",
   "cfc3f175863ddf0f": "Stopped",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "These temporary projects and their thread histories will be deleted. Their folders and files will stay on disk. Unarchiving won't restore them.",
+  "d35e15e79ab8b8eb": "Untitled thread",
+  "5ecf4ad2b003c0c6": "Keep open",
+  "a64bf8a49e0b84ca": "Working",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "You wrote in this thread",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "Threads marked Archive will be archived. Any still working will stop, and their pending approvals and queued messages will be canceled.",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "Threads on linked machines will stay open.",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "Archive threads",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "Nothing to review on this machine",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": ["Loading ", ["provider"], " plugins"],
   "51922e4821d3a5fd": ["Starting ", ["provider"], " MCP servers"],
   "c357fbf49a743a2a": ["Loading ", ["provider"], " hooks"],
@@ -3448,6 +3697,21 @@
   "b194c0c461e28712": ["Feedback sent to OpenAI.\n\nThread ID: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Could not send feedback to OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "An error occurred.",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "0311ad49db915a1c": "Repositories",
   "ffb70d35dc17a8fa": "Choose repositories",
   "3b547051bce84063": "No repositories",
@@ -3663,6 +3927,8 @@
   "83d4b58f3b272668": "Voice recordings are limited to five minutes.",
   "e5dd1bc7e06d05c5": "Could not send microphone audio.",
   "2aa7bc5b038bc9b2": "Could not finish live transcription.",
+  "349269a196f4f10e": ["Codex rate-limited (", ["progress"], ") · ", ["duration"], " retry delay"],
+  "2df72e1a2d7b1fdc": "Codex's model provider is rate-limiting requests (HTTP 429).",
   "35bce3e0c031e2f9": "Context compaction failed",
   "e6f8df86f9a695b1": "Context compaction stopped",
   "9993eae2878cea04": "Compacting context",
@@ -5704,6 +5970,14 @@
   "41368b7c175d0079": "Open or share attachment",
   "ccf2eaa2a0d8c2af": "Attachment unavailable. Reconnect and try again.",
   "d0014927278c92ef": "Source",
+  "15594e98b4702a92": "Check read permission for the source and selected machines, or remove this reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
+  "f9c26ab7f31b864b": "Thread",
+  "f966c20ff2e9ff3a": "Source",
+  "e796c428f6934b8b": "Availability",
   "88e62b27bfc8fb32": "draft",
   "0fd616f271df36e3": "open",
   "d373676784a91203": "closed",
@@ -5718,7 +5992,6 @@
   "b75ae5933cbf7748": "Styles",
   "034d9f50add4b39b": "File",
   "2b4bba10fa47d233": "Path",
-  "f9c26ab7f31b864b": "Thread",
   "c14ef1651db95d7f": "Open thread",
   "9387a8d2fa579d7d": "Machine",
   "4430660a0919afca": "Skill",
@@ -5887,7 +6160,6 @@
   "e9425ec49c42b470": "Thought",
   "7e2c9d593ebbeb07": [["path"], " +", ["count"], " more"],
   "571efb12978c1c17": ["Context compacted after ", ["age"], " idle"],
-  "c2c58c0234355f79": "Subagent",
   "812f4df4864ba0f4": "Command",
   "2f7cc468e7ae06d8": ["Changed ", ["fileName"]],
   "d4471bc42477dbff": "Searched the web",
@@ -6034,6 +6306,10 @@
   "78d84dfb70888176": "The environment request failed.",
   "7ecfc36e54bf413d": "That message already started. Your edit is back in the composer.",
   "0bb45e49433354bd": "That message already started, so the edit was discarded.",
+  "9fd11a45bfe51f12": "Stopping all previews and processes…",
+  "e1f6ed4e2f930189": "All previews and processes stopped",
+  "847f42590c95b622": "Could not confirm previews and processes stopped",
+  "7c02129844ddc56a": [["count"], " stopping"],
   "463fcb12d9b63828": "Could not apply model selection",
   "7e29ccd5cb6fa639": ["This model pick was not saved. ", ["detail"]],
   "e2255e49d1938b75": "This server does not support file attachments.",
@@ -6339,6 +6615,22 @@
   ],
   "d11234c744676a1e": ["Show ", ["label"]],
   "7a1900b7ac10f58e": ["Open ", ["label"]],
+  "ff492a8b7bef5c9f": "its machine",
+  "c487703f49108958": [
+    "Attached thread unavailable. Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "31dec52c55b34010": [
+    "Attached thread unavailable. Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "e983e87b319623de": [
+    "Attached thread unavailable. Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "7c2deafa0f649acf": [
     "Remove attachments from the draft before restoring this message. Messages can contain at most ",
     ["max"],
@@ -6434,6 +6726,21 @@
       }
     ]
   ],
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "452f59906fb9d03b": "Add a message",
   "bbc3826324ee9807": "A queued message cannot be left empty.",
   "42e35a6d1296e101": "Too many attachments",
@@ -6450,6 +6757,7 @@
   "bec1ad1f8e0c8823": "Your edit is still in the composer.",
   "38e12614234123c2": "It may have already started. Your edit is still in the composer.",
   "6523120a122f473a": "Too much context",
+  "2bc2042ad0d9099f": "Attached thread unavailable",
   "13e193600720c760": "Side chat not started",
   "41eefa9664feb838": "Ask a side question",
   "a2d531704cf91055": ["Type the question after ", ["command"], ", then send it."],
@@ -6623,7 +6931,9 @@
   "d17f0d32825215a6": "Newest first",
   "fec209115d4b4c5c": "Oldest first",
   "28c0be74dd5fad3b": "Refresh archived threads",
+  "2ed420c2d4519556": ["Restore ", ["title"], " and its archived thread family"],
   "da15b6249d6f5e8c": ["Unarchive ", ["title"]],
+  "51be0c46cbfc88ed": "Restore family",
   "10cef7320fb0d0e9": "Unarchive",
   "51be347f869ce7c8": "Try another search or environment.",
   "4763a31cc2958f08": "Threads you archive will appear here.",
@@ -6631,6 +6941,9 @@
   "e15dec65e9af7991": "No archived threads",
   "ef5fd3138f95f318": "Could not load every archive",
   "26a8e439cedbce61": "Loading archive...",
+  "487572ed0f8e7a6c": "Review",
+  "e45dcf348dd8213e": "This connection cannot change threads.",
+  "dcc89ec4135da5fd": "The conversation family changed. Review the archive confirmation again.",
   "b95d1b796e53bf8f": "Close browser",
   "08155183d8929aa3": "Back",
   "31e04598b19a2d2d": "Address",
@@ -7129,6 +7442,8 @@
   "393214c42bc1b7a0": "This audio could not be played. Try again or save it to open in another app.",
   "8d035762fcba998e": "Table limited to the first 100 rows and 30 columns. Source shows the rest.",
   "f21cba54359bc29e": "The file could not be rendered.",
+  "8ee720af9d54a762": "Preview unavailable",
+  "e84dc5292fbdadf7": "The preview could not be restored. Tap the link to retry.",
   "21737fd15a710fa9": "Open file",
   "d4f11bddd5433567": "File password",
   "bbd1f0ff713dfe01": "Unlock",
@@ -7167,7 +7482,6 @@
   "e97a2d246812a23c": "Image unavailable",
   "d7b9e42894b5f221": "Preparing image preview...",
   "1ab7e046a358fe79": "Environment",
-  "8ee720af9d54a762": "Preview unavailable",
   "39b2599ab56ad7c3": "This file may be missing, unsupported, or unavailable on this environment.",
   "0db4c2630cd8e7d9": "Preparing preview...",
   "4999654db9f660b2": "Back to document",
@@ -7348,6 +7662,21 @@
   "c690eb4cecfe1ee0": "Show threads from every environment",
   "e5680bbaf9f83c44": "Project",
   "95777969dc4e701b": "Show threads from every project",
+  "48d819eee122a20e": "Server update required",
+  "a2412ead2d9184c9": "Could not archive thread",
+  "cd15620d82aebb2b": "The thread could not be archived.",
+  "785b9bf07dac760a": "The archive owner is no longer available. Refresh the thread list before retrying.",
+  "1b38a951c3fdb028": "This thread is persistent. Remove its persistent protection before archiving it.",
+  "d20a11b52a5dd921": "Back",
+  "57a3fc414db4922a": "Review agent",
+  "c11f30de6787dae8": "Ask the agent",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "32ee2d4c0c7933ca": "Review before archiving",
+  "942d37aab93a9c3c": "Review family",
+  "aa503a2e88e7bebd": "Review agent work",
+  "45403e0b093408a9": "Next agent",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
+  "76a79fdd08201548": "Close",
   "a71dbfe78544267d": ["Delete ", ["title"]],
   "3f60320bf9dc8087": "Delete",
   "c9490daa2b447b64": "Discard draft?",
@@ -7362,24 +7691,20 @@
   "4aaff4a18bbcecf1": "Delete",
   "05c448e34ad034e3": "Could not delete pending task",
   "12a912f709be37d3": "The pending task could not be removed.",
-  "cd15620d82aebb2b": "The thread could not be archived.",
   "7ce1b1a6af4ca98c": "The thread could not be unarchived.",
   "88bfd515a4849e8f": "The thread could not be deleted.",
   "aee4f63ebd0a7bc5": "The thread could not be settled.",
   "57e709214d46e57b": "The thread could not be un-settled.",
-  "a2412ead2d9184c9": "Could not archive thread",
   "042e6c3043feea7e": "Could not unarchive thread",
   "909243eceb30cb0f": "Could not settle thread",
   "285a81db1c306669": "Could not un-settle thread",
   "aaf8d3347f250eb2": "Could not delete thread",
-  "e45dcf348dd8213e": "This connection cannot change threads.",
   "00fd39155f15d018": "This environment's server does not support settling yet. Update the server to use Settle.",
-  "1bc98082547bea7b": "This thread is working. Interrupt it first, then try again.",
   "c81f48a1488d2e78": "Delete thread?",
-  "64030fb4a166c441": [
+  "d048b0d28776c264": [
     "“",
     ["title"],
-    "” will be permanently deleted, including its terminal history."
+    "” and any of its subagents, including archived ones, will be deleted; other forks and independent threads are kept. This cannot be undone."
   ],
   "b380e2b9067dce82": "Delete",
   "62665fcc9d0035d5": "Could not undo unpin",
@@ -7486,7 +7811,6 @@
   "39fa04dde0548693": "Edit assignees",
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "29a923a7d62653b4": "closes",
-  "d35e15e79ab8b8eb": "Untitled thread",
   "ef739f0494c3851b": ["Open thread ", ["title"]],
   "76a4114404a71d1e": "Someone",
   "ccb1bd8c7385aa66": "Loading issue",
@@ -7591,6 +7915,7 @@
   "e5303c69b96c06dc": "Review changes",
   "d06b4f34bb41ab30": "Copy PR link or thread",
   "ee6c5844f9bfa854": "Share with guest",
+  "37217296b2d03faf": "Move to project…",
   "338147cdb95ab166": "Continue on another machine",
   "4e5476e3ca5fb3ab": ["New thread · ", ["environment"]],
   "f101ed3586e8039c": "Close command palette",
@@ -7633,6 +7958,7 @@
   "b7dc7d87177ab427": "The project was created but has not reached this device yet. It will appear in the project list once the connection catches up.",
   "f547f83be0bbe900": "Created without a first commit",
   "9311d191093f2b50": ["Could not create the ", ["provider"], " repository"],
+  "3b89afbe41e33667": "Folder path",
   "ea5758af01cd62b9": "Start or reconnect an environment before adding a project.",
   "e0d8f72e5eb2c0a9": [["provider"], " repository"],
   "50202720d8a9c7b6": "Clone from a remote URL",
@@ -7656,6 +7982,9 @@
   "47d6ff1f1ce9259b": "Create project",
   "773b27e0db18f18e": "Add existing project",
   "ba013365eeb16a3c": "Open a folder or clone a repository",
+  "a2b6a9bf7a33afb7": "Change project folder",
+  "e7bd97e7e42f893c": "Choose a workspace folder",
+  "39db243430e8a76e": "Use folder",
   "a0f6a0dbc5d114e1": "A message is still waiting to send from this device. Send or discard it first.",
   "36ece9a6a959f73c": "Could not start the clone.",
   "314c0ce228e82d6e": "Clone destination",
@@ -9292,6 +9621,9 @@
   "e0f68c2e11d6a0a1": "Restarting…",
   "2db0c95613f59c24": "App",
   "18040c4f55f3b533": "Version",
+  "b694104ea13ec147": "Project icons",
+  "e65550d232b06eb0": "Rounded project icons",
+  "68a7d36ec7e4b9cd": "Round favicon corners instead of preserving each icon's original shape.",
   "89607fc089432360": ["Clear cache for ", ["environment"], "?"],
   "439396cf73bd66d6": "This removes offline threads, server metadata, and cached branches for this environment. The saved connection and credentials stay intact.",
   "8c213eeb0e2cd68e": "Clear Cache",
@@ -9385,6 +9717,18 @@
   "10de548c96c85de5": "Return key",
   "06cd6b2977eca575": "Applies to the composer when a hardware keyboard is connected.",
   "2d305326dda2e5da": "System default",
+  "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
+  "6b5c95d1f04eefbe": "Environment pause is not supported by the selected environments.",
+  "27763bbf63ea526a": "Pause to go offline",
+  "045d29bd1deddf9c": "Show environment pause button",
+  "5f147cb22690653f": "Show pause and resume controls on this environment's Connections card.",
+  "8ee83c144379a3eb": [
+    "Applies to ",
+    ["environments"],
+    ". This setting applies to the whole environment."
+  ],
+  "fb103ba375700ac7": "This connection does not have permission to change settings on every selected environment.",
+  "7c785ec68fc205f5": "Saving…",
   "49cdf81a7cacba8c": "Legal",
   "594e7e2af13a8e52": "Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "da0dc475b7661db3": "Tab customization becomes available when there are six sections, including Settings.",
@@ -9576,7 +9920,6 @@
   "3a062e698b951ddc": "Unavailable project",
   "ee4d104c54e60bd3": "Agents",
   "6eefc4a4a2fea182": "Code",
-  "3da73251e71a30f9": "Archive",
   "e0aa6fd386bfdbbc": "New thread each run",
   "2c4a1f91841daf05": "One thread, same conversation",
   "f6073c3a3b8a7b7a": "One thread, fresh session",
@@ -9723,7 +10066,12 @@
     }
   ],
   "ad3fe30b154b130f": "Threads",
+  "94263a5633bbe4cf": "Custom",
   "e6535d88f90039cc": "Inherit",
+  "cb202db1d23c43ae": "Use each environment's automatic cleanup rules.",
+  "f05020f0ca11f238": "Off",
+  "527e9e5118c78ef7": "Disable all automatic worktree and dependency cleanup for this project.",
+  "698c4b66b25c90e8": "Use this project's automatic cleanup rules.",
   "daf7725a67ee91fe": "Use the repository's t3.json, or initialize recursively.",
   "4f2415e4e64f745b": "Recursive",
   "ce56f2b3158d3b23": "Initialize nested submodules too.",
@@ -9741,7 +10089,6 @@
   "4049cded13bd35e9": "Show each paragraph or code block as it completes.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "1a4a8e845b1c3a17": "Select a project with a checkout on a connected environment.",
-  "3df28e6504fad0c4": "Use the filter above to select a connected environment.",
   "8a0d63098b57730b": "Default workspace",
   "87116d3aa4641da2": "Default permissions",
   "6e01051c277edcf0": "Response streaming",
@@ -9776,8 +10123,42 @@
   "cc219dda86f357ab": "Resume interrupted threads after an update or restart.",
   "ed2b58aa84b4ca1c": "Keep awake while agents work",
   "6422aaf10e826a7a": "Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.",
+  "ad35914203cbbcf8": "Automatic worktree cleanup",
+  "0033447e646087ce": "Worktree dependencies",
+  "0aa9a814847ee5cd": "Inactive days",
+  "bb23133af9f75962": "1 to 3650 days",
   "5debd2174f396089": "Selected project checkouts use different values",
   "2e07ac73a545eb58": "Selected environments use different values",
+  "f6349c7bc12ef520": [
+    "Select ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to change this project's dependency cleanup."
+  ],
+  "02fce5a5056b500a": "Update the selected environments to configure project worktree and dependency cleanup.",
+  "4e84af440058cc36": [
+    "Choose updated ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " environments to use dependency cleanup."
+  ],
+  "ad8ab6077a1d2586": [
+    "Update older servers to configure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "3c65f5fcf5915911": "Mixed",
   "373a91e6afc23b7b": [
     "Some settings are managed by ",
@@ -10300,6 +10681,14 @@
   "a931b140eb11a189": "Exited",
   "3dd825618f648e2b": "Error",
   "d541200967925ba0": "Not started",
+  "8882774bede97f94": "Could not cancel Action",
+  "48c399e14eaa7f1e": "The Project Action could not be cancelled.",
+  "6ff344a4a91e4f32": "Could not resume agent",
+  "e0065cfa821079c4": "Could not discard follow-up",
+  "f9fd0ef09698e475": "The interrupted Action follow-up could not be updated.",
+  "5d4b16777d8d0444": "Cancelling…",
+  "9a55179b52dd022d": "Discarding…",
+  "108445da994290ce": "Resuming…",
   "d8253f319a36de54": "ChatGPT token sharing is active",
   "38686ba99bc82e59": "ChatGPT sharing is on",
   "7aa72bb35c3ece19": "Eligible usage uses your ChatGPT plan. Credit settings and limits are managed in ChatGPT.",
@@ -10318,7 +10707,9 @@
   "918cd5477d0c0e9b": "Show full message",
   "9291d0f6e8eeb956": "Photo Library",
   "bff221736dc3a885": "Choose Files",
+  "8952c7b5414527c2": "Add to message",
   "cfa7bb72203c70a8": "Add attachment",
+  "203a1db0f6e55a8e": "Common Prompts",
   "a1959ad320a84f28": "Commands",
   "3625049ca3119da9": "Skills",
   "f7ac5250636f5042": "Mentions",
@@ -10361,6 +10752,51 @@
   "36dae310b3c1b364": "Available after the first message",
   "cd33167e7c49cac0": "This action needs a saved thread.",
   "bd011a70a5d3a000": "Could not pull",
+  "f5367df81d216e89": "The request failed. Try again.",
+  "ddd34bf2e7c3e4f2": ["Resume ", ["environment"]],
+  "9097ff73884fd961": ["Pause ", ["environment"]],
+  "4199451a0f652495": "Reconnect to check whether all work is quiet.",
+  "7c7b341d7d13cd99": "Could not check the environment. Reconnect or try again.",
+  "3d1269852c3ba0d1": "Checking the environment…",
+  "664a291a6ff05ded": "Resuming paused threads",
+  "cd754ae24ec253b7": [
+    "Sending “",
+    ["resume"],
+    "” to the threads that received Pause. Automatic thread wake-ups are back on."
+  ],
+  "391a560ceadf91fa": "Waiting for environment work to finish",
+  "fc0cc18dc51e4c25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ],
+    " remaining"
+  ],
+  "8327e8234ec51e5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " in this pause. You can resume at any time; only threads that got the pause message receive “",
+    ["resume"],
+    "”."
+  ],
+  "627d4f73a016d239": "Message not delivered.",
+  "fde3b1b75b543ad3": "Close",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "a48c9db9a533068d": "Resume",
+  "99d408235cb29c77": "Not paused.",
+  "78061839e2d45797": "All work is quiet. Ready to go offline.",
+  "3fb7792cdaf56507": "Automatic thread wake-ups are held until you resume.",
   "840a2c62208b6191": "Include the conversation",
   "3c1b66a2c683daa3": "Send",
   "931fd6b251190295": "Don't send",
@@ -10396,6 +10832,7 @@
   "8ecb601325fea12b": ["Open ", ["title"]],
   "d9209e3f3cade31a": ["Reload ", ["title"]],
   "12f0890f800baa7a": "Page unavailable",
+  "c057295727f318ca": [["action"], ", queued message ", ["number"]],
   "cbb0ab0547a749c5": "Read only",
   "9240bd2df689ab30": "Read projects and threads. Cannot start, message or change anything.",
   "a6acbdd310cb0a6e": "Link a machine to this environment",
@@ -10601,19 +11038,23 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Switching branch...",
-  "2bc2042ad0d9099f": "Attached thread unavailable",
-  "e0739762afd0b0ff": [
-    "\"",
-    ["title"],
-    "\" is on another machine. Switch back to its machine or remove it from the draft."
-  ],
-  "53224e9bbdc3dd86": [
-    "\"",
-    ["title"],
-    "\" is on another machine. Switch back to ",
+  "3dfcbf0c43b7deb5": "its machine",
+  "870de7af50ee8c77": [
+    "Check that you have read access to ",
     ["owner"],
-    " or remove it from the draft."
+    " and to the machine you're sending to."
   ],
+  "da76e93990788fa3": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to."
+  ],
+  "d9b2cf662eb1af9c": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending."
+  ],
+  "fef9230a39357622": "The reference is still in your draft.",
   "355c1fda8a1cc178": "Could not queue task",
   "5ed58f4bd714f5b2": "The task could not be saved to the outbox.",
   "7787148f1b8bc2dd": "Wait for the project clone to finish.",
@@ -10758,6 +11199,30 @@
       "v": "v"
     }
   ],
+  "d5fd5f56baf253cd": "Prompt still saving",
+  "3e8d6c78185ffb31": "Discard unsaved changes?",
+  "b2b0196ed100a298": "Unsaved changes",
+  "b7134b98f1506d31": "Save your edits first, or close this sheet to discard them.",
+  "2ee32472e6dbc1d2": "Save this prompt before dismissing it.",
+  "0bd470faf10d4936": "Common prompts",
+  "aba0cb084ea3a520": "Search common prompts",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "ebacd801d685ee5a": "Undo",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "ca7ec1adc8753893": ["Insert ", ["title"]],
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "133fea641ae461d1": "New prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "36dbf313e95240ff": "Save prompt",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "aa2d8ae1f3bf073f": "No prompts found.",
+  "7b6cfb86fed9e38e": "Search",
+  "ea1a86e07636334b": "Edit",
+  "63c843a95aca6a76": "Finding common prompts…",
+  "57dcd2f806d27815": "Title",
+  "9a67c89d7eda7994": "Prompt",
+  "3383594cc6c9e207": "Select a prompt to edit.",
   "6000c9d9d237a5f1": "Enter a workspace path",
   "0cd7bc65f49511c7": "Plan saved to workspace",
   "63dd1b5421a581ed": "Could not save plan",
@@ -10901,6 +11366,7 @@
   "2d70e3b344c65591": "The conversation couldn't be displayed",
   "84f4cf2931251360": "Send feedback to decline this request",
   "071b8c1c6ac06f60": "Send a message to decline and redirect the agent",
+  "4cf9f622f256004d": "Workspace folder missing",
   "3931dd33281646aa": "Starting the task…",
   "1e4799a24780496c": "Copy prompt link",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
@@ -10908,7 +11374,10 @@
   "c2cd1abeed1da46d": "Context compaction",
   "202218c66cf95127": "Sent by T3 Code",
   "c37f986818531665": "Edit pending message",
+  "de655c0e00232d70": "Copy original message",
   "de5331276861cb54": "Copy message",
+  "61d3c10d2c2bef65": "The host home directory is unknown. Ask for an absolute file link.",
+  "d42b839c78dce066": "The workspace is unavailable, so this relative file link cannot be resolved.",
   "afe99176d9110617": "Fork from this response",
   "6742616f8bdf1698": [["title"], " fork"],
   "df92dd799e6892c1": "Could not confirm fork",
@@ -10934,6 +11403,7 @@
   "ea335a9d9bd63e36": ["Automation: ", ["summary"]],
   "1594d4e86e1d316e": "Double tap to hide the prompt.",
   "11758500a6495dbb": "Double tap to show the prompt.",
+  "437ec8e933af9bc1": "Copy automation message",
   "db44555e00604086": ["Working for ", ["duration"]],
   "bb39394924cd6ba0": "Couldn't load work. Tap to retry.",
   "30bc625b0f991ee2": [["label"], " (unavailable)"],
@@ -10954,6 +11424,7 @@
   "ded43a280aed9f20": "Open thread",
   "5097fdc4275cdf52": "Automation",
   "7635dd64bbbe10ec": "Open automation",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "9971ae2cae1008af": "Checking status",
   "040125bbae5057f0": "Not a repo",
   "fbbe7bcdb2d3a858": [
@@ -11146,16 +11617,16 @@
   "4fb2612d7b539d95": "Could not resume queue",
   "509a461bc24d0107": "Attachments",
   "a4a5a4c55a65e00d": ["Actions for queued message ", ["number"]],
-  "30acc752519ca54c": "Send now",
   "d6b87a22ba495d54": "Edit",
   "7e1dfa006cfc266b": "Remove",
   "88fd7892a67d9bac": "Opens this message in the composer for editing",
   "79dc8f0e03d92a29": "Editing",
-  "b5e9dcc6e500bf20": ["Send now, queued message ", ["number"]],
   "9ebb6f7648b9bd30": "Queued",
   "2ef0a0cae25e2ffd": "Queue paused",
   "62180f6d3648fd2f": "No messages waiting in this queue.",
-  "d506b798402041ab": "Send now",
+  "e544353b2d8a5979": "Opening…",
+  "f4e6817faebc0e5d": "Dismiss",
+  "9f1563b5c7761ba8": "Could not recover this run.",
   "93588122692ad0be": "Opening thread…",
   "9950fe1527269349": "Environment not added",
   "1ff116090cdf42cb": "Add it to open this thread.",
@@ -11259,6 +11730,16 @@
   ],
   "ad759f5617a56aad": "Its thread is not available yet",
   "2a61b633ec5035a5": "No agents yet",
+  "16b4c53c12aac779": "Choose folder",
+  "73ec94623d406aa9": "Continue without project",
+  "82bae19370780d87": "Check again",
+  "498701a5b08b60f0": "Move thread to project",
+  "fcd156036dc2d6e9": "Could not change the workspace.",
+  "6984eaf8ef935d1e": "Move thread",
+  "0ee67c40e79362f8": "Workspace folder missing",
+  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
+  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
+  "6837963e9a802a65": "Current folder",
   "d78f456d2f703d4b": ["Resumes ", ["date"], "."],
   "d9bd02973d2041d5": ["Reset ", ["date"], "."],
   "08dda9f2f412fd4b": ["Resets ", ["date"], "."],
@@ -11318,6 +11799,16 @@
   "a30f05c0c2a88f23": ["Failed to connect to ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " is not connected"],
   "62ded9fcbceb5b7b": [["name"], " (guest)"],
+  "12047c170c0667e5": "Incoming message",
+  "508e313cc87522f0": [["preview"], ". ", ["attachments"]],
+  "8d00fc415b4304ba": ["Summarizing. ", ["preview"]],
+  "07ba64a85b6659a0": "Collapse message.",
+  "ced060171976cfcf": "Expand to read the full summary or original message.",
+  "19a04743a0c051ad": "Expand to read the original message.",
+  "8bb63bb2ffc21feb": "Hide original message",
+  "775e7be94f3ceff2": "Show original message",
+  "99edf3e32ce768f4": "Hide original",
+  "5cd3ae630e2f8c9a": "Show original",
   "e89422a28c0fd585": "The shared content is no longer in the inbox.",
   "b0a1dc7cdfcb3222": "Server attachment support is still loading.",
   "d8a3d4a23e206230": [
@@ -11374,11 +11865,14 @@
   "f2c2d92538d121a6": "Failed",
   "9a8534c8e2ca9b28": "Limited",
   "52faf41995975ee3": "Done",
+  "33db9717f03232b4": "Unread",
   "ceaaa8a697aee9fd": "Goal",
   "768276567a03861e": "Settle",
   "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
   "d49a2e7210b8429e": "Archive",
+  "64be0eb1323e1e16": "Retry",
+  "d5a370c1b2c7f1f9": "Keep worktree",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
     [
@@ -11417,6 +11911,24 @@
   "212c7a5ff1b4dcb4": "Collapses the settled threads.",
   "09c38219cc596953": "Expands the settled threads.",
   "e7de49df44a55333": "Discard",
+  "12baf3bb9e05b579": "Action",
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
+  "f8dece01a9ee9858": "This failed archive changed. Review the conversation before retrying it.",
+  "19111dd784d328e6": "This failed archive changed. Review the conversation before dismissing it.",
+  "0b428c85a684f98a": "Could not update persistent thread",
+  "55521f2600d7ae59": "The persistent thread could not be updated.",
+  "171d2709f350ac24": "Could not stop all previews and processes",
+  "8c4b27c0f7d64f49": "The previews and processes could not be stopped.",
+  "8da87104721a1055": "Could not retry worktree cleanup",
+  "e397910fc962d72b": "The worktree cleanup could not be retried.",
+  "706a89993f8b8654": "Keep worktree?",
+  "9de34938feef3f95": [
+    ["product"],
+    " will stop trying to remove this worktree. You can remove it manually later."
+  ],
+  "98c9441264655863": "Cancel",
+  "69919bdf2472ecf7": "Could not keep worktree",
+  "2f22cc3b8b7ffbf5": "The worktree cleanup could not be dismissed.",
   "4eee0e126aaba815": "Dismiss Woke notification",
   "3b5b5a99c61ce092": "Woke",
   "eb9aaa1c6dc69dd7": [["label"], " (", ["count"], ")"],
@@ -11426,7 +11938,6 @@
   "2e185af8a72e4ed3": "Sends when the environment reconnects. Opens the task for editing. Swipe left to delete.",
   "9391c14f43d2300f": "Waiting to sync",
   "9842880493c5d4b3": "Waiting",
-  "a64bf8a49e0b84ca": "Working",
   "9b51a3499fc09585": "Custom…",
   "44cce1ae2a0c6181": "Arrange threads…",
   "08a29ac62ed7b44d": "Unpin",
@@ -11437,8 +11948,10 @@
   "675a7f43fe2f3eea": "Rename",
   "9d28d58651b90271": "Mark unread",
   "be9c6f9e4e9bd781": "Turn into project",
+  "da1ec0dce02afe42": ["Cancel ", ["actionName"]],
   "646a8bc95b317f8c": "Copy thread",
   "90b4f7b247511d54": "Copy thread ID",
+  "212acd0557abc175": "Stop all previews & processes",
   "ac0e7f48d9a9bd7e": "Snooze",
   "76381aba1fa60acd": "Try copying this thread again.",
   "feb74aaaa671c005": "That snooze time has passed. Choose another time.",
@@ -11456,11 +11969,24 @@
   "612d4933262f05d8": "Opens the thread. Swipe left to settle.",
   "b24786c2d168ef2b": "Opens the thread. Swipe left for settle and snooze actions.",
   "b457763e63509c34": ["Choose when to snooze ", ["title"]],
+  "037d64439e9a3b26": ["Retry archive ", ["title"]],
   "898d04352debc06e": "Opens the thread",
+  "1118a0e1ee025987": "Opens the thread. Swipe left for wake and retry archive actions.",
+  "e9ced256d3ed42bb": "Opens the thread. Swipe left for wake and archive actions.",
+  "792776d457271655": "Opens the thread. Swipe left for un-settle and retry archive actions.",
+  "58861367f0733a65": "Opens the thread. Swipe left for un-settle and archive actions.",
+  "292ec3e76251f750": "Opens the thread. Swipe left for settle and retry archive actions.",
+  "9c919e825dee407a": "Opens the thread. Swipe left for settle and archive actions.",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
+  "ffde9f28db3a5bd9": "Thread unavailable. Long-press for worktree recovery actions",
+  "f66a00c4f290d183": "Persistent thread. Long-press to disable persistence",
   "a94f4f487f873c7c": "Draft",
   "79e1c2414afe8ab5": "Sends on reconnect",
   "b0ee53f27b5d15c8": ["New thread on ", ["branch"]],
   "ab1555e69ea98628": "New thread on branch",
+  "edd144ee5929d2fc": [["action"], " (disable persistence first)"],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
   "b5c3f1ccd2e94ddb": "You:",
   "94b8ad6efba40687": "Agent:",
   "b88b311fbef74019": "Supervised",
@@ -11471,6 +11997,14 @@
   "9fcf43f2644e7fe9": "Supported providers approve routine actions; others still ask.",
   "782f53e41d8cb118": "Full access",
   "6420d1b544e25bc0": "Allow commands and edits without prompts.",
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "d80c94b6e3daa949": "Deleting",
+  "57d4035a581a2fbd": "Needs Approval",
+  "1fa6718f54a57470": "Awaiting Input",
+  "1906b580fc086ade": "Connecting",
+  "e8cf9530c4cbb6c4": "Error",
+  "6268469827bc3657": "Plan Ready",
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Provider-managed agent",
   "3c857a9759c68dc6": "Regenerating…",
@@ -11528,6 +12062,8 @@
   "b93a0fc300745519": "Could not sync messages",
   "31bba4f1e8eedc76": "Syncing messages…",
   "df4264a13829e7f0": "Loading messages…",
+  "c9be47a5382f01c5": "Archive (update server first)",
+  "097bc150a0c768a0": "Dismiss archive failure",
   "99176868269d7231": "More",
   "d45dc451f6f567a2": "Arrange",
   "ed12ae36a17a12b7": [
@@ -11552,6 +12088,9 @@
   "fc03ea4f0b8998b7": "Same as /side",
   "1569c234ac53787a": "Start a fresh session",
   "1dababaacd5f2de7": "Pull requests are unavailable for this project.",
+  "9ae6e7372c6272c1": "Type at least two characters to search more threads.",
+  "226ffa3a8205dbce": "Some environments could not be searched. Results may be incomplete.",
+  "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
   "4c363d865e9f082e": "Choose a project",
   "3b9a568cd929340c": [
     [
@@ -12089,6 +12628,30 @@
   "ae256243ff39801c": "A workflow ties agents, code, schedules and questions to you into one run that survives restarts. Write one on your computer, under Workflows, then Definitions.",
   "4a5656545d7afcc7": "All kinds",
   "4ac409f8bf70ce6e": "Other",
+  "8de9bc82928420cc": "Thread tags on this device",
+  "cd5534e544f8db6c": "Tags button in thread header",
+  "c46a12e0dbb45c1a": "Add and remove this thread's tags from the header. Turning this off keeps tags.",
+  "c4e9525566df1c65": "Sidebar tag filter",
+  "7abf3853cc4190e9": "Filter threads by tag. A parent tag also shows its nested tags. Turning this off shows the full list and keeps tags.",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
+  "03b2c76d954826ef": "Thread tags",
+  "861a6e21a86d725d": "Filter by tag",
+  "aa2cef02fa5b9b59": "Search tags",
+  "c22b4549c50064c8": "Clear tag search",
+  "a05fca9b64b5028d": "Find or add a tag",
+  "2fc54e939a5b333f": "Find a tag",
+  "fc43bbcca0a8829f": ["Remove #", ["tag"]],
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "9f4df12005584ef5": "Loading tags…",
+  "c75e01e5485ac67b": "No matching tags.",
+  "64ad0290dcb34802": "No tags yet.",
+  "015376536340cb74": ["#", ["tag"], " and nested tags"],
+  "83272dc8934f2ce8": "Clear tag filter",
+  "96d29102aa9cd7c9": "Could not search every connection. Results may be incomplete.",
+  "6cb049118fad473a": "Finding threads…",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "76fb70f5a527746c": "No threads with this tag.",
+  "0329fab4b2274e62": "Could not load tags from every connection. This list may be incomplete.",
   "1cddd78588e82fc5": "Chats",
   "e680f3baa388d993": "Search issues",
   "f86e230035fbc5eb": "Filter issues",
@@ -12275,10 +12838,41 @@
   "ff4857d648aecb3d": "Connect",
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " for ", ["project"]],
   "08cbda46f4044edb": "Not bound",
+  "870be729cc9be853": "Automatic",
+  "e065e598dfb7657e": ["Use free local capacity, otherwise defer to ", ["host"], "."],
+  "db32e819087237f3": "Always local",
+  "39e0185db588f0b7": ["Wait for local capacity before running ", ["check"], "."],
+  "a2990d58695f45b2": [["host"], " only"],
+  "b41e47ad38022656": ["Skip local ", ["check"], " and use ", ["host"], " checks."],
+  "60976a57d38884ae": "Concurrent CI runs",
+  "a5450267001ff7fb": ["Automatic defers to ", ["host"], " when busy; explicit local runs wait."],
+  "ab371fa2305f581b": "Decrease concurrent CI runs",
+  "24af72129e3b7d1f": "Increase concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "8182458d005f36d2": "Packages checked in parallel within each run.",
+  "98f33975c9bb97c1": "Decrease packages checked at once",
+  "ddd972f1617c8512": "Increase packages checked at once",
+  "fdf1919f1eb9060f": [["language"], " compiler CPU limit"],
+  "ed11ced48296276f": ["Native ", ["language"], " compiler CPU parallelism within each run."],
+  "c921de065935ca89": ["Decrease ", ["language"], " compiler cpu limit"],
+  "5e7b0bfe0e3e660b": ["Increase ", ["language"], " compiler cpu limit"],
+  "0566f56b6f7edc7f": "Local CI",
+  "148e7cb56b96926d": [["check"], " mode · Mixed"],
+  "67338a185832a1cc": [["check"], " mode"],
+  "5e09008ff74eeec0": [["host"], " checks remain required to merge."],
+  "e1dc0285351926a4": "Mixed",
+  "ca5bb20635db76ca": "Background CI priority",
+  "06b873760f3b9c77": "Use a lower CPU priority to keep the app responsive. Applies to new runs.",
+  "f0c36ae5ffaf60e2": "Mixed",
+  "847cbb07a997ef38": "Inactive days before worktree dependency cleanup",
+  "6d59f02d3fac2774": "Enter 1 to 3650 days, then tap Save.",
+  "d95bbf535aff0286": "Save dependency retention days",
+  "f3287c4ed3bdb117": "Save",
   "86d681e02962bb29": "Prompt",
   "386970de589b9a12": "What should the agent do each time?",
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Reorder ", ["item"]],
+  "5517dfe58a4742e8": "Filter settings environments",
   "cad1b4daa85f3b10": "Filter settings environments and projects",
   "2cc08647bf57a097": [
     [
@@ -12364,6 +12958,12 @@
   ],
   "052f42fe57914893": "Install on an organization",
   "e3a01750ea5d09a5": ["Enter ", ["code"]],
+  "0c15b603f1fb484a": "Minutes between cleanups",
+  "d80dccf84ca5d18d": "Alternate what gets cleaned",
+  "ecfa0c626256c2c2": "Clean dependencies and build outputs on one run, and everything else on the next.",
+  "edd07be2019a0419": "Wait for Time Machine",
+  "cfa956d91108181a": "Hold automatic cleanup until a Time Machine backup finishes.",
+  "9f4616b3c5b84414": "Automatic cleanup",
   "7ff599ce2f4147af": "Branches & worktrees",
   "bd6c96d9e7947515": "New branch",
   "7b43c9e41d7bb5eb": "New branch name",
@@ -12599,20 +13199,8 @@
   "85e05be6a9ae3c23": "Zen",
   "9ef3a733ac26bb62": "Tool calls in chat",
   "8d545d54c0a9e950": "Hide the commands, edits, and searches agents run. Hide successful keeps failures. Zen shows only final answers. Approvals, questions, and errors always show.",
-  "37217296b2d03faf": "Move to project…",
-  "3b89afbe41e33667": "Folder path",
-  "a2b6a9bf7a33afb7": "Change project folder",
-  "e7bd97e7e42f893c": "Choose a workspace folder",
-  "39db243430e8a76e": "Use folder",
-  "4cf9f622f256004d": "Workspace folder missing",
-  "16b4c53c12aac779": "Choose folder",
-  "73ec94623d406aa9": "Continue without project",
-  "82bae19370780d87": "Check again",
-  "498701a5b08b60f0": "Move thread to project",
-  "fcd156036dc2d6e9": "Could not change the workspace.",
-  "6984eaf8ef935d1e": "Move thread",
-  "0ee67c40e79362f8": "Workspace folder missing",
-  "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
-  "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "fc96d553515f4515": "Jump to last user message",
+  "607cd9cb391252b3": "Above the viewport",
+  "7dfbc7644edbdfe2": "Below the viewport",
+  "83690272e2be1308": "Last user message"
 }

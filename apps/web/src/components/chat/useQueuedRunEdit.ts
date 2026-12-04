@@ -1,3 +1,4 @@
+import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
@@ -504,9 +505,7 @@ export function useQueuedRunEdit(input: {
     if (
       queued === undefined ||
       workflow.activeRun === null ||
-      !workflow.canPromoteToSteer ||
-      queued.stopBlocksPromotion ||
-      (queued.run.freshContext === true && !workflow.promoteSkipsCompaction)
+      queuedRunSendAction(queued) === null
     ) {
       return;
     }

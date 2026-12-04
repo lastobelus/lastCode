@@ -15,10 +15,10 @@ import {
 import StarterKit from "@tiptap/starter-kit";
 
 import {
-  buildTiptapContent,
+  structuredBuildTiptapContent,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
-  serializeEditorDoc,
+  structuredSerializeEditorDoc as serializeEditorDoc,
 } from "./composer-rich-text-doc";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
@@ -99,7 +99,10 @@ describe("exitCodeBlockOnTrailingBlankLines", () => {
   ])("leaves %s fence whose imported text ends in two CRLF blank lines", (_, raw, code, sent) => {
     const editor = new Editor({
       extensions,
-      content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
+      content: {
+        type: "doc",
+        content: structuredBuildTiptapContent(raw, () => null, { blocks: true }),
+      },
     });
     expect(editor.state.doc.firstChild?.textContent).toBe(code);
     editor.view.dispatch(

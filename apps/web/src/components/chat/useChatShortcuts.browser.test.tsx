@@ -410,6 +410,7 @@ it("routes shortcuts in portalled popups to the chat that opened them", async ()
   // A menu the side chat opened portals out of its pane and keeps its keys from both chats.
   await userEvent.click(screen.getByRole("button", { name: "Side chat actions" }));
   await expect.element(screen.getByRole("menuitem", { name: "Copy" })).toBeVisible();
+  await expect.element(screen.getByRole("menu")).toHaveFocus();
   await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}f{/Control}");
   await vi.waitFor(() => {
     expect(toggles).toEqual(["model", "main"]);

@@ -12,6 +12,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  serverReachedVersion,
   SKIPPED_SERVER_UPDATE,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
@@ -483,7 +484,7 @@ describe("collectUpdateEverythingResult", () => {
 describe("describeUpdateEverything", () => {
   it("gives each machine one row with its T3 Code and provider updates", () => {
     const id = EnvironmentId.make;
-    const { rows } = describeUpdateEverything({
+    const { alsoUpdates, rows, summary } = describeUpdateEverything({
       localVersion: "1.1.0",
       localMachines: [
         { environmentId: id("local"), label: "Mainbook" },
@@ -517,6 +518,8 @@ describe("describeUpdateEverything", () => {
       ["alvin", null, "needs a manual update", ["Claude"]],
       ["TheoRoom", null, "not connected", []],
     ]);
+    expect(summary).toBe("Update this app, 1 server, and 4 providers");
+    expect(alsoUpdates).toBe("1 server update and 4 provider updates");
   });
 });
 
@@ -548,6 +551,22 @@ describe("describeUpdateCapsule", () => {
     expect(describeUpdateCapsule({ ...run, trackSwitch: true }, [failed], null, 0).action).toBe(
       "dismiss",
     );
+  });
+});
+
+describe("serverReachedVersion", () => {
+  it.each([
+    ["1.2.4", "1.2.4", true],
+    ["1.2.5", "1.2.4", true],
+    ["1.2.3", "1.2.4", false],
+    ["1.2.4-beta.1", "1.2.4", false],
+    ["0.1.8-nightly.20261107.4301", "0.1.8-nightly.20261107.4301", true],
+    ["0.1.8-nightly.20261106.4262", "0.1.8-nightly.20261107.4301", false],
+    ["not-a-version", "1.2.4", false],
+    ["not-a-version", "not-a-version", false],
+    [null, "1.2.4", false],
+  ] as const)("%s reaching %s is %s", (serverVersion, targetVersion, reached) => {
+    expect(serverReachedVersion(serverVersion, targetVersion)).toBe(reached);
   });
 });
 

@@ -11,7 +11,7 @@ import {
   TurnItemId,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
-  type OrchestrationV2AppThread,
+  OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
   ProviderThreadId,
@@ -21,6 +21,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import {
   makeSubagentChildThread,
@@ -36,6 +37,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { resolveAutoSettlementAt } from "./ThreadSettlementService.ts";
+
+const decodeAppThread = Schema.decodeUnknownSync(OrchestrationV2AppThread);
 
 const parentThreadId = ThreadId.make("thread:subagent-snoozed-parent");
 const childThreadId = ThreadId.make("thread:subagent-awake-child");
@@ -308,6 +311,11 @@ it("does not inherit the parent's ordinary creator history or placement for eith
       createdBy: "agent" as const,
       creationSource: "mcp" as const,
       creatorThreadId: ThreadId.make("thread:ordinary-creator"),
+      creatorOrigin: {
+        kind: "thread_launch" as const,
+        environmentId: EnvironmentId.make("origin"),
+        threadId: ThreadId.make("thread:ordinary-creator"),
+      },
       creatorGrouping: "grouped" as const,
     };
     const childThread = makeSubagentChildThread({
@@ -323,6 +331,7 @@ it("does not inherit the parent's ordinary creator history or placement for eith
       creationSource,
     });
     assert.isFalse("creatorThreadId" in childThread);
+    assert.isFalse("creatorOrigin" in childThread);
     assert.isFalse("creatorGrouping" in childThread);
     assert.equal(childThread.lineage.parentThreadId, parentThread.id);
     assert.equal(childThread.lineage.relationshipToParent, "subagent");
@@ -332,7 +341,7 @@ it("does not inherit the parent's ordinary creator history or placement for eith
   }
 });
 
-it("keeps dashboard requests on their parent for both subagent kinds", () => {
+it("omits retired dashboard requests from both subagent kinds", () => {
   for (const creationSource of ["provider", "mcp"] as const) {
     const request = {
       id: "parent-qa",
@@ -346,7 +355,8 @@ it("keeps dashboard requests on their parent for both subagent kinds", () => {
       createdAt: DateTime.formatIso(parentCreatedAt),
       updatedAt: DateTime.formatIso(snoozedAt),
     };
-    const parentThread = { ...makeParentThread(), dashboardItems: [request] };
+    const storedParent = { ...makeParentThread(), dashboardItems: [request] };
+    const parentThread = decodeAppThread(storedParent);
     const childThread = makeSubagentChildThread({
       parentThread,
       childThreadId,
@@ -360,8 +370,8 @@ it("keeps dashboard requests on their parent for both subagent kinds", () => {
       creationSource,
     });
 
-    assert.deepEqual(childThread.dashboardItems, []);
-    assert.deepEqual(parentThread.dashboardItems, [request]);
+    assert.notProperty(childThread, "dashboardItems");
+    assert.deepEqual(storedParent.dashboardItems, [request]);
   }
 });
 
@@ -524,6 +534,66 @@ it("waits for nested work and retains the report across monitor acknowledgements
   });
   assert.equal(held.state, "result_available");
   assert.equal(held.resultRun?.id, cancelled.id);
+  const obligation = {
+    actionRunId: "owned-action",
+    messageId: pending.userMessageId,
+    owner: {
+      parentEnvironmentId: EnvironmentId.make("parent-environment"),
+      parentThreadId,
+      taskId: NodeId.make("owned-task"),
+      sourceRunId: run.id,
+    },
+    state: "transferred" as const,
+    continuationRunId: pending.id,
+  };
+  assert.equal(
+    delegatedTaskProgress({
+      ...projection,
+      runs: [
+        { ...run, actionObligations: [obligation] },
+        { ...pending, queueHeld: true },
+      ],
+    }).state,
+    "working",
+  );
+  const watchOwner = obligation.owner;
+  const watch = {
+    generation: "watch-generation",
+    key: { host: "github.com", repository: "example/project", number: 1 },
+    owner: watchOwner,
+    sourceAttemptId: RunAttemptId.make("watch-attempt"),
+    state: "active" as const,
+  };
+  assert.equal(
+    delegatedTaskProgress({
+      ...projection,
+      runs: [{ ...run, pullRequestWatchObligations: [watch] }],
+    }).state,
+    "working",
+  );
+  const watchContinuation = {
+    generation: watch.generation,
+    owner: watchOwner,
+    messageId: pending.userMessageId,
+  };
+  const wake = { ...pending, queueHeld: true, pullRequestWatchContinuation: watchContinuation };
+  assert.equal(
+    delegatedTaskProgress({
+      ...projection,
+      runs: [
+        { ...run, pullRequestWatchObligations: [{ ...watch, state: "ended" as const }] },
+        wake,
+      ],
+      messages: [
+        {
+          runId: wake.id,
+          createdBy: "system",
+          notification: { source: { kind: "monitor" }, outcome: "updated", summary: "PR changed" },
+        },
+      ],
+    }).state,
+    "working",
+  );
   const report = { ...pending, status: "completed" as const, startedAt: parentCreatedAt };
   const monitor = { ...report, id: RunId.make("monitor"), ordinal: 3 };
   const artifacts = makeSubagentConversationArtifacts({
@@ -871,6 +941,60 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
     ).text,
     "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
   );
+  const discarded = subagentResultForRun(
+    { ...projection, messages: [progress.message], turnItems: [progress.turnItem] },
+    {
+      ...run,
+      status: "interrupted",
+      actionObligations: [
+        {
+          actionRunId: "discarded",
+          messageId: MessageId.make("discarded"),
+          owner: {
+            parentEnvironmentId: EnvironmentId.make("parent"),
+            parentThreadId,
+            taskId: NodeId.make("task"),
+            sourceRunId: run.id,
+          },
+          state: "disposed",
+        },
+      ],
+    },
+  );
+  assert.deepEqual(discarded, {
+    text: "Child task ended with status interrupted.",
+    messageId: null,
+    turnItemId: null,
+  });
+  for (const status of ["cancelled", "interrupted"] as const) {
+    const stoppedWatch = subagentResultForRun(
+      { ...projection, messages: [progress.message], turnItems: [progress.turnItem] },
+      {
+        ...run,
+        status,
+        pullRequestWatchObligations: [
+          {
+            generation: "stopped-watch",
+            key: { host: "github.com", repository: "example/project", number: 1 },
+            sourceAttemptId: RunAttemptId.make("stopped-attempt"),
+            owner: {
+              parentEnvironmentId: EnvironmentId.make("parent"),
+              parentThreadId,
+              taskId: NodeId.make("task"),
+              sourceRunId: run.id,
+            },
+            state: "disposed",
+            disposalReason: "lifecycle",
+          },
+        ],
+      },
+    );
+    assert.deepEqual(stoppedWatch, {
+      text: `Child task ended with status ${status}.`,
+      messageId: null,
+      turnItemId: null,
+    });
+  }
 });
 
 it.effect("ends an orphaned native subagent's node when only its record already ended", () =>

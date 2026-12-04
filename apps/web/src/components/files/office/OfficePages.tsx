@@ -60,7 +60,7 @@ export function OfficePages(props: {
     const timer = setTimeout(() => setMounted((n) => Math.min(props.pages.length, n + 50)), 0);
     return () => clearTimeout(timer);
   }, [mounted, props.pages.length]);
-  // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
+  // A late page takes the scroll after its row mounts at a measured width, unless the reader moves first.
   const pendingScroll = useRef<{ index: number; y: number; top: number }>(undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop a scroll request for a page the new page list does not have, so a later document never takes it.
   useEffect(() => {
@@ -70,6 +70,7 @@ export function OfficePages(props: {
   const cancelPendingScroll = () => {
     pendingScroll.current = undefined;
   };
+  const hasPageLayout = width > 48;
   const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) =>
     scroller.current?.scrollTo({
       top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
@@ -80,11 +81,14 @@ export function OfficePages(props: {
       (index: number, y = 0) => {
         const row = rows.current.get(index);
         const page = props.pages[index];
-        pendingScroll.current =
-          row && page ? undefined : { index, y, top: scroller.current?.scrollTop ?? 0 };
-        if (row && page) scrollToRow(row, page, y);
+        if (row && page && hasPageLayout) {
+          pendingScroll.current = undefined;
+          scrollToRow(row, page, y);
+        } else {
+          pendingScroll.current = { index, y, top: scroller.current?.scrollTop ?? 0 };
+        }
       },
-    [props.pages, width],
+    [props.pages, width, hasPageLayout],
   );
   return (
     <div
@@ -126,7 +130,7 @@ export function OfficePages(props: {
               }
               rows.current.set(index, el);
               const pending = pendingScroll.current;
-              if (pending?.index !== index) return;
+              if (pending?.index !== index || !hasPageLayout) return;
               pendingScroll.current = undefined;
               if (scroller.current?.scrollTop === pending.top) scrollToRow(el, page, pending.y);
             }}

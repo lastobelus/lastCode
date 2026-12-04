@@ -3,15 +3,20 @@ import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled"
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
+import type { HandoffMenuDescriptor } from "../handoffs/handoffMenu";
+import type { WorktreeSuspensionActionId } from "./worktreeSuspensionMenu";
 
 export type ThreadActionMenuId =
   | "find"
+  | WorktreeSuspensionActionId
   | "new-thread-on-branch"
   | "filter-by-project"
   | "turn-into-project"
   | "project-settings"
   | "pin"
   | "unpin"
+  | "mark-persistent"
+  | "disable-persistence"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -23,6 +28,7 @@ export type ThreadActionMenuId =
   | "rename"
   | "regenerate-title"
   | "cancel-action"
+  | "stop-thread-processes"
   | "mark-unread"
   | "share-guest"
   | "move-workspace"
@@ -33,7 +39,14 @@ export type ThreadActionMenuId =
   | "copy-branch"
   | "copy-thread"
   | "copy-thread-id"
+  | `handoff:${string}`
+  | "handoff-show-all"
+  | "handoffs-heading"
+  | "handoffs-empty"
   | "archive"
+  | "archive-discard"
+  | "dismiss-archive-failure"
+  | "linked-archive-status"
   | "delete";
 
 export type DraftActionMenuId =
@@ -110,21 +123,26 @@ export interface ThreadActionMenuState {
     readonly isActive: boolean;
   } | null;
   readonly isPinned: boolean;
+  readonly isPersistent: boolean;
+  readonly archiveFailed?: boolean;
   readonly isSettled: boolean;
   readonly autoSettleEnabled: boolean;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
-  /** Archive rejects attached providers, so disable it while running. */
   readonly isRunning: boolean;
   /** The server marks unread against the latest run's completion, so in-flight runs cannot be. */
   readonly hasCompletedRun: boolean;
+  /** Waiting and queued runtimes without an active run can still have a completed reply. */
+  readonly blocksMarkUnread?: boolean;
   readonly hasRunningAction: boolean;
+  readonly hasStoppableProcesses: boolean;
   readonly supports: {
     readonly settlement: boolean;
     readonly autoSettleOptOut: boolean;
     readonly snooze: boolean;
     readonly pinning: boolean;
+    readonly persistence: boolean;
     readonly titleRegeneration: boolean;
   };
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
@@ -135,14 +153,52 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+  readonly handoffs?: ReadonlyArray<HandoffMenuDescriptor>;
+  readonly handoffsOverflow?: boolean;
+}
+
+export function buildStopThreadProcessesMenuItem(
+  hasStoppableProcesses: boolean,
+  resolve: MessageResolver = m,
+) {
+  return hasStoppableProcesses
+    ? {
+        id: "stop-thread-processes" as const,
+        label: resolve(msg("Stop all previews & processes")),
+        destructive: true,
+      }
+    : null;
+}
+
+/** The native bridge expresses each group divider on the following command. */
+export function withThreadActionMenuDividers<A extends string>(
+  items: ReadonlyArray<ContextMenuItem<A>>,
+): ReadonlyArray<ContextMenuItem<A>> {
+  return items.map((item, index) => {
+    const previousId = items[index - 1]?.id;
+    const startsGroup =
+      previousId === "new-thread-on-branch" ||
+      (previousId === "annotate" && item.id !== "resolve-annotation") ||
+      previousId === "resolve-annotation" ||
+      previousId === "stop-thread-processes" ||
+      ((previousId === "mark-persistent" || previousId === "disable-persistence") &&
+        item.id !== "stop-thread-processes");
+    return startsGroup ? { ...item, separatorBefore: true } : item;
+  });
 }
 
 /** Local actions need no operate grant; synced read markers are gated by their destination. */
 export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean {
+  if (action.startsWith("handoff:")) return false;
   return ![
     "find",
     "new-thread-on-branch",
     "project-settings",
+    "filter-by-project",
+    "handoff-show-all",
+    "handoffs-heading",
+    "handoffs-empty",
+    "linked-archive-status",
     "mark-unread",
     "share-guest",
     "mark-read",
@@ -178,6 +234,7 @@ export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
 ): ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> {
+  const stopProcesses = buildStopThreadProcessesMenuItem(state.hasStoppableProcesses, resolve);
   const items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>> = [
     ...(state.canFind
       ? [{ id: "find" as const, label: resolve(msg("Find in thread")), icon: "text-search" }]
@@ -198,6 +255,25 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.supports.persistence
+      ? [
+          state.isPersistent
+            ? {
+                id: "disable-persistence" as const,
+                label: resolve(msg("Disable persistent thread")),
+                icon: "message-square-lock",
+              }
+            : {
+                id: "mark-persistent" as const,
+                label: resolve(msg("Mark as persistent thread")),
+                icon: "message-square-lock",
+              },
+        ]
+      : []),
+    ...(stopProcesses ? [stopProcesses] : []),
+    // Both lifecycle actions stay available on pinned threads: settling
+    // clears the pin ("done" beats "keep on top"), and snoozing hides the
+    // card until wake with the pin intact.
     ...(state.supports.settlement
       ? [
           state.isSettled
@@ -261,7 +337,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    ...(state.hasCompletedRun && !state.isRunning
+    ...(state.hasCompletedRun && !(state.blocksMarkUnread ?? state.isRunning)
       ? [{ id: "mark-unread" as const, label: resolve(msg("Mark unread")), icon: "mail-open" }]
       : []),
     ...(state.canShareWithGuest
@@ -288,7 +364,7 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
-    { id: "mark-read", label: "Mark read", icon: "check" },
+    { id: "mark-read", label: resolve(msg("Mark read")), icon: "check" },
     ...(state.projectFilter
       ? [
           {
@@ -361,31 +437,61 @@ export function buildThreadActionMenuItems(
     },
     { id: "project-settings", label: resolve(msg("Project settings")), icon: "settings" },
     {
-      id: "archive",
-      label: resolve(msg("Archive thread")),
-      icon: "archive",
-      disabled: state.isRunning,
+      id: "handoffs-heading",
+      label: resolve(msg("Handoffs")),
+      disabled: true,
       separatorBefore: true,
     },
+    ...(state.handoffs?.length
+      ? state.handoffs.map(({ entry, label }) => ({
+          id: `handoff:${entry.id}` as const,
+          label,
+          icon: "external-link",
+        }))
+      : [
+          { id: "handoffs-empty" as const, label: resolve(msg("No handoffs yet")), disabled: true },
+        ]),
+    ...(state.handoffsOverflow
+      ? [{ id: "handoff-show-all" as const, label: resolve(msg("Show all…")), icon: "list" }]
+      : []),
+    // Archive hides the thread but keeps its history in Settings; it is less destructive than Delete.
+    // Eligibility is checked after the handler reads the owned family.
+    {
+      id: "archive",
+      label: state.isPersistent
+        ? resolve(msg("Archive thread (disable persistence first)"))
+        : resolve(msg("Archive thread")),
+      icon: "archive",
+      disabled: state.isPersistent,
+      separatorBefore: true,
+    },
+    ...(state.archiveFailed
+      ? [{ id: "dismiss-archive-failure" as const, label: resolve(msg("Dismiss archive failure")) }]
+      : []),
     {
       id: "delete",
-      label: resolve(msg({ context: "verb, delete the thread" })`Delete`),
+      label: state.isPersistent
+        ? resolve(msg("Delete (disable persistence first)"))
+        : resolve(msg({ context: "verb, delete the thread" })`Delete`),
       destructive: true,
       icon: "trash",
+      disabled: state.isPersistent,
     },
   ];
-  return state.canOperate
-    ? items
-    : items.map((item) =>
-        threadActionRequiresOperate(item.id) &&
-        !(state.canTriage === true && isThreadTriageAction(item.id))
-          ? {
-              ...item,
-              disabled: true,
-              ...(item.children
-                ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
-                : {}),
-            }
-          : item,
-      );
+  return withThreadActionMenuDividers(
+    state.canOperate
+      ? items
+      : items.map((item) =>
+          threadActionRequiresOperate(item.id) &&
+          !(state.canTriage === true && isThreadTriageAction(item.id))
+            ? {
+                ...item,
+                disabled: true,
+                ...(item.children
+                  ? { children: item.children.map((child) => ({ ...child, disabled: true })) }
+                  : {}),
+              }
+            : item,
+        ),
+  );
 }

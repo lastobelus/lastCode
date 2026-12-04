@@ -42,6 +42,7 @@ import {
   type ComposerNativeEventSnapshot,
 } from "./composerEditorRevision";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { recordMobileOwnerInteraction } from "../connection/owner-interaction";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
@@ -387,7 +388,10 @@ export function ComposerEditor({
       textPasteThresholdBytes={onPasteText ? PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES : 0}
       maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
       style={style as StyleProp<ViewStyle>}
-      onComposerChange={(event) => applyNativeChange(event.nativeEvent)}
+      onComposerChange={(event) => {
+        recordMobileOwnerInteraction();
+        applyNativeChange(event.nativeEvent);
+      }}
       onComposerSelectionChange={(event) => {
         const acknowledgedEventCount = acceptNativeEvent(event.nativeEvent);
         if (acknowledgedEventCount === false) return;
@@ -433,7 +437,10 @@ export function ComposerEditor({
       onComposerSubmit={
         onSubmit === undefined
           ? undefined
-          : (event) => onSubmit(event.nativeEvent.alternate === true)
+          : (event) => {
+              recordMobileOwnerInteraction();
+              onSubmit(event.nativeEvent.alternate === true);
+            }
       }
     />
   );

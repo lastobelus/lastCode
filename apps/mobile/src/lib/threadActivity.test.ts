@@ -1642,13 +1642,14 @@ describe("buildThreadFeed", () => {
     const running = { runId, status: "running" as const, startedAt: at(1), completedAt: null };
     const rows = (
       items: ReadonlyArray<OrchestrationV2TurnItem>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun: ThreadFeedLatestRun | null = null,
+      expandRun = true,
     ) =>
       deriveThreadFeedPresentation(
         buildThreadFeed(items.map((item, index) => projected(item, index))),
         latestRun,
-        new Set([runId]),
+        expandRun ? new Set([runId]) : new Set(),
         new Set(),
         latestRun ? at(1) : null,
         false,
@@ -1668,6 +1669,24 @@ describe("buildThreadFeed", () => {
     expect(rows(turn, "hideSuccessful")).toEqual(["user", "fold", "step", "failed", "final"]);
     expect(rows(turn, "hideAll")).toEqual(["user", "fold", "step", "final"]);
     expect(rows(turn, "zen")).toEqual(["user", "final"]);
+    const retryNotice: OrchestrationV2TurnItem = {
+      ...base("retry-notice", at(4), 4),
+      type: "error",
+      status: "completed",
+      failure: {
+        class: "transport_error",
+        message: "Scheduled retry",
+        code: "codexModelProviderRateLimited",
+        retryable: null,
+      },
+      retry: { attempt: 1, maxAttempts: 5, retryDelayMs: 540_000 },
+    };
+    expect(rows([user, retryNotice, final], "zen")).toEqual(["user", "retry-notice", "final"]);
+    const retryTurn = [user, step, passed, retryNotice, ran("next", 5, "completed")];
+    expect(rows(retryTurn, "showAll", running)).toContain("retry-notice");
+    expect(rows([...retryTurn, say("answer", 6)], "showAll", null, false)).toContain(
+      "retry-notice",
+    );
     const [steer, answer] = [say("steer", 2, true, true), say("answer", 3)];
     expect(rows([user, steer, answer, final], "zen")).toEqual(["user", "steer", "answer", "final"]);
     const commentary = { ...step, phase: "commentary" as const };

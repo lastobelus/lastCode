@@ -2,29 +2,35 @@ import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useNavigate, useParams } from "@tanstack/react-router";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useClientSettings } from "../../hooks/useSettings";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
 import { readLocalApi } from "../../localApi";
 import { useProjects } from "../../state/entities";
 import { resolveThreadRouteTarget } from "../../threadRoutes";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
-import { SidebarDraftBlock } from "./SidebarDraftBlock";
+import { SidebarDraftBlock, useDraftTerminalLabels, useSidebarDrafts } from "./SidebarDraftBlock";
 import { buildDraftActionMenuItems } from "../threadActionMenu.logic";
 import { SidebarMenu, useSidebar } from "../ui/sidebar";
+import { resolveSidebarRowLayout } from "./sidebarRowLayout";
 
 // Keep invested drafts reachable on either project-tree sidebar. Its own
 // subscriptions isolate composer updates from the project list.
 export function ProjectSidebarDraftList() {
   const projects = useProjects();
-  const { copyToClipboard } = useCopyToClipboard({ target: "draft details" });
+  const { copyToClipboard } = useCopyToClipboard({ target: namedClipboardTarget("draft details") });
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebar();
+  const storedRowLayout = useClientSettings((settings) => settings.sidebarRowLayout);
+  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const routeTarget = useParams({
     strict: false,
     select: (params) => resolveThreadRouteTarget(params),
   });
   const routeDraftId = routeTarget?.kind === "draft" ? routeTarget.draftId : null;
+  const terminalLabels = useDraftTerminalLabels();
+  const { draftIds, routeDraftComposer } = useSidebarDrafts(null, routeDraftId, terminalLabels);
   // The legacy list has no grouped display names on draft rows; the
   // project's own title is what its header shows for local projects.
   const projectTitleByKey = new Map(
@@ -78,9 +84,13 @@ export function ProjectSidebarDraftList() {
   return (
     <SidebarMenu>
       <SidebarDraftBlock
+        layout={rowLayout}
         projectByKey={projectByKey}
         projectDisplayNameByKey={projectTitleByKey}
-        scopedProjectKeys={null}
+        draftIds={draftIds}
+        routeDraftComposer={routeDraftComposer}
+        terminalLabels={terminalLabels}
+        jumpLabelByDraftId={null}
         routeDraftId={routeDraftId}
         onNavigateToDraft={navigateToDraft}
         onDraftContextMenu={handleDraftContextMenu}

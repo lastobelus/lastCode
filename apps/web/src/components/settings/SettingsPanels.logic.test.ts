@@ -5,34 +5,30 @@ import {
   autoSettleDaysField,
   type AutoSettleDaysField,
   backgroundActivitySharedPolicySettings,
+  buildRestoreDefaultsPatch,
   cancelAutoSettleDaysField,
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
   failAutoSettleDaysField,
-  getChangedBrowserSettingLabels,
-  hasChangedBackgroundActivitySettings,
+  getChangedRestorableSettingLabels,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
 
 describe("background activity settings restore", () => {
   it("detects legacy interval values even when the structured setting is at its default", () => {
     expect(
-      hasChangedBackgroundActivitySettings({
-        backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-        backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
+      getChangedRestorableSettingLabels({
+        ...DEFAULT_UNIFIED_SETTINGS,
         automaticGitFetchInterval: Duration.seconds(45),
-        providerHealthRefreshInterval: DEFAULT_UNIFIED_SETTINGS.providerHealthRefreshInterval,
       }),
-    ).toBe(true);
+    ).toEqual(["Background activity"]);
     expect(
-      hasChangedBackgroundActivitySettings({
-        backgroundActivity: DEFAULT_UNIFIED_SETTINGS.backgroundActivity,
-        backgroundActivityProfile: DEFAULT_UNIFIED_SETTINGS.backgroundActivityProfile,
-        automaticGitFetchInterval: DEFAULT_UNIFIED_SETTINGS.automaticGitFetchInterval,
+      getChangedRestorableSettingLabels({
+        ...DEFAULT_UNIFIED_SETTINGS,
         providerHealthRefreshInterval: Duration.minutes(7),
       }),
-    ).toBe(true);
-    expect(hasChangedBackgroundActivitySettings(DEFAULT_UNIFIED_SETTINGS)).toBe(false);
+    ).toEqual(["Background activity"]);
+    expect(getChangedRestorableSettingLabels(DEFAULT_UNIFIED_SETTINGS)).toEqual([]);
   });
 
   it("preserves advanced overrides when the shared policy changes", () => {
@@ -85,14 +81,20 @@ describe("background activity settings restore", () => {
   });
 });
 
-describe("getChangedBrowserSettingLabels", () => {
-  it("counts a retained custom search URL so restore clears it", () => {
-    expect(
-      getChangedBrowserSettingLabels({
-        ...DEFAULT_UNIFIED_SETTINGS,
-        browserCustomSearchUrl: "https://search.example/?q=%s",
-      }),
-    ).toEqual(["Search engine"]);
+describe("restore defaults", () => {
+  it("clears a retained custom search URL and groups font changes under one label", () => {
+    const settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      browserCustomSearchUrl: "https://search.example/?q=%s",
+      fontFamilyComposer: "monospace",
+      fontSizePrompt: 19,
+      agentFeedback: { mode: "on-request" as const },
+    };
+
+    expect(getChangedRestorableSettingLabels(settings)).toEqual(["Prompt font", "Search engine"]);
+    const restored = { ...settings, ...buildRestoreDefaultsPatch() };
+    expect(getChangedRestorableSettingLabels(restored)).toEqual([]);
+    expect(restored.agentFeedback).toEqual(settings.agentFeedback);
   });
 });
 

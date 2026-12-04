@@ -1,6 +1,11 @@
 import {
+  AuthAccessWriteScope,
   AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   EnvironmentHttpApi,
+  clientRpcRequiredScopes,
+  ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -17,6 +22,7 @@ import {
   failEnvironmentInternal,
   failEnvironmentInvalidRequest,
   failEnvironmentNotFound,
+  failEnvironmentScopeRequired,
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -32,7 +38,10 @@ import {
   OLDER_THREAD_USER_TURN_LIMIT,
 } from "./threadHistoryPaging.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
+import { withCliMessageAttribution } from "./LastCodeCliMessageAttribution.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
 import {
   loadShellUnlessResumable,
   loadSubscriberShellSnapshot,
@@ -41,6 +50,7 @@ import {
 import { encodeThreadSnapshotBody } from "./threadSnapshotBody.ts";
 import { boundedSnapshotResponseFields } from "./ThreadStream.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
+import * as ThreadWait from "../threadTools/ThreadWait.ts";
 
 const isInvalidThreadHistoryCursorError = Schema.is(InvalidThreadHistoryCursorError);
 
@@ -56,6 +66,11 @@ function isThreadNotFound(error: unknown): boolean {
   );
 }
 
+const failThreadHistoryRead = Effect.fnUntraced(function* (cause: unknown) {
+  if (isThreadNotFound(cause)) return yield* failEnvironmentNotFound("thread_not_found");
+  return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
+});
+
 export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "orchestration",
@@ -66,6 +81,12 @@ export const layer = HttpApiBuilder.group(
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
     const projectStore = yield* ProjectStore.ProjectStoreV2;
     const projectEnrichment = yield* ProjectEnrichmentService.ProjectEnrichmentService;
+    const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+    const threadWait = yield* ThreadWait.ThreadWait;
+    const intakeContext =
+      yield* Effect.context<
+        Effect.Services<ReturnType<typeof ThreadMessageIntake.dispatchCommand>>
+      >();
 
     const enrichProjectShells = Effect.fn("http.orchestration.enrichProjectShells")(
       (projects: ReadonlyArray<OrchestrationProjectShell>) =>
@@ -186,6 +207,67 @@ export const layer = HttpApiBuilder.group(
 
     return handlers
       .handle(
+        "dispatch",
+        Effect.fn("environment.orchestration.dispatch")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          const session = yield* requireEnvironmentScope(AuthOrchestrationOperateScope);
+          for (const permission of clientRpcRequiredScopes(
+            ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+            args.payload,
+          )) {
+            yield* requireEnvironmentScope(permission);
+          }
+          const result = yield* startup
+            .enqueueCommand(
+              ThreadMessageIntake.dispatchUserCommand(
+                withCliMessageAttribution(
+                  ThreadManagementService.withCreationProvenance(args.payload, {
+                    createdBy: "user",
+                    creationSource:
+                      "creationSource" in args.payload ? args.payload.creationSource : "server",
+                  }),
+                  session.cliSenderThreadId,
+                ),
+                {
+                  managesProviders: session.scopes.has(AuthProvidersManageScope),
+                  owner:
+                    session.cliSenderThreadId === null ||
+                    (session.cliSenderThreadId === undefined &&
+                      session.scopes.has(AuthAccessWriteScope)),
+                },
+              ).pipe(Effect.provide(intakeContext)),
+            )
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.gen(function* () {
+                  if (cause._tag === "EnvironmentAuthorizationError") {
+                    return yield* failEnvironmentScopeRequired(cause.requiredScope);
+                  }
+                  return yield* failEnvironmentInternal("internal_error", cause);
+                }),
+              ),
+            );
+          return { sequence: result.sequence };
+        }),
+      )
+      .handle(
+        "waitThread",
+        Effect.fn("environment.orchestration.waitThread")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* threadWait.wait(args.payload.waitHandle, args.payload.timeoutMs).pipe(
+            Effect.catchTags({
+              ThreadWaitEnvironmentMismatchError: () =>
+                failEnvironmentInvalidRequest("wrong_environment"),
+              ThreadWaitThreadNotFoundError: () => failEnvironmentNotFound("thread_not_found"),
+              ThreadWaitCorrelationNotFoundError: () =>
+                failEnvironmentNotFound("correlation_not_found"),
+              ThreadWaitInternalError: (cause) => failEnvironmentInternal("internal_error", cause),
+            }),
+          );
+        }),
+      )
+      .handle(
         "shellSnapshot",
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
@@ -305,17 +387,18 @@ export const layer = HttpApiBuilder.group(
                 args.query.compactIds === "1" ? { ...page, idTable: true as const } : page,
               ),
               traceLocalHandlerWork,
-              Effect.catch(
-                Effect.fnUntraced(function* (cause) {
-                  if (isThreadNotFound(cause))
-                    return yield* failEnvironmentNotFound("thread_not_found");
-                  return yield* failEnvironmentInternal(
-                    "orchestration_thread_history_failed",
-                    cause,
-                  );
-                }),
-              ),
+              Effect.catch(failThreadHistoryRead),
             );
+        }),
+      )
+      .handle(
+        "threadLastUserMessageTarget",
+        Effect.fn("environment.orchestration.threadLastUserMessageTarget")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.name);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          return yield* threadManagement
+            .getLastUserMessageTarget(args.params.threadId)
+            .pipe(traceLocalHandlerWork, Effect.catch(failThreadHistoryRead));
         }),
       );
   }),

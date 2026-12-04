@@ -75,7 +75,9 @@ const CODEX_THREAD_SOURCE = {
   generateBranchName: "branch_name",
   generateReviewGuide: "review_guide",
   generateTranscriptionPostProcessing: "transcription_post_processing",
-} as const satisfies Record<TextGenerationOperations.Operation, string>;
+  generateIncomingMessageSummary: null,
+  generatePromptSnippets: null,
+} as const satisfies Record<TextGenerationOperations.Operation, string | null>;
 // Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
 const codexThreadSourceArgs = (
   snapshot: CodexTextGenerationSnapshot,
@@ -83,10 +85,12 @@ const codexThreadSourceArgs = (
 ) => {
   const version =
     snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
-  return version != null &&
+  const source = CODEX_THREAD_SOURCE[operation];
+  return source !== null &&
+    version != null &&
     parseSemver(version) !== null &&
     compareSemverVersions(version, "0.150.0") >= 0
-    ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
+    ? ["--thread-source", source]
     : [];
 };
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
@@ -278,6 +282,20 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     );
 
     const runCodexCommand = Effect.fn("runCodexJson.runCodexCommand")(function* () {
+      const promptOnly =
+        operation === "generateIncomingMessageSummary" || operation === "generatePromptSnippets";
+      const isolatedCwd = promptOnly
+        ? yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-incoming-preview-" }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new TextGenerationError({
+                  operation,
+                  detail: "Failed to isolate preview generation.",
+                  cause,
+                }),
+            ),
+          )
+        : cwd;
       const resolved = resolveRuntime
         ? yield* resolveRuntime.pipe(
             Effect.mapError(
@@ -314,8 +332,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ? undefined
           : getModelSelectionStringOptionValue(modelSelection, "reasoningEffort")) ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT;
-      const serviceTier =
-        resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
+      const serviceTier = promptOnly
+        ? "default"
+        : resolved || fellBack
+          ? undefined
+          : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
         ...codexAppServerEnvironment(effectiveEnvironment),
@@ -328,13 +349,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             }
           : {}),
       };
-      const enabledMcpServers = yield* listEnabledMcpServers({
-        binary,
-        cwd,
-        env,
-        launchArgs: codexMcpListLaunchArgs(launchArgs),
-      });
-      const mcpServersOff = codexMcpServersOff(enabledMcpServers);
+      const enabledMcpServers = promptOnly
+        ? []
+        : yield* listEnabledMcpServers({
+            binary,
+            cwd,
+            env,
+            launchArgs: codexMcpListLaunchArgs(launchArgs),
+          });
+      const mcpServersOff = promptOnly ? null : codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
@@ -352,6 +375,26 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
+          ...(promptOnly
+            ? [
+                "--ignore-user-config",
+                "--ignore-rules",
+                "--config",
+                "project_doc_max_bytes=0",
+                "--config",
+                'web_search="disabled"',
+                ...[
+                  "shell_tool",
+                  "apps",
+                  "plugins",
+                  "hooks",
+                  "memories",
+                  "multi_agent",
+                  "browser_use",
+                  "computer_use",
+                ].flatMap((feature) => ["--disable", feature]),
+              ]
+            : []),
           "--skip-git-repo-check",
           "-s",
           "read-only",
@@ -376,7 +419,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
         env,
-        cwd,
+        cwd: isolatedCwd,
         shell: spawnCommand.shell,
         stdin: {
           stream: Stream.encodeText(Stream.make(prompt)),

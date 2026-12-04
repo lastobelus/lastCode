@@ -397,6 +397,7 @@ describe("PullRequestFiltersMenu keyboard focus", () => {
     const authorTrigger = page.getByRole("menuitem", { name: /Author/ });
     const labelsTrigger = page.getByRole("menuitem", { name: /Labels/ });
     await expect.element(authorTrigger).toBeVisible();
+    await expect.element(page.getByRole("menuitem", { name: /^State/ })).toHaveFocus();
 
     await userEvent.keyboard("{ArrowDown}{ArrowDown}");
     await expect.element(authorTrigger).toHaveFocus();

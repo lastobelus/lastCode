@@ -1,14 +1,19 @@
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 // @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PreviewThreadLinkIntent,
   type PreviewStreamHostSetup,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+const decodeThreadLinkIntent = Schema.decodeUnknownOption(PreviewThreadLinkIntent);
 
 export interface PreviewStreamViewport {
   readonly width: number;
@@ -19,7 +24,7 @@ export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
-  readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
+  readonly controller: "agent" | "you" | "taking-control" | "another-viewer" | "unclaimed";
   readonly generation: number;
   readonly dialog: null | {
     readonly type: string;
@@ -39,11 +44,15 @@ export const previewStreamControlLabel = (
       ? resolve(msg("Read-only"))
       : control.controller === "you"
         ? resolve(msg("You have control"))
-        : control.controller === "agent"
-          ? resolve(msg("Agent has control"))
-          : control.controller === "another-viewer"
-            ? resolve(msg("Another viewer has control"))
-            : resolve(msg({ context: "preview stream status, viewing without control" })`Watching`);
+        : control.controller === "taking-control"
+          ? resolve(msg("Taking control…"))
+          : control.controller === "agent"
+            ? resolve(msg("Agent has control"))
+            : control.controller === "another-viewer"
+              ? resolve(msg("Another viewer has control"))
+              : resolve(
+                  msg({ context: "preview stream status, viewing without control" })`Watching`,
+                );
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -79,6 +88,7 @@ export type PreviewStreamInput =
       readonly buttons: number;
       readonly clickCount: number;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | {
       readonly type: "wheel";
@@ -98,6 +108,7 @@ export type PreviewStreamInput =
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
@@ -227,6 +238,8 @@ export interface PreviewStreamEvents {
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
+  readonly onThreadLink?: (href: string) => void;
+  readonly onThreadLinkIntent?: (link: PreviewThreadLinkIntent) => void;
   readonly onPopup?: (tabId: string) => void;
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
@@ -328,6 +341,7 @@ export function createPreviewStreamClient(
         tabId,
         options,
         selectedIndex,
+        href,
       } = message as Record<string, unknown>;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
@@ -370,6 +384,11 @@ export function createPreviewStreamClient(
         typeof sequence === "number"
       ) {
         events.onPointer?.({ phase, x, y, sequence });
+      } else if (type === "threadLink" && typeof href === "string" && parseThreadLinkHref(href)) {
+        events.onThreadLink?.(href);
+      } else if (type === "threadLinkIntent") {
+        const link = Option.getOrNull(decodeThreadLinkIntent(message));
+        if (link && parseThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
@@ -400,6 +419,7 @@ export function createPreviewStreamClient(
         typeof canOperate === "boolean" &&
         (controller === "agent" ||
           controller === "you" ||
+          controller === "taking-control" ||
           controller === "another-viewer" ||
           controller === "unclaimed") &&
         typeof generation === "number" &&
@@ -450,7 +470,9 @@ export function createPreviewStreamClient(
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
       if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (control.controller === "taking-control") {
+        if (input.type !== "dialog" && input.type !== "releaseControl") return false;
+      } else if (input.type !== "takeControl" && control.controller !== "you") return false;
       socket.send(JSON.stringify(input));
       return true;
     },

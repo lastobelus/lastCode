@@ -4,6 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, render, stubGlobal } from "../../../test/render";
+import { APP_BASE_NAME } from "../../branding";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -81,6 +82,10 @@ function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): Deskto
   };
 }
 
+function upToDate(): DesktopUpdateState {
+  return { ...nightlyUpdate([]), status: "up-to-date", availableVersion: null };
+}
+
 const RELEASE_NOTES: DesktopUpdateState["releaseNotes"] = [
   { version: "0.0.50-nightly.2", items: ["Faster sidebar."], totalItems: 1 },
 ];
@@ -110,24 +115,28 @@ function publish(update: DesktopUpdateState | null) {
   });
 }
 
-const releaseNotes = () => document.querySelector('[aria-label="Update release notes"]');
+const releaseNotes = () => document.querySelector('[aria-label="Update details"]');
 
 describe("SidebarUpdatePill release notes", () => {
-  it("closes when the release notes stop applying", async () => {
+  it("closes when the update stops applying", async () => {
     setup(nightlyUpdate(RELEASE_NOTES));
     await using _screen = await render(<SidebarUpdatePill />);
     await userEvent.tab();
     await vi.waitFor(() => expect(releaseNotes()).not.toBeNull());
 
-    await publish(nightlyUpdate([]));
+    await publish(upToDate());
     await vi.waitFor(() => expect(releaseNotes()).toBeNull());
   });
 
-  it("opens when release notes arrive while the trigger has keyboard focus", async () => {
-    setup(nightlyUpdate([]));
+  it("opens when an update arrives while the trigger has keyboard focus", async () => {
+    setup(upToDate());
     await using _screen = await render(<SidebarUpdatePill />);
     await userEvent.tab();
     expect(releaseNotes()).toBeNull();
+
+    // The target and readiness show before any release notes do.
+    await publish(nightlyUpdate([]));
+    await expect.element(page.getByText("Ready to download", { exact: true })).toBeVisible();
 
     await publish(
       nightlyUpdate([
@@ -157,8 +166,13 @@ describe("SidebarUpdatePill release notes", () => {
     await using _screen = await render(<SidebarUpdatePill />);
     await userEvent.tab();
 
-    await expect.element(page.getByText("Update ready to install")).toBeVisible();
-    await expect.element(page.getByText("0.0.50-nightly.2 · 5h ago")).toBeVisible();
+    await expect
+      .element(page.getByText(`${APP_BASE_NAME} 0.0.50-nightly.1 → 0.0.50-nightly.2`))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Downloaded and ready to install · restart required"))
+      .toBeVisible();
+    await expect.element(page.getByText("Released 5h ago")).toBeVisible();
     expect(releaseNotes()?.textContent).not.toContain("Update everything");
   });
 });

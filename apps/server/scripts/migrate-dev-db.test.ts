@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../src/persistence/Migrations.ts";
+import { runDatabaseMigrations } from "../src/persistence/DatabaseMigrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
@@ -59,6 +60,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
       const subagentPayload =
         '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
       const watchedPayload = JSON.stringify({
+        annotation: { hideUntil: { kind: "checkpoints", count: 1, validateOnReveal: true } },
         pullRequests: [
           {
             host: "github.com",
@@ -189,6 +191,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
           const [project] = yield* sql<{ scripts_json: string }>`
             SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
+          const [annotation] = yield* sql<{ hideUntil: string }>`
+            SELECT json_extract(payload_json, '$.annotation.hideUntil') AS hideUntil
+            FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
           const [leftovers] = yield* sql<{
             auth: number;
             tasks: number;
@@ -203,7 +208,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
                 (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
               (SELECT COUNT(*) FROM peer_environment_links) AS links`;
-          return { threads, events, sessions, pullRequest, project, leftovers };
+          return { threads, events, sessions, pullRequest, annotation, project, leftovers };
         }),
       );
       assert.deepStrictEqual(
@@ -223,6 +228,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { url: "https://github.com/owner/repo/pull/7", watch: null },
         "copied pull request links keep their history but stop being watched",
       );
+      assert.deepStrictEqual(JSON.parse(kept.annotation!.hideUntil), {
+        kind: "checkpoints",
+        count: 1,
+      });
       assert.deepStrictEqual(
         JSON.parse(kept.project?.scripts_json ?? "[]"),
         [
@@ -465,7 +474,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
     }),
   );
 
-  it.effect("seeds from a source that recorded another migration below V2", () =>
+  it.effect("refuses a source that recorded an unknown migration below V2", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-local-" });
@@ -475,27 +484,21 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         source,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          yield* runDatabaseMigrations();
           yield* sql`UPDATE effect_sql_migrations SET name = 'SiteLocalMigration'
             WHERE migration_id = 51`;
         }),
       );
 
-      const result = yield* runMigrateDevDb(
+      const error = yield* runMigrateDevDb(
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
         { sharedHome: sourceDir },
-      );
-      const threads = yield* withDatabase(
-        result.databasePath,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          return yield* sql<{ thread_id: string }>`
-            SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
-        }),
-      );
-      assert.deepStrictEqual(
-        threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
-      );
+      ).pipe(Effect.flip);
+      assert.equal(error._tag, "MigrateDevDbPhaseError");
+      if (error._tag === "MigrateDevDbPhaseError") {
+        assert.equal(error.phase, "migrate");
+        assert.include(String(error.cause), "51_SiteLocalMigration");
+      }
     }),
   );
 
@@ -509,6 +512,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         source,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          yield* runDatabaseMigrations();
           yield* sql`UPDATE effect_sql_migrations SET name = 'OtherBuildMigration'
             WHERE migration_id = 60`;
         }),
@@ -525,7 +529,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       assert.equal(error._tag, "MigrateDevDbPhaseError");
       if (error._tag === "MigrateDevDbPhaseError") {
         assert.equal(error.phase, "migrate");
-        assert.include(String(error.cause), "60_ThreadSnapshotWindowIndexes");
+        assert.include(String(error.cause), "60_OtherBuildMigration");
       }
       assert.deepStrictEqual(yield* fs.readFile(source), sourceBefore);
       assert.deepStrictEqual(yield* fs.readFile(destination), destinationBefore);

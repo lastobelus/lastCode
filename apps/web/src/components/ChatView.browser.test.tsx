@@ -8,7 +8,6 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderUploadFeedbackError,
-  RunId,
   ThreadId,
   WS_METHODS,
   type IssueDetail,
@@ -42,6 +41,7 @@ import { usePromptStashStore } from "~/promptStashStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -1084,13 +1084,11 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   await open(other.id, "Answer 2 for other.");
   for (let round = 0; round < 6; round++) {
     await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
-    const update = assistantItem(
-      updated.id,
-      RunId.make("updated-run-2"),
-      `updated-update-${round}`,
-      6 + round,
-      `Update ${round}.`,
-    );
+    const update = assistantItem(updated.runs[2]!, {
+      id: `updated-update-${round}`,
+      ordinal: 6 + round,
+      text: `Update ${round}.`,
+    });
     items.push(update);
     await act(() => emitThreadEvent(updated.id, { type: "turn-item.updated", payload: update }));
     await expect.element(page.getByText(`Update ${round}.`)).toBeVisible();
@@ -1109,6 +1107,10 @@ it("a shortcut conditioned on rightPanelOpen sees the thread's open right panel"
   const thread = threadWithHistory("thread-panel-shortcut", 1);
   using _environment = installFakeEnvironment([thread]);
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  // The earlier tests' config subscription outlives their mounted app.
+  appAtomRegistry.refresh(
+    serverEnvironment.configProjection({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -1578,6 +1580,7 @@ it("/clear with a still-compressing image offers to steer or queue during a runn
 it("the alternate steer shortcut sends the first queued message from an empty composer", async () => {
   const history = threadWithHistory("steer-first-queued", 3);
   const [active, first, second] = history.runs;
+  const items = history.items.filter((item) => item.type === "user_message");
   const thread = {
     ...history,
     runs: [
@@ -1589,7 +1592,21 @@ it("the alternate steer shortcut sends the first queued message from an empty co
         completedAt: null,
       })),
     ],
-    items: history.items.filter((item) => item.type === "user_message"),
+    items,
+    messages: items.map((item) => ({
+      id: item.messageId,
+      threadId: history.id,
+      runId: item.runId,
+      nodeId: item.nodeId,
+      role: "user" as const,
+      text: item.text,
+      attachments: item.attachments,
+      streaming: false,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      createdAt: item.updatedAt,
+      updatedAt: item.updatedAt,
+    })),
   };
   using _environment = installFakeEnvironment([thread], { acceptCommands: true });
   __setClientSettingsForTests({
@@ -1605,7 +1622,9 @@ it("the alternate steer shortcut sends the first queued message from an empty co
     // AppRoot brings its own router.
     router: false,
   });
-  await expect.element(page.getByRole("button", { name: "Send now" }).first()).toBeEnabled();
+  await expect
+    .element(page.getByRole("button", { name: "Request send after startup" }).first())
+    .toBeEnabled();
   await page.getByTestId("composer-editor").click();
   await userEvent.keyboard("{ControlOrMeta>}{Enter}{/ControlOrMeta}");
 

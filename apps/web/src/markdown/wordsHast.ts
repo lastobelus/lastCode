@@ -14,7 +14,7 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -409,6 +409,8 @@ function sanitizeMath(node: Element): Element | null {
 }
 
 interface Walk {
+  readonly inLink: boolean;
+  readonly inCode: boolean;
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
@@ -463,7 +465,7 @@ function directiveAttributes(node: Element): Record<string, string> {
 }
 
 /** remarkCodexDirectives: what a directive Words parsed becomes, as the remark plugin builds it. */
-function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementContent {
+function codexDirective(node: Element, walk: Walk): ElementContent {
   const name = node.properties.dataDirective;
   const attributes = directiveAttributes(node);
   const asText = (): ElementContent => {
@@ -474,7 +476,7 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
   };
   if (name === "codex-file-citation") {
     const citation = resolveCodexFileCitationLink(attributes);
-    if (!citation || inLink) return asText();
+    if (!citation || walk.inLink) return asText();
     return {
       type: "element",
       tagName: "a",
@@ -517,16 +519,14 @@ function stripPositions(node: ElementContent) {
  * when it recovered the item, whose children it then has transformed.
  */
 function recoverIndentedCode(
+  code: Element,
   item: Element,
   list: Root | Element,
   walk: Walk,
-  inLink: boolean,
-  inCode: boolean,
 ): boolean {
-  const code = item.children.find((child) => child.type === "element");
-  const start = code?.position?.start.offset;
+  const start = code.position?.start.offset;
   const itemStart = item.position?.start.offset;
-  if (!isElement(code, "pre") || start === undefined || itemStart === undefined) return false;
+  if (start === undefined || itemStart === undefined) return false;
   let value = textOf(code);
   if (!/^[\t ]/.test(value)) return false;
   if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
@@ -547,8 +547,8 @@ function recoverIndentedCode(
   if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
   first.value = first.value.slice(INLINE_PREFIX.length);
   if (first.value === "") block.children.shift();
-  transform(recovered, { ...walk, source }, inLink, inCode);
-  transform(item, walk, inLink, inCode);
+  transform(recovered, { ...walk, source });
+  transform(item, walk);
   let blocks = recovered.children.filter(
     (child) => !(child.type === "text" && child.value.trim() === ""),
   ) as ElementContent[];
@@ -648,17 +648,171 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 
-function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
+function transformText(child: Text, walk: Walk): ElementContent[] | null {
+  if (walk.inCode) return null;
+  if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
+    child.value = expandGithubEmojiAliases(child.value);
+  }
+  return walk.inLink ? null : linkText(child.value, walk);
+}
+
+// Sanitizing drops SVG, so math waits under a placeholder until after it.
+function mathPlaceholder(svg: Element, walk: Walk): Element {
+  if (!walk.options.math || !svg.position) return svg;
+  const clean = sanitizeMath(svg);
+  if (!clean) return svg;
+  const key = `${walk.mathKey}-${walk.math.size}`;
+  walk.math.set(key, clean);
+  return { type: "element", tagName: "span", properties: { id: key }, children: [] };
+}
+
+function transformAnchor(anchor: Element) {
+  const props = anchor.properties;
+  // remark-rehype's footnote markup, before rehype-sanitize prefixes ids again.
+  if (props.dataFootnoteRef !== undefined) {
+    props.href = `#user-content-${String(props.href).slice(1)}`;
+    props.id = `user-content-${String(props.id)}`;
+    props.ariaDescribedBy = ["footnote-label"];
+    return;
+  }
+  if (props.dataFootnoteBackref !== undefined) {
+    anchor.properties = {
+      href: `#user-content-${String(props.href).slice(1)}`,
+      dataFootnoteBackref: "",
+      ariaLabel: props.ariaLabel,
+      className: ["data-footnote-backref"],
+    };
+    return;
+  }
+  const href = props.href;
+  if (typeof href !== "string") return;
+  const path = windowsPath(href);
+  if (path) {
+    props.href = `file:///${path.replaceAll("\\", "/")}`;
+    return;
+  }
+  // The sanitizer treats the first colon in a filename position as a URL scheme.
+  const target = anchor.position && /^[^/\\?#]*:/.test(href) ? parseMarkdownFileLink(href) : null;
+  props.href = normalizeUri(
+    target && !/[\\/]/.test(target.path) ? href.replaceAll(":", "%3A") : href,
+  );
+}
+
+function transformFootnotesSection(section: Element) {
+  if (section.properties.dataFootnotes === undefined) return;
+  section.properties = { dataFootnotes: "", className: ["footnotes"] };
+  section.children.unshift({
+    type: "element",
+    tagName: "h2",
+    properties: { className: ["sr-only"], id: "footnote-label" },
+    children: [{ type: "text", value: "Footnotes" }],
+  });
+}
+
+function transformImage(image: Element, walk: Walk) {
+  const { src } = image.properties;
+  if (typeof src !== "string") return;
+  const changeRequest = walk.options.extensions.changeRequest;
+  const url = changeRequest ? resolveChangeRequestMediaUrl(src, changeRequest.repositoryUrl) : src;
+  image.properties.src = windowsPath(url) ?? normalizeUri(url);
+}
+
+function transformCode(code: Element, parent: Root | Element, walk: Walk) {
+  const props = code.properties;
+  if (isElement(parent, "pre")) {
+    if (props.dataMeta === undefined) return;
+    props.dataCodeMeta = props.dataMeta;
+    delete props.dataMeta;
+  } else if (!walk.inLink) {
+    props.dataInlineCode = "";
+  }
+}
+
+function markTaskItem(item: Element, list: Root | Element, firstBlock: Element | undefined) {
+  // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
+  const checkbox = isElement(firstBlock, "p") ? firstBlock.children[0] : item.children[0];
+  if (!isElement(checkbox, "input")) return;
+  item.properties.className = ["task-list-item"];
+  const { checked } = checkbox.properties;
+  checkbox.properties = { type: "checkbox", checked, disabled: true };
+  if (list.type === "element") list.properties.className = ["contains-task-list"];
+}
+
+function transformListItem(item: Element, list: Root | Element, walk: Walk): Walk | null {
+  const { id } = item.properties;
+  if (typeof id === "string" && id.startsWith("fn-")) {
+    item.properties.id = `user-content-${id}`;
+  } else {
+    const firstBlock = item.children.find(isElementNode);
+    if (isElement(firstBlock, "pre") && recoverIndentedCode(firstBlock, item, list, walk))
+      return null;
+    markTaskItem(item, list, firstBlock);
+    if (item.position) breakLines(item, walk.options.breaks);
+  }
+  return walk;
+}
+
+function transformBlockquote(quote: Element, walk: Walk) {
+  const paragraph = quote.children.find(isElementNode);
+  if (!isElement(paragraph, "p")) return;
+  const first = paragraph.children[0];
+  if (first?.type !== "text") return;
+  const insight = walk.insightMarker?.exec(first.value);
+  const marker = insight ?? GITHUB_ALERT_MARKER.exec(first.value);
+  if (!marker) return;
+  // An alert marker followed by more inline content on its line is text.
+  if (!insight && !marker[0].endsWith("\n") && paragraph.children.length !== 1) return;
+  first.value = first.value.slice(marker[0].length);
+  if (first.value === "") paragraph.children.shift();
+  if (paragraph.children.length === 0) {
+    const at = quote.children.indexOf(paragraph);
+    const next = quote.children[at + 1];
+    // The line ending after it goes too, as remark leaves none for a removed paragraph.
+    const count = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
+    quote.children.splice(at, count);
+  }
+  quote.properties.dataAlert = insight ? "insight" : marker[1]!.toLowerCase();
+}
+
+/** Prepare the element and return the walk for its children, or null if already transformed. */
+function transformElement(child: Element, parent: Root | Element, walk: Walk): Walk | null {
+  switch (child.tagName) {
+    case "a":
+      transformAnchor(child);
+      return { ...walk, inLink: true };
+    case "code":
+      transformCode(child, parent, walk);
+      return { ...walk, inCode: true };
+    case "pre":
+      return { ...walk, inCode: true };
+    case "li":
+      return transformListItem(child, parent, walk);
+    case "ol":
+      if (walk.options.extensions.userMessage) keepListNumbers(child, walk.source);
+      break;
+    case "p":
+      // Words writes a Markdown paragraph bare; raw HTML with attributes keeps its line endings.
+      if (Object.keys(child.properties).length === 0) breakLines(child, walk.options.breaks);
+      break;
+    case "section":
+      transformFootnotesSection(child);
+      break;
+    case "img":
+      transformImage(child, walk);
+      break;
+    case "blockquote":
+      transformBlockquote(child, walk);
+      break;
+  }
+  return walk;
+}
+
+function transform(node: Root | Element, walk: Walk) {
   const children = node.children as ElementContent[];
   for (let index = 0; index < children.length; index++) {
     const child = children[index]!;
     if (child.type === "text") {
-      if (inCode) continue;
-      if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
-        child.value = expandGithubEmojiAliases(child.value);
-      }
-      if (inLink) continue;
-      const parts = linkText(child.value, walk);
+      const parts = transformText(child, walk);
       if (!parts) continue;
       children.splice(index, 1, ...parts);
       index += parts.length - 1;
@@ -667,122 +821,14 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
     if (child.type !== "element") continue;
     // Words gives what it generates a source position; raw HTML that copies its attributes has none.
     if (child.properties.dataDirective !== undefined && child.position) {
-      children[index] = codexDirective(child, walk, inLink);
+      children[index] = codexDirective(child, walk);
       index--;
-      continue;
+    } else if (child.tagName === "svg") {
+      children[index] = mathPlaceholder(child, walk);
+    } else {
+      const childWalk = transformElement(child, node, walk);
+      if (childWalk) transform(child, childWalk);
     }
-    const { tagName, properties: props } = child;
-    if (tagName === "svg") {
-      // Sanitizing drops SVG, so math waits under a placeholder until after it.
-      const clean = walk.options.math && child.position ? sanitizeMath(child) : null;
-      if (clean) {
-        const key = `${walk.mathKey}-${walk.math.size}`;
-        walk.math.set(key, clean);
-        children[index] = {
-          type: "element",
-          tagName: "span",
-          properties: { id: key },
-          children: [],
-        };
-      }
-      continue;
-    }
-    if (tagName === "a" && props.dataFootnoteRef !== undefined) {
-      // remark-rehype's footnote markup, before rehype-sanitize prefixes ids again.
-      props.href = `#user-content-${String(props.href).slice(1)}`;
-      props.id = `user-content-${String(props.id)}`;
-      props.ariaDescribedBy = ["footnote-label"];
-    } else if (tagName === "a" && props.dataFootnoteBackref !== undefined) {
-      const { href, ariaLabel } = props;
-      child.properties = {
-        href: `#user-content-${String(href).slice(1)}`,
-        dataFootnoteBackref: "",
-        ariaLabel,
-        className: ["data-footnote-backref"],
-      };
-    } else if (tagName === "li" && typeof props.id === "string" && props.id.startsWith("fn-")) {
-      props.id = `user-content-${props.id}`;
-    } else if (tagName === "section" && props.dataFootnotes !== undefined) {
-      child.properties = { dataFootnotes: "", className: ["footnotes"] };
-      child.children.unshift({
-        type: "element",
-        tagName: "h2",
-        properties: { className: ["sr-only"], id: "footnote-label" },
-        children: [{ type: "text", value: "Footnotes" }],
-      });
-    } else if (tagName === "a" && typeof props.href === "string") {
-      // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
-      const path = windowsPath(props.href);
-      props.href = path ? `file:///${path.replaceAll("\\", "/")}` : normalizeUri(props.href);
-    } else if (tagName === "img" && typeof props.src === "string") {
-      const changeRequest = walk.options.extensions.changeRequest;
-      const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
-        : props.src;
-      props.src = windowsPath(src) ?? normalizeUri(src);
-    } else if (tagName === "code" && isElement(node, "pre")) {
-      if (props.dataMeta !== undefined) {
-        props.dataCodeMeta = props.dataMeta;
-        delete props.dataMeta;
-      }
-    } else if (tagName === "code" && !inLink) {
-      props.dataInlineCode = "";
-    } else if (tagName === "ol" && walk.options.extensions.userMessage) {
-      keepListNumbers(child, walk.source);
-    } else if (tagName === "li") {
-      const firstBlock = child.children.find(isElementNode);
-      if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {
-        continue;
-      }
-      // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
-      const checkbox = isElement(child.children[0], "input")
-        ? child.children[0]
-        : isElement(firstBlock, "p") && isElement(firstBlock.children[0], "input")
-          ? firstBlock.children[0]
-          : undefined;
-      if (checkbox) {
-        props.className = ["task-list-item"];
-        const { checked } = checkbox.properties;
-        checkbox.properties = { type: "checkbox", checked, disabled: true };
-        if (node.type === "element") node.properties.className = ["contains-task-list"];
-      }
-      if (child.position) breakLines(child, walk.options.breaks);
-    } else if (tagName === "p" && Object.keys(child.properties).length === 0) {
-      // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
-      // lines as written, as remark-breaks never touched raw HTML.
-      breakLines(child, walk.options.breaks);
-    } else if (tagName === "blockquote") {
-      // remarkGithubAlerts
-      const paragraph = child.children.find((item) => item.type === "element");
-      const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
-      const text = first?.type === "text" ? first.value : "";
-      const insight = walk.insightMarker?.exec(text);
-      const alert = GITHUB_ALERT_MARKER.exec(text);
-      // An alert marker followed by more inline content on its line is text, as remarkGithubAlerts reads it.
-      const match = insight
-        ? ([insight[0], "insight"] as const)
-        : alert && (alert[0].endsWith("\n") || (paragraph as Element).children.length === 1)
-          ? alert
-          : null;
-      if (match && first?.type === "text" && isElement(paragraph, "p")) {
-        first.value = first.value.slice(match[0].length);
-        if (first.value === "") paragraph.children.shift();
-        if (paragraph.children.length === 0) {
-          const at = child.children.indexOf(paragraph);
-          const next = child.children[at + 1];
-          // The line ending after it goes too, as remark leaves none for a removed paragraph.
-          const blank = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
-          child.children.splice(at, blank);
-        }
-        props.dataAlert = match[1]!.toLowerCase();
-      }
-    }
-    transform(
-      child,
-      walk,
-      inLink || tagName === "a",
-      inCode || tagName === "code" || tagName === "pre",
-    );
   }
 }
 
@@ -1292,6 +1338,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   const tree = insights?.tree ?? parse(source, renderOptions);
   let documentDefinitions: string[] | undefined;
   const walk: Walk = {
+    inCode: false,
+    inLink: false,
     definitions: (markdown) =>
       [
         ...markdownReferenceDefinitions(markdown),
@@ -1310,7 +1358,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
   };
-  transform(tree, walk, false, false);
+  transform(tree, walk);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);

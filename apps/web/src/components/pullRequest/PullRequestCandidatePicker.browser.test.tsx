@@ -47,8 +47,12 @@ it("holds the panel still while the picker is open", async () => {
       <div className="h-[200vh]" />
     </div>,
   );
-  await screen.getByLabelText("Request a review").click();
-  const list = page.getByRole("listbox").element();
+  const trigger = screen.getByLabelText("Request a review");
+  trigger.element().focus();
+  await userEvent.keyboard("{Enter}");
+  const listbox = page.getByRole("listbox");
+  await expect.element(listbox).toBeVisible();
+  const list = listbox.element();
   const listViewport = list.closest("[data-slot=scroll-area-viewport]")!;
   const panel = screen.getByTestId("panel").element();
   const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };

@@ -21,6 +21,7 @@ import { resolveEditorCommand } from "@t3tools/shared/editor";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
+import { isolateEditorDiscovery } from "./lastcodeEditorDiscoveryFixture.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 
 // Windows drive letters break mocked POSIX PATH splitting; these tests also require /bin/sh stubs.
@@ -99,8 +100,8 @@ const layerTest = (input: {
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
             FileSystem.FileSystem,
-            Effect.map(FileSystem.FileSystem, (fileSystem) => ({
-              ...fileSystem,
+            Effect.map(Effect.all([FileSystem.FileSystem, Path.Path]), ([fileSystem, path]) => ({
+              ...isolateEditorDiscovery(fileSystem, path, input.env?.HOME),
               exists: (path: string) =>
                 input.existingPaths?.includes(path)
                   ? Effect.succeed(true)
@@ -1012,6 +1013,7 @@ for (const [title, id, first, extra, onDarwin, onLinux = onDarwin] of [
             resolveEditorCommand(editor, env).pipe(
               Effect.provideService(HostProcess.Platform, platform),
               Effect.provideService(Path.Path, withSystemBin(path, path.join(home, "system-bin"))),
+              Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
               Effect.provideService(
                 ChildProcessSpawner.ChildProcessSpawner,
                 ChildProcessSpawner.make((cmd) => spawner.spawn(cmd).pipe(Effect.tap(signal))),
@@ -1124,6 +1126,7 @@ it.effect.skipIf(windowsHost)("prefers zeditor in a later Linux fallback directo
     const resolve = resolveEditorCommand(editor, { HOME: home, PATH: "" }).pipe(
       Effect.provideService(HostProcess.Platform, "linux"),
       Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+      Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
     );
     assert.deepEqual(
       yield* resolve,
@@ -1159,6 +1162,7 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
       resolveEditorCommand(editor, { HOME: home, PATH: `${binDir}:${laterBin}` }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+        Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
       );
     assert.deepEqual(yield* resolveOn("linux"), Option.none());
     assert.deepEqual(yield* resolveOn("darwin"), Option.none());
@@ -1409,8 +1413,9 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-kiro-" });
-    const [linux, link, win32] = ["opt/kiro/bin/kiro", "usr/bin/kiro", "Kiro/bin/kiro.cmd"];
-    const [router, routerCmd] = [`${home}/r/kiro`, `${home}/r/kiro.cmd`];
+    const pathExt = ".CMD";
+    const [linux, link, win32] = ["opt/kiro/bin/kiro", "usr/bin/kiro", `Kiro/bin/kiro${pathExt}`];
+    const [router, routerCmd] = [`${home}/r/kiro`, `${home}/r/kiro${pathExt}`];
     yield* writeKiroScripts([linux, win32].map((file) => path.join(home, file)));
     yield* writeKiroScripts([router, routerCmd]);
     for (const app of ["opt/kiro/resources/app", "Kiro/resources/app", "usr/bin"]) {
@@ -1419,9 +1424,10 @@ it.effect.skipIf(windowsHost)("opens the Linux and Windows Kiro IDE launchers wi
     yield* fs.symlink(path.join(home, linux), path.join(home, link));
     const kiro = EDITORS.find((editor) => editor.id === "kiro")!;
     const resolve = (platform: NodeJS.Platform, PATH: string) =>
-      resolveEditorCommand(kiro, { HOME: home, PATH, PATHEXT: ".CMD" }).pipe(
+      resolveEditorCommand(kiro, { HOME: home, PATH, PATHEXT: pathExt }).pipe(
         Effect.map(Option.getOrUndefined),
         Effect.provideService(HostProcess.Platform, platform),
+        Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
       );
 
     const ide = (command: string) => ({ command: path.join(home, command), baseArgs: [] });
@@ -1480,12 +1486,7 @@ it.effect.each([
         PATHEXT: ".COM;.EXE;.BAT;.CMD",
       }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
-        // Keep IDEs installed on the host out of system locations such as /Applications.
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          stat: (file) =>
-            fs.stat(file.startsWith(`${home}${path.sep}`) ? file : path.join(home, "missing")),
-        }),
+        Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
       );
 
       assert.deepEqual(
