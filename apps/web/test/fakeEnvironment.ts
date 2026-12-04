@@ -325,6 +325,28 @@ export function threadWithQuestion(name: string, question: string): FakeThread {
 
 const parentOf = (thread: FakeThread) => thread.sideChatOf ?? thread.providerSubagentOf;
 
+function threadOriginOf(thread: FakeThread) {
+  const parent = parentOf(thread);
+  const { relationshipToParent, createdBy, creationSource } = thread.providerSubagentOf
+    ? ({
+        relationshipToParent: "subagent",
+        createdBy: "agent",
+        creationSource: "provider",
+      } as const)
+    : ({ relationshipToParent: null, createdBy: "user", creationSource: "web" } as const);
+  return {
+    lineage: {
+      rootThreadId: parent ?? thread.id,
+      parentThreadId: parent ?? null,
+      relationshipToParent,
+      ...(thread.sideChatOf ? { sideChat: true } : {}),
+    },
+    forkedFrom: null,
+    createdBy,
+    creationSource,
+  };
+}
+
 function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const latest = thread.runs.at(-1);
   const modelSelection = thread.modelSelection ?? MODEL;
@@ -342,15 +364,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
-    lineage: {
-      rootThreadId: parentOf(thread) ?? thread.id,
-      parentThreadId: parentOf(thread) ?? null,
-      relationshipToParent: thread.providerSubagentOf ? "subagent" : null,
-      ...(thread.sideChatOf ? { sideChat: true } : {}),
-    },
-    forkedFrom: null,
-    createdBy: thread.providerSubagentOf ? "agent" : "user",
-    creationSource: thread.providerSubagentOf ? "provider" : "web",
+    ...threadOriginOf(thread),
     latestRunId: latest?.id ?? null,
     activeRunId: null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
