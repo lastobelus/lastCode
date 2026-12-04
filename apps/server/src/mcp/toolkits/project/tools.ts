@@ -13,6 +13,7 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadLaunchWorkspaceStrategy,
   RuntimeMode,
   ProviderInteractionMode,
   Project,
@@ -46,7 +47,6 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import { LastCodeThreadLaunchWorkspaceStrategy } from "./lastcodeLaunchWorkspaceStrategy.ts";
 
 const shared = {
   success: Project,
@@ -161,7 +161,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     runtimeMode: Schema.optional(RuntimeMode),
     interactionMode: Schema.optional(ProviderInteractionMode),
     workspaceStrategy: Schema.optional(
-      LastCodeThreadLaunchWorkspaceStrategy.annotate({
+      OrchestrationV2ThreadLaunchWorkspaceStrategy.annotate({
         description:
           "'worktree': new checkout from `baseRef`. Honor a requested base. Otherwise, independent work uses the default branch as `remote/branch` (e.g. `origin/main`) with `startFromOrigin: true`; with no remote, use the local default branch. Required unpublished commits and dependent or stacked work use their local base with `startFromOrigin: false`. 'existing_worktree': bind `worktreePath`, a project worktree. 'root': project checkout, the default, not your worktree. Uncommitted edits are not copied.",
       }),

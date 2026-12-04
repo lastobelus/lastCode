@@ -103,6 +103,16 @@ type DispatchMode = Extract<
   { readonly type: "message.dispatch" }
 >["dispatchMode"];
 
+export function remoteWorktreeBaseCommit(
+  thread: Pick<OrchestrationV2ThreadProjection["thread"], "remoteDelegations">,
+  run: Pick<OrchestrationV2ThreadProjection["runs"][number], "remoteDelegation">,
+) {
+  const selector = run.remoteDelegation;
+  if (selector === undefined) return undefined;
+  return thread.remoteDelegations?.find((entry) => sameRemoteDelegation(entry, selector))
+    ?.worktreeBaseCommit;
+}
+
 export function remoteWorktreeDispatchMode(
   baseRef: string | undefined,
   projection: {
@@ -120,7 +130,6 @@ export function remoteWorktreeDispatchMode(
       type: "worktree",
       baseRef,
       startFromOrigin: false,
-      requireExactBase: true,
     },
   });
 }

@@ -722,7 +722,6 @@ const boxToolkitLayer = (thread: BoxThread, owned: boolean, worktrees: boolean) 
                           type: "worktree" as const,
                           baseRef: entry.worktreeBaseCommit,
                           startFromOrigin: false,
-                          requireExactBase: true as const,
                         },
                       }),
                 });

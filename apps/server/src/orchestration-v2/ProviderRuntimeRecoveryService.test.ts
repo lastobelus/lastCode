@@ -280,6 +280,11 @@ it.effect("recovers an empty initial preparation claim without replenishing its 
     const thread = yield* store.getThread(threadId);
     const now = yield* DateTime.now;
     const commandId = CommandId.make("empty-workspace:claim");
+    const workspaceStrategy = {
+      type: "worktree",
+      baseRef: "a".repeat(40),
+      requireExactBase: true,
+    } as const;
     yield* (yield* EventSink.EventSinkV2).writeWithEffects({
       commandId,
       effects: [],
@@ -294,7 +299,7 @@ it.effect("recovers an empty initial preparation claim without replenishing its 
             emptyWorkspacePreparationClaim: {
               commandId,
               requestId: CommandId.make("empty-workspace:launch"),
-              workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
+              workspaceStrategy,
             },
           },
         },
@@ -306,6 +311,10 @@ it.effect("recovers an empty initial preparation claim without replenishing its 
     const recovered = yield* store.getThreadProjection(threadId);
     assert.isUndefined(recovered.thread.emptyWorkspacePreparationClaim);
     assert.equal(recovered.thread.emptyWorkspacePreparation?.state, "failed");
+    assert.deepEqual(
+      recovered.thread.emptyWorkspacePreparation?.workspaceStrategy,
+      workspaceStrategy,
+    );
     assert.equal(recovered.thread.emptyWorkspacePreparation?.failure.retryable, false);
     assert.equal(recovered.turnItems.filter((item) => item.type === "error").length, 1);
     assert.isEmpty(recovered.runs);

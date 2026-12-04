@@ -2354,6 +2354,84 @@ it.effect("retries a timed-out worktree fetch once before showing a failure", ()
   }).pipe(Effect.provide(harness.layer));
 });
 
+it.effect("preserves a legacy empty claim's exact base through manual and automatic retry", () => {
+  const workspaceStrategy = {
+    type: "worktree",
+    baseRef: "a".repeat(40),
+    requireExactBase: true,
+  } as const;
+  const exactFetch = vi.fn<GitWorkflow.GitWorkflowService["Service"]["fetchExactWorktreeBase"]>(
+    ({ commit }) =>
+      commit === workspaceStrategy.baseRef ? Effect.void : Effect.die("Wrong pinned commit"),
+  );
+  exactFetch.mockImplementationOnce(() => Effect.fail(fetchTimeout()));
+  const harness = makeHarness({
+    hasCommit: ({ refName }) => Effect.succeed(refName === "main" || refName === "origin/main"),
+    git: { fetchExactWorktreeBase: exactFetch },
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const request = launchInput({ command: "legacy-empty-launch", thread: "legacy-empty" });
+    const { threadId } = yield* launches.launch(request);
+    const claimCommandId = CommandId.make(`${request.commandId}:claim`);
+    const failureCommandId = CommandId.make(`${request.commandId}:interrupted`);
+    yield* threads.dispatch({
+      type: "workspace-preparation.claim",
+      commandId: claimCommandId,
+      requestId: request.commandId,
+      threadId,
+      runId: null,
+      workspaceStrategy,
+    });
+    yield* threads.dispatch({
+      type: "thread.preparation.fail",
+      commandId: failureCommandId,
+      requestId: request.commandId,
+      threadId,
+      claimCommandId,
+      workspaceStrategy,
+      resetAt: null,
+      failure: makeProviderFailure({
+        cause: "Restarted",
+        message: "Workspace preparation was interrupted.",
+        class: "validation_error",
+        retryable: false,
+      }),
+    });
+    const afterSequence = yield* threads.getThreadEventSequence(threadId);
+    yield* launches.retryPreparation({
+      commandId: CommandId.make("retry-legacy-empty"),
+      threadId,
+      runId: null,
+      failureCommandId,
+    });
+    yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "thread.metadata-updated" &&
+          event.payload.emptyWorkspacePreparation?.state === "pending",
+      ),
+      Stream.runHead,
+    );
+    const pending = (yield* threads.getThreadProjection(threadId)).thread
+      .emptyWorkspacePreparation!;
+    assert.deepEqual(pending.workspaceStrategy, workspaceStrategy);
+    yield* TestClock.adjust(Duration.minutes(5));
+    yield* launches.retryPreparationAutomatically({
+      threadId,
+      runId: null,
+      failureCommandId: pending.failureCommandId,
+      resetAt: pending.resetAt!,
+    });
+    const final = yield* threads.getThreadProjection(threadId);
+    assert.equal(exactFetch.mock.calls.length, 2);
+    assert.equal(final.thread.emptyWorkspacePreparation?.state, "failed");
+    assert.include(final.thread.emptyWorkspacePreparation?.failure.message, "exact worktree base");
+    assert.lengthOf(harness.createWorktree.mock.calls, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
+
 it.effect.each([
   "immediate",
   "success",
@@ -7202,8 +7280,8 @@ it.effect(
   },
 );
 
-it.effect.each(["available", "missing"])(
-  "activates a remote task with an %s exact worktree base",
+it.effect.each(["available", "missing", "manual retry", "automatic retry"])(
+  "preserves an isolated task's exact worktree base (%s)",
   (base) =>
     withRealGitRepo(({ cwd, worktreePath, command, harness }) =>
       Effect.gen(function* () {
@@ -7212,14 +7290,20 @@ it.effect.each(["available", "missing"])(
         yield* command(cwd, ["commit", "--allow-empty", "-m", "destination root advance"]);
         const destinationCommit = (yield* command(cwd, ["rev-parse", "HEAD"])).stdout.trim();
         const worktreeBaseCommit = base === "available" ? parentCommit : "a".repeat(40);
+        const retry = base === "manual retry" || base === "automatic retry";
+        const exactFetches: string[] = [];
         const fetchStarted = yield* Deferred.make<string>();
         const releaseFetch = yield* Deferred.make<void>();
         const services = harness({
           git: {
-            fetchExactWorktreeBase: ({ commit }) =>
-              Deferred.succeed(fetchStarted, commit).pipe(
+            fetchExactWorktreeBase: ({ commit }) => {
+              exactFetches.push(commit);
+              const shouldTimeout = retry && exactFetches.length === 1;
+              return Deferred.succeed(fetchStarted, commit).pipe(
                 Effect.andThen(Deferred.await(releaseFetch)),
-              ),
+                Effect.andThen(shouldTimeout ? Effect.fail(fetchTimeout()) : Effect.void),
+              );
+            },
           },
         });
         yield* Effect.gen(function* () {
@@ -7257,6 +7341,11 @@ it.effect.each(["available", "missing"])(
           const run = awaitingWorktree.runs[0]!;
           assert.equal(run.status, "preparing");
           assert.deepEqual(run.remoteDelegation, selector);
+          assert.deepEqual(run.workspacePreparation, {
+            type: "worktree",
+            baseRef: worktreeBaseCommit,
+            startFromOrigin: false,
+          });
           assert.isNull(awaitingWorktree.thread.worktreePath);
           yield* launches.prepareRun({ commandId, threadId, runId: run.id });
           assert.equal(yield* Deferred.await(fetchStarted), worktreeBaseCommit);
@@ -7267,8 +7356,31 @@ it.effect.each(["available", "missing"])(
           assert.equal(stillPreparing.runs[0]?.status, "preparing");
           assert.isNull(stillPreparing.thread.worktreePath);
           yield* Deferred.succeed(releaseFetch, undefined);
-          const prepared = yield* preparationSettled(threadId);
-          if (base === "missing") {
+          let prepared = yield* preparationSettled(threadId);
+          if (retry) {
+            const pending = prepared.runs[0]?.workspacePreparationRetry;
+            if (pending === undefined)
+              return assert.fail("Expected the exact base fetch to time out");
+            const afterSequence = yield* threads.getThreadEventSequence(threadId);
+            if (base === "manual retry") {
+              yield* launches.retryPreparation({
+                commandId: CommandId.make("retry-isolated-task"),
+                threadId,
+                runId: run.id,
+              });
+            } else {
+              yield* TestClock.adjust(Duration.minutes(5));
+              yield* launches.retryPreparationAutomatically({
+                threadId,
+                runId: run.id,
+                resetAt: pending.resetAt,
+                failureCommandId: pending.failureCommandId,
+              });
+            }
+            prepared = yield* preparationSettledAfter(threadId, afterSequence);
+            assert.deepEqual(exactFetches, [worktreeBaseCommit, worktreeBaseCommit]);
+          }
+          if (base !== "available") {
             assert.equal(prepared.runs[0]?.status, "failed");
             assert.isNull(prepared.thread.worktreePath);
             assert.include(

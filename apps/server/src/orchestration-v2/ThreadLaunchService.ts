@@ -16,6 +16,8 @@ import {
   type RemoteDelegationAssociation,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type OrchestrationV2WorkspacePreparationStrategy,
   type ProviderDriverKind,
   type ProviderInteractionMode,
   type ThreadToolOverrides,
@@ -55,6 +57,7 @@ import {
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { remoteWorktreeBaseCommit } from "../peer/remoteOwnership.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { parseGitCloneProgressLine } from "../project/gitCloneProgress.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -79,21 +82,7 @@ import { ThreadReadAuthorization } from "./ThreadReadAuthorization.ts";
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
 
-export type ThreadLaunchWorkspaceStrategy =
-  | { readonly type: "root"; readonly branch?: string | undefined }
-  | {
-      readonly type: "existing_worktree";
-      readonly worktreePath: string;
-      readonly branch?: string | undefined;
-    }
-  | {
-      readonly type: "worktree";
-      readonly baseRef: string;
-      readonly branch?: string | undefined;
-      readonly startFromOrigin?: boolean | undefined;
-      readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
-      readonly requireExactBase?: true | undefined;
-    };
+export type ThreadLaunchWorkspaceStrategy = OrchestrationV2ThreadLaunchWorkspaceStrategy;
 
 export interface ThreadLaunchInitialMessage {
   readonly messageId?: MessageId;
@@ -146,8 +135,9 @@ export interface ThreadLaunchInput {
 
 type PreparationInput = Pick<
   ThreadLaunchInput,
-  "commandId" | "projectId" | "workspaceStrategy" | "initialMessage" | "linkOrigin"
+  "commandId" | "projectId" | "initialMessage" | "linkOrigin"
 > & {
+  readonly workspaceStrategy: OrchestrationV2WorkspacePreparationStrategy;
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
@@ -686,6 +676,7 @@ const make = Effect.gen(function* () {
     runId: RunId | null,
     requestId: CommandId,
     releaseWorkspace: Effect.Effect<void>,
+    pinnedBaseCommit?: string,
   ) {
     const project = yield* projects.getById(input.projectId).pipe(
       Effect.mapError(mapError(input, "resolve-project", threadId)),
@@ -854,8 +845,9 @@ const make = Effect.gen(function* () {
             })
             .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
         }
-        const requestedBaseRef = input.workspaceStrategy.baseRef;
-        const requireExactBase = input.workspaceStrategy.requireExactBase === true;
+        const requestedBaseRef = pinnedBaseCommit ?? input.workspaceStrategy.baseRef;
+        const requireExactBase =
+          pinnedBaseCommit !== undefined || input.workspaceStrategy.requireExactBase === true;
         let startRef = requestedBaseRef;
         let baseRefName = requestedBaseRef;
         const remote =
@@ -1454,7 +1446,7 @@ const make = Effect.gen(function* () {
 
   const failPreparedRun = Effect.fn("ThreadLaunchService.failPreparedRun")(function* (
     input: Pick<PreparationInput, "commandId" | "automaticRetry" | "emptyFailureCommandId"> & {
-      readonly workspaceStrategy?: ThreadLaunchWorkspaceStrategy;
+      readonly workspaceStrategy?: OrchestrationV2WorkspacePreparationStrategy;
     },
     threadId: ThreadId,
     runId: RunId | null,
@@ -1679,33 +1671,35 @@ const make = Effect.gen(function* () {
           return;
         }
       }
-      const prepareWorkspace = (release: Effect.Effect<void>) =>
-        prepareInBackground(input, threadId, runId, requestId, release);
-      const prepare = (
-        workspaceRelease !== undefined
-          ? prepareWorkspace(workspaceRelease)
-          : Effect.acquireUseRelease(
-              input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined
-                ? setupTracker.holdWorkspace(threadId)
-                : Effect.succeed(Effect.void),
-              prepareWorkspace,
-              (release) => release,
-            )
-      ).pipe(
-        // The setup tracker joins this fiber, so commit cancellation here after cleanup.
-        Effect.onError((cause) =>
-          Cause.hasInterruptsOnly(cause)
-            ? persistPreparationCancellation(input, threadId, runId)
-            : Effect.void,
-        ),
-        Effect.catchIf(
-          (error) =>
-            isThreadLaunchError(error) &&
-            ((error.operation !== "update-thread" && error.operation !== "release-run") ||
-              isProviderInstanceDisabledError(error.cause)),
-          (error) => failPreparedRun(input, threadId, runId, error).pipe(Effect.asVoid),
-        ),
-      );
+      const prepare = (pinnedBaseCommit?: string) => {
+        const prepareWorkspace = (release: Effect.Effect<void>) =>
+          prepareInBackground(input, threadId, runId, requestId, release, pinnedBaseCommit);
+        return (
+          workspaceRelease !== undefined
+            ? prepareWorkspace(workspaceRelease)
+            : Effect.acquireUseRelease(
+                input.workspaceStrategy.type === "worktree" || input.reusedWorktree !== undefined
+                  ? setupTracker.holdWorkspace(threadId)
+                  : Effect.succeed(Effect.void),
+                prepareWorkspace,
+                (release) => release,
+              )
+        ).pipe(
+          // The setup tracker joins this fiber, so commit cancellation here after cleanup.
+          Effect.onError((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? persistPreparationCancellation(input, threadId, runId)
+              : Effect.void,
+          ),
+          Effect.catchIf(
+            (error) =>
+              isThreadLaunchError(error) &&
+              ((error.operation !== "update-thread" && error.operation !== "release-run") ||
+                isProviderInstanceDisabledError(error.cause)),
+            (error) => failPreparedRun(input, threadId, runId, error).pipe(Effect.asVoid),
+          ),
+        );
+      };
       if (
         runId === null &&
         (input.emptyFailureCommandId !== undefined || input.workspaceStrategy.type === "worktree")
@@ -1731,7 +1725,7 @@ const make = Effect.gen(function* () {
             Stream.runHead,
             Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
           );
-        yield* Effect.raceFirst(prepare, interrupted);
+        yield* Effect.raceFirst(prepare(), interrupted);
         if (input.emptyFailureCommandId === undefined)
           yield* threads.dispatch({
             type: "thread.preparation.finish",
@@ -1745,10 +1739,11 @@ const make = Effect.gen(function* () {
         runId === null ||
         (input.workspaceStrategy.type !== "worktree" && input.reusedWorktree === undefined)
       )
-        return yield* prepare;
+        return yield* prepare();
       const afterSequence = yield* threads.getThreadEventSequence(threadId);
       const projection = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-      if (projection.runs.find((run) => run.id === runId)?.status !== "preparing") return;
+      const run = projection.runs.find((run) => run.id === runId);
+      if (run?.status !== "preparing") return;
       const interruption = threads
         .streamStoredEventsFrom({ threadId, afterSequence, eventType: "run.updated" })
         .pipe(
@@ -1762,7 +1757,10 @@ const make = Effect.gen(function* () {
           Stream.runHead,
           Effect.flatMap((event) => (Option.isSome(event) ? Effect.interrupt : Effect.never)),
         );
-      yield* Effect.raceFirst(prepare, interruption);
+      yield* Effect.raceFirst(
+        prepare(remoteWorktreeBaseCommit(projection.thread, run)),
+        interruption,
+      );
     },
     (effect, input, threadId, runId) =>
       effect.pipe(
@@ -2166,12 +2164,16 @@ const make = Effect.gen(function* () {
             const boundWorktreePath = current.thread.worktreePath;
             // A retry prepares the workspace the accepted launch asked for, not the
             // retry's own strategy, whose defaults may resolve differently.
-            const accepted = current.runs.find((run) => run.id === runId)?.workspacePreparation;
+            const acceptedRun = current.runs.find((run) => run.id === runId);
+            const accepted =
+              runId === null
+                ? current.thread.emptyWorkspacePreparationClaim?.workspaceStrategy
+                : acceptedRun?.workspacePreparation;
             const retryStrategy =
               Option.isSome(launchReceipt) && accepted?.type === "root"
                 ? accepted
                 : workspaceStrategy;
-            const preparationStrategy: ThreadLaunchWorkspaceStrategy =
+            const preparationStrategy: OrchestrationV2WorkspacePreparationStrategy =
               Option.isSome(launchReceipt) &&
               (accepted?.type === "worktree" || accepted?.type === "existing_worktree")
                 ? accepted
@@ -2189,7 +2191,6 @@ const make = Effect.gen(function* () {
             const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
             // The accepted run's message says who asked, as it does when preparation is
             // retried: a request that repeats the launch may name someone else.
-            const acceptedRun = current.runs.find((run) => run.id === runId);
             const acceptedMessage =
               acceptedRun === undefined
                 ? undefined
@@ -2372,7 +2373,7 @@ const make = Effect.gen(function* () {
     input: ThreadLaunchPreparationInput,
     thread: OrchestrationV2ThreadProjection["thread"],
     run: OrchestrationV2ThreadProjection["runs"][number],
-    workspacePreparation: ThreadLaunchWorkspaceStrategy,
+    workspacePreparation: OrchestrationV2WorkspacePreparationStrategy,
     automaticRetry: boolean,
   ) {
     const { messages } = yield* threads.getThreadRecords(input.threadId, ["messages"], {

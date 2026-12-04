@@ -715,13 +715,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.Struct({
       commandId: CommandId,
       requestId: CommandId,
-      workspaceStrategy: Schema.suspend(() => OrchestrationV2ThreadLaunchWorkspaceStrategy),
+      workspaceStrategy: Schema.suspend(() => OrchestrationV2WorkspacePreparationStrategy),
     }),
   ),
   emptyWorkspacePreparation: Schema.optional(
     Schema.Struct({
       requestId: CommandId,
-      workspaceStrategy: Schema.suspend(() => OrchestrationV2ThreadLaunchWorkspaceStrategy),
+      workspaceStrategy: Schema.suspend(() => OrchestrationV2WorkspacePreparationStrategy),
       failureCommandId: CommandId,
       resetAt: Schema.NullOr(IsoDateTime),
       state: Schema.Literals(["pending", "claimed", "acknowledged", "failed"]),
@@ -1043,7 +1043,7 @@ export const OrchestrationV2RunBackgroundWorkCancelled = Schema.Struct({
 export type OrchestrationV2RunBackgroundWorkCancelled =
   typeof OrchestrationV2RunBackgroundWorkCancelled.Type;
 
-export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+const existingThreadLaunchWorkspaceStrategies = [
   Schema.Struct({
     type: Schema.Literal("root"),
     branch: Schema.optional(GitRefName),
@@ -1053,23 +1053,39 @@ export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
     worktreePath: TrimmedNonEmptyString,
     branch: Schema.optional(GitRefName),
   }),
-  Schema.Struct({
-    type: Schema.Literal("worktree"),
-    baseRef: GitRefName,
-    branch: Schema.optional(GitRefName),
-    startFromOrigin: Schema.optional(Schema.Boolean),
-    repositories: Schema.optional(
-      Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
-        .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
-        .annotate({
-          description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
-        }),
-    ),
-    requireExactBase: Schema.optional(Schema.Literal(true)),
-  }),
+] as const;
+
+const worktreeLaunchWorkspaceStrategy = Schema.Struct({
+  type: Schema.Literal("worktree"),
+  baseRef: GitRefName,
+  branch: Schema.optional(GitRefName),
+  startFromOrigin: Schema.optional(Schema.Boolean),
+  repositories: Schema.optional(
+    Schema.Array(Schema.Struct({ path: TrimmedNonEmptyString }))
+      .check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX))
+      .annotate({
+        description: "Tracked Git folders to give a worktree. Default: all, or none above 8.",
+      }),
+  ),
+});
+
+export const OrchestrationV2ThreadLaunchWorkspaceStrategy = Schema.Union([
+  ...existingThreadLaunchWorkspaceStrategies,
+  worktreeLaunchWorkspaceStrategy,
 ]);
 export type OrchestrationV2ThreadLaunchWorkspaceStrategy =
   typeof OrchestrationV2ThreadLaunchWorkspaceStrategy.Type;
+
+// Old events and projections persisted this flag in run and empty-thread preparation.
+const OrchestrationV2WorkspacePreparationStrategy = Schema.Union([
+  ...existingThreadLaunchWorkspaceStrategies,
+  Schema.Struct({
+    ...worktreeLaunchWorkspaceStrategy.fields,
+    requireExactBase: Schema.optional(Schema.Literal(true)),
+  }),
+]);
+export type OrchestrationV2WorkspacePreparationStrategy =
+  typeof OrchestrationV2WorkspacePreparationStrategy.Type;
 
 export const ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE = "workspace_preparation_failed";
 
@@ -1128,7 +1144,7 @@ export const OrchestrationV2Run = Schema.Struct({
     }),
   ),
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
-  workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
+  workspacePreparation: Schema.optional(OrchestrationV2WorkspacePreparationStrategy),
   // Reserves the initial fetch pair; only an explicit Retry clears it.
   workspacePreparationClaim: Schema.optional(CommandId),
   workspacePreparationRetry: Schema.optional(
@@ -4449,14 +4465,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: Schema.NullOr(RunId),
     requestId: CommandId,
-    workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+    workspaceStrategy: OrchestrationV2WorkspacePreparationStrategy,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.preparation.fail"),
     commandId: CommandId,
     threadId: ThreadId,
     requestId: CommandId,
-    workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
+    workspaceStrategy: OrchestrationV2WorkspacePreparationStrategy,
     claimCommandId: CommandId,
     resetAt: Schema.NullOr(IsoDateTime),
     failure: OrchestrationV2ProviderFailure,

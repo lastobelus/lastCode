@@ -1,10 +1,10 @@
-import { ProjectId, ThreadId, type Project } from "@t3tools/contracts";
+import { EnvironmentId, NodeId, ProjectId, ThreadId, type Project } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
-import { remoteWorktreeDispatchMode } from "./remoteOwnership.ts";
+import { remoteWorktreeBaseCommit, remoteWorktreeDispatchMode } from "./remoteOwnership.ts";
 import {
   resolveParentWorktreeBase,
   validateRemoteWorktreePreparation,
@@ -12,6 +12,39 @@ import {
 
 const worktreeBaseCommit = "a".repeat(40);
 const projectId = ProjectId.make("project:repo");
+
+it("uses a pin only for the run's own isolated delegation", () => {
+  const isolated = {
+    parentEnvironmentId: EnvironmentId.make("peer"),
+    parentThreadId: ThreadId.make("parent"),
+    sourceTaskId: NodeId.make("isolated-task"),
+    delegationId: "isolated",
+  };
+  const nonIsolated = {
+    ...isolated,
+    sourceTaskId: NodeId.make("non-isolated-task"),
+    delegationId: "non-isolated",
+  };
+  const thread = {
+    remoteDelegations: [
+      { ...isolated, linkSessionId: "peer-session", stage: "settled" as const, worktreeBaseCommit },
+      { ...nonIsolated, linkSessionId: "peer-session", stage: "active" as const },
+    ],
+  };
+  expect(remoteWorktreeBaseCommit(thread, { remoteDelegation: isolated })).toBe(worktreeBaseCommit);
+  expect(remoteWorktreeBaseCommit(thread, { remoteDelegation: nonIsolated })).toBeUndefined();
+  expect(remoteWorktreeBaseCommit(thread, {})).toBeUndefined();
+  for (const mismatch of [
+    { parentEnvironmentId: EnvironmentId.make("other-peer") },
+    { parentThreadId: ThreadId.make("other-parent") },
+    { sourceTaskId: nonIsolated.sourceTaskId },
+    { delegationId: nonIsolated.delegationId },
+  ]) {
+    expect(
+      remoteWorktreeBaseCommit(thread, { remoteDelegation: { ...isolated, ...mismatch } }),
+    ).toBeUndefined();
+  }
+});
 
 it.effect.each([
   { remotePreparation: { worktreeBaseCommit }, workspaceStrategy: { type: "root" as const } },
@@ -112,7 +145,6 @@ it("defers an isolated activation only for a thread with an unused workspace", (
         type: "worktree",
         baseRef: worktreeBaseCommit,
         startFromOrigin: false,
-        requireExactBase: true,
       },
     },
   });
