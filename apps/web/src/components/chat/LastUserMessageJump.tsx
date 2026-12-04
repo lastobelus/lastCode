@@ -22,6 +22,7 @@ import {
   timelineRowHistoryEndOrdinal,
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
+import { getTimelinePageScrollDistancePx } from "./pageScrollController";
 import { CHAT_TIMELINE_ANCHOR_OFFSET } from "./timelineScrollAnchoring";
 import type { TimelineViewport } from "./timelineViewport";
 import { measuredEndOffset, settleListScroll } from "./useTimelinePositionRestore";
@@ -309,45 +310,66 @@ export function useLastUserMessageJump({
     const stop = () => list.cancelScroll();
     active.abort.signal.addEventListener("abort", stop, { once: true });
     const animated = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    void list
-      .scrollToKey({ key: rowKey, viewOffset: CHAT_TIMELINE_ANCHOR_OFFSET, animated })
-      .then(async () => {
+    const anchor = CHAT_TIMELINE_ANCHOR_OFFSET;
+    const clampOffset = (element: HTMLElement, offset: number) =>
+      Math.max(0, Math.min(measuredEndOffset(element), offset));
+    const measureLanding = (element: HTMLElement) => {
+      const row = findRow();
+      if (!row) return undefined;
+      return clampOffset(
+        element,
+        element.scrollTop +
+          row.getBoundingClientRect().top -
+          element.getBoundingClientRect().top -
+          anchor,
+      );
+    };
+    const { scrollNode } = viewport;
+    const estimateLanding = () => {
+      const measured = measureLanding(scrollNode);
+      if (measured !== undefined) return measured;
+      const position = list.getState().positionByKey(rowKey);
+      if (position === undefined) return Number.NaN;
+      return clampOffset(scrollNode, position - anchor);
+    };
+    const scroll = (animated: boolean) =>
+      list.scrollToKey({ key: rowKey, viewOffset: anchor, viewPosition: 0, animated });
+    const land = async () => {
+      if (!animated) return scroll(false);
+      const page = getTimelinePageScrollDistancePx(scrollNode, composer, false);
+      const landing = estimateLanding();
+      if (page <= 0 || !Number.isFinite(landing)) return scroll(false);
+      const distance = landing - scrollNode.scrollTop;
+      const approach = page / 2;
+      if (Math.abs(distance) > approach) {
+        await list.scrollToOffset({
+          offset: landing - Math.sign(distance) * approach,
+          animated: false,
+        });
         if (cancelled()) return;
-        await settleListScroll(
-          list,
-          (element) => {
-            const row = findRow();
-            if (!row) return undefined;
-            return Math.max(
-              0,
-              Math.min(
-                measuredEndOffset(element),
-                element.scrollTop +
-                  row.getBoundingClientRect().top -
-                  element.getBoundingClientRect().top -
-                  CHAT_TIMELINE_ANCHOR_OFFSET,
-              ),
-            );
-          },
-          cancelled,
-        );
-        if (cancelled()) return;
-        const row = findRow()?.querySelector<HTMLElement>("[data-message-id]");
-        if (row) {
-          row.animate([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], {
-            duration: animated ? 850 : 0,
-          });
-          if (active.focus) row.focus({ preventScroll: true });
-        }
-        active.abort.signal.removeEventListener("abort", stop);
-        finish(active);
-      });
+      }
+      return scroll(Math.abs(estimateLanding() - scrollNode.scrollTop) <= page);
+    };
+    void land().then(async () => {
+      if (cancelled()) return;
+      await settleListScroll(list, measureLanding, cancelled);
+      if (cancelled()) return;
+      const row = findRow()?.querySelector<HTMLElement>("[data-message-id]");
+      if (row) {
+        row.animate([{ backgroundColor: "var(--accent)" }, { backgroundColor: "transparent" }], {
+          duration: animated ? 850 : 0,
+        });
+        if (active.focus) row.focus({ preventScroll: true });
+      }
+      active.abort.signal.removeEventListener("abort", stop);
+      finish(active);
+    });
     return () => {
       disposed = true;
       active.abort.signal.removeEventListener("abort", stop);
       list.cancelScroll();
     };
-  }, [active, finish, listRef, rowKey, viewportRef]);
+  }, [active, composer, finish, listRef, rowKey, viewportRef]);
 
   const button = position?.threadKey === threadKey && position.target === target ? position : null;
   return { button, positioning: active !== null, pin: active ? rowKey : null, activate, refresh };
