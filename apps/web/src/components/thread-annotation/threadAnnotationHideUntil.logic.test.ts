@@ -1,10 +1,18 @@
-import { CommandId, MessageId, ThreadId, type ThreadAnnotation } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  ThreadId,
+  type AnnotationHideTrigger,
+  type ThreadAnnotation,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   annotationDatePreset,
   annotationEditorEdit,
   annotationRevealReason,
+  annotationTriggerEdit,
   annotationTriggerInput,
+  annotationTriggerSummary,
   formatAnnotationDateTime,
   storedHideUntilDraft,
 } from "./threadAnnotationHideUntil.logic";
@@ -124,6 +132,33 @@ describe("annotation trigger input", () => {
       annotationTriggerInput({ kind: "date", date, time: "09:00" }, serverVersion, now),
     ).toBeNull();
   });
+
+  it("handles validateOnReveal, expired preset timestamps, and incomplete targets", () => {
+    expect(
+      annotationTriggerInput(
+        { kind: "checkpoints", count: "2", validateOnReveal: true },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ kind: "checkpoints", count: 2, validateOnReveal: true });
+    expect(
+      annotationTriggerInput(
+        { kind: "date", date: "2026-11-22", time: "03:00", presetAt: now },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      annotationTriggerInput({ kind: "thread-archived", threadId: null }, serverVersion, now),
+    ).toBeNull();
+    expect(
+      annotationTriggerInput(
+        { kind: "pull-request-merged", pullRequest: null },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("annotation editor edits", () => {
@@ -143,6 +178,65 @@ describe("annotation editor edits", () => {
     });
   });
 
+  it("detects unchanged and modified drafts across trigger kinds", () => {
+    const pullRequest = {
+      kind: "pull-request-merged",
+      host: "github.com",
+      repository: "lastobelus/lastCode",
+      number: 42,
+    } as const;
+    const storedPullRequest: AnnotationHideTrigger = {
+      id: trigger.id,
+      hiddenAt: trigger.hiddenAt,
+      ...pullRequest,
+    };
+    const storedDate: AnnotationHideTrigger = {
+      id: trigger.id,
+      hiddenAt: trigger.hiddenAt,
+      kind: "date",
+      at: "2026-11-23T00:00:00.000Z",
+    };
+
+    expect(
+      annotationTriggerEdit(trigger, { kind: "checkpoints", count: "02" }, serverVersion, now),
+    ).toEqual({});
+    expect(
+      annotationTriggerEdit(
+        trigger,
+        { kind: "checkpoints", count: "2", validateOnReveal: true },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ hideUntil: { kind: "checkpoints", count: 2, validateOnReveal: true } });
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({});
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest: { ...pullRequest, number: 43 } },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ hideUntil: { ...pullRequest, number: 43 } });
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest: null },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      annotationTriggerEdit(storedDate, storedHideUntilDraft(storedDate), serverVersion, now),
+    ).toEqual({});
+  });
+
   it("allows a hide without authored text and keeps legacy writes body-only", () => {
     expect(
       edit({
@@ -159,12 +253,79 @@ describe("annotation editor edits", () => {
     ).toBeUndefined();
     expect(edit({ body: "Changed", supportsHideUntil: false })).toEqual({ body: "Changed" });
   });
+});
 
-  it("shows the approved checkpoint version in the automatic reveal", () => {
+describe("annotation trigger summaries and reveal reasons", () => {
+  const archiveTrigger: AnnotationHideTrigger = {
+    id: trigger.id,
+    hiddenAt: trigger.hiddenAt,
+    kind: "thread-archived",
+    threadId: ThreadId.make("archived-target"),
+    afterTargetSequence: 1,
+  };
+  const pullRequestTrigger: AnnotationHideTrigger = {
+    id: trigger.id,
+    hiddenAt: trigger.hiddenAt,
+    kind: "pull-request-merged",
+    host: "github.com",
+    repository: "lastobelus/lastCode",
+    number: 99,
+  };
+  const dateTrigger: AnnotationHideTrigger = {
+    id: trigger.id,
+    hiddenAt: trigger.hiddenAt,
+    kind: "date",
+    at: "2026-11-23T00:00:00.000Z",
+  };
+  const revealedAt = "2026-11-22T04:00:00.000Z";
+
+  it("formats trigger summaries across trigger kinds", () => {
+    expect(annotationTriggerSummary(trigger, undefined, "en")).toBe(
+      "until the next 2 checkpoints are installed",
+    );
+    expect(annotationTriggerSummary(archiveTrigger, undefined, "en")).toBe(
+      "until the selected thread is archived",
+    );
+    expect(annotationTriggerSummary(archiveTrigger, "Live title", "en")).toBe(
+      "until Live title is archived",
+    );
+    expect(annotationTriggerSummary(pullRequestTrigger, undefined, "en")).toBe(
+      "until PR #99 is merged",
+    );
+  });
+
+  it("formats manual reveal reasons across trigger kinds", () => {
+    expect(annotationRevealReason({ at: revealedAt, by: "manual", trigger }, undefined, "en")).toBe(
+      "Was waiting for the next 2 checkpoints to install",
+    );
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "manual", trigger: archiveTrigger },
+        undefined,
+        "en",
+      ),
+    ).toBe("Was waiting for the selected thread to be archived");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "manual", trigger: pullRequestTrigger },
+        undefined,
+        "en",
+      ),
+    ).toBe("Was hidden until PR #99 merged");
+  });
+
+  it("formats automatic reveal reasons across trigger kinds and outcomes", () => {
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger, outcome: "installed" },
+        undefined,
+        "en",
+      ),
+    ).toBe("2 checkpoints installed");
     expect(
       annotationRevealReason(
         {
-          at: "2026-11-22T04:00:00.000Z",
+          at: revealedAt,
           by: "trigger",
           trigger,
           outcome: "installed",
@@ -174,5 +335,40 @@ describe("annotation editor edits", () => {
         "en",
       ),
     ).toBe("2 checkpoints installed, now 2026-11-20 • 4979.1");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger: archiveTrigger, outcome: "deleted" },
+        undefined,
+        "en",
+      ),
+    ).toBe("The selected thread was deleted");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger: archiveTrigger, outcome: "archived" },
+        "Review notes",
+        "en",
+      ),
+    ).toBe("Review notes was archived");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger: pullRequestTrigger, outcome: "closed-unmerged" },
+        undefined,
+        "en",
+      ),
+    ).toBe("PR #99 was closed without merging");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger: pullRequestTrigger, outcome: "merged" },
+        undefined,
+        "en",
+      ),
+    ).toBe("PR #99 was merged");
+    expect(
+      annotationRevealReason(
+        { at: revealedAt, by: "trigger", trigger: dateTrigger, outcome: "due" },
+        undefined,
+        "en",
+      ),
+    ).toBe("Scheduled time reached");
   });
 });
