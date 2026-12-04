@@ -60,6 +60,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
       const subagentPayload =
         '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
       const watchedPayload = JSON.stringify({
+        annotation: { hideUntil: { kind: "checkpoints", count: 1, validateOnReveal: true } },
         pullRequests: [
           {
             host: "github.com",
@@ -190,6 +191,9 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
             FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
           const [project] = yield* sql<{ scripts_json: string }>`
             SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
+          const [annotation] = yield* sql<{ hideUntil: string }>`
+            SELECT json_extract(payload_json, '$.annotation.hideUntil') AS hideUntil
+            FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
           const [leftovers] = yield* sql<{
             auth: number;
             tasks: number;
@@ -204,7 +208,7 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
                 (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
               (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
               (SELECT COUNT(*) FROM peer_environment_links) AS links`;
-          return { threads, events, sessions, pullRequest, project, leftovers };
+          return { threads, events, sessions, pullRequest, annotation, project, leftovers };
         }),
       );
       assert.deepStrictEqual(
@@ -224,6 +228,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
         { url: "https://github.com/owner/repo/pull/7", watch: null },
         "copied pull request links keep their history but stop being watched",
       );
+      assert.deepStrictEqual(JSON.parse(kept.annotation!.hideUntil), {
+        kind: "checkpoints",
+        count: 1,
+      });
       assert.deepStrictEqual(
         JSON.parse(kept.project?.scripts_json ?? "[]"),
         [

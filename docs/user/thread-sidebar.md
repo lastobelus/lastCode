@@ -157,6 +157,9 @@ Choose **Show now** on the annotation to bring the thread back early, or resolve
 clear the trigger. A revealed thread comes back unread and the annotation records why it returned.
 Deleting the target thread or closing the target PR also brings the thread back with an explanation.
 
+When waiting for checkpoints, you can ask the agent to validate its work when the thread
+reappears. LastCode sends one validation request with the checkpoint version when the wait ends.
+
 **Settings → LastCode → PR checks for hidden threads** controls how often the environment checks PR
 triggers. The default is 15 minutes. Pausing the environment pauses PR checks. Date, archive, and
 checkpoint triggers keep running.

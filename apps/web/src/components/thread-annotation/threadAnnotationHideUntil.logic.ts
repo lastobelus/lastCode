@@ -24,7 +24,7 @@ type PullRequestTrigger = Extract<AnnotationHideTriggerInput, { kind: "pull-requ
 type DateDraft = { kind: "date"; date: string; time: string; presetAt?: number };
 export type HideUntilDraft =
   | { kind: "none" }
-  | { kind: "checkpoints"; count: string }
+  | { kind: "checkpoints"; count: string; validateOnReveal?: true | undefined }
   | { kind: "thread-archived"; threadId: ThreadId | null }
   | { kind: "pull-request-merged"; pullRequest: PullRequestTrigger | null }
   | DateDraft;
@@ -86,7 +86,11 @@ export function storedHideUntilDraft(trigger: AnnotationHideTrigger | undefined)
   if (!trigger) return { kind: "none" };
   switch (trigger.kind) {
     case "checkpoints":
-      return { kind: trigger.kind, count: String(trigger.count) };
+      return {
+        kind: trigger.kind,
+        count: String(trigger.count),
+        validateOnReveal: trigger.validateOnReveal,
+      };
     case "thread-archived":
       return { kind: trigger.kind, threadId: trigger.threadId };
     case "pull-request-merged": {
@@ -126,7 +130,7 @@ export function annotationTriggerInput(
         count > 0 &&
         serverVersion !== undefined &&
         parseLastCodeVersion(serverVersion) !== null
-        ? { kind: draft.kind, count }
+        ? { kind: draft.kind, count, ...(draft.validateOnReveal ? { validateOnReveal: true } : {}) }
         : null;
     }
     case "thread-archived":
@@ -150,7 +154,11 @@ function sameHideUntilDraft(left: HideUntilDraft, right: HideUntilDraft): boolea
     case "none":
       return right.kind === left.kind;
     case "checkpoints":
-      return right.kind === left.kind && Number(right.count) === Number(left.count);
+      return (
+        right.kind === left.kind &&
+        Number(right.count) === Number(left.count) &&
+        right.validateOnReveal === left.validateOnReveal
+      );
     case "thread-archived":
       return right.kind === left.kind && right.threadId === left.threadId;
     case "pull-request-merged":
