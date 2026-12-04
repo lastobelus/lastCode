@@ -110,37 +110,47 @@ export const CLAUDE_PROVIDER = {
 };
 
 const decodeServerConfig = Schema.decodeUnknownSync(ServerConfig);
-const makeServerConfig = (
-  providers: ReadonlyArray<unknown>,
-  supportsIssues = false,
-  settings: Partial<ServerSettings> = {},
-): ServerConfig => ({
-  ...decodeServerConfig({
-    environment: {
-      ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
-    },
-    auth,
-    cwd: "/workspace/render",
-    keybindingsConfigPath: "/workspace/.t3/keybindings.json",
-    keybindings: [],
-    issues: [],
-    providers,
-    availableEditors: [],
-    observability: {
-      logsDirectoryPath: "/workspace/.t3/logs",
-      localTracingEnabled: false,
-      otlpTracesEnabled: false,
-      otlpMetricsEnabled: false,
-    },
-    settings,
-    threadSnapshotPagination: true,
-    threadResumeCompletionMarker: true,
-    shellResumeCompletionMarker: true,
-  }),
-  keybindings: DEFAULT_RESOLVED_KEYBINDINGS,
-});
-let baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+interface FakeServerConfigOptions {
+  readonly keybindings?: ResolvedKeybindingsConfig;
+  readonly providers?: ReadonlyArray<unknown>;
+  readonly settings?: Partial<ServerSettings>;
+}
+
+function makeServerConfig(
+  fixtures: ReadonlyArray<FakeThread> = [],
+  options?: FakeServerConfigOptions,
+): ServerConfig {
+  const providers = options?.providers ?? [CODEX_PROVIDER];
+  const supportsIssues = fixtures.some((thread) => (thread.issues?.length ?? 0) > 0);
+  const { settings = {} } = options ?? {};
+  return {
+    ...decodeServerConfig({
+      environment: {
+        ...descriptor,
+        capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      },
+      auth,
+      cwd: "/workspace/render",
+      keybindingsConfigPath: "/workspace/.t3/keybindings.json",
+      keybindings: [],
+      issues: [],
+      providers,
+      availableEditors: [],
+      observability: {
+        logsDirectoryPath: "/workspace/.t3/logs",
+        localTracingEnabled: false,
+        otlpTracesEnabled: false,
+        otlpMetricsEnabled: false,
+      },
+      settings,
+      threadSnapshotPagination: true,
+      threadResumeCompletionMarker: true,
+      shellResumeCompletionMarker: true,
+    }),
+    keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+  };
+}
+let baseServerConfig = makeServerConfig();
 // A server only leaves threads out of the shell when it serves their families.
 const serverConfig = (): ServerConfig =>
   threads.some((thread) => thread.olderSettled)
@@ -665,25 +675,15 @@ function fixtureHttpResponse(pathname: string): Response | undefined {
 /** Serves the environment's HTTP API and these threads until disposed. */
 export function installFakeEnvironment(
   fixtures: ReadonlyArray<FakeThread>,
-  options?: {
+  options?: FakeServerConfigOptions & {
     readonly acceptCommands?: boolean;
-    readonly keybindings?: ResolvedKeybindingsConfig;
     readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
-    readonly providers?: ReadonlyArray<unknown>;
-    readonly settings?: Partial<ServerSettings>;
   },
 ): Disposable {
   threads = fixtures;
-  baseServerConfig = {
-    ...makeServerConfig(
-      options?.providers ?? [CODEX_PROVIDER],
-      fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
-      options?.settings,
-    ),
-    keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
-  };
+  baseServerConfig = makeServerConfig(fixtures, options);
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
@@ -705,7 +705,7 @@ export function installFakeEnvironment(
     [Symbol.dispose]: () => {
       globalThis.fetch = realFetch;
       threads = [];
-      baseServerConfig = makeServerConfig([CODEX_PROVIDER]);
+      baseServerConfig = makeServerConfig();
       dispatched = [];
       acceptCommands = false;
       projects = [project];
