@@ -55,7 +55,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   const main = threadWithHistory("main-pane-host", 1);
   const history = threadWithHistory("ordinary-pane-target", 1);
   const run = history.runs[0]!;
-  const template = assistantItem(history.id, run.id, "work-template", 1, "");
+  const template = assistantItem(run, { id: "work-template", ordinal: 1, text: "" });
   const work = {
     ...template,
     id: TurnItemId.make("pane-work-1"),
@@ -172,14 +172,12 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await restoredPage.promise;
   await expect.element(fold).toHaveAttribute("aria-busy", "false");
 
-  const update = assistantItem(
-    target.id,
-    run.id,
-    `${target.id}-assistant-0`,
-    3,
-    "A live update",
-    true,
-  );
+  const update = assistantItem(run, {
+    id: `${target.id}-assistant-0`,
+    ordinal: 3,
+    text: "A live update",
+    streaming: true,
+  });
   await act(() => emitThreadEvent(target.id, { type: "turn-item.updated", payload: update }));
   await expect.element(pane.getByText("A live update", { exact: true })).toBeVisible();
 

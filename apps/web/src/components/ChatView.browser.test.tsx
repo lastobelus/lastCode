@@ -8,7 +8,6 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderUploadFeedbackError,
-  RunId,
   ThreadId,
   WS_METHODS,
   type IssueDetail,
@@ -1083,13 +1082,11 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   await open(other.id, "Answer 2 for other.");
   for (let round = 0; round < 6; round++) {
     await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
-    const update = assistantItem(
-      updated.id,
-      RunId.make("updated-run-2"),
-      `updated-update-${round}`,
-      6 + round,
-      `Update ${round}.`,
-    );
+    const update = assistantItem(updated.runs[2]!, {
+      id: `updated-update-${round}`,
+      ordinal: 6 + round,
+      text: `Update ${round}.`,
+    });
     items.push(update);
     await act(() => emitThreadEvent(updated.id, { type: "turn-item.updated", payload: update }));
     await expect.element(page.getByText(`Update ${round}.`)).toBeVisible();
