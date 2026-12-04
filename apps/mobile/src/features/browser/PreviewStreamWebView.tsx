@@ -39,6 +39,7 @@ import { m } from "../../i18n/messages";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { beginForegroundHandoff } from "../../lib/foreground-handoff";
 import { usePreviewStreamAccess } from "../../state/preview";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { previewPromptText } from "./previewPromptText";
 
 import {
@@ -75,6 +76,11 @@ type NativeStreamBridge = {
   readonly compact?: boolean;
   readonly pdfUri?: string | null;
 };
+
+type PreviewStreamConnectionConfiguration = Omit<
+  PreviewStreamConfiguration,
+  "background" | "appearance"
+>;
 
 async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean) {
   const body = new FormData();
@@ -126,7 +132,7 @@ function offerDownload(download: PreviewStreamDownload) {
 const MAX_REFUSALS = 3;
 
 export function PreviewStreamWebView(
-  props: Omit<PreviewStreamConfiguration, "access" | "labels"> &
+  props: Omit<PreviewStreamConfiguration, "access" | "labels" | "appearance"> &
     Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
       readonly environmentId: EnvironmentId;
       readonly paused?: boolean;
@@ -187,7 +193,7 @@ export function PreviewStreamWebView(
 function AuthorizedPreviewStream({
   ref,
   ...props
-}: Omit<PreviewStreamConfiguration, "labels"> & NativeStreamBridge) {
+}: Omit<PreviewStreamConfiguration, "labels" | "appearance"> & NativeStreamBridge) {
   const gt = useGT();
   const [attempt, setAttempt] = useState(0);
   const [previousAccess, setPreviousAccess] = useState(props.access);
@@ -198,22 +204,21 @@ function AuthorizedPreviewStream({
   }
   const processRetried = useRef(false);
   const unauthorized = useRef(0);
-  const configuration = JSON.stringify({
+  const configuration = {
     access: props.access,
     threadId: props.threadId,
     tabId: props.tabId,
     interactive: props.interactive,
-    background: props.background,
     labels: {
       page: gt`Browser page`,
       pageInput: gt`Browser page input`,
       pictureInPictureNotReady: gt`The page has not shown yet. Try again in a moment.`,
       pictureInPictureUnavailable: gt`Picture in picture is unavailable.`,
     },
-  } satisfies PreviewStreamConfiguration);
+  } satisfies PreviewStreamConnectionConfiguration;
   return (
     <PreviewStreamDocumentView
-      key={`${attempt}:${configuration}`}
+      key={`${attempt}:${JSON.stringify(configuration)}`}
       {...props}
       ref={ref}
       configuration={configuration}
@@ -260,7 +265,7 @@ function PreviewStreamDocumentView({
   onStreaming,
   onRecoverProcess,
 }: Omit<NativeStreamBridge, "onUnauthorized" | "onRefused"> & {
-  readonly configuration: string;
+  readonly configuration: PreviewStreamConnectionConfiguration;
   readonly background: string;
   readonly onUnauthorized: () => boolean;
   readonly onRetry: () => void;
@@ -270,6 +275,20 @@ function PreviewStreamDocumentView({
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
   const messages = useMessages();
+  const { themeAppearance } = useAppearancePreferences();
+  const [source] = useState(() => ({
+    html: previewStreamDocument(
+      JSON.stringify({ ...configuration, background, appearance: themeAppearance }),
+      previewStreamScript,
+      gt`Browser viewer stopped unexpectedly.`,
+    ),
+    baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
+  }));
+  const appearanceScript = `window.T3PreviewStream?.updateAppearance(${JSON.stringify(themeAppearance)},${JSON.stringify(background)}); true;`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the mounted native WebView stream when the app appearance changes
+  useLayoutEffect(() => {
+    webView.current?.injectJavaScript(appearanceScript);
+  }, [appearanceScript]);
   const active = useRef(false);
   const failed = useRef(false);
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -346,14 +365,6 @@ function PreviewStreamDocumentView({
       streamEnded();
     };
   }, []);
-  const source = {
-    html: previewStreamDocument(
-      configuration,
-      previewStreamScript,
-      gt`Browser viewer stopped unexpectedly.`,
-    ),
-    baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
-  };
   useImperativeHandle(ref, () => ({
     command,
     paste,
@@ -401,6 +412,7 @@ function PreviewStreamDocumentView({
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
+          onLoad={() => webView.current?.injectJavaScript(appearanceScript)}
           onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onContentProcessDidTerminate={processTerminated}

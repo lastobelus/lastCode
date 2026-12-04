@@ -85,7 +85,13 @@ it.effect.each([
   { operateScope: AuthPreviewOperateScope, interactive: false },
 ])("streams frames and acks while gating page mutations (%s)", ({ operateScope, interactive }) =>
   Effect.gen(function* () {
-    const canOperate = operateScope === AuthPreviewOperateScope && interactive;
+    const canReportAppearance = operateScope === AuthPreviewOperateScope;
+    const canOperate = canReportAppearance && interactive;
+    const appearanceReport = { type: "appearance", appearance: "light" };
+    const expectedInputs = [
+      ...(canOperate ? [...mutations, null] : []),
+      ...(canReportAppearance ? [appearanceReport] : []),
+    ];
     const scopes = operateScope
       ? [AuthOrchestrationReadScope, operateScope]
       : [AuthOrchestrationReadScope];
@@ -112,7 +118,7 @@ it.effect.each([
             output,
             input: (message) =>
               Effect.sync(() => {
-                if (inputs.push(message) > mutations.length) delivered.resolve();
+                if (inputs.push(message) === expectedInputs.length) delivered.resolve();
               }),
           };
         }),
@@ -128,7 +134,7 @@ it.effect.each([
     );
     const server = Context.get(services, HttpServer.HttpServer);
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
+    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket&appearance=dark${interactive ? "" : "&interactive=false"}`;
     const received = Promise.withResolvers<void>();
     const socket = yield* Effect.acquireRelease(
       Effect.sync(() => new WebSocket(`${origin}${resource}`)),
@@ -150,15 +156,16 @@ it.effect.each([
       if (frames.length === 2) return received.resolve();
       for (const message of mutations) socket.send(JSON.stringify(message));
       socket.send("malformed input");
+      socket.send(JSON.stringify(appearanceReport));
       socket.send(JSON.stringify({ type: "ack" }));
     });
     // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
     yield* Effect.promise(() => received.promise);
     // Input is forked, so a viewer allowed to operate also waits for the last of it.
-    if (canOperate) yield* Effect.promise(() => delivered.promise);
+    if (expectedInputs.length > 0) yield* Effect.promise(() => delivered.promise);
     expect(frames).toEqual([frame, frame]);
     expect(viewports).toEqual([{ type: "viewport", width: 1280, height: 800 }]);
-    expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
+    expect(inputs).toEqual(expectedInputs);
     expect(attachments).toEqual([
       {
         threadId: "thread",
@@ -167,6 +174,7 @@ it.effect.each([
         maxHeight: 800,
         quality: 70,
         canOperate,
+        ...(canReportAppearance ? { appearance: "dark" } : {}),
       },
     ]);
     expect(auth.requests).toEqual([resource]);

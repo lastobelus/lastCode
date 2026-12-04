@@ -54,10 +54,16 @@ import {
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
+  type PreviewViewerAppearance,
+  readPreviewViewerAppearance,
   type PreviewZoomFactor,
   PREVIEW_TITLE_MAX_LENGTH,
   truncatePreviewTitle,
 } from "@t3tools/contracts";
+import {
+  createEnvironmentBrowserAppearance,
+  type EnvironmentBrowserAppearanceReport,
+} from "./EnvironmentBrowserAppearance.ts";
 import { AgentScope, agentScopeLauncherScript } from "@t3tools/shared/AgentScope";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -409,6 +415,7 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly appearance?: PreviewViewerAppearance;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -440,6 +447,7 @@ export class ServerBrowser extends Context.Service<
 interface ViewerState {
   readonly id: string;
   readonly canOperate: boolean;
+  appearance: EnvironmentBrowserAppearanceReport | undefined;
   readonly pressedKeys: Map<string, { key: string; code: string }>;
   readonly pressedButtons: Map<"left" | "middle" | "right", { x: number; y: number }>;
   /** Handle for the guarded select under a held left press; its release offers the menu. */
@@ -556,6 +564,7 @@ interface ServerTab {
   /** The setting a desktop tab was last sized for; `setting` may run ahead of it. */
   desktopSetting: PreviewViewportSetting;
   colorScheme: PreviewAppearancePreference;
+  readonly viewerAppearance: ReturnType<typeof createEnvironmentBrowserAppearance> | null;
   zoomFactor: PreviewZoomFactor;
   /** Last usable CSS size measured on the desktop. */
   desktopViewport: { readonly width: number; readonly height: number } | null;
@@ -1031,6 +1040,7 @@ const make = Effect.gen(function* () {
   const closedSessions = new Set<string>();
   let hostConnectionId: string | null = null;
   let viewerResizeOrder = 0;
+  let viewerAppearanceOrder = 0;
 
   const contexts = new ServerBrowserContexts({
     profilesDir: NodePath.join(config.stateDir, "server-browser", "profiles"),
@@ -1130,7 +1140,11 @@ const make = Effect.gen(function* () {
     else tab.page.off("filechooser", tab.onFileChooser);
   };
 
+  const refreshViewerAppearance = (tab: ServerTab) =>
+    tab.viewerAppearance?.(tab.colorScheme, tab.viewers, tab.control.controller);
+
   const broadcastControl = (tab: ServerTab) => {
+    void refreshViewerAppearance(tab)?.catch(constVoid);
     updateFileChooserInterception(tab);
     for (const viewer of tab.viewers)
       viewer.push({
@@ -1515,7 +1529,9 @@ const make = Effect.gen(function* () {
     const colorScheme = snapshot.colorScheme ?? "system";
     if (colorScheme !== tab.colorScheme) {
       tab.colorScheme = colorScheme;
-      await tab.page.emulateMedia({ colorScheme: colorScheme === "system" ? null : colorScheme });
+      if (tab.viewerAppearance) await refreshViewerAppearance(tab);
+      else
+        await tab.page.emulateMedia({ colorScheme: colorScheme === "system" ? null : colorScheme });
     }
     const zoomFactor = snapshot.zoomFactor ?? 1;
     if (zoomFactor !== tab.zoomFactor && (!tab.desktop || tab.backingPage === "desktop-root")) {
@@ -1877,6 +1893,7 @@ const make = Effect.gen(function* () {
       setting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
       desktopSetting: snapshot.viewport ?? FILL_PREVIEW_VIEWPORT,
       colorScheme: "system",
+      viewerAppearance: desktop === null ? createEnvironmentBrowserAppearance(page) : null,
       zoomFactor: 1,
       desktopViewport: null,
       desktopViewportRead: Promise.resolve(null),
@@ -5931,6 +5948,10 @@ const make = Effect.gen(function* () {
   const attachViewer: ServerBrowser["Service"]["attachViewer"] = Effect.fn(
     "ServerBrowser.attachViewer",
   )(function* (input) {
+    const appearance =
+      input.appearance === undefined
+        ? undefined
+        : { scheme: input.appearance, order: viewerAppearanceOrder++ };
     const warm = tabs.has(tabKey(input.threadId, input.tabId));
     const tab = yield* findTab(input.threadId, input.tabId);
     yield* Effect.tryPromise({
@@ -6045,6 +6066,7 @@ const make = Effect.gen(function* () {
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
       canOperate: input.canOperate,
+      appearance,
       pressedKeys: new Map(),
       pressedButtons: new Map(),
       selectPress: null,
@@ -6126,6 +6148,9 @@ const make = Effect.gen(function* () {
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
     }
+    yield* Effect.promise(async () => {
+      await refreshViewerAppearance(tab)?.catch(constVoid);
+    });
     broadcastControl(tab);
     pushFileChooser(tab);
     const pushStill = async () => {
@@ -6204,9 +6229,20 @@ const make = Effect.gen(function* () {
       output,
       input: (raw: unknown) =>
         Effect.promise(async () => {
-          if (!viewer.canOperate) return;
           const message = asRecord(raw);
           if (!message) return;
+          if (message.type === "appearance") {
+            const appearance = readPreviewViewerAppearance(message.appearance);
+            if (appearance !== undefined && tab.viewers.has(viewer)) {
+              viewer.appearance = {
+                scheme: appearance,
+                order: viewer.appearance?.order ?? viewerAppearanceOrder++,
+              };
+              await refreshViewerAppearance(tab)?.catch(constVoid);
+            }
+            return;
+          }
+          if (!viewer.canOperate) return;
           try {
             if (message.type === "takeControl") {
               const taking = tab.control.take(viewer.id);

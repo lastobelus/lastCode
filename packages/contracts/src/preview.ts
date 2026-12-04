@@ -143,6 +143,12 @@ export const DEFAULT_PREVIEW_ZOOM_FACTOR: PreviewZoomFactor = 1.0;
 export const PreviewAppearancePreference = Schema.Literals(["system", "light", "dark"]);
 export type PreviewAppearancePreference = typeof PreviewAppearancePreference.Type;
 
+export type PreviewViewerAppearance = Exclude<PreviewAppearancePreference, "system">;
+
+export function readPreviewViewerAppearance(value: unknown): PreviewViewerAppearance | undefined {
+  return value === "light" || value === "dark" ? value : undefined;
+}
+
 export const DEFAULT_PREVIEW_APPEARANCE: PreviewAppearancePreference = "system";
 
 const PreviewFileDownload = Schema.Struct({ id: Schema.String, fileName: Schema.String });

@@ -1,5 +1,6 @@
 import { useOpenBrowserThreadLink } from "./useOpenBrowserThreadLink";
 import { getLastAppInputAt } from "./browserThreadLinkIntent";
+import { previewStreamAppearance } from "./previewStreamAppearance";
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
@@ -436,7 +437,14 @@ export function ServerBrowserSurface(props: {
       firstFrame();
     });
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        appearance: previewStreamAppearance,
+      },
       {
         onThreadLink: threadLinkOpened,
         onThreadLinkIntent: (link) => threadLinkIntent(link, threadLinkLifetime.signal),

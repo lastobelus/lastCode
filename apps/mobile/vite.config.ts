@@ -5,6 +5,7 @@ import "vite-plus/test/config";
 
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
+  "src/features/browser/PreviewStreamWebView.test.tsx",
   "src/features/threads/LinkedThreadSheet.test.tsx",
   "src/features/workflows/WorkflowStepCard.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
@@ -157,6 +158,11 @@ export default defineConfig({
         test: {
           name: "react",
           include: reactTests,
+          alias: {
+            "@t3tools/mobile-preview-stream": NodeURL.fileURLToPath(
+              new URL("./src/types/mobile-preview-stream.d.ts", import.meta.url),
+            ),
+          },
           // Native components mock React Native and render through react-dom in these tests.
           environment: "jsdom",
           setupFiles: [

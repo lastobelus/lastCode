@@ -8,6 +8,7 @@ import {
   type PreviewStreamPointer,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
+import type { PreviewViewerAppearance } from "@t3tools/contracts";
 
 import type { PreviewStreamConfiguration, PreviewStreamMessage } from "./preview-stream-document";
 
@@ -46,6 +47,7 @@ const AGENT_CURSOR_SVG =
 interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
+  readonly updateAppearance: (appearance: PreviewViewerAppearance, background: string) => void;
   readonly togglePictureInPicture: () => void;
 }
 
@@ -60,6 +62,10 @@ export function command(input: PreviewStreamInput) {
   activeViewer?.command(input);
 }
 
+export function updateAppearance(appearance: PreviewViewerAppearance, background: string) {
+  activeViewer?.updateAppearance(appearance, background);
+}
+
 export function pictureInPicture() {
   activeViewer?.togglePictureInPicture();
 }
@@ -71,7 +77,10 @@ export function start(configuration: PreviewStreamConfiguration) {
     window.ReactNativeWebView.postMessage(JSON.stringify(message));
   };
   const { interactive } = configuration;
-  document.body.style.background = configuration.background;
+  let appearance = configuration.appearance;
+  let appearanceChanged: (() => void) | null = null;
+  document.body.style.background = "var(--preview-stream-background)";
+  document.body.style.setProperty("--preview-stream-background", configuration.background);
   const container = document.createElement("div");
   const canvas = document.createElement("canvas");
   canvas.setAttribute("role", "img");
@@ -169,6 +178,15 @@ export function start(configuration: PreviewStreamConfiguration) {
         maxWidth: cap.width,
         maxHeight: cap.height,
         interactive,
+        appearance: {
+          current: () => appearance,
+          subscribe: (listener) => {
+            appearanceChanged = listener;
+            return () => {
+              appearanceChanged = null;
+            };
+          },
+        },
       },
       {
         onFrame: (jpeg) => painter.paint(jpeg),
@@ -651,7 +669,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       });
     }
     container.prepend(element);
-    canvas.style.background = configuration.background;
+    canvas.style.background = "var(--preview-stream-background)";
     video = element;
     track = captured instanceof CanvasCaptureMediaStreamTrack ? captured : null;
   }
@@ -703,6 +721,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     },
     command: (message) => {
       send(message);
+    },
+    updateAppearance: (next, background) => {
+      document.body.style.setProperty("--preview-stream-background", background);
+      appearance = next;
+      appearanceChanged?.();
     },
     togglePictureInPicture,
   };
