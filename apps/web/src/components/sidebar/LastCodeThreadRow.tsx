@@ -2,6 +2,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useEnvironmentScope } from "../../state/session";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
+import {
+  SidebarThreadPaneIndicator,
+  useThreadVisibleInPane,
+} from "../../lastcode/SidebarThreadPaneIndicator";
 import type { LastCodeSidebarFamilyRow } from "../lastcodeSidebarFamilies.logic";
 import { useSidebarRowSubscriptionLease } from "../Sidebar.logic";
 import { WorktreeCleanupFailureDialog } from "../WorktreeCleanupFailureDialog";
@@ -65,6 +69,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(isActive);
   const cleanup = thread.worktreeCleanup ?? null;
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
+  const inSidePanel = useThreadVisibleInPane(threadRef);
   const processes = useLastCodeThreadProcesses(threadRef);
   const identity = useLastCodeThreadIdentity(
     props.familyRow,
@@ -126,6 +131,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
         gestures={gestures}
         active={isActive}
         selected={isSelected}
+        inSidePanel={inSidePanel}
         fileDragOver={isFileDragOver}
       >
         <LastCodeThreadCleanupOverlay thread={thread} content={threadHoverDetails} />
@@ -157,6 +163,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
           }}
           annotationHandle={detailsLifetime.annotationPopoverHandle}
         >
+          {inSidePanel ? <SidebarThreadPaneIndicator /> : null}
           <LastCodeThreadProcesses
             threadRef={threadRef}
             processes={processes}

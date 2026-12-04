@@ -30,6 +30,12 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { useSidebar } from "../ui/sidebar";
 import { readLocalApi } from "../../localApi";
 import { showThreadMenuWithTags } from "../../lastcode/thread-tags/sidebarThreadTagMenu";
+import {
+  OPEN_SIDEBAR_THREAD_IN_PANEL,
+  openSidebarThreadPane,
+  readSidebarThreadPaneHost,
+  sidebarThreadPaneMenuItem,
+} from "../../lastcode/sidebarThreadPaneAction";
 import { readThreadShell } from "../../state/entities";
 import { useStopThreadProcesses } from "../../state/previewHosting";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -105,6 +111,7 @@ export function useLastCodeThreadMenu(
     if (!api) return;
     const thread = getThread(ref);
     if (!thread) return;
+    const panelHost = readSidebarThreadPaneHost(router, ref);
     const owner = getRecordedThreadOwner(thread, ref.environmentId);
     const checked =
       owner === null
@@ -138,6 +145,7 @@ export function useLastCodeThreadMenu(
       thread,
       withThreadReadPermissions(
         [
+          ...sidebarThreadPaneMenuItem(router, panelHost, ref),
           ...mergeWorktreeSuspensionMenuItems(target.items, workspaceActions.menuItems(thread)),
           ...linkedArchiveStatusMenuItem(ref.environmentId),
         ],
@@ -145,6 +153,10 @@ export function useLastCodeThreadMenu(
       ),
       position,
     );
+    if (clicked === OPEN_SIDEBAR_THREAD_IN_PANEL) {
+      if (openSidebarThreadPane(router, panelHost, ref) && isMobile) setOpenMobile(false);
+      return;
+    }
     if (clicked === LINKED_ARCHIVE_STATUS_ACTION) {
       await showLinkedArchiveStatus(ref);
       return;

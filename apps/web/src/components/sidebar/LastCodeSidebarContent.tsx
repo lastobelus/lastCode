@@ -7,6 +7,7 @@ import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/enviro
 import { useClientSetting } from "../../hooks/useSettings";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { lastcodeSidebarScaleStyle } from "../../lastcodeSidebarScale";
+import { SidebarThreadPaneHostContext } from "../../lastcode/SidebarThreadPaneIndicator";
 import { useEnvironmentThread } from "../../state/threads";
 import { SidebarContent, SidebarGroup } from "../ui/sidebar";
 import { LastCodeSidebarDesktopNotice } from "./LastCodeSidebarDesktopNotice";
@@ -78,7 +79,7 @@ export function LastCodeSidebarContent() {
   const handleNewThread = useNewThreadHandler();
   const newThread = { handle: handleNewThread, shortcutLabel: navigation.newThreadShortcutLabel };
   return (
-    <>
+    <SidebarThreadPaneHostContext value={navigation.panelHostKey}>
       {navigation.prewarmedSidebarThreadRefs.map((threadRef) => (
         <ThreadDetailPrewarmer key={scopedThreadKey(threadRef)} threadRef={threadRef} />
       ))}
@@ -120,6 +121,6 @@ export function LastCodeSidebarContent() {
           </SidebarGroup>
         </SidebarContent>
       </LastCodeSidebarPresentationProvider>
-    </>
+    </SidebarThreadPaneHostContext>
   );
 }

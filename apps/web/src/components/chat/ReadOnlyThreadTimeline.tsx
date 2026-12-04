@@ -50,6 +50,7 @@ export function ReadOnlyThreadTimeline(props: {
   ) => ReadonlyMap<string, string>;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
+  readonly onFileDownload?: (file: ChatFileAttachment) => void;
   readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
   /** What stands below the timeline, where the composer would. */
@@ -111,7 +112,7 @@ export function ReadOnlyThreadTimeline(props: {
             isRevertingCheckpoint={false}
             onImageExpand={props.onImageExpand}
             onFileOpen={props.onFileOpen}
-            onFileDownload={props.onFileOpen}
+            onFileDownload={props.onFileDownload ?? props.onFileOpen}
             renderHtmlRender={props.renderHtmlRender}
             turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}

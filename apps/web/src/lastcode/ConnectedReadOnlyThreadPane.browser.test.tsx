@@ -1,0 +1,219 @@
+import { createMemoryHistory } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
+import {
+  AuthOrchestrationReadScope,
+  AuthStandardClientScopes,
+  EnvironmentAuthorizationError,
+  ORCHESTRATION_V2_WS_METHODS,
+  OrchestrationV2GetShellSnapshotError,
+} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
+import * as Stream from "effect/Stream";
+import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
+import { AppRoot } from "~/AppRoot";
+import "~/components/ChatView";
+import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import "~/index.css";
+import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
+import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
+import { environmentThreadStateAtom } from "~/state/threads";
+import {
+  assistantItem,
+  answerRpc,
+  cacheThreadFixture,
+  dispatchedCommands,
+  emitThreadEvent,
+  ENVIRONMENT_ID,
+  installFakeEnvironment,
+  threadWithHistory,
+  type FakeDriver,
+} from "../../test/fakeEnvironment";
+import { act, render } from "../../test/render";
+
+vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
+  const [actual, { fakeDriver }, Layer] = await Promise.all([
+    importOriginal<{ readonly ConnectionDriver: Context.Key<unknown, FakeDriver> }>(),
+    import("../../test/fakeEnvironment"),
+    import("effect/Layer"),
+  ]);
+  return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
+});
+
+it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
+  await page.viewport(1480, 900);
+  const main = threadWithHistory("main-pane-host", 1);
+  const target = threadWithHistory("ordinary-pane-target", 1);
+  // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
+  const cached = {
+    ...threadWithHistory("disk-cached-pane-target", 1),
+    olderSettled: true as const,
+  };
+  const restored = {
+    ...threadWithHistory("restored-ordinary-pane", 1),
+    olderSettled: true as const,
+  };
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
+  using _environment = installFakeEnvironment([main, target, restored, cached]);
+  using _familyRead = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
+    Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Family lookup failed" })),
+  );
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    lastcodeSidebarEnabled: true,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(createMemoryHistory({ initialEntries: [mainUrl] }));
+  useRightPanelStore.getState().openThread(hostRef, restored.id);
+  await router.load();
+  await using screen = await render(<AppRoot router={router} />, { router: false });
+
+  const pane = screen.getByTestId("connected-read-only-thread-pane");
+  await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
+  const restoredTab = screen.getByRole("button", { name: restored.title, exact: true });
+  await expect.element(restoredTab).toHaveAttribute("aria-pressed", "true");
+  await expect.element(pane.getByRole("textbox")).not.toBeInTheDocument();
+
+  const row = screen.getByTestId(`thread-row-${target.id}`);
+  await userEvent.click(row, { button: "right" });
+  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
+
+  await expect.element(pane.getByText(`Answer 0 for ${target.id}.`, { exact: true })).toBeVisible();
+  await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
+  await expect.element(pane.getByRole("textbox")).not.toBeInTheDocument();
+  const mainEditor = screen.getByRole("textbox", { name: `Message ${main.title}`, exact: true });
+  await expect.element(mainEditor).toBeVisible();
+  expect(router.state.location.pathname).toBe(mainUrl);
+
+  const firstRun = target.runs[0]!;
+  const update = assistantItem(
+    target.id,
+    firstRun.id,
+    `${target.id}-assistant-0`,
+    1,
+    "A live update",
+    true,
+  );
+  await act(() => emitThreadEvent(target.id, { type: "turn-item.updated", payload: update }));
+  await expect.element(pane.getByText("A live update", { exact: true })).toBeVisible();
+
+  const toggle = screen.getByRole("button", { name: "Toggle right panel", exact: true });
+  await toggle.click();
+  await expect.element(row).not.toHaveAttribute("data-in-side-panel");
+  await toggle.click();
+  await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
+
+  await restoredTab.click();
+  await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
+  await expect.element(row).not.toHaveAttribute("data-in-side-panel");
+
+  const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+  const threadState = environmentThreadStateAtom(ENVIRONMENT_ID, restored.id);
+  const subscriptionDenied = new EnvironmentAuthorizationError({
+    requiredScope: AuthOrchestrationReadScope,
+    message: "Thread subscription denied",
+  });
+  {
+    using _denySubscription = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
+      Stream.fail(subscriptionDenied),
+    );
+    await act(() => appAtomRegistry.refresh(threadState));
+    await expect.element(pane).not.toBeInTheDocument();
+    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+  }
+  await act(() => appAtomRegistry.refresh(threadState));
+  await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
+
+  const fetchEnvironment = globalThis.fetch;
+  {
+    using _denyRead = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const response = await fetchEnvironment(input, init);
+      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+      if (url.pathname !== "/api/auth/session") return response;
+      return Response.json({
+        ...(await response.json()),
+        scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+      });
+    });
+    await act(() => appAtomRegistry.refresh(session));
+    await expect.element(pane).not.toBeInTheDocument();
+    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+  }
+  await act(() => appAtomRegistry.refresh(session));
+  await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
+
+  const detail = appAtomRegistry.get(threadState);
+  if (!AsyncResult.isSuccess(detail) || Option.isNone(detail.value.data)) {
+    throw new Error("Restored thread detail did not load");
+  }
+  const projection = detail.value.data.value;
+  await act(() =>
+    emitThreadEvent(restored.id, {
+      type: "thread.deleted",
+      payload: { ...projection.thread, deletedAt: DateTime.nowUnsafe() },
+    }),
+  );
+  await expect.element(pane).not.toBeInTheDocument();
+  await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+
+  await cacheThreadFixture(cached);
+  {
+    const reply = Deferred.makeUnsafe<never, EnvironmentAuthorizationError>();
+    using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
+      Stream.fromEffect(Deferred.await(reply)),
+    );
+    const coldThreadState = environmentThreadStateAtom(ENVIRONMENT_ID, cached.id);
+    const readFromDisk = Promise.withResolvers<EnvironmentThreadState>();
+    using _watchRead = {
+      [Symbol.dispose]: appAtomRegistry.subscribe(
+        coldThreadState,
+        (state) => {
+          if (AsyncResult.isSuccess(state) && Option.isSome(state.value.data))
+            readFromDisk.resolve(state.value);
+        },
+        { immediate: true },
+      ),
+    };
+    await act(() => useRightPanelStore.getState().openThread(hostRef, cached.id));
+    expect((await readFromDisk.promise).authorization).toBeUndefined();
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
+    ).toMatchObject({ kind: "thread", threadId: cached.id });
+    await expect.element(pane).not.toBeInTheDocument();
+    await expect
+      .element(screen.getByText("This thread is no longer available."))
+      .not.toBeInTheDocument();
+    await act(() => Deferred.doneUnsafe(reply, Effect.fail(subscriptionDenied)));
+    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+    await expect.element(pane).not.toBeInTheDocument();
+  }
+
+  const targetTab = screen.getByRole("button", { name: target.title, exact: true });
+  await targetTab.click();
+  await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
+  await screen.getByRole("button", { name: `Close ${target.title}`, exact: true }).click();
+  await expect.element(row).not.toHaveAttribute("data-in-side-panel");
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
+  ).not.toMatchObject({ kind: "thread", threadId: target.id });
+  expect(dispatchedCommands().some((command) => command.type === "thread.delete")).toBe(false);
+
+  await userEvent.click(row, { button: "right" });
+  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
+  await userEvent.click(targetTab, { button: "right" });
+  await page.getByRole("menuitem", { name: "Open in main view", exact: true }).click();
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
+    .toBeVisible();
+  await expect.element(row).not.toHaveAttribute("data-in-side-panel");
+});

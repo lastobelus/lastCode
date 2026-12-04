@@ -30,6 +30,7 @@ export function useLastCodeSidebarNavigation(
   return {
     routeThreadRef: route.routeThreadRef,
     routeThreadKey: route.routeThreadKey,
+    panelHostKey: route.panelHostKey,
     prewarmedSidebarThreadRefs,
     ...shortcuts,
   };

@@ -62,6 +62,7 @@ function Harness({
     routeThreadRef: null,
     routeThreadKey: current,
     routeTerminalOpen: terminalOpen,
+    panelHostKey: null,
   });
   return (
     <>

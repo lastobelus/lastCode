@@ -141,6 +141,7 @@ function Harness({
         }}
         active={false}
         selected={false}
+        inSidePanel={false}
         fileDragOver={false}
       >
         <LastCodeThreadMetadata
