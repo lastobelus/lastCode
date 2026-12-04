@@ -9,6 +9,8 @@ export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
   readonly error: Option.Option<string>;
+  /** An answer from the server for this read. A saved snapshot alone cannot establish access. */
+  readonly authorization?: "allowed" | "denied" | undefined;
   /**
    * Errors here are thread/history-local and must not be promoted into the environment
    * disconnect path.

@@ -98,6 +98,7 @@ function Harness({
               }}
               active={false}
               selected={false}
+              inSidePanel={false}
               fileDragOver={false}
             >
               <button data-testid="row-control" onClick={(event) => event.stopPropagation()}>

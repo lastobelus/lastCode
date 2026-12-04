@@ -13,6 +13,7 @@ import {
   scopeProjectRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import type {
@@ -28,6 +29,7 @@ import { useLastCodeBulkThreadMenu } from "./useLastCodeBulkThreadMenu";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useLastCodeThreadMenu } from "./useLastCodeThreadMenu";
+import { OPEN_SIDEBAR_THREAD_IN_PANEL } from "../../lastcode/sidebarThreadPaneAction";
 
 const mocks = vi.hoisted(() => ({
   menu: vi.fn<
@@ -40,6 +42,7 @@ const mocks = vi.hoisted(() => ({
   canOperate: true,
   readProject: vi.fn(() => undefined),
   shell: vi.fn(),
+  hiddenThreads: new Set<string>(),
   handoffs: [] as HandoffEntry[],
   metadata: vi.fn<(value: unknown) => Promise<AtomCommandResult<unknown, unknown>>>(),
   unread: vi.fn(),
@@ -51,6 +54,7 @@ const mocks = vi.hoisted(() => ({
   stop: vi.fn(async () => {}),
   copy: vi.fn(),
   navigate: vi.fn(async (_value: unknown) => {}),
+  route: { pathname: "/", params: {} as Record<string, string> },
   navigateThread: vi.fn(async () => {}),
   openHandoff: vi.fn(async () => {}),
   openPanel: vi.fn(),
@@ -107,7 +111,13 @@ vi.mock("../../state/server", async () => {
     ),
   };
 });
-vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: "update" } }));
+vi.mock("../../state/threads", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    threadEnvironment: { updateMetadata: "update" },
+    environmentThreadShells: { hiddenThreadKeysAtom: Atom.make(mocks.hiddenThreads) },
+  };
+});
 vi.mock("../../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => mocks.metadata,
   ORCHESTRATION_OPERATE_DENIED_MESSAGE: "Read-only environment",
@@ -123,7 +133,15 @@ vi.mock("~/hooks/useCopyToClipboard", () => ({
 }));
 vi.mock("@tanstack/react-router", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@tanstack/react-router")>()),
-  useRouter: () => ({ navigate: mocks.navigate }),
+  useRouter: () => ({
+    navigate: mocks.navigate,
+    get state() {
+      return { matches: [{ params: mocks.route.params }] };
+    },
+    get latestLocation() {
+      return { pathname: mocks.route.pathname };
+    },
+  }),
 }));
 vi.mock("../ui/sidebar", () => ({
   useSidebar: () => ({ isMobile: true, setOpenMobile: mocks.closeMobile }),
@@ -238,6 +256,57 @@ function deferred<T>() {
   return { promise, resolve };
 }
 describe("thread menu binding and scoped targets", () => {
+  it("opens beside the captured chat and rechecks the route, read access, target and hidden tags", async () => {
+    setup();
+    const host = { ...baseThread, id: ThreadId.make("main-thread") };
+    const hostRef = scopeThreadRef(env, host.id);
+    const openThread = vi
+      .spyOn(useRightPanelStore.getState(), "openThread")
+      .mockImplementation(() => {});
+    using _restore = { [Symbol.dispose]: () => openThread.mockRestore() };
+    const setHost = () => {
+      mocks.hiddenThreads.clear();
+      mocks.route.pathname = `/${env}/${host.id}`;
+      mocks.route.params = { environmentId: env, threadId: host.id };
+      mocks.canOperate = true;
+      mocks.shell.mockImplementation((target) => (target.threadId === host.id ? host : thread));
+    };
+    setHost();
+    await using screen = await render(null, { router: false });
+    await show(screen);
+    await select(screen.container, OPEN_SIDEBAR_THREAD_IN_PANEL);
+    expect(mocks.menu.mock.calls.at(-1)?.[0].map(({ id }) => id)).toContain(
+      OPEN_SIDEBAR_THREAD_IN_PANEL,
+    );
+    expect(openThread).toHaveBeenCalledExactlyOnceWith(hostRef, thread.id);
+
+    for (const invalidate of [
+      () => {
+        mocks.route.pathname = "/settings";
+      },
+      () => {
+        mocks.canOperate = false;
+      },
+      () => {
+        mocks.shell.mockImplementation((target) => (target.threadId === host.id ? host : null));
+      },
+      () => {
+        mocks.hiddenThreads.add(threadKey(ref));
+      },
+    ]) {
+      setHost();
+      const menu = deferred<string | null>();
+      mocks.menu.mockReturnValueOnce(menu.promise);
+      await act(() => screen.container.querySelector<HTMLButtonElement>("button")!.click());
+      await vi.waitFor(() => expect(mocks.menu.mock.results.at(-1)?.value).toBe(menu.promise));
+      invalidate();
+      await act(async () => {
+        menu.resolve(OPEN_SIDEBAR_THREAD_IN_PANEL);
+        await fixture.pending;
+      });
+    }
+    expect(openThread).toHaveBeenCalledTimes(1);
+  });
   it("copies the clicked member path and carries its environment and branch into new thread creation", async () => {
     setup();
     // Navigation is mocked; this hook does not need a router provider.
@@ -514,6 +583,9 @@ describe("bulk menu selection snapshot", () => {
 });
 
 function setup() {
+  mocks.hiddenThreads.clear();
+  mocks.route.pathname = "/";
+  mocks.route.params = {};
   useRightPanelStore.setState({ open: mocks.openPanel });
   fixture.pending = null;
   vi.clearAllMocks();

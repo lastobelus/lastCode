@@ -25,6 +25,7 @@ import {
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   type RunId,
   ThreadId,
@@ -315,6 +316,7 @@ interface MessagesTimelineProps {
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
+  deferredWorkThreadRef?: ScopedThreadRef | undefined;
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
    * opened from here.
@@ -475,6 +477,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  deferredWorkThreadRef,
   lastUserMessageJump = null,
 }: MessagesTimelineProps) {
   const gt = useGT();
@@ -1143,6 +1146,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    deferredWorkThreadRef: deferredWorkThreadRef ?? citationThreadRef,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
@@ -1921,7 +1925,7 @@ function useDeferredWorkLoading(
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const ref = parseScopedThreadKey(ctx.routeThreadKey);
+  const ref = ctx.deferredWorkThreadRef;
   const environmentId = ref?.environmentId;
   const threadId = ref?.threadId;
   const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";
