@@ -325,26 +325,30 @@ export function useLastUserMessageJump({
       );
     };
     const { scrollNode } = viewport;
-    const distanceToLanding = () => {
+    const estimateLanding = () => {
       const measured = measureLanding(scrollNode);
-      if (measured !== undefined) return measured - scrollNode.scrollTop;
+      if (measured !== undefined) return measured;
       const position = list.getState().positionByKey(rowKey);
       if (position === undefined) return Number.NaN;
-      return clampOffset(scrollNode, position - anchor) - scrollNode.scrollTop;
+      return clampOffset(scrollNode, position - anchor);
     };
-    const scroll = (animated: boolean, viewOffset = anchor) =>
-      list.scrollToKey({ key: rowKey, viewOffset, viewPosition: 0, animated });
+    const scroll = (animated: boolean) =>
+      list.scrollToKey({ key: rowKey, viewOffset: anchor, viewPosition: 0, animated });
     const land = async () => {
       if (!animated) return scroll(false);
       const page = getTimelinePageScrollDistancePx(scrollNode, composer, false);
-      const distance = distanceToLanding();
-      if (page <= 0 || !Number.isFinite(distance)) return scroll(false);
+      const landing = estimateLanding();
+      if (page <= 0 || !Number.isFinite(landing)) return scroll(false);
+      const distance = landing - scrollNode.scrollTop;
       const approach = page / 2;
       if (Math.abs(distance) > approach) {
-        await scroll(false, anchor + Math.sign(distance) * approach);
+        await list.scrollToOffset({
+          offset: landing - Math.sign(distance) * approach,
+          animated: false,
+        });
         if (cancelled()) return;
       }
-      return scroll(Math.abs(distanceToLanding()) <= page);
+      return scroll(Math.abs(estimateLanding() - scrollNode.scrollTop) <= page);
     };
     void land().then(async () => {
       if (cancelled()) return;

@@ -32,6 +32,29 @@ function message(id: string, text: string, role: "assistant" | "user" = "assista
   };
 }
 
+function observeScroll(viewport: HTMLElement) {
+  const scrollTo = viewport.scrollTo.bind(viewport);
+  const moves: Array<{ distance: number; smooth: boolean }> = [];
+  const spy = vi
+    .spyOn(viewport, "scrollTo")
+    .mockImplementation((options?: number | ScrollToOptions, y?: number) => {
+      if (typeof options === "number") {
+        scrollTo(options, y ?? 0);
+      } else {
+        if (options?.top !== undefined) {
+          const end = viewport.scrollHeight - viewport.clientHeight;
+          const top = Math.max(0, Math.min(end, options.top));
+          moves.push({
+            distance: Math.abs(top - viewport.scrollTop),
+            smooth: options.behavior === "smooth",
+          });
+        }
+        scrollTo(options);
+      }
+    });
+  return { moves, [Symbol.dispose]: () => spy.mockRestore() };
+}
+
 function Fixture({
   entries,
   listRef,
@@ -182,10 +205,17 @@ it("resumes live follow after a downward jump clamps at the end", async () => {
   await vi.waitFor(() => expect(viewport.scrollTop).toBe(0));
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "down");
+  using scroll = observeScroll(viewport);
   button.element().focus();
   await userEvent.keyboard("{Enter}");
   await settled.promise;
   expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(true);
+  const page = viewport.clientHeight - 64;
+  expect(scroll.moves[0]).toEqual({ distance: expect.any(Number), smooth: false });
+  expect(scroll.moves[0]!.distance).toBeGreaterThan(page);
+  const smoothDistances = scroll.moves.filter((move) => move.smooth).map((move) => move.distance);
+  expect(Math.max(...smoothDistances)).toBeGreaterThan(1);
+  expect(Math.max(...smoothDistances)).toBeLessThan(page);
   expect(jump.onLoad).not.toHaveBeenCalled();
   await expect.element(screen.getByText("My last instruction")).toBeVisible();
   expect(document.activeElement).toHaveAttribute("data-message-id", "mine");
@@ -245,20 +275,7 @@ it("offers an upward jump to a loaded message the list has never measured", asyn
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "up");
   const viewport = listRef.current!.getScrollableNode()!;
-  const scrollTo = viewport.scrollTo.bind(viewport);
-  const smoothDistances: number[] = [];
-  using _scroll = vi
-    .spyOn(viewport, "scrollTo")
-    .mockImplementation((options?: number | ScrollToOptions, y?: number) => {
-      if (typeof options === "number") {
-        scrollTo(options, y ?? 0);
-      } else {
-        if (options?.behavior === "smooth" && options.top !== undefined) {
-          smoothDistances.push(Math.abs(options.top - viewport.scrollTop));
-        }
-        scrollTo(options);
-      }
-    });
+  using scroll = observeScroll(viewport);
   await button.click();
   await settled.promise;
   expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(false);
@@ -270,7 +287,8 @@ it("offers an upward jump to a loaded message the list has never measured", asyn
     expect(targetBounds.bottom).toBeGreaterThan(viewportBounds.top);
     expect(targetBounds.top).toBeLessThan(viewportBounds.bottom - 64);
   });
-  expect(smoothDistances.some((distance) => distance > 1)).toBe(true);
+  const smoothDistances = scroll.moves.filter((move) => move.smooth).map((move) => move.distance);
+  expect(Math.max(...smoothDistances)).toBeGreaterThan(1);
   expect(Math.max(...smoothDistances)).toBeLessThan(viewport.clientHeight - 64);
   await expect.element(button).not.toBeInTheDocument();
   expect(jump.onLoad).not.toHaveBeenCalled();
