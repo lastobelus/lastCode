@@ -72,6 +72,20 @@ interface RightPanelActionsInput {
   readonly onDiffPanelOpen: (() => void) | undefined;
 }
 
+function focusPanelThread(ref: ScopedThreadRef) {
+  const shell = readThreadShell(ref);
+  const kind = shell === null ? readPanelThreadKind(ref) : sideThreadKindOf(shell);
+  // A thread with no composer, or one not known yet, takes focus as any other tab does.
+  requestWorkspaceFocus(
+    kind !== null && sideThreadComposer(kind) === "composer"
+      ? {
+          area: "panel",
+          selector: `[data-side-chat-pane="${CSS.escape(ref.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+        }
+      : { area: "panel" },
+  );
+}
+
 /**
  * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
  * requests, device, and terminal tabs.
@@ -223,18 +237,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
     if (surface.kind === "thread") {
-      const ref = scopeThreadRef(activeThreadRef.environmentId, surface.threadId);
-      const shell = readThreadShell(ref);
-      const kind = shell === null ? readPanelThreadKind(ref) : sideThreadKindOf(shell);
-      // A thread with no composer, or one not known yet, takes focus as any other tab does.
-      requestWorkspaceFocus(
-        kind !== null && sideThreadComposer(kind) === "composer"
-          ? {
-              area: "panel",
-              selector: `[data-side-chat-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
-            }
-          : { area: "panel" },
-      );
+      focusPanelThread(scopeThreadRef(activeThreadRef.environmentId, surface.threadId));
     }
     if (surface.kind === "diff" && !diffOpen) {
       onDiffPanelOpen?.();
