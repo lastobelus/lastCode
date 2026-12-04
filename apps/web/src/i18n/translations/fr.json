@@ -23227,6 +23227,20 @@
   "d9d6fc32102b7e46": ["La PR nº ", ["number"], " est ouverte · vérifications en attente"],
   "4f6199a68ce6c999": ["La PR nº ", ["number"], " est ouverte"],
   "2fb289a4caec5011": [["seen"], " sur ", ["count"], " installés · version actuelle ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Masquée jusqu’à l’installation du prochain point de contrôle, avec la validation automatique activée",
+        "other": [
+          "Masquée jusqu’à l’installation des ",
+          0,
+          " prochains points de contrôle, avec la validation automatique activée"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Masquée ", ["trigger"]],
   "f4c33602759ac74a": "Cette conversation est en cours",
   "a64f36e1c0c123cf": ["Affichée manuellement le ", ["dateTime"]],

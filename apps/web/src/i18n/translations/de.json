@@ -23186,6 +23186,20 @@
   "d9d6fc32102b7e46": ["PR #", ["number"], " ist offen · Prüfungen laufen"],
   "4f6199a68ce6c999": ["PR #", ["number"], " ist offen"],
   "2fb289a4caec5011": [["seen"], " von ", ["count"], " installiert · jetzt ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ausgeblendet, bis der nächste Checkpoint installiert ist, mit aktivierter automatischer Validierung",
+        "other": [
+          "Ausgeblendet, bis die nächsten ",
+          0,
+          " Checkpoints installiert sind, mit aktivierter automatischer Validierung"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Ausgeblendet ", ["trigger"]],
   "f4c33602759ac74a": "Dieser Thread ist aktiv",
   "a64f36e1c0c123cf": ["Manuell eingeblendet: ", ["dateTime"]],

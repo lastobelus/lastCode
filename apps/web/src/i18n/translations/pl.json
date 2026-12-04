@@ -24699,6 +24699,20 @@
   "d9d6fc32102b7e46": ["PR #", ["number"], " is open · checks pending"],
   "4f6199a68ce6c999": ["PR #", ["number"], " is open"],
   "2fb289a4caec5011": [["seen"], " of ", ["count"], " installed · now on ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Ukryty do zainstalowania następnego punktu kontrolnego, z włączoną automatyczną walidacją",
+        "other": [
+          "Ukryty do zainstalowania następnych ",
+          0,
+          " punktów kontrolnych, z włączoną automatyczną walidacją"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Hidden ", ["trigger"]],
   "f4c33602759ac74a": "That thread is running",
   "a64f36e1c0c123cf": ["Shown manually ", ["dateTime"]],

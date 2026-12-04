@@ -23136,6 +23136,20 @@
   "d9d6fc32102b7e46": ["A PR nº ", ["number"], " está aberta · verificações pendentes"],
   "4f6199a68ce6c999": ["A PR nº ", ["number"], " está aberta"],
   "2fb289a4caec5011": [["seen"], " de ", ["count"], " instalados · versão atual ", ["version"]],
+  "9e3618ca08379e60": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Oculta até a instalação do próximo checkpoint, com a validação automática ativada",
+        "other": [
+          "Oculta até a instalação dos próximos ",
+          0,
+          " checkpoints, com a validação automática ativada"
+        ]
+      }
+    ]
+  ],
   "858feecdaec3d22a": ["Oculta ", ["trigger"]],
   "f4c33602759ac74a": "Essa conversa está em execução",
   "a64f36e1c0c123cf": ["Mostrada manualmente em ", ["dateTime"]],
