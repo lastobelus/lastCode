@@ -2750,10 +2750,11 @@ function sameCheckpointSummaries(
   return true;
 }
 
-function replaceStreamingMessageRows(
+// Shell/checkpoint selectors rebuild summaries per event; compare contents.
+function sameInputOutsideEntries(
+  previous: MessagesTimelineRowsInput,
   input: MessagesTimelineRowsInput,
-  previous: MessagesTimelineRowsProjection,
-): MessagesTimelineRow[] | null {
+): boolean {
   const {
     timelineEntries: previousEntries,
     latestRun: previousRun,
@@ -2764,7 +2765,7 @@ function replaceStreamingMessageRows(
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
     ...previousContext
-  } = previous.input;
+  } = previous;
   const {
     timelineEntries,
     latestRun,
@@ -2776,64 +2777,116 @@ function replaceStreamingMessageRows(
     availableRevertTurnCounts,
     ...context
   } = input;
-  // Shell/checkpoint selectors rebuild summaries per event; compare contents.
-  if (
-    timelineEntries.length !== previousEntries.length ||
-    !shallow(previousContext, context) ||
-    !shallow(previousRun, latestRun) ||
-    !shallow(previousExpandedRuns, expandedRunIds) ||
-    !shallow(previousExpandedAttempts, expandedAttemptIds) ||
-    !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
-    !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
-    !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
-    !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
-  ) {
-    return null;
+  const sameSets =
+    shallow(previousExpandedRuns, expandedRunIds) &&
+    shallow(previousExpandedAttempts, expandedAttemptIds) &&
+    shallow(previousExpandedGroups, expandedWorkGroupIds) &&
+    shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) &&
+    shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts);
+  return (
+    timelineEntries.length === previousEntries.length &&
+    shallow(previousContext, context) &&
+    shallow(previousRun, latestRun) &&
+    sameSets &&
+    sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
+  );
+}
+
+type MessageTimelineEntry = Extract<TimelineEntry, { kind: "message" }>;
+
+interface StreamingEntryChanges {
+  readonly replacements: Map<ChatMessage, MessageTimelineEntry>;
+  readonly thoughts: Map<string, WorkLogEntry>;
+  readonly plans: Map<string, ProposedPlan>;
+}
+
+function sameEntryPosition(previous: TimelineEntry, next: TimelineEntry): boolean {
+  return (
+    previous.kind === next.kind &&
+    previous.id === next.id &&
+    previous.createdAt === next.createdAt &&
+    previous.attempt === next.attempt
+  );
+}
+
+function isStreamingPlanUpdate(previous: ProposedPlan, next: ProposedPlan): boolean {
+  const { planMarkdown: _before, updatedAt: _beforeAt, ...before } = previous;
+  const { planMarkdown: _after, updatedAt: _afterAt, ...after } = next;
+  return shallow(before, after);
+}
+
+function isStreamingProjectedItemUpdate(
+  previous: MessageTimelineEntry["projectedItem"],
+  next: MessageTimelineEntry["projectedItem"],
+): boolean {
+  if (previous === next) return true;
+  return (
+    previous !== undefined && next !== undefined && isStreamingTurnItemTextUpdate(previous, next)
+  );
+}
+
+function recordStreamingMessageUpdate(
+  changes: StreamingEntryChanges,
+  previous: MessageTimelineEntry,
+  next: MessageTimelineEntry,
+): boolean {
+  if (!isStreamingProjectedItemUpdate(previous.projectedItem, next.projectedItem)) return false;
+  if (next.message === previous.message && next.projectedItem === previous.projectedItem) {
+    return true;
   }
-  const replacements = new Map<ChatMessage, Extract<TimelineEntry, { kind: "message" }>>();
-  const thoughts = new Map<string, WorkLogEntry>();
-  const plans = new Map<string, ProposedPlan>();
-  for (let index = 0; index < timelineEntries.length; index += 1) {
-    const entry = timelineEntries[index]!;
-    const previousEntry = previousEntries[index]!;
-    if (entry === previousEntry) continue;
-    if (
-      entry.kind !== previousEntry.kind ||
-      entry.id !== previousEntry.id ||
-      entry.createdAt !== previousEntry.createdAt ||
-      entry.attempt !== previousEntry.attempt
-    ) {
-      return null;
-    }
-    if (entry.kind === "work" && previousEntry.kind === "work") {
-      if (!isStreamingThoughtUpdate(previousEntry.entry, entry.entry)) return null;
-      thoughts.set(entry.id, entry.entry);
-      continue;
-    }
-    if (entry.kind === "proposed-plan" && previousEntry.kind === "proposed-plan") {
-      const { planMarkdown: _before, updatedAt: _beforeAt, ...before } = previousEntry.proposedPlan;
-      const { planMarkdown: _after, updatedAt: _afterAt, ...after } = entry.proposedPlan;
-      if (!shallow(before, after)) return null;
-      plans.set(entry.id, entry.proposedPlan);
-      continue;
-    }
-    if (entry.kind !== "message" || previousEntry.kind !== "message") return null;
-    if (
-      entry.projectedItem !== previousEntry.projectedItem &&
-      (entry.projectedItem === undefined ||
-        previousEntry.projectedItem === undefined ||
-        !isStreamingTurnItemTextUpdate(previousEntry.projectedItem, entry.projectedItem))
-    ) {
-      return null;
-    }
-    if (
-      entry.message === previousEntry.message &&
-      entry.projectedItem === previousEntry.projectedItem
-    )
-      continue;
-    if (!isStreamingMessageTextUpdate(previousEntry.message, entry.message)) return null;
-    replacements.set(previousEntry.message, entry);
+  if (!isStreamingMessageTextUpdate(previous.message, next.message)) return false;
+  changes.replacements.set(previous.message, next);
+  return true;
+}
+
+/** Records one entry's streaming change; false means the rows need a full rebuild. */
+function recordStreamingEntryChange(
+  changes: StreamingEntryChanges,
+  previous: TimelineEntry,
+  next: TimelineEntry,
+): boolean {
+  if (next === previous) return true;
+  if (!sameEntryPosition(previous, next)) return false;
+  if (next.kind === "work" && previous.kind === "work") {
+    if (!isStreamingThoughtUpdate(previous.entry, next.entry)) return false;
+    changes.thoughts.set(next.id, next.entry);
+    return true;
   }
+  if (next.kind === "proposed-plan" && previous.kind === "proposed-plan") {
+    if (!isStreamingPlanUpdate(previous.proposedPlan, next.proposedPlan)) return false;
+    changes.plans.set(next.id, next.proposedPlan);
+    return true;
+  }
+  if (next.kind !== "message" || previous.kind !== "message") return false;
+  return recordStreamingMessageUpdate(changes, previous, next);
+}
+
+function collectStreamingEntryChanges(
+  previousEntries: ReadonlyArray<TimelineEntry>,
+  timelineEntries: ReadonlyArray<TimelineEntry>,
+): StreamingEntryChanges | null {
+  const changes: StreamingEntryChanges = {
+    replacements: new Map(),
+    thoughts: new Map(),
+    plans: new Map(),
+  };
+  for (const [index, entry] of timelineEntries.entries()) {
+    if (!recordStreamingEntryChange(changes, previousEntries[index]!, entry)) return null;
+  }
+  return changes;
+}
+
+function replaceStreamingMessageRows(
+  input: MessagesTimelineRowsInput,
+  previous: MessagesTimelineRowsProjection,
+): MessagesTimelineRow[] | null {
+  if (!sameInputOutsideEntries(previous.input, input)) return null;
+  const changes = collectStreamingEntryChanges(
+    previous.input.timelineEntries,
+    input.timelineEntries,
+  );
+  if (changes === null) return null;
+  const { replacements, thoughts, plans } = changes;
   if (replacements.size === 0 && thoughts.size === 0 && plans.size === 0) return previous.rows;
   // Rows settle superseded thinking after tool visibility filtering, which these entries
   // have not seen; the fast path keeps item status, so the row's settled status still holds.
