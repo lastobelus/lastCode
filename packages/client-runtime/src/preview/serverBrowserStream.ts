@@ -218,6 +218,24 @@ const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["
       typeof option.disabled === "boolean",
   );
 
+function decodePreviewStreamSelectMenu(
+  message: Record<string, unknown>,
+): PreviewStreamSelectMenu | null {
+  const { id, options, selectedIndex, x, y, width, height } = message;
+  if (
+    typeof id !== "string" ||
+    !isSelectMenuOptions(options) ||
+    typeof selectedIndex !== "number" ||
+    typeof x !== "number" ||
+    typeof y !== "number" ||
+    typeof width !== "number" ||
+    typeof height !== "number"
+  ) {
+    return null;
+  }
+  return { id, options, selectedIndex, x, y, width, height };
+}
+
 export interface PreviewStreamProbe {
   readonly x: number;
   readonly y: number;
@@ -393,8 +411,6 @@ export function createPreviewStreamClient(
         phase,
         sequence,
         tabId,
-        options,
-        selectedIndex,
         href,
       } = payload;
       if (type === "hostSetup") {
@@ -412,18 +428,11 @@ export function createPreviewStreamClient(
           uploadUrl: previewStreamUploadUrl(target, id),
           credentials: target.access.credentials,
         });
-      } else if (
-        type === "selectMenu" &&
-        typeof id === "string" &&
-        isSelectMenuOptions(options) &&
-        typeof selectedIndex === "number" &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof width === "number" &&
-        typeof height === "number"
-      ) {
-        selectMenu = id;
-        events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
+      } else if (type === "selectMenu") {
+        const menu = decodePreviewStreamSelectMenu(payload);
+        if (menu === null) return;
+        selectMenu = menu.id;
+        events.onSelectMenu?.(menu);
       } else if (type === "selectMenuClosed" && typeof id === "string") {
         if (selectMenu === id) withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && typeof id === "string") {
