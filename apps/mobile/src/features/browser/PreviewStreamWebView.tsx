@@ -272,8 +272,15 @@ function stopPreviewStream(view: WebView<object> | null) {
 
 function usePreviewStreamLifecycle(
   webView: RefObject<WebView<object> | null>,
-  onFailure: (message: string) => void,
-  onEnd: () => void,
+  {
+    onFailure,
+    onEnd,
+    onRecoverProcess,
+  }: {
+    readonly onFailure: (message: string) => void;
+    readonly onEnd: () => void;
+    readonly onRecoverProcess: () => boolean;
+  },
 ) {
   const active = useRef(false);
   const failed = useRef(false);
@@ -303,7 +310,18 @@ function usePreviewStreamLifecycle(
       streamEnded();
     };
   }, [webView]);
-  return { canHandleStreamEvent, finishBootstrap: () => clearBootstrapTimer(bootstrapTimer), fail };
+  const loadFailed = () => fail(m(msg("Browser viewer could not load. Reconnect to try again.")));
+  const processTerminated = () => {
+    if (!canHandleStreamEvent()) return;
+    if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
+  };
+  return {
+    canHandleStreamEvent,
+    finishBootstrap: () => clearBootstrapTimer(bootstrapTimer),
+    fail,
+    loadFailed,
+    processTerminated,
+  };
 }
 
 function acceptDialogInput(
@@ -426,27 +444,24 @@ function PreviewStreamDocumentView({
     );
   const { selectMenu, setSelectMenu, dismissSelectMenu, selectMenuOption } =
     usePreviewSelectMenu(command);
-  const { canHandleStreamEvent, finishBootstrap, fail } = usePreviewStreamLifecycle(
-    webView,
-    (message) => {
-      reportStreamingChange(false);
-      setControl(null);
-      setFileChooser(null);
-      setSelectMenu(null);
-      reportControl(null);
-      setError(message);
-      setStatus("error");
-    },
-    () => {
-      reportStreamingChange(false);
-      reportControl(null);
-    },
-  );
+  const { canHandleStreamEvent, finishBootstrap, fail, loadFailed, processTerminated } =
+    usePreviewStreamLifecycle(webView, {
+      onFailure: (message) => {
+        reportStreamingChange(false);
+        setControl(null);
+        setFileChooser(null);
+        setSelectMenu(null);
+        reportControl(null);
+        setError(message);
+        setStatus("error");
+      },
+      onEnd: () => {
+        reportStreamingChange(false);
+        reportControl(null);
+      },
+      onRecoverProcess,
+    });
   usePreviewStreamImperativeHandle(ref, webView, command);
-  const processTerminated = () => {
-    if (!canHandleStreamEvent()) return;
-    if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
-  };
   const controller = control?.controller;
   const hasControl = controller === "you";
   const showPagePickers = !compact && hasControl;
@@ -474,8 +489,8 @@ function PreviewStreamDocumentView({
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
           onLoad={applyAppearance}
-          onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
-          onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
+          onError={loadFailed}
+          onHttpError={loadFailed}
           onContentProcessDidTerminate={processTerminated}
           onRenderProcessGone={processTerminated}
           onShouldStartLoadWithRequest={(request) =>
