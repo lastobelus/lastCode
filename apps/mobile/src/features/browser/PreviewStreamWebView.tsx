@@ -609,55 +609,15 @@ function PreviewStreamDocumentView({
         </View>
       ) : null}
       {status !== "streaming" ? (
-        <View
-          className="absolute inset-0 items-center justify-center gap-4 px-6"
-          style={{ backgroundColor: background }}
-        >
-          {status === "connecting" ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
-          {compact ? null : (
-            <>
-              <AppText
-                accessibilityLiveRegion="polite"
-                className="text-center text-sm text-foreground-muted"
-              >
-                {status === "error" ? error : gt`Connecting to browser...`}
-              </AppText>
-              {status === "error" && (
-                <>
-                  {hostSetup && (
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
-                      className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
-                      onPress={() => {
-                        void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
-                      }}
-                    >
-                      <AppText
-                        selectable
-                        className="flex-1 font-mono text-sm text-secondary-foreground"
-                      >
-                        {hostSetup.command}
-                      </AppText>
-                      <AppText className="text-xs text-foreground-muted">
-                        {gt({ context: "verb" })`Copy`}
-                      </AppText>
-                    </Pressable>
-                  )}
-                  {!gone && (
-                    <View className="items-center">
-                      <Button
-                        label={hostSetup ? gt`Try again` : gt`Reconnect`}
-                        tone="secondary"
-                        onPress={onRetry}
-                      />
-                    </View>
-                  )}
-                </>
-              )}
-            </>
-          )}
-        </View>
+        <PreviewStreamStatusOverlay
+          status={status}
+          error={error}
+          hostSetup={hostSetup}
+          gone={gone}
+          compact={compact}
+          background={background}
+          onRetry={onRetry}
+        />
       ) : null}
     </View>
   );
@@ -717,5 +677,76 @@ function PreviewDialogFields({
         </>
       ) : null}
     </>
+  );
+}
+
+function PreviewStreamStatusOverlay({
+  status,
+  error,
+  hostSetup,
+  gone,
+  compact,
+  background,
+  onRetry,
+}: {
+  readonly status: "connecting" | "error";
+  readonly error: string | null;
+  readonly hostSetup: PreviewStreamHostSetup | null;
+  readonly gone: boolean;
+  readonly compact: boolean | undefined;
+  readonly background: string;
+  readonly onRetry: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <View
+      className="absolute inset-0 items-center justify-center gap-4 px-6"
+      style={{ backgroundColor: background }}
+    >
+      {status === "connecting" ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
+      {compact ? null : (
+        <>
+          <AppText
+            accessibilityLiveRegion="polite"
+            className="text-center text-sm text-foreground-muted"
+          >
+            {status === "error" ? error : gt`Connecting to browser...`}
+          </AppText>
+          {status === "error" && (
+            <>
+              {hostSetup && (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
+                  className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
+                  onPress={() => {
+                    void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
+                  }}
+                >
+                  <AppText
+                    selectable
+                    className="flex-1 font-mono text-sm text-secondary-foreground"
+                  >
+                    {hostSetup.command}
+                  </AppText>
+                  <AppText className="text-xs text-foreground-muted">
+                    {gt({ context: "verb" })`Copy`}
+                  </AppText>
+                </Pressable>
+              )}
+              {!gone && (
+                <View className="items-center">
+                  <Button
+                    label={hostSetup ? gt`Try again` : gt`Reconnect`}
+                    tone="secondary"
+                    onPress={onRetry}
+                  />
+                </View>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </View>
   );
 }
