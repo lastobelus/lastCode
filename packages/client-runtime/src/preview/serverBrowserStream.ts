@@ -433,6 +433,24 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
+  const offerFileChooser = ({ id, multiple, accept }: PreviewStreamFileChooserOffer) => {
+    fileChooser = id;
+    events.onFileChooser?.({
+      multiple,
+      accept,
+      uploadUrl: previewStreamUploadUrl(target, id),
+      credentials: target.access.credentials,
+    });
+  };
+
+  const offerDownload = ({ id, fileName, sizeBytes }: PreviewStreamDownloadOffer) => {
+    events.onDownload?.({
+      fileName,
+      sizeBytes,
+      url: previewStreamDownloadUrl(target, id),
+    });
+  };
+
   const forwardThreadLinkIntent = (payload: Record<string, unknown>) => {
     const link = Option.getOrNull(decodeThreadLinkIntent(payload));
     if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
@@ -498,14 +516,7 @@ export function createPreviewStreamClient(
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
-        const { id, multiple, accept } = payload;
-        fileChooser = id;
-        events.onFileChooser?.({
-          multiple,
-          accept,
-          uploadUrl: previewStreamUploadUrl(target, id),
-          credentials: target.access.credentials,
-        });
+        offerFileChooser(payload);
       } else if (type === "selectMenu" && isPreviewStreamSelectMenu(payload)) {
         const { id, options, selectedIndex, x, y, width, height } = payload;
         selectMenu = id;
@@ -526,12 +537,7 @@ export function createPreviewStreamClient(
       } else if (type === "clipboard" && typeof text === "string") {
         events.onClipboard?.(text);
       } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
-        const { id, fileName, sizeBytes } = payload;
-        events.onDownload?.({
-          fileName,
-          sizeBytes,
-          url: previewStreamDownloadUrl(target, id),
-        });
+        offerDownload(payload);
       } else if (type === "viewport" && isPreviewStreamViewport(payload)) {
         const { width, height } = payload;
         failures = 0;
