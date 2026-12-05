@@ -21,9 +21,6 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
-import { videoMimeType } from "@t3tools/shared/video";
-import { mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
@@ -74,6 +71,11 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { type WorkspaceFileKinds, workspaceFileKinds } from "./workspaceFileKinds";
+import {
+  revisionedPreviewUri,
+  workspaceMediaActionsSource,
+  workspaceVideoPreviewSource,
+} from "./workspaceFilePreviewSources";
 import { type FileMenuAction, useFileMenuActions } from "./useFileMenuActions";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
@@ -757,42 +759,17 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
   const fileTruncated =
     (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
-  const mediaSource: MediaActionsSource | undefined =
-    environmentId !== null &&
-    relativePath !== null &&
-    assetPreview.resource !== null &&
-    "path" in assetPreview.resource &&
-    typeof assetPreview.resource.path === "string" &&
-    (kinds.isImage || kinds.isVideo)
-      ? {
-          reference: mediaFileReference(assetPreview.resource.path, cwd),
-          name: basename(relativePath),
-          mimeType:
-            mediaMimeTypeFromExtension(relativePath.slice(relativePath.lastIndexOf("."))) ??
-            "application/octet-stream",
-          environmentId,
-          ...(threadId === null ? {} : { threadId }),
-          resource: assetPreview.resource,
-        }
-      : undefined;
-  const videoSource: MediaVideoPreviewSource | null =
-    environmentId !== null &&
-    relativePath !== null &&
-    (assetPreview.resource?._tag === "media-file" ||
-      assetPreview.resource?._tag === "draft-workspace-file")
-      ? {
-          type: "media",
-          environmentId,
-          resource: assetPreview.resource,
-          name: basename(relativePath),
-          mimeType: videoMimeType({ name: relativePath, mimeType: "" }) ?? "video/mp4",
-          actionsSource: mediaSource,
-        }
-      : null;
-  const previewUri =
-    assetPreviewUri === null || previewRevision === 0
-      ? assetPreviewUri
-      : `${assetPreviewUri}${assetPreviewUri.includes("?") ? "&" : "?"}revision=${previewRevision}`;
+  const previewTarget = {
+    environmentId,
+    threadId,
+    cwd,
+    relativePath,
+    resource: assetPreview.resource,
+    kinds,
+  };
+  const mediaSource = workspaceMediaActionsSource(previewTarget);
+  const videoSource = workspaceVideoPreviewSource(previewTarget, mediaSource);
+  const previewUri = revisionedPreviewUri(assetPreviewUri, previewRevision);
   // Remounting the preview after a re-mint is what makes a failed asset URL retryable.
   const handleRetryPreview = () => {
     void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
