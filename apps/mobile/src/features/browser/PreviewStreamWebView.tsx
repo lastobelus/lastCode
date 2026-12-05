@@ -322,9 +322,7 @@ function PreviewStreamDocumentView({
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
-  const answerFileChooser = (pick: boolean) => {
-    const chooser = fileChooser;
-    if (!chooser) return;
+  const answerFileChooser = (chooser: PreviewStreamFileChooser, pick: boolean) => {
     setFileChooser(null);
     void sendFilesToPage(chooser, pick).catch((cause: unknown) =>
       Dialog.alert(
@@ -525,11 +523,15 @@ function PreviewStreamDocumentView({
             {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
           </AppText>
           <View className="flex-row justify-end gap-3">
-            <Button label={gt`Cancel`} tone="text" onPress={() => answerFileChooser(false)} />
+            <Button
+              label={gt`Cancel`}
+              tone="text"
+              onPress={() => answerFileChooser(fileChooser, false)}
+            />
             <Button
               label={fileChooser.multiple ? gt`Choose files` : gt`Choose file`}
               tone="secondary"
-              onPress={() => answerFileChooser(true)}
+              onPress={() => answerFileChooser(fileChooser, true)}
             />
           </View>
         </View>
