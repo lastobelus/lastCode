@@ -27,6 +27,11 @@ type WheelInput = Extract<PreviewStreamInput, { type: "wheel" }>;
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
 const mouseButton = (button: number): MouseInput["button"] =>
   button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : "none";
+const MOUSE_BUTTON_BITS = [
+  [1, "left"],
+  [2, "right"],
+  [4, "middle"],
+] as const;
 
 const RESIZE_DEBOUNCE_MS = 150;
 const TAP_SLOP_PX = 8;
@@ -431,35 +436,33 @@ export function start(configuration: PreviewStreamConfiguration) {
     };
     send({ type: "probe", x: point.x, y: point.y });
   };
+  const updateChordedButtons = (event: PointerEvent, point: { x: number; y: number }) => {
+    // Chorded presses and releases arrive as pointermove while another button is held.
+    const changed = mouseButtons ^ (event.buttons & 7);
+    if (mouseButtons === 0 || changed === 0) return;
+    flushMouse();
+    flushWheel();
+    for (const [bit, button] of MOUSE_BUTTON_BITS) {
+      if (!(changed & bit)) continue;
+      const down = (event.buttons & bit) !== 0;
+      mouseButtons ^= bit;
+      if (down) mouseClicks[button] = countClick(event, button);
+      send(mouseInput(event, point, down ? "down" : "up", button, mouseButtons));
+    }
+  };
+  const moveMouse = (event: PointerEvent) => {
+    const point = pagePoint(event.clientX, event.clientY, mouseButtons !== 0);
+    if (!point) return;
+    updateChordedButtons(event, point);
+    const button =
+      mouseButtons & 1 ? "left" : mouseButtons & 2 ? "right" : mouseButtons & 4 ? "middle" : "none";
+    pendingMouse = mouseInput(event, point, "move", button, event.buttons, 0);
+    mouseFrame ??= requestAnimationFrame(flushMouse);
+  };
   const onPointerMove = (event: PointerEvent) => {
     if (control?.controller !== "you") return;
     if (event.pointerType !== "touch") {
-      const point = pagePoint(event.clientX, event.clientY, mouseButtons !== 0);
-      if (!point) return;
-      // Chorded presses and releases arrive as pointermove while another button is held.
-      const changed = mouseButtons ^ (event.buttons & 7);
-      if (mouseButtons !== 0 && changed !== 0) {
-        flushMouse();
-        flushWheel();
-        for (const bit of [1, 2, 4]) {
-          if (!(changed & bit)) continue;
-          const button = bit === 1 ? "left" : bit === 2 ? "right" : "middle";
-          const down = (event.buttons & bit) !== 0;
-          mouseButtons ^= bit;
-          if (down) mouseClicks[button] = countClick(event, button);
-          send(mouseInput(event, point, down ? "down" : "up", button, mouseButtons));
-        }
-      }
-      const button =
-        mouseButtons & 1
-          ? "left"
-          : mouseButtons & 2
-            ? "right"
-            : mouseButtons & 4
-              ? "middle"
-              : "none";
-      pendingMouse = mouseInput(event, point, "move", button, event.buttons, 0);
-      mouseFrame ??= requestAnimationFrame(flushMouse);
+      moveMouse(event);
       return;
     }
     if (!touch || touch.start.pointerId !== event.pointerId) return;
@@ -489,10 +492,9 @@ export function start(configuration: PreviewStreamConfiguration) {
     flushWheel();
     const point = pagePoint(event.clientX, event.clientY, true);
     if (!point) return;
-    for (const bit of [1, 2, 4]) {
+    for (const [bit, button] of MOUSE_BUTTON_BITS) {
       if (!(buttons & bit) || (mouseButtons & bit) !== 0) continue;
       buttons &= ~bit;
-      const button = bit === 1 ? "left" : bit === 2 ? "right" : "middle";
       send(mouseInput(event, point, "up", button, buttons));
     }
   };
