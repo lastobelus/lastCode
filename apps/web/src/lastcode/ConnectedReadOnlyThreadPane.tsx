@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import {
   shouldShowLoadEarlierControl,
   type ThreadHistoryMeta,
@@ -28,6 +29,7 @@ import { readPreparedConnection } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import type { ChatFileAttachment } from "~/types";
 
 const AttachmentFilePreview = lazy(() =>
@@ -179,8 +181,18 @@ export function ConnectedReadOnlyThreadPane({
           renderHtmlRender={renderHtml}
         >
           {() => (
-            <div className="shrink-0 border-t px-3 py-2 text-xs text-muted-foreground">
-              <T>Read-only</T>
+            <div className="flex shrink-0 items-center gap-2 border-t px-3 py-2 text-xs">
+              <span className="shrink-0 text-muted-foreground">
+                <T>Read-only</T>
+              </span>
+              <Link
+                to="/$environmentId/$threadId"
+                params={buildThreadRouteParams(threadRef)}
+                title={projection.thread.title}
+                className="min-w-0 truncate rounded-sm text-foreground underline underline-offset-2 hover:text-primary focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {projection.thread.title}
+              </Link>
             </div>
           )}
         </ReadOnlyThreadTimeline>

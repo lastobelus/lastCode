@@ -187,6 +187,29 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await toggle.click();
   await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
 
+  await pane.getByRole("link", { name: target.title, exact: true }).click();
+  await expect
+    .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
+    .toBeVisible();
+  expect(
+    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
+  ).toMatchObject({ kind: "thread", threadId: target.id });
+
+  const fullChatUpdate = assistantItem(run, {
+    id: update.id,
+    ordinal: update.ordinal,
+    text: "Updated in the full chat",
+  });
+  await act(() =>
+    emitThreadEvent(target.id, { type: "turn-item.updated", payload: fullChatUpdate }),
+  );
+  await expect.element(screen.getByText(fullChatUpdate.text, { exact: true })).toBeVisible();
+  await act(() => router.history.back());
+  await expect.element(mainEditor).toBeVisible();
+  await expect.element(pane.getByText(fullChatUpdate.text, { exact: true })).toBeVisible();
+  await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
+  expect(router.state.location.pathname).toBe(mainUrl);
+
   await restoredTab.click();
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
   await expect.element(row).not.toHaveAttribute("data-in-side-panel");
