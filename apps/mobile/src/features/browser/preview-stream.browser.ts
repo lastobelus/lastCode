@@ -151,8 +151,11 @@ export function start(configuration: PreviewStreamConfiguration) {
     streaming = status === "streaming";
     post({ type: "status", status });
   };
-  const painter = createPreviewFramePainter(canvas, () => {
+  const reportStreaming = () => {
     if (!streaming && !stopped) reportStatus("streaming");
+  };
+  const painter = createPreviewFramePainter(canvas, () => {
+    reportStreaming();
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
@@ -190,6 +193,22 @@ export function start(configuration: PreviewStreamConfiguration) {
     // Late answers can raise Android's keyboard; iOS needs another tap.
     if (result.editable) input.focus({ preventScroll: true });
     else input.blur();
+  };
+
+  const applyControl = (nextControl: PreviewStreamControl, stream: PreviewStreamClient) => {
+    const previous = control;
+    control = nextControl;
+    // An HTTP challenge can pause the page before it draws the first frame.
+    if (nextControl.dialog?.type === "auth") reportStreaming();
+    post({ type: "control", ...nextControl });
+    if (nextControl.controller !== "you") {
+      clearInput();
+      return;
+    }
+    agentCursor.style.opacity = "0";
+    input.disabled = !interactive;
+    if (interactive && size && previous?.controller !== "you")
+      stream.send({ type: "resize", ...size });
   };
 
   const connect = () => {
@@ -230,21 +249,7 @@ export function start(configuration: PreviewStreamConfiguration) {
           post({ type: "viewport", width: page.width, height: page.height });
         },
         onProbe,
-        onControl: (nextControl) => {
-          const previous = control;
-          control = nextControl;
-          // An HTTP challenge can pause the page before it draws the first frame.
-          if (nextControl.dialog?.type === "auth" && !streaming && !stopped)
-            reportStatus("streaming");
-          post({ type: "control", ...nextControl });
-          if (nextControl.controller === "you") agentCursor.style.opacity = "0";
-          if (nextControl.controller !== "you") clearInput();
-          else {
-            input.disabled = !interactive;
-            if (interactive && size && previous?.controller !== "you")
-              next.send({ type: "resize", ...size });
-          }
-        },
+        onControl: (nextControl) => applyControl(nextControl, next),
         onConnectedChange: (connected) => {
           if (!connected) {
             control = null;
