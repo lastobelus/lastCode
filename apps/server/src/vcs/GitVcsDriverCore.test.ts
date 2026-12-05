@@ -192,119 +192,156 @@ describe("Git output collection", () => {
   );
 });
 
+// Each concurrent Git command runs right after the driver command whose arguments include `after`.
+const concurrentGitCommands = {
+  add: {
+    after: (head: string) => ["--cached", "--name-only", head],
+    file: "format[1].txt",
+    args: ["--literal-pathspecs", "add", "--", "format[1].txt"],
+  },
+  commit: {
+    after: () => ["rev-list", "--parents", "-1"],
+    file: "a.txt",
+    args: [
+      "-c",
+      "core.hooksPath=.git/no-hooks",
+      "commit",
+      "--only",
+      "-m",
+      "Concurrent commit",
+      "--",
+      "a.txt",
+    ],
+  },
+};
+
+type PartialCommitOptions = {
+  concurrent?: keyof typeof concurrentGitCommands;
+  splitIndex?: boolean;
+  truncate?: "committed" | "staged";
+};
+
+const installHook = Effect.fn("installHook")(function* (cwd: string, name: string, script: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* writeTextFile(cwd, `.git/hooks/${name}`, `#!/bin/sh\n${script}\n`);
+  yield* fs.chmod(path.join(cwd, ".git/hooks", name), 0o755);
+});
+
+const enableSplitIndex = Effect.fn("enableSplitIndex")(function* (cwd: string) {
+  yield* git(cwd, ["config", "core.splitIndex", "true"]);
+  yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+  yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
+});
+
+// Leaves a.txt untracked for the partial commit and README.md staged with a newer working copy.
+const makePartialCommitRepository = Effect.fn("makePartialCommitRepository")(function* (
+  hooks: Record<string, string>,
+  splitIndex: boolean,
+) {
+  const cwd = yield* makeTmpDir();
+  yield* writeTextFile(cwd, "format[1].txt", "original\n");
+  yield* initRepoWithCommit(cwd);
+  yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
+  if (splitIndex) yield* enableSplitIndex(cwd);
+  const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+  for (const [name, script] of Object.entries(hooks)) yield* installHook(cwd, name, script);
+  yield* writeTextFile(cwd, "a.txt", "a\n");
+  yield* writeTextFile(cwd, "README.md", "saved in the index\n");
+  yield* git(cwd, ["add", "README.md"]);
+  yield* writeTextFile(cwd, "README.md", "working copy\n");
+  return { cwd, head };
+});
+
+type CommandArgs = ChildProcess.StandardCommand["args"];
+
+const listsPaths = (args: CommandArgs, truncate: "committed" | "staged") =>
+  args.includes("--name-only") &&
+  args.includes("-z") &&
+  args.includes("--cached") === (truncate === "staged");
+
+// Padding one byte past the driver's output cap truncates the path list that follows it.
+const padStdoutPastCap = (handle: ChildProcessSpawner.ChildProcessHandle) =>
+  ChildProcessSpawner.makeHandle({
+    ...handle,
+    stdout: Stream.concat(
+      Stream.make(new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20)),
+      handle.stdout,
+    ),
+  });
+
+// Disturbs the driver's own Git commands: truncates a path list, or runs Git concurrently.
+const makeInterferingSpawner = Effect.fn("makeInterferingSpawner")(function* (
+  repository: { cwd: string; head: string },
+  { concurrent, truncate }: PartialCommitOptions,
+  concurrentExit: Ref.Ref<number | null>,
+) {
+  const { cwd, head } = repository;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
+  const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const runConcurrentGit = ({ file, args }: { file: string; args: ReadonlyArray<string> }) =>
+    Effect.gen(function* () {
+      yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
+      yield* Ref.set(concurrentExit, NodeChildProcess.spawnSync("git", args, { cwd, env }).status);
+    }).pipe(Effect.orDie);
+  const interfere = (args: CommandArgs, handle: ChildProcessSpawner.ChildProcessHandle) => {
+    if (truncate && listsPaths(args, truncate)) return padStdoutPastCap(handle);
+    if (!concurrent) return handle;
+    const concurrentGit = concurrentGitCommands[concurrent];
+    if (!concurrentGit.after(head).every((arg) => args.includes(arg))) return handle;
+    return ChildProcessSpawner.makeHandle({
+      ...handle,
+      exitCode: handle.exitCode.pipe(Effect.tap(() => runConcurrentGit(concurrentGit))),
+    });
+  };
+  return ChildProcessSpawner.make((command) =>
+    delegate
+      .spawn(command)
+      .pipe(
+        Effect.map((handle) =>
+          ChildProcess.isStandardCommand(command) ? interfere(command.args, handle) : handle,
+        ),
+      ),
+  );
+});
+
+const commitWithHooks = Effect.fn("commitWithHooks")(function* (
+  hooks: Record<string, string>,
+  options: PartialCommitOptions = {},
+) {
+  const { cwd, head } = yield* makePartialCommitRepository(hooks, options.splitIndex ?? false);
+  const events: string[] = [];
+  const concurrentExit = yield* Ref.make<number | null>(null);
+  const spawner = yield* makeInterferingSpawner({ cwd, head }, options, concurrentExit);
+  const driver = yield* makeGitVcsDriverCore().pipe(
+    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    Effect.provide(layerServerConfig),
+  );
+  const result = yield* driver
+    .commit(cwd, "Add a", "", {
+      stage: { filePaths: ["a.txt"] },
+      progress: {
+        onHookStarted: (hookName) => Effect.sync(() => void events.push(`start ${hookName}`)),
+        onHookFinished: ({ hookName, exitCode }) =>
+          Effect.sync(() => void events.push(`finish ${hookName} ${exitCode}`)),
+      },
+    })
+    .pipe(Effect.result);
+  return {
+    cwd,
+    head,
+    events,
+    committed: Result.isSuccess(result),
+    indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
+    concurrentExit: yield* Ref.get(concurrentExit),
+  };
+});
+
 describe("partial commit index synchronization", () => {
   it.layer(layerTest)((it) => {
-    const commitWithHooks = (
-      hooks: Record<string, string>,
-      options: {
-        concurrent?: "add" | "commit";
-        splitIndex?: boolean;
-        truncate?: "committed" | "staged";
-      } = {},
-    ) =>
-      Effect.gen(function* () {
-        const { concurrent, splitIndex, truncate } = options;
-        const cwd = yield* makeTmpDir();
-        yield* writeTextFile(cwd, "format[1].txt", "original\n");
-        yield* initRepoWithCommit(cwd);
-        yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-        if (splitIndex) {
-          yield* git(cwd, ["config", "core.splitIndex", "true"]);
-          yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
-          yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "never"]);
-        }
-        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        for (const [name, script] of Object.entries(hooks)) {
-          yield* writeTextFile(cwd, `.git/hooks/${name}`, `#!/bin/sh\n${script}\n`);
-          yield* fs.chmod(path.join(cwd, ".git/hooks", name), 0o755);
-        }
-        yield* writeTextFile(cwd, "a.txt", "a\n");
-        yield* writeTextFile(cwd, "README.md", "saved in the index\n");
-        yield* git(cwd, ["add", "README.md"]);
-        yield* writeTextFile(cwd, "README.md", "working copy\n");
-        const events: string[] = [];
-        const concurrentExit = yield* Ref.make<number | null>(null);
-        const platform = yield* HostProcess.Platform;
-        const env = { ...process.env, ...unsetInheritedRepositoryEnv(process.env, platform) };
-        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command)) return handle;
-            if (
-              truncate &&
-              command.args.includes("--name-only") &&
-              command.args.includes("-z") &&
-              command.args.includes("--cached") === (truncate === "staged")
-            ) {
-              const padding = new Uint8Array(16 * 1024 * 1024 + 1).fill(0x20);
-              return ChildProcessSpawner.makeHandle({
-                ...handle,
-                stdout: Stream.concat(Stream.make(padding), handle.stdout),
-              });
-            }
-            if (!concurrent) return handle;
-            const after =
-              concurrent === "add"
-                ? ["--cached", "--name-only", head]
-                : ["rev-list", "--parents", "-1"];
-            if (!after.every((arg) => command.args.includes(arg))) return handle;
-            return ChildProcessSpawner.makeHandle({
-              ...handle,
-              exitCode: handle.exitCode.pipe(
-                Effect.tap(() =>
-                  Effect.gen(function* () {
-                    const file = concurrent === "add" ? "format[1].txt" : "a.txt";
-                    yield* fs.writeFileString(path.join(cwd, file), "concurrent edit\n");
-                    const args =
-                      concurrent === "add"
-                        ? ["--literal-pathspecs", "add", "--", file]
-                        : [
-                            "-c",
-                            "core.hooksPath=.git/no-hooks",
-                            "commit",
-                            "--only",
-                            "-m",
-                            "Concurrent commit",
-                            "--",
-                            file,
-                          ];
-                    yield* Ref.set(
-                      concurrentExit,
-                      NodeChildProcess.spawnSync("git", args, { cwd, env }).status,
-                    );
-                  }).pipe(Effect.orDie),
-                ),
-              ),
-            });
-          }),
-        );
-        const driver = yield* makeGitVcsDriverCore().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-          Effect.provide(layerServerConfig),
-        );
-        const result = yield* driver
-          .commit(cwd, "Add a", "", {
-            stage: { filePaths: ["a.txt"] },
-            progress: {
-              onHookStarted: (hookName) => Effect.sync(() => void events.push(`start ${hookName}`)),
-              onHookFinished: ({ hookName, exitCode }) =>
-                Effect.sync(() => void events.push(`finish ${hookName} ${exitCode}`)),
-            },
-          })
-          .pipe(Effect.result);
-        return {
-          cwd,
-          head,
-          events,
-          committed: Result.isSuccess(result),
-          indexSyncFailed: Result.isSuccess(result) && result.success.indexSyncFailed,
-          concurrentExit: yield* Ref.get(concurrentExit),
-        };
-      });
-
     const formatExcludedFiles =
       "echo formatted > 'format[1].txt'\necho formatted > README.md\ngit --literal-pathspecs add -- 'format[1].txt' README.md";
 
@@ -380,8 +417,6 @@ describe("partial commit index synchronization", () => {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* writeTextFile(cwd, "README.md", "saved in the index\n");
         yield* git(cwd, ["add", "README.md"]);
@@ -407,12 +442,7 @@ describe("partial commit index synchronization", () => {
         ]);
         yield* git(cwd, ["reset", "--quiet", otherParent, "--", "README.md"]);
         yield* writeTextFile(cwd, "a.txt", "selected\n");
-        yield* writeTextFile(
-          cwd,
-          ".git/hooks/post-commit",
-          `#!/bin/sh\ngit update-ref HEAD ${otherHead}\n`,
-        );
-        yield* fs.chmod(path.join(cwd, ".git/hooks/post-commit"), 0o755);
+        yield* installHook(cwd, "post-commit", `git update-ref HEAD ${otherHead}`);
 
         const { commitSha } = yield* driver.commit(cwd, "Add a", "", {
           stage: { filePaths: ["a.txt"] },
