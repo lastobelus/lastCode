@@ -131,6 +131,7 @@ function offerDownload(download: PreviewStreamDownload) {
 }
 
 const MAX_REFUSALS = 3;
+const ignoreStreamNotification = () => undefined;
 
 export function PreviewStreamWebView(
   props: Omit<PreviewStreamConfiguration, "access" | "labels" | "appearance"> &
@@ -295,6 +296,8 @@ function PreviewStreamDocumentView({
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
+  const reportControl = onControl ?? ignoreStreamNotification;
+  const reportStreamingChange = onStreamingChange ?? ignoreStreamNotification;
   const [source] = useState(() => ({
     html: previewStreamDocument(
       JSON.stringify({ ...configuration, background, appearance: themeAppearance }),
@@ -349,11 +352,11 @@ function PreviewStreamDocumentView({
     failed.current = true;
     clearBootstrapTimer(bootstrapTimer);
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
-    onStreamingChange?.(false);
+    reportStreamingChange(false);
     setControl(null);
     setFileChooser(null);
     setSelectMenu(null);
-    onControl?.(null);
+    reportControl(null);
     setError(message);
     setStatus("error");
   };
@@ -361,8 +364,8 @@ function PreviewStreamDocumentView({
     fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
   );
   const streamEnded = useEffectEvent(() => {
-    onStreamingChange?.(false);
-    onControl?.(null);
+    reportStreamingChange(false);
+    reportControl(null);
   });
   // The stream lives exactly as long as this view.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
@@ -433,7 +436,7 @@ function PreviewStreamDocumentView({
                 dialogRef.current = message.dialog;
                 setPromptText((draft) => previewPromptText(previousDialog, message.dialog, draft));
                 setPassword((draft) => previewPromptText(previousDialog, message.dialog, draft));
-                onControl?.(message);
+                reportControl(message);
                 return;
               }
               case "unauthorized":
@@ -487,9 +490,9 @@ function PreviewStreamDocumentView({
                   // Dialogs may have closed and reopened while this viewer was disconnected.
                   dialogRef.current = null;
                   setControl(null);
-                  onControl?.(null);
+                  reportControl(null);
                 }
-                onStreamingChange?.(message.status === "streaming");
+                reportStreamingChange(message.status === "streaming");
                 if (message.status === "streaming") onStreaming();
             }
           }}
