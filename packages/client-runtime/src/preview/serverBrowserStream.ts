@@ -481,15 +481,12 @@ export function createPreviewStreamClient(
     if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
   };
 
-  const forwardNavigationMessage = (payload: Record<string, unknown>) => {
-    const { type, href, tabId } = payload;
-    if (type === "threadLink" && isPreviewStreamThreadLinkHref(href)) {
-      events.onThreadLink?.(href);
-    } else if (type === "threadLinkIntent") {
-      forwardThreadLinkIntent(payload);
-    } else if (type === "popup" && typeof tabId === "string") {
-      events.onPopup?.(tabId);
-    }
+  const forwardThreadLink = ({ href }: Record<string, unknown>) => {
+    if (isPreviewStreamThreadLinkHref(href)) events.onThreadLink?.(href);
+  };
+
+  const forwardPopup = ({ tabId }: Record<string, unknown>) => {
+    if (typeof tabId === "string") events.onPopup?.(tabId);
   };
 
   const forwardPointerMessage = (type: "pointer" | "probe", payload: Record<string, unknown>) => {
@@ -530,25 +527,24 @@ export function createPreviewStreamClient(
     if (typeof text === "string") events.onClipboard?.(text);
   };
 
+  const messageHandlers = new Map<string, (payload: Record<string, unknown>) => void>([
+    ["fileChooser", (payload) => handleFileChooserMessage("fileChooser", payload)],
+    ["fileChooserClosed", (payload) => handleFileChooserMessage("fileChooserClosed", payload)],
+    ["selectMenu", (payload) => handleSelectMenuMessage("selectMenu", payload)],
+    ["selectMenuClosed", (payload) => handleSelectMenuMessage("selectMenuClosed", payload)],
+    ["pointer", (payload) => forwardPointerMessage("pointer", payload)],
+    ["probe", (payload) => forwardPointerMessage("probe", payload)],
+    ["clipboard", receiveClipboard],
+    ["download", offerDownload],
+    ["viewport", receiveViewport],
+    ["control", receiveControl],
+    ["threadLink", forwardThreadLink],
+    ["threadLinkIntent", forwardThreadLinkIntent],
+    ["popup", forwardPopup],
+  ]);
+
   const dispatchMessage = (payload: Record<string, unknown>) => {
-    const { type } = payload;
-    if (type === "fileChooser" || type === "fileChooserClosed") {
-      handleFileChooserMessage(type, payload);
-    } else if (type === "selectMenu" || type === "selectMenuClosed") {
-      handleSelectMenuMessage(type, payload);
-    } else if (type === "pointer" || type === "probe") {
-      forwardPointerMessage(type, payload);
-    } else if (type === "clipboard") {
-      receiveClipboard(payload);
-    } else if (type === "download") {
-      offerDownload(payload);
-    } else if (type === "viewport") {
-      receiveViewport(payload);
-    } else if (type === "control") {
-      receiveControl(payload);
-    } else {
-      forwardNavigationMessage(payload);
-    }
+    if (typeof payload.type === "string") messageHandlers.get(payload.type)?.(payload);
   };
 
   const finishSocketClose = (
