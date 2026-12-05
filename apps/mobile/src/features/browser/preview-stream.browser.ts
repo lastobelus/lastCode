@@ -249,11 +249,27 @@ export function start(configuration: PreviewStreamConfiguration) {
       stream.send({ type: "resize", ...size });
   };
 
+  const resetControl = () => {
+    control = null;
+    clearInput();
+  };
+
+  const onConnectedChange = (connected: boolean) => {
+    if (connected) return;
+    resetControl();
+    if (streaming) reportStatus("connecting");
+  };
+
+  const onViewport = (page: PreviewStreamViewport) => {
+    if (viewport?.width === page.width && viewport.height === page.height) return;
+    viewport = page;
+    post({ type: "viewport", width: page.width, height: page.height });
+  };
+
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
-    control = null;
-    clearInput();
+    resetControl();
     if (!cap || stopped) return;
     const next = createPreviewStreamClient(
       {
@@ -281,21 +297,10 @@ export function start(configuration: PreviewStreamConfiguration) {
         onDownload: (download) => post({ type: "download", ...download }),
         onFileChooser: (chooser) => post({ type: "fileChooser", chooser }),
         onSelectMenu: (menu) => post({ type: "selectMenu", menu }),
-        onViewport: (page) => {
-          if (viewport?.width === page.width && viewport.height === page.height) return;
-          viewport = page;
-          post({ type: "viewport", width: page.width, height: page.height });
-        },
+        onViewport,
         onProbe,
         onControl: (nextControl) => applyControl(nextControl, next),
-        onConnectedChange: (connected) => {
-          if (!connected) {
-            control = null;
-            clearInput();
-            if (streaming) reportStatus("connecting");
-            return;
-          }
-        },
+        onConnectedChange,
         onUnauthorized: () => post({ type: "unauthorized" }),
         onGone: () => post({ type: "gone" }),
         onHostSetup: (setup) => post({ type: "hostSetup", ...setup }),
