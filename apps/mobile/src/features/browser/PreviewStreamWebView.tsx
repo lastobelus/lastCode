@@ -252,6 +252,10 @@ function clearBootstrapTimer(timer: RefObject<ReturnType<typeof setTimeout> | nu
   timer.current = null;
 }
 
+function stopPreviewStream(view: WebView<object> | null) {
+  view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
+}
+
 function acceptDialogInput(
   dialog: NonNullable<PreviewStreamControl["dialog"]>,
   promptText: string,
@@ -351,7 +355,7 @@ function PreviewStreamDocumentView({
     if (!canHandleStreamEvent()) return;
     failed.current = true;
     clearBootstrapTimer(bootstrapTimer);
-    webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
+    stopPreviewStream(webView.current);
     reportStreamingChange(false);
     setControl(null);
     setFileChooser(null);
@@ -376,7 +380,7 @@ function PreviewStreamDocumentView({
     return () => {
       clearBootstrapTimer(bootstrapTimer);
       active.current = false;
-      view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
+      stopPreviewStream(view);
       streamEnded();
     };
   }, []);
