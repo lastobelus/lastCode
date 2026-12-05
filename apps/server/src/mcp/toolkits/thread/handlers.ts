@@ -1,4 +1,5 @@
 import * as LinkedArchiveTools from "./LastCodeLinkedArchiveTools.ts";
+import * as LastCodeForkWorkspace from "./LastCodeForkWorkspace.ts";
 import * as ThreadRecovery from "../../../orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadRecoveryRepair from "../../../orchestration-v2/ThreadRecoveryRepairService.ts";
 import {
@@ -286,8 +287,10 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
           }
           const targetThreadId = ThreadId.make(`${commandId}:fork`);
           const title = firstLineTitle(input.title);
-          const result = yield* threads
-            .dispatch({
+          const result = yield* LastCodeForkWorkspace.dispatchFork(
+            threads,
+            projection.thread,
+            {
               type: "thread.fork",
               commandId,
               sourceThreadId: projection.thread.id,
@@ -296,8 +299,9 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
               ...(title === undefined ? {} : { title }),
               createdBy: "agent",
               creationSource: "mcp",
-            })
-            .pipe(Effect.mapError(dispatchFailure));
+            },
+            input.worktree,
+          );
           return { sequence: result.sequence, targetThreadId };
         }),
     ),

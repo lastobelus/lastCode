@@ -1,4 +1,5 @@
 import { makeLastCodeArchivePlanner } from "./LastCodeArchivePlanner.ts";
+import { bindForkWorkspace, type ForkWorkspace } from "./LastCodeForkWorkspace.ts";
 import { makeThreadFamilyDeletion } from "./LastCodeThreadFamilyDeletion.ts";
 import { ArchiveTemporaryProjects } from "./LastCodeArchiveTemporaryProjects.ts";
 import { makeLastCodeThreadPromotion, threadPlacementParentId } from "./LastCodeThreadPromotion.ts";
@@ -548,6 +549,7 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2DispatchOptions {
+  readonly forkWorkspace?: ForkWorkspace;
   readonly threadReadIntent?: ThreadReadIntakeIntent;
   readonly workspaceUserAdopted?: true;
   // Commit the empty launch and its owner together, before a response can arrive.
@@ -8234,6 +8236,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    workspace: ForkWorkspace | undefined,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -8363,7 +8366,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.targetThreadId,
       providerInstanceId: targetThread.providerInstanceId,
       occurredAt: now,
-      payload: { ...targetThread, workspaceUserAdopted: command.createdBy === "user" },
+      payload: {
+        ...bindForkWorkspace(targetThread, workspace),
+        workspaceUserAdopted: command.createdBy === "user",
+      },
     });
     yield* emitEvent({
       type: "context-transfer.created",
@@ -20063,6 +20069,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
+    options: OrchestratorV2DispatchOptions | undefined,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -21084,7 +21091,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchInterruptUnresponsive(command, events);
         break;
       case "thread.fork":
-        yield* dispatchThreadFork(command, events);
+        yield* dispatchThreadFork(command, events, options?.forkWorkspace);
         break;
       case "thread.merge_back":
         yield* dispatchThreadMergeBack(command, events);
@@ -21495,7 +21502,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
 
-      let plan = yield* dispatchOnce(command, sideChatIds, pendingRestartStop).pipe(
+      let plan = yield* dispatchOnce(command, sideChatIds, pendingRestartStop, options).pipe(
         Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
         Effect.flatMap((planned) =>
           protectWorktreeBindings(command, planned.events).pipe(

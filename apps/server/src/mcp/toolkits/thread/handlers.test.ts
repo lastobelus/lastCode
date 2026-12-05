@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
+  CheckpointId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -18,11 +20,15 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -57,11 +63,16 @@ const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
 );
-const testLayer = layerThreadToolkit.pipe(
+const layerWithoutWorktree = Layer.mergeAll(
+  Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+  Layer.mock(ProjectService.ProjectService)({}),
+);
+const testLayerWithWorktree = layerThreadToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(threadsLayer),
   Layer.provide(NodeCrypto.layer),
 );
+const testLayer = testLayerWithWorktree.pipe(Layer.provide(layerWithoutWorktree));
 const rootId = ThreadId.make("archive-family:root");
 const appId = ThreadId.make("archive-family:app");
 const nestedId = ThreadId.make("archive-family:nested-native");
@@ -237,6 +248,133 @@ const seedLiveCaller = Effect.fnUntraced(function* () {
   });
   return { ...family, runId };
 });
+
+it.live("forks a stable thread into a fresh Git branch without changing its source worktree", () =>
+  Effect.gen(function* () {
+    const git = yield* GitVcsDriver.GitVcsDriver;
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "thread-fork-workspace-" });
+    const run = (directory: string, ...args: string[]) =>
+      git.execute({ operation: "fork-workspace-test", cwd: directory, args });
+
+    yield* run(cwd, "init", "--initial-branch=main", "--template=");
+    yield* run(cwd, "config", "user.name", "Test");
+    yield* run(cwd, "config", "user.email", "test@example.test");
+    yield* run(cwd, "config", "commit.gpgsign", "false");
+    yield* run(cwd, "commit", "--allow-empty", "-m", "Initial commit");
+    const sourcePath = `${cwd}/source`;
+    yield* run(cwd, "worktree", "add", "-b", "implementer", sourcePath);
+    yield* run(sourcePath, "commit", "--allow-empty", "-m", "Source commit");
+    const sourceHead = yield* git.resolveCommit({ cwd: sourcePath, revision: "HEAD" });
+    yield* fs.writeFileString(`${sourcePath}/local.txt`, "Source only");
+
+    const projects = Layer.mock(ProjectService.ProjectService)({
+      getById: (id) =>
+        Effect.succeedSome({
+          id,
+          title: "Fork workspace fixture",
+          workspaceRoot: cwd,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          deletedAt: null,
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const { store, runId, now } = yield* seedLiveCaller();
+      const source = {
+        ...(yield* store.getThread(rootId)),
+        branch: "implementer",
+        worktreePath: sourcePath,
+      };
+      yield* store.apply({
+        id: EventId.make("fork-workspace:source"),
+        type: "thread.metadata-updated",
+        threadId: rootId,
+        occurredAt: now,
+        payload: source,
+      });
+      const run = (yield* store.getThreadRecords(rootId, ["runs"])).runs[0]!;
+      yield* store.apply({
+        id: EventId.make("fork-workspace:stable-run"),
+        type: "run.updated",
+        threadId: rootId,
+        runId,
+        occurredAt: now,
+        payload: {
+          ...run,
+          status: "completed",
+          completedAt: now,
+          checkpointId: CheckpointId.make("fork-workspace:source-checkpoint"),
+        },
+      });
+
+      const worktreeScope = {
+        ...clientScope,
+        capabilities: new Set([...clientScope.capabilities, "worktree" as const]),
+      };
+      const fork = (worktree?: { baseRef: string; branch: string }, threadId = rootId) =>
+        invoke(
+          "t3_thread_transfer",
+          {
+            action: "fork",
+            threadId,
+            ...(worktree === undefined ? {} : { worktree }),
+          },
+          worktreeScope,
+        );
+      const decodeTarget = Schema.decodeUnknownEffect(Schema.Struct({ targetThreadId: ThreadId }));
+      const strategy = { baseRef: "implementer", branch: "experiment/arm-a" };
+      const isolated = yield* fork(strategy);
+      expect(isolated.isError, JSON.stringify(isolated.content)).toBeFalsy();
+      const { targetThreadId } = yield* decodeTarget(isolated.structuredContent);
+      const target = yield* store.getThreadRecords(targetThreadId, ["runs", "contextTransfers"]);
+      const targetPath = target.thread.worktreePath!;
+      expect(target.thread).toMatchObject({
+        branch: strategy.branch,
+        forkedFrom: { type: "run", threadId: rootId, runId },
+      });
+      expect(targetPath).not.toBe(sourcePath);
+      expect(target.runs).toEqual([]);
+      expect(target.contextTransfers).toMatchObject([{ type: "fork", status: "pending" }]);
+      expect(yield* git.resolveCommit({ cwd: targetPath, revision: "HEAD" })).toEqual(sourceHead);
+      expect(yield* fs.exists(`${targetPath}/local.txt`)).toBe(false);
+
+      const shared = yield* fork();
+      const { targetThreadId: sharedId } = yield* decodeTarget(shared.structuredContent);
+      expect(yield* store.getThread(sharedId)).toMatchObject({
+        branch: source.branch,
+        worktreePath: sourcePath,
+      });
+      expect(declaredFailure(yield* fork({ ...strategy, baseRef: "missing" }))).toMatchObject({
+        code: "invalid_request",
+      });
+      expect(declaredFailure(yield* fork(strategy))).toMatchObject({
+        code: "orchestration_error",
+        message: expect.stringContaining("already exists"),
+      });
+      expect(
+        declaredFailure(yield* fork({ ...strategy, branch: "experiment/rejected" }, independentId)),
+      ).toMatchObject({ code: "orchestration_error" });
+      expect((yield* git.listLocalBranchNames(cwd)).sort()).toEqual([
+        "experiment/arm-a",
+        "implementer",
+        "main",
+      ]);
+      expect(yield* store.getThread(rootId)).toEqual(source);
+      expect(yield* git.resolveCommit({ cwd: sourcePath, revision: "HEAD" })).toEqual(sourceHead);
+      expect(yield* fs.readFileString(`${sourcePath}/local.txt`)).toBe("Source only");
+    }).pipe(Effect.provide(testLayerWithWorktree.pipe(Layer.provide(projects))));
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-fork-workspace-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
 
 it.effect("a full-access client discovers the idle recursive family before archive", () =>
   Effect.gen(function* () {
@@ -787,6 +925,7 @@ it.effect.each(["dismissed", "newer-failed", "stopping", "explicit-stale"] as co
         },
       });
       const retryLayer = layerThreadToolkit.pipe(
+        Layer.provide(layerWithoutWorktree),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(Layer.succeed(ThreadManagement.ThreadManagementService, retryThreads)),
         Layer.provide(NodeCrypto.layer),
