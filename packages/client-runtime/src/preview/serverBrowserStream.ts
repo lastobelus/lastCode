@@ -21,6 +21,12 @@ export interface PreviewStreamViewport {
   readonly height: number;
 }
 
+function isPreviewStreamViewport(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamViewport {
+  return typeof message.width === "number" && typeof message.height === "number";
+}
+
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
 const PREVIEW_STREAM_CONTROLLERS = [
@@ -452,7 +458,7 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type, width, height, text, id, tabId, href } = payload;
+      const { type, text, id, tabId, href } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
@@ -492,7 +498,8 @@ export function createPreviewStreamClient(
           sizeBytes,
           url: previewStreamDownloadUrl(target, id),
         });
-      } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
+      } else if (type === "viewport" && isPreviewStreamViewport(payload)) {
+        const { width, height } = payload;
         failures = 0;
         events.onViewport({ width, height });
       } else if (type === "probe" && isPreviewStreamProbe(payload)) {
