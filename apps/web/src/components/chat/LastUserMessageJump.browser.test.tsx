@@ -32,7 +32,7 @@ function message(id: string, text: string, role: "assistant" | "user" = "assista
   };
 }
 
-function observeScroll(viewport: HTMLElement) {
+function applyScrollRequestsInstantly(viewport: HTMLElement) {
   const scrollTo = viewport.scrollTo.bind(viewport);
   const moves: Array<{ distance: number; smooth: boolean }> = [];
   const spy = vi
@@ -49,7 +49,8 @@ function observeScroll(viewport: HTMLElement) {
             smooth: options.behavior === "smooth",
           });
         }
-        scrollTo(options);
+        // Keep the requested motion observable while letting Chromium deliver real scroll events.
+        scrollTo(options?.behavior === "smooth" ? { ...options, behavior: "instant" } : options);
       }
     });
   return { moves, [Symbol.dispose]: () => spy.mockRestore() };
@@ -154,6 +155,7 @@ it("loads the older target, holds the landing through new replies, and preserves
   });
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "up");
+  using _scroll = applyScrollRequestsInstantly(listRef.current!.getScrollableNode()!);
   await screen.getByRole("textbox", { name: "Draft" }).click();
   await button.click();
   expect(jump.onLoad).toHaveBeenCalledExactlyOnceWith(jump.target);
@@ -205,7 +207,7 @@ it("resumes live follow after a downward jump clamps at the end", async () => {
   await vi.waitFor(() => expect(viewport.scrollTop).toBe(0));
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "down");
-  using scroll = observeScroll(viewport);
+  using scroll = applyScrollRequestsInstantly(viewport);
   button.element().focus();
   await userEvent.keyboard("{Enter}");
   await settled.promise;
@@ -275,7 +277,7 @@ it("offers an upward jump to a loaded message the list has never measured", asyn
   const button = screen.getByRole("button", { name: "Jump to last user message" });
   await expect.element(button).toHaveAttribute("data-last-user-message", "up");
   const viewport = listRef.current!.getScrollableNode()!;
-  using scroll = observeScroll(viewport);
+  using scroll = applyScrollRequestsInstantly(viewport);
   await button.click();
   await settled.promise;
   expect(jump.onSettled).toHaveBeenCalledExactlyOnceWith(false);
