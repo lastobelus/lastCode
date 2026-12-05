@@ -508,6 +508,14 @@ export function createPreviewStreamClient(
     if (frame.byteLength > 0) events.onFrame(frame);
   };
 
+  const receiveControl = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamControl(payload)) return;
+    const { canOperate, controller, generation, dialog } = payload;
+    const nextControl = { canOperate, controller, generation, dialog };
+    control = nextControl;
+    events.onControl?.(nextControl);
+  };
+
   const finishSocketClose = (
     event: CloseEvent,
     opened: boolean,
@@ -587,11 +595,8 @@ export function createPreviewStreamClient(
         const { width, height } = payload;
         failures = 0;
         events.onViewport({ width, height });
-      } else if (type === "control" && isPreviewStreamControl(payload)) {
-        const { canOperate, controller, generation, dialog } = payload;
-        const nextControl = { canOperate, controller, generation, dialog };
-        control = nextControl;
-        events.onControl?.(nextControl);
+      } else if (type === "control") {
+        receiveControl(payload);
       } else {
         forwardNavigationMessage(payload);
       }
