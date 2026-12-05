@@ -70,14 +70,9 @@ function growCaptureCap(
 ): StreamDimensions {
   const ratio = Math.min(devicePixelRatio || 1, MAX_PIXEL_RATIO);
   const side = Math.max(size.width, size.height);
-  const width = Math.max(
-    current?.width ?? 0,
-    Math.round((interactive ? size.width : side) * ratio),
-  );
-  const height = Math.max(
-    current?.height ?? 0,
-    Math.round((interactive ? size.height : side) * ratio),
-  );
+  const requested = interactive ? size : { width: side, height: side };
+  const width = Math.max(current?.width ?? 0, Math.round(requested.width * ratio));
+  const height = Math.max(current?.height ?? 0, Math.round(requested.height * ratio));
   return current?.width === width && current.height === height ? current : { width, height };
 }
 
