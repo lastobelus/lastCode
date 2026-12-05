@@ -157,6 +157,17 @@ export interface PreviewStreamFileChooser {
   readonly credentials: boolean;
 }
 
+type PreviewStreamFileChooserOffer = Pick<PreviewStreamFileChooser, "multiple" | "accept"> & {
+  readonly id: string;
+};
+
+function isPreviewStreamFileChooserOffer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamFileChooserOffer {
+  const { id, multiple, accept } = message;
+  return typeof id === "string" && typeof multiple === "boolean" && typeof accept === "string";
+}
+
 const previewStreamUploadUrl = (
   target: Pick<PreviewStreamTarget, "access" | "threadId" | "tabId">,
   chooser: string,
@@ -418,30 +429,12 @@ export function createPreviewStreamClient(
       }
       if (typeof message !== "object" || message === null) return;
       const payload = message as Record<string, unknown>;
-      const {
-        type,
-        x,
-        y,
-        width,
-        height,
-        editable,
-        text,
-        id,
-        fileName,
-        sizeBytes,
-        multiple,
-        accept,
-        tabId,
-        href,
-      } = payload;
+      const { type, x, y, width, height, editable, text, id, fileName, sizeBytes, tabId, href } =
+        payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
-      } else if (
-        type === "fileChooser" &&
-        typeof id === "string" &&
-        typeof multiple === "boolean" &&
-        typeof accept === "string"
-      ) {
+      } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
+        const { id, multiple, accept } = payload;
         fileChooser = id;
         events.onFileChooser?.({
           multiple,
@@ -456,10 +449,8 @@ export function createPreviewStreamClient(
         events.onSelectMenu?.(menu);
       } else if (type === "selectMenuClosed" && typeof id === "string") {
         if (selectMenu === id) withdrawSelectMenu();
-      } else if (type === "fileChooserClosed" && typeof id === "string") {
-        if (fileChooser !== id) return;
-        fileChooser = null;
-        events.onFileChooser?.(null);
+      } else if (type === "fileChooserClosed" && typeof id === "string" && id === fileChooser) {
+        withdrawFileChooser();
       } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
         const { phase, x, y, sequence } = payload;
         events.onPointer?.({ phase, x, y, sequence });
