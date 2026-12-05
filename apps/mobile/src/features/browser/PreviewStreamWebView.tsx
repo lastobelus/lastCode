@@ -294,7 +294,6 @@ function PreviewStreamDocumentView({
 }) {
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
-  const messages = useMessages();
   const { themeAppearance } = useAppearancePreferences();
   const [source] = useState(() => ({
     html: previewStreamDocument(
@@ -397,23 +396,7 @@ function PreviewStreamDocumentView({
     <View className="flex-1" style={{ backgroundColor: background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
       {!compact && !hasControl ? (
-        <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
-          <AppText className="text-xs text-foreground-muted">
-            {previewStreamControlLabel(control, messages)}
-          </AppText>
-          {control?.canOperate ? (
-            <Button
-              label={takingControl ? gt`Cancel` : gt`Take control`}
-              tone="secondary"
-              disabled={controller === "another-viewer"}
-              onPress={() =>
-                command({
-                  type: takingControl ? "releaseControl" : "takeControl",
-                })
-              }
-            />
-          ) : null}
-        </View>
+        <PreviewStreamControlRow control={control} onCommand={command} />
       ) : null}
       <View className="relative flex-1">
         <WebView<object>
@@ -756,6 +739,38 @@ function PreviewFileChooserOverlay({
           onPress={() => onAnswer(chooser, true)}
         />
       </View>
+    </View>
+  );
+}
+
+function PreviewStreamControlRow({
+  control,
+  onCommand,
+}: {
+  readonly control: PreviewStreamControl | null;
+  readonly onCommand: (input: PreviewStreamInput) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const controller = control?.controller;
+  const takingControl = controller === "taking-control";
+  return (
+    <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
+      <AppText className="text-xs text-foreground-muted">
+        {previewStreamControlLabel(control, messages)}
+      </AppText>
+      {control?.canOperate ? (
+        <Button
+          label={takingControl ? gt`Cancel` : gt`Take control`}
+          tone="secondary"
+          disabled={controller === "another-viewer"}
+          onPress={() =>
+            onCommand({
+              type: takingControl ? "releaseControl" : "takeControl",
+            })
+          }
+        />
+      ) : null}
     </View>
   );
 }
