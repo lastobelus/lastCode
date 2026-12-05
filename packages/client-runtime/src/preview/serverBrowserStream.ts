@@ -509,19 +509,27 @@ export function createPreviewStreamClient(
     return ws;
   };
 
+  const listenToCurrentSocket = <Type extends keyof WebSocketEventMap>(
+    ws: WebSocket,
+    type: Type,
+    listener: (event: WebSocketEventMap[Type]) => void,
+  ) => {
+    ws.addEventListener(type, (event) => {
+      if (socket === ws) listener(event);
+    });
+  };
+
   const connect = () => {
     if (stopped) return;
     const ws = openSocket();
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
-    ws.addEventListener("open", () => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "open", () => {
       opened = true;
       reportAppearance();
       events.onConnectedChange(true);
     });
-    ws.addEventListener("message", (event) => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "message", (event) => {
       if (event.data instanceof ArrayBuffer) {
         receiveFrame(ws, event.data);
         return;
@@ -564,8 +572,7 @@ export function createPreviewStreamClient(
         forwardNavigationMessage(payload);
       }
     });
-    ws.addEventListener("close", (event) => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "close", (event) => {
       socket = null;
       control = null;
       withdrawFileChooser();
