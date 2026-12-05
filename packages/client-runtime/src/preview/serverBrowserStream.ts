@@ -324,6 +324,18 @@ export interface PreviewStreamClient {
   readonly stop: () => void;
 }
 
+function parsePreviewStreamMessage(data: unknown): Record<string, unknown> | null {
+  if (typeof data !== "string") return null;
+  try {
+    const message: unknown = JSON.parse(data);
+    return typeof message === "object" && message !== null
+      ? (message as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function classifyPreviewStreamClose(code: number, opened: boolean) {
   switch (code) {
     case 4404:
@@ -420,19 +432,12 @@ export function createPreviewStreamClient(
         if (event.data.byteLength > 0) events.onFrame(event.data);
         return;
       }
-      if (typeof event.data !== "string") return;
-      let message: unknown;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (typeof message !== "object" || message === null) return;
-      const payload = message as Record<string, unknown>;
+      const payload = parsePreviewStreamMessage(event.data);
+      if (payload === null) return;
       const { type, x, y, width, height, editable, text, id, fileName, sizeBytes, tabId, href } =
         payload;
       if (type === "hostSetup") {
-        hostSetup = decodeHostSetup(event.data);
+        hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
         const { id, multiple, accept } = payload;
         fileChooser = id;
@@ -457,7 +462,7 @@ export function createPreviewStreamClient(
       } else if (type === "threadLink" && typeof href === "string" && parseThreadLinkHref(href)) {
         events.onThreadLink?.(href);
       } else if (type === "threadLinkIntent") {
-        const link = Option.getOrNull(decodeThreadLinkIntent(message));
+        const link = Option.getOrNull(decodeThreadLinkIntent(payload));
         if (link && parseThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
@@ -511,7 +516,9 @@ export function createPreviewStreamClient(
           events.onGone?.();
           break;
         case "hostSetup":
-          events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+          events.onHostSetup?.(
+            hostSetup ?? decodeHostSetup(parsePreviewStreamMessage(event.reason)),
+          );
           break;
         case "unauthorized":
           events.onUnauthorized();
@@ -595,16 +602,11 @@ export function createPreviewFramePainter(
   };
 }
 
-const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
-  try {
-    const value = JSON.parse(reason) as Partial<PreviewStreamHostSetup>;
-    if (
-      (value.need === "sandbox" || value.need === "libraries") &&
-      typeof value.command === "string"
-    ) {
-      return { need: value.need, command: value.command };
-    }
-  } catch {}
+const decodeHostSetup = (message: Record<string, unknown> | null): PreviewStreamHostSetup => {
+  const { need, command } = message ?? {};
+  if ((need === "sandbox" || need === "libraries") && typeof command === "string") {
+    return { need, command };
+  }
   return { need: "sandbox", command: "sudo npx t3 browser setup" };
 };
 
