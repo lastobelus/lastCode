@@ -77,11 +77,9 @@ interface ThreadMenuInput {
 
 function metadataItems(input: ThreadMenuInput): ContextMenuItem<string>[] {
   const items: ContextMenuItem<string>[] = [];
-  if (input.thread.branch) {
-    items.push({
-      id: "new-thread-on-branch",
-      label: m(msg`New thread on ${{ branch: input.thread.branch }}`),
-    });
+  const branch = input.thread.branch;
+  if (branch) {
+    items.push(newThreadOnBranchItem(branch));
   }
   items.push({ id: "rename", label: m(msg("Rename thread")) });
   if (input.canAnnotate) {
@@ -132,6 +130,19 @@ function metadataItems(input: ThreadMenuInput): ContextMenuItem<string>[] {
       disabled: !input.creator.canOpen,
     });
   return items;
+}
+
+function newThreadOnBranchItem(branch: string): ContextMenuItem<"new-thread-on-branch"> {
+  const formatLabel = (branch: string) => m(msg`New thread on ${{ branch }}`);
+  // Resolve the placeholder's position before inserting the branch, since translations can move it.
+  const [beforeIcon = "", suffix] = formatLabel("\0").split("\0");
+  return {
+    id: "new-thread-on-branch",
+    label: formatLabel(`\`${branch}\``),
+    ...(suffix === undefined
+      ? {}
+      : { webLabel: { beforeIcon, icon: "git-branch", afterIcon: branch + suffix } }),
+  };
 }
 
 function processItems(input: ThreadMenuInput): ContextMenuItem<string>[] {
