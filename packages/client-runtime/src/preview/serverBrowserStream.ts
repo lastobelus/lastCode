@@ -433,7 +433,16 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
-  const offerFileChooser = ({ id, multiple, accept }: PreviewStreamFileChooserOffer) => {
+  const handleFileChooserMessage = (
+    type: "fileChooser" | "fileChooserClosed",
+    payload: Record<string, unknown>,
+  ) => {
+    if (type === "fileChooserClosed") {
+      if (payload.id === fileChooser) withdrawFileChooser();
+      return;
+    }
+    if (!isPreviewStreamFileChooserOffer(payload)) return;
+    const { id, multiple, accept } = payload;
     fileChooser = id;
     events.onFileChooser?.({
       multiple,
@@ -550,16 +559,14 @@ export function createPreviewStreamClient(
       const { type, text, id } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
-      } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
-        offerFileChooser(payload);
+      } else if (type === "fileChooser" || type === "fileChooserClosed") {
+        handleFileChooserMessage(type, payload);
       } else if (type === "selectMenu" && isPreviewStreamSelectMenu(payload)) {
         const { id, options, selectedIndex, x, y, width, height } = payload;
         selectMenu = id;
         events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
       } else if (type === "selectMenuClosed" && id === selectMenu) {
         withdrawSelectMenu();
-      } else if (type === "fileChooserClosed" && id === fileChooser) {
-        withdrawFileChooser();
       } else if (type === "pointer" || type === "probe") {
         forwardPointerMessage(type, payload);
       } else if (type === "clipboard" && typeof text === "string") {
