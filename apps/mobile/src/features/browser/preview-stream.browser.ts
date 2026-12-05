@@ -204,10 +204,15 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.blur();
   };
 
+  const updateTapFocus = (editable: boolean | null) => {
+    if (editable === true) input.focus({ preventScroll: true });
+    else if (editable === false) input.blur();
+  };
+
   const onProbe = (result: PreviewStreamProbe) => {
-    if (control?.controller !== "you") return;
     const current = probe;
-    if (!current || current.x !== result.x || current.y !== result.y) return;
+    if (!current || control?.controller !== "you") return;
+    if (current.x !== result.x || current.y !== result.y) return;
     probeCache = {
       clientX: current.clientX,
       clientY: current.clientY,
@@ -222,8 +227,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (current.end === "panned") return;
     if (current.end === "acted" && current.editable === result.editable) return;
     // Late answers can raise Android's keyboard; iOS needs another tap.
-    if (result.editable) input.focus({ preventScroll: true });
-    else input.blur();
+    updateTapFocus(result.editable);
   };
 
   const applyControl = (nextControl: PreviewStreamControl, stream: PreviewStreamClient) => {
@@ -537,8 +541,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) return;
     // Focusing inside the tap's user activation is what lets iOS raise the keyboard.
-    if (answered?.editable === true) input.focus({ preventScroll: true });
-    else if (answered?.editable === false) input.blur();
+    updateTapFocus(answered?.editable ?? null);
     if (answered) answered.end = answered.editable === null ? "late" : "acted";
     flushWheel();
     const clickCount = countClick(event, "left");
