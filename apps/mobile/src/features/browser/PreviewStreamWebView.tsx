@@ -518,23 +518,7 @@ function PreviewStreamDocumentView({
         ) : null}
       </View>
       {showPagePickers && fileChooser ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">
-            {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
-          </AppText>
-          <View className="flex-row justify-end gap-3">
-            <Button
-              label={gt`Cancel`}
-              tone="text"
-              onPress={() => answerFileChooser(fileChooser, false)}
-            />
-            <Button
-              label={fileChooser.multiple ? gt`Choose files` : gt`Choose file`}
-              tone="secondary"
-              onPress={() => answerFileChooser(fileChooser, true)}
-            />
-          </View>
-        </View>
+        <PreviewFileChooserOverlay chooser={fileChooser} onAnswer={answerFileChooser} />
       ) : null}
       {showPagePickers && selectMenu ? (
         <Sheet
@@ -747,6 +731,31 @@ function PreviewStreamStatusOverlay({
           )}
         </>
       )}
+    </View>
+  );
+}
+
+function PreviewFileChooserOverlay({
+  chooser,
+  onAnswer,
+}: {
+  readonly chooser: PreviewStreamFileChooser;
+  readonly onAnswer: (chooser: PreviewStreamFileChooser, pick: boolean) => void;
+}) {
+  const gt = useGT();
+  return (
+    <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
+      <AppText className="text-sm text-secondary-foreground">
+        {chooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
+      </AppText>
+      <View className="flex-row justify-end gap-3">
+        <Button label={gt`Cancel`} tone="text" onPress={() => onAnswer(chooser, false)} />
+        <Button
+          label={chooser.multiple ? gt`Choose files` : gt`Choose file`}
+          tone="secondary"
+          onPress={() => onAnswer(chooser, true)}
+        />
+      </View>
     </View>
   );
 }
