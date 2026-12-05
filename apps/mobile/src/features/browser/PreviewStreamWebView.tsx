@@ -575,43 +575,13 @@ function PreviewStreamDocumentView({
           <AppText className="text-sm text-secondary-foreground">{dialog.message}</AppText>
           {hasControl || takingControl ? (
             <>
-              {dialog.type === "prompt" ? (
-                <TextInput
-                  accessibilityLabel={gt`Dialog response`}
-                  className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
-                  placeholderTextColorClassName="accent-placeholder"
-                  selectionColorClassName="accent-focus/32"
-                  value={promptText}
-                  onChangeText={setPromptText}
-                />
-              ) : null}
-              {dialog.type === "auth" ? (
-                <>
-                  <TextInput
-                    accessibilityLabel={gt`Username`}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
-                    placeholder={gt`Username`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
-                    value={promptText}
-                    onChangeText={setPromptText}
-                  />
-                  <TextInput
-                    accessibilityLabel={gt`Password`}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    secureTextEntry
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
-                    placeholder={gt`Password`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
-                    value={password}
-                    onChangeText={setPassword}
-                  />
-                </>
-              ) : null}
+              <PreviewDialogFields
+                dialogType={dialog.type}
+                promptText={promptText}
+                password={password}
+                onPromptTextChange={setPromptText}
+                onPasswordChange={setPassword}
+              />
               <View className="flex-row justify-end gap-3">
                 <Button
                   label={gt({ context: "rejects a page dialog" })`Dismiss`}
@@ -690,5 +660,62 @@ function PreviewStreamDocumentView({
         </View>
       ) : null}
     </View>
+  );
+}
+
+function PreviewDialogFields({
+  dialogType,
+  promptText,
+  password,
+  onPromptTextChange,
+  onPasswordChange,
+}: {
+  readonly dialogType: NonNullable<PreviewStreamControl["dialog"]>["type"];
+  readonly promptText: string;
+  readonly password: string;
+  readonly onPromptTextChange: (value: string) => void;
+  readonly onPasswordChange: (value: string) => void;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      {dialogType === "prompt" ? (
+        <TextInput
+          accessibilityLabel={gt`Dialog response`}
+          className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
+          placeholderTextColorClassName="accent-placeholder"
+          selectionColorClassName="accent-focus/32"
+          value={promptText}
+          onChangeText={onPromptTextChange}
+        />
+      ) : null}
+      {dialogType === "auth" ? (
+        <>
+          <TextInput
+            accessibilityLabel={gt`Username`}
+            autoCapitalize="none"
+            autoCorrect={false}
+            className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
+            placeholder={gt`Username`}
+            placeholderTextColorClassName="accent-placeholder"
+            selectionColorClassName="accent-focus/32"
+            value={promptText}
+            onChangeText={onPromptTextChange}
+          />
+          <TextInput
+            accessibilityLabel={gt`Password`}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
+            placeholder={gt`Password`}
+            placeholderTextColorClassName="accent-placeholder"
+            selectionColorClassName="accent-focus/32"
+            value={password}
+            onChangeText={onPasswordChange}
+          />
+        </>
+      ) : null}
+    </>
   );
 }
