@@ -33,6 +33,8 @@ import type {
 export interface ContextMenuItem<T extends string = string> {
   id: T;
   label: string;
+  /** Web-only label with an inline icon. Native menus use `label`. */
+  webLabel?: { beforeIcon: string; icon: string; afterIcon: string };
   detail?: string;
   destructive?: boolean;
   disabled?: boolean;

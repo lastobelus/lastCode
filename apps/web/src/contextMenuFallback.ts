@@ -2,6 +2,7 @@ import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts";
 import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
+import { renderWebContextMenuLabel } from "./lastcode/contextMenuLabel";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -512,11 +513,12 @@ export function showContextMenuFallback<T extends string>(
         const label = document.createElement("span");
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
+        renderWebContextMenuLabel(label, item.webLabel, createIconElement);
         button.appendChild(label);
 
         if (item.detail) {
           // The comma gives screen readers a pause between label and detail.
-          button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
+          button.setAttribute("aria-label", `${label.textContent}, ${item.detail}`);
           const detail = document.createElement("span");
           detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
           detail.style.cssText =
