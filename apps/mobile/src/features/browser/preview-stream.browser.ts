@@ -337,6 +337,12 @@ export function start(configuration: PreviewStreamConfiguration) {
 
   const frameViewport = () => (canvas.width === 0 || canvas.height === 0 ? null : viewport);
   let agentCursorTimer: ReturnType<typeof setTimeout> | null = null;
+  const showAgentClick = () => {
+    agentCursor.querySelector(".ping")?.remove();
+    const ping = document.createElement("span");
+    ping.className = "ping";
+    agentCursor.prepend(ping);
+  };
   const showAgentCursor = (pointer: PreviewStreamPointer) => {
     const page = frameViewport();
     if (!page || control?.controller === "you") return;
@@ -345,12 +351,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     const top = frame.top + (pointer.y * frame.height) / page.height;
     agentCursor.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     agentCursor.style.opacity = "1";
-    if (pointer.phase === "click") {
-      agentCursor.querySelector(".ping")?.remove();
-      const ping = document.createElement("span");
-      ping.className = "ping";
-      agentCursor.prepend(ping);
-    }
+    if (pointer.phase === "click") showAgentClick();
     if (agentCursorTimer !== null) clearTimeout(agentCursorTimer);
     agentCursorTimer = setTimeout(() => {
       agentCursor.style.opacity = control?.controller === "agent" ? "0.35" : "0";
