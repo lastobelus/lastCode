@@ -81,6 +81,14 @@ const resolvingOn =
       Effect.provideService(CommandResolutionCache, new Map()),
     );
 
+// Runs a module script in a fresh node process with an empty environment; argv[1] is shell.ts.
+const runShellScript = (script: string, cwd: string, args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, NodePath.join(import.meta.dirname, "shell.ts"), ...args],
+    { cwd, encoding: "utf8", env: {} },
+  );
+
 describe("buildEnvironmentCaptureCommand", () => {
   it("escapes backslashes and quotes in the inherited PATH for fish", () => {
     vi.stubEnv("PATH", "/opt/a\\b'c\\");
@@ -1028,32 +1036,24 @@ console.log(JSON.stringify({ resolved, resolvedGit }));
         });
         // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
         gitEntries.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveInChild,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            JSON.stringify(
-              Object.fromEntries(
-                entries.map(([label, row]) => [
-                  label,
-                  {
-                    PATH: row.PATH,
-                    cwd: row.cwd,
-                    cacheGroup: row.cacheGroup,
-                  },
-                ]),
-              ),
+        const stdout = runShellScript(resolveInChild, cwd, [
+          command,
+          JSON.stringify(
+            Object.fromEntries(
+              entries.map(([label, row]) => [
+                label,
+                {
+                  PATH: row.PATH,
+                  cwd: row.cwd,
+                  cacheGroup: row.cacheGroup,
+                },
+              ]),
             ),
-            JSON.stringify(gitEntries),
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd, encoding: "utf8", env: {} },
-        );
+          ),
+          JSON.stringify(gitEntries),
+          gitShim,
+          xcodeGit,
+        ]);
         const {
           resolved,
           resolvedGit,
@@ -1167,21 +1167,13 @@ console.log(JSON.stringify({ ...result, cached: cache.size }));
         yield* fs.writeFileString(gitShim, "#!/bin/sh\n", { mode: 0o755 });
         yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
 
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveWithoutCwd,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            `:${listed}`,
-            removed,
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
+        const stdout = runShellScript(resolveWithoutCwd, parent, [
+          command,
+          `:${listed}`,
+          removed,
+          gitShim,
+          xcodeGit,
+        ]);
 
         expect(JSON.parse(stdout)).toEqual({ effect: inListed, git: xcodeGit, cached: 0 });
       }),
@@ -1222,19 +1214,11 @@ console.log(JSON.stringify(resolved));
         yield* fs.makeDirectory(path.join(cwd, "bin"), { recursive: true });
         yield* fs.writeFileString(path.join(cwd, "bin", command), "#!/bin/sh\n", { mode: 0o755 });
 
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveAfterRename,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            cwd,
-            path.join(parent, "after"),
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
+        const stdout = runShellScript(resolveAfterRename, parent, [
+          command,
+          cwd,
+          path.join(parent, "after"),
+        ]);
 
         expect(JSON.parse(stdout)).toBe(path.join("bin", command));
       }),
