@@ -295,6 +295,7 @@ function PreviewStreamDocumentView({
   }, [appearanceScript]);
   const active = useRef(false);
   const failed = useRef(false);
+  const canHandleStreamEvent = () => active.current && !failed.current;
   const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
@@ -331,7 +332,7 @@ function PreviewStreamDocumentView({
       () => Dialog.alert(m(msg("Could not read the clipboard"))),
     );
   const fail = (message: string) => {
-    if (!active.current || failed.current) return;
+    if (!canHandleStreamEvent()) return;
     failed.current = true;
     clearBootstrapTimer(bootstrapTimer);
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
@@ -370,7 +371,7 @@ function PreviewStreamDocumentView({
       webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
   }));
   const processTerminated = () => {
-    if (!active.current || failed.current) return;
+    if (!canHandleStreamEvent()) return;
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
   };
   const controller = control?.controller;
@@ -423,7 +424,7 @@ function PreviewStreamDocumentView({
             request.url === "about:blank" || request.url === source.baseUrl
           }
           onMessage={(event) => {
-            if (!active.current || failed.current) return;
+            if (!canHandleStreamEvent()) return;
             const message = previewStreamMessage(event.nativeEvent.data);
             if (message === null) return;
             switch (message.type) {
