@@ -456,6 +456,17 @@ export function createPreviewStreamClient(
     if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
   };
 
+  const forwardNavigationMessage = (payload: Record<string, unknown>) => {
+    const { type, href, tabId } = payload;
+    if (type === "threadLink" && isPreviewStreamThreadLinkHref(href)) {
+      events.onThreadLink?.(href);
+    } else if (type === "threadLinkIntent") {
+      forwardThreadLinkIntent(payload);
+    } else if (type === "popup" && typeof tabId === "string") {
+      events.onPopup?.(tabId);
+    }
+  };
+
   const receiveFrame = (ws: WebSocket, frame: ArrayBuffer) => {
     failures = 0;
     ws.send(ACK_MESSAGE);
@@ -517,7 +528,7 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type, text, id, tabId, href } = payload;
+      const { type, text, id } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
@@ -533,12 +544,6 @@ export function createPreviewStreamClient(
       } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
         const { phase, x, y, sequence } = payload;
         events.onPointer?.({ phase, x, y, sequence });
-      } else if (type === "threadLink" && isPreviewStreamThreadLinkHref(href)) {
-        events.onThreadLink?.(href);
-      } else if (type === "threadLinkIntent") {
-        forwardThreadLinkIntent(payload);
-      } else if (type === "popup" && typeof tabId === "string") {
-        events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
         events.onClipboard?.(text);
       } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
@@ -555,6 +560,8 @@ export function createPreviewStreamClient(
         const nextControl = { canOperate, controller, generation, dialog };
         control = nextControl;
         events.onControl?.(nextControl);
+      } else {
+        forwardNavigationMessage(payload);
       }
     });
     ws.addEventListener("close", (event) => {
