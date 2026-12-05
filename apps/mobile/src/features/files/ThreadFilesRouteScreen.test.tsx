@@ -135,3 +135,19 @@ function fileMenuIds(path: readonly string[]) {
 it("offers Open PDF for a workspace PDF with # in its name", () => {
   expect(fileMenuIds(["docs", "Invoice #42.pdf"])).toContain("open-pdf");
 });
+
+it.each([
+  [
+    ["src", "index.ts"],
+    ["word-wrap", "copy-path"],
+  ],
+  [["README.md"], ["modes", "word-wrap", "copy-path"]],
+  [["page.html"], ["modes", "copy-path", "open-browser", "refresh"]],
+  [
+    ["docs", "Invoice #42.pdf"],
+    ["modes", "copy-path", "open-pdf", "open-browser", "refresh"],
+  ],
+  [["song.mp3"], ["copy-path", "refresh"]],
+])("lists the file menu for %j in order", (path, expected) => {
+  expect(fileMenuIds(path)).toEqual(expected);
+});

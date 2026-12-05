@@ -1,5 +1,3 @@
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
 import { useEnvironmentPresentation } from "../../state/presentation";
@@ -24,7 +22,7 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { videoMimeType } from "@t3tools/shared/video";
-import { filePreviewKind, mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
 
 import { ScreenContent } from "../../components/ui/ScreenContent";
@@ -36,12 +34,9 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { useHostFileAccess } from "../../state/lastcodeHostFileAccess";
-import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -79,6 +74,7 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { type WorkspaceFileKinds, workspaceFileKinds } from "./workspaceFileKinds";
+import { type FileMenuAction, useFileMenuActions } from "./useFileMenuActions";
 import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
 
@@ -116,13 +112,7 @@ function FileHeader(props: {
   readonly fileInspectorSupported: boolean;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
-  readonly actions: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string;
-    readonly icon: string;
-    readonly inline: boolean;
-    readonly onPress: () => unknown;
-  }>;
+  readonly actions: ReadonlyArray<FileMenuAction>;
 }) {
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const gt = useGT();
@@ -641,7 +631,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const { fileInspector } = useWorkspacePaneState();
-  const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
   const { cwd, environmentId, projectName, relativePath, selectedThread, threadId } =
@@ -786,7 +775,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           resource: assetPreview.resource,
         }
       : undefined;
-  const mediaActions = useMediaActions(mediaSource);
   const videoSource: MediaVideoPreviewSource | null =
     environmentId !== null &&
     relativePath !== null &&
@@ -874,135 +862,28 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     </>
   );
 
-  const fileMenuActions = (() => {
-    if (relativePath === null) return [];
-    const canToggleMode = kinds.canPreview && !kinds.isImage && !kinds.isPreviewOnly;
-    return [
-      canToggleMode
-        ? ({
-            id: "preview",
-            title: kinds.delimiter
-              ? gt({ context: "file view mode" })`Table`
-              : gt({ context: "file view mode" })`Preview`,
-            icon: kinds.delimiter ? "tablecells" : "eye",
-            inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "preview" }),
-          } as const)
-        : null,
-      canToggleMode
-        ? ({
-            id: "source",
-            title: gt({ context: "file view mode, raw source text" })`Source`,
-            icon: "doc.text",
-            inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "source" }),
-          } as const)
-        : null,
-      resolvedActiveMode === "source"
-        ? ({
-            id: "word-wrap",
-            title: appearance.codeWordBreak ? gt`Disable word wrap` : gt`Enable word wrap`,
-            icon: "text.alignleft",
-            inline: false,
-            onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
-          } as const)
-        : null,
-      canSelectText
-        ? ({
-            id: "select-text",
-            title: selectingText ? gt`Done selecting` : gt`Select text`,
-            icon: "character.cursor.ibeam",
-            inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
-          } as const)
-        : null,
-      ...(mediaSource
-        ? mediaActions.actions
-            .filter(({ id }) => id !== "open-file")
-            .map((action) => ({
-              id: action.id,
-              title: action.title,
-              icon:
-                action.id === "save"
-                  ? ("square.and.arrow.up" as const)
-                  : action.id === "save-to-library"
-                    ? ("tray.and.arrow.down" as const)
-                    : ("doc.on.doc" as const),
-              inline: false,
-              onPress: action.run,
-            }))
-        : [
-            {
-              id: "copy-path",
-              title: gt`Copy path`,
-              icon: "doc.on.doc",
-              inline: false,
-              onPress: () =>
-                copyTextWithHaptic(
-                  formatFilePathForClipboard(
-                    relativePath,
-                    resolvePathLinkTarget(relativePath, cwd ?? ""),
-                  ),
-                ),
-            } as const,
-          ]),
-      fileContents !== null
-        ? ({
-            id: "copy-contents",
-            title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
-            icon: "doc.on.doc",
-            inline: false,
-            onPress: () => copyTextWithHaptic(fileContents),
-          } as const)
-        : null,
-      // A workspace path is literal: # and ? belong to the file name, not to a URL.
-      filePreviewKind({ name: relativePath }) === "pdf" && previewUri !== null
-        ? ({
-            id: "open-pdf",
-            title: gt`Open PDF`,
-            icon: "arrow.up.left.and.arrow.down.right",
-            inline: false,
-            onPress: () =>
-              setFullScreenPreview({
-                kind: "pdf",
-                uri: previewUri,
-                name: basename(relativePath),
-                ...(environmentId !== null && assetPreview.resource !== null
-                  ? {
-                      actionsSource: {
-                        name: basename(relativePath),
-                        mimeType: "application/pdf",
-                        environmentId,
-                        resource: assetPreview.resource,
-                      },
-                    }
-                  : {}),
-              }),
-          } as const)
-        : null,
-      kinds.isBrowser && typeof assetPreviewUri === "string"
-        ? ({
-            id: "open-browser",
-            title: Platform.OS === "ios" ? gt`Open in Safari` : gt`Open in browser`,
-            icon: "safari",
-            inline: false,
-            onPress: () => tryOpenExternalUrl(assetPreviewUri, "file-preview"),
-          } as const)
-        : null,
-      resolvedActiveMode === "preview" && kinds.isAssetPreview
-        ? ({
-            id: "refresh",
-            title: gt({ context: "verb, reloads the file" })`Refresh`,
-            icon: "arrow.clockwise",
-            inline: false,
-            onPress: async () => {
-              if (kinds.isPreviewOnly) await assetPreview.refresh();
-              setPreviewRevision((current) => current + 1);
-            },
-          } as const)
-        : null,
-    ].filter((action) => action !== null);
-  })();
+  const fileMenuActions = useFileMenuActions({
+    relativePath,
+    cwd,
+    environmentId,
+    kinds,
+    activeMode: resolvedActiveMode,
+    onSelectMode: (mode) => {
+      if (relativePath !== null) setModeOverride({ path: relativePath, mode });
+    },
+    canSelectText,
+    selectingText,
+    onToggleTextSelection: () => setTextSelectionPath(selectingText ? null : relativePath),
+    mediaSource,
+    fileContents,
+    fileTruncated,
+    previewUri,
+    assetPreviewUri,
+    assetResource: assetPreview.resource,
+    refreshAsset: assetPreview.refresh,
+    onOpenFullScreen: setFullScreenPreview,
+    onReloadPreview: () => setPreviewRevision((current) => current + 1),
+  });
 
   const handleReturnToThread = () => {
     if (environmentId !== null && threadId !== null) {
