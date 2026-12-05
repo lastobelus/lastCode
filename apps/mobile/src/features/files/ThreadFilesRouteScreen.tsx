@@ -22,14 +22,11 @@ import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
 import { useHostFileAccess } from "../../state/lastcodeHostFileAccess";
-import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useEnvironmentQuery } from "../../state/query";
 import { projectEnvironment } from "../../state/projects";
-import type { AssetUrlFailureReason } from "../../state/asset-url-state";
 import {
   Inspector,
   useAdaptiveWorkspaceLayout,
@@ -60,13 +57,8 @@ import {
   needsWorkspaceFileContents,
 } from "./filePath";
 import { type WorkspaceFileKinds, workspaceFileKinds } from "./workspaceFileKinds";
-import {
-  revisionedPreviewUri,
-  workspaceMediaActionsSource,
-  workspaceVideoPreviewSource,
-} from "./workspaceFilePreviewSources";
+import { type WorkspaceFilePreview, useWorkspaceFilePreview } from "./useWorkspaceFilePreview";
 import { type FileMenuAction, useFileMenuActions } from "./useFileMenuActions";
-import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
 import { useWorkspaceFileText } from "./useWorkspaceFileText";
 
 function FilesBrowserHeader(props: {
@@ -222,12 +214,7 @@ function FileContent(props: {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  readonly previewUri: string | null;
-  readonly previewFailure: AssetUrlFailureReason | null;
-  readonly onRetryPreview: () => void;
-  readonly videoSource: MediaVideoPreviewSource | null;
-  readonly mediaSource?: MediaActionsSource;
-  readonly resolveVideoUri: () => Promise<string | null>;
+  readonly preview: WorkspaceFilePreview;
   readonly fileContents: string | null;
   readonly fileError: string | null;
   readonly relativePath: string;
@@ -247,12 +234,13 @@ function FileContent(props: {
   const needsAssetUrl =
     kinds.isPreviewOnly || (props.activeMode === "preview" && (kinds.isImage || kinds.isBrowser));
 
-  if (needsAssetUrl && props.previewFailure !== null) {
+  const { preview } = props;
+  if (needsAssetUrl && preview.failure !== null) {
     return (
       <WorkspaceFilePreviewError
         environmentId={props.environmentId}
-        reason={props.previewFailure}
-        onRetry={props.onRetryPreview}
+        reason={preview.failure}
+        onRetry={preview.retry}
       />
     );
   }
@@ -262,39 +250,39 @@ function FileContent(props: {
       <WorkspaceFileVideoPreview
         name={basename(props.relativePath)}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
-        uri={props.previewUri}
-        source={props.videoSource}
-        resolvePlaybackUri={props.resolveVideoUri}
+        uri={preview.uri}
+        source={preview.videoSource}
+        resolvePlaybackUri={preview.asset.refresh}
       />
     );
   }
 
   if (kinds.isAudio) {
-    return props.previewUri === null ? (
+    return preview.uri === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
-      <AudioFilePreview uri={props.previewUri} onRetry={props.onRetryPreview} />
+      <AudioFilePreview uri={preview.uri} onRetry={preview.retry} />
     );
   }
 
   if (kinds.isEpub)
-    return <EpubFilePreview uri={props.previewUri} name={basename(props.relativePath)} />;
+    return <EpubFilePreview uri={preview.uri} name={basename(props.relativePath)} />;
 
   if (props.activeMode === "preview" && kinds.isImage) {
     if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={props.previewUri} />;
+      return <WorkspaceFileWebPreview uri={preview.uri} />;
     }
     return (
       <WorkspaceFileImagePreview
         accessibilityLabel={basename(props.relativePath)}
-        uri={props.previewUri}
-        actionsSource={props.mediaSource}
+        uri={preview.uri}
+        actionsSource={preview.mediaSource}
       />
     );
   }
 
   if (props.activeMode === "preview" && kinds.isBrowser) {
-    return <WorkspaceFileWebPreview uri={props.previewUri} />;
+    return <WorkspaceFileWebPreview uri={preview.uri} />;
   }
 
   if (props.fileError && props.fileContents === null) {
@@ -648,8 +636,6 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly mode: FileViewMode;
   } | null>(null);
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
-  const [previewRevision, setPreviewRevision] = useState(0);
-  const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const kinds = workspaceFileKinds(relativePath);
   const activeMode =
@@ -682,31 +668,14 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
   const fileContents = fileText.contents;
   const fileTruncated = fileText.truncated;
-  const assetPreviewPath =
-    !metadataPending && directoryPath === null && kinds.isAssetPreview ? relativePath : null;
-  const assetPreview = useWorkspaceFileAssetUrlState({
-    cwd,
-    environmentId,
-    relativePath: assetPreviewPath,
-    threadId,
-    draftCwd: threadId === null ? cwd : null,
-  });
-  const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
-  const previewTarget = {
+  const preview = useWorkspaceFilePreview({
     environmentId,
     threadId,
     cwd,
     relativePath,
-    resource: assetPreview.resource,
     kinds,
-  };
-  const mediaSource = workspaceMediaActionsSource(previewTarget);
-  const videoSource = workspaceVideoPreviewSource(previewTarget, mediaSource);
-  const previewUri = revisionedPreviewUri(assetPreviewUri, previewRevision);
-  // Remounting the preview after a re-mint is what makes a failed asset URL retryable.
-  const handleRetryPreview = () => {
-    void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
-  };
+    isFile: !metadataPending && directoryPath === null,
+  });
   // iOS only: Android lays out a whole-file selectable TextView on the UI thread, which stalls.
   const canSelectText =
     Platform.OS === "ios" &&
@@ -784,15 +753,15 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     canSelectText,
     selectingText,
     onToggleTextSelection: () => setTextSelectionPath(selectingText ? null : relativePath),
-    mediaSource,
+    mediaSource: preview.mediaSource,
     fileContents,
     fileTruncated,
-    previewUri,
-    assetPreviewUri,
-    assetResource: assetPreview.resource,
-    refreshAsset: assetPreview.refresh,
+    previewUri: preview.uri,
+    assetPreviewUri: preview.assetUri,
+    assetResource: preview.asset.resource,
+    refreshAsset: preview.asset.refresh,
     onOpenFullScreen: setFullScreenPreview,
-    onReloadPreview: () => setPreviewRevision((current) => current + 1),
+    onReloadPreview: preview.reload,
   });
 
   const handleReturnToThread = () => {
@@ -905,16 +874,11 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       />
       <ScreenContent>
         <FileContent
-          key={previewKey}
+          key={JSON.stringify([environmentId, cwd, relativePath, preview.revision])}
           activeMode={resolvedActiveMode}
           cwd={cwd}
           environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
+          preview={preview}
           fileContents={fileContents}
           fileError={fileText.error}
           initialLine={targetLine}
