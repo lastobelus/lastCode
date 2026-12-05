@@ -482,9 +482,9 @@ export function createPreviewStreamClient(
         if (menu === null) return;
         selectMenu = menu.id;
         events.onSelectMenu?.(menu);
-      } else if (type === "selectMenuClosed" && typeof id === "string") {
-        if (selectMenu === id) withdrawSelectMenu();
-      } else if (type === "fileChooserClosed" && typeof id === "string" && id === fileChooser) {
+      } else if (type === "selectMenuClosed" && id === selectMenu) {
+        withdrawSelectMenu();
+      } else if (type === "fileChooserClosed" && id === fileChooser) {
         withdrawFileChooser();
       } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
         const { phase, x, y, sequence } = payload;
