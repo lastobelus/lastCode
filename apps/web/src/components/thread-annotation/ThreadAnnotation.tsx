@@ -22,8 +22,9 @@ import {
   useSyncExternalStore,
   type ComponentProps,
   type FocusEvent,
-  type FormEvent,
+  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -57,6 +58,7 @@ import {
   canSaveAnnotationEdit,
   storedHideUntilDraft,
   type AnnotationEdit,
+  type HideUntilDraft,
 } from "./threadAnnotationHideUntil.logic";
 
 const pendingBodyChanges = new Set<string>();
@@ -102,24 +104,31 @@ export async function runThreadAnnotationBodySave(
   }
 }
 
-export function ThreadAnnotationEditorDialog(props: {
+type AnnotationEditorHideUntil = { threadRef: ScopedThreadRef; serverVersion: string | undefined };
+
+type AnnotationEditorProps = {
   annotation: ThreadAnnotationModel | null;
-  hideUntil?: { threadRef: ScopedThreadRef; serverVersion: string | undefined } | undefined;
+  hideUntil?: AnnotationEditorHideUntil | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (edit: AnnotationEdit) => Promise<boolean>;
-}) {
-  const gt = useGT();
-  // The textarea owns its draft so typing does not rerender the dialog on every keystroke.
+};
+
+function annotationHideUntilDraft(annotation: ThreadAnnotationModel | null) {
+  return storedHideUntilDraft(annotation?.hideUntil);
+}
+
+/** Snapshots the annotation each time the dialog opens; the textarea owns its own draft text. */
+function useAnnotationEditorSnapshot(
+  props: AnnotationEditorProps,
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+) {
   const [original, setOriginal] = useState(props.annotation);
-  const [draft, setDraft] = useState(() => storedHideUntilDraft(props.annotation?.hideUntil));
+  const [draft, setDraft] = useState(() => annotationHideUntilDraft(props.annotation));
   const [hasBody, setHasBody] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [saving, setSaving] = useState(false);
-  const formId = useId();
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const wasOpenRef = useRef(false);
-  const originalBody = threadAnnotationAuthoredBody(original);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- snapshots the annotation and initializes the uncontrolled textarea when the dialog opens
   useEffect(() => {
@@ -130,91 +139,244 @@ export function ThreadAnnotationEditorDialog(props: {
     if (textareaRef.current) textareaRef.current.value = body;
     setHasBody(body.trim().length > 0);
     setOriginal(props.annotation);
-    setDraft(storedHideUntilDraft(props.annotation?.hideUntil));
+    setDraft(annotationHideUntilDraft(props.annotation));
     setNow(Date.now());
     setSaving(false);
-  }, [props.annotation, props.open]);
+  }, [props.annotation, props.open, textareaRef]);
 
-  const triggerEdit = props.hideUntil
-    ? annotationTriggerEdit(original?.hideUntil, draft, props.hideUntil.serverVersion, now)
-    : null;
-  const canSave = props.hideUntil ? canSaveAnnotationEdit(hasBody, original, triggerEdit) : hasBody;
-  const willHide =
-    draft.kind !== "none" && (triggerEdit === null || Boolean(triggerEdit.hideUntil));
-  const hideUntilField = original?.resolvedAt == null ? props.hideUntil : undefined;
+  return { original, draft, setDraft, hasBody, setHasBody, now, saving, setSaving };
+}
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+function annotationEditorDraftEdit(input: {
+  original: ThreadAnnotationModel | null;
+  body: string;
+  draft: HideUntilDraft;
+  hideUntil: AnnotationEditorHideUntil | undefined;
+}) {
+  return annotationEditorEdit({
+    annotation: input.original,
+    body: input.body,
+    originalBody: threadAnnotationAuthoredBody(input.original),
+    draft: input.draft,
+    serverVersion: input.hideUntil?.serverVersion,
+    supportsHideUntil: input.hideUntil !== undefined,
+    now: Date.now(),
+  });
+}
+
+/** An empty edit has nothing to send and counts as saved. */
+async function saveAnnotationEditorEdit(
+  edit: AnnotationEdit,
+  onSave: AnnotationEditorProps["onSave"],
+) {
+  return Object.keys(edit).length === 0 || (await onSave(edit));
+}
+
+function useAnnotationEditorSession(props: AnnotationEditorProps) {
+  // The textarea owns its draft so typing does not rerender the dialog on every keystroke.
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const snapshot = useAnnotationEditorSnapshot(props, textareaRef);
+  const { original, draft, saving, setSaving } = snapshot;
+
+  const submit = async () => {
     if (saving) return;
-    const edit = annotationEditorEdit({
-      annotation: original,
-      body: textareaRef.current?.value ?? "",
-      originalBody,
-      draft,
-      serverVersion: props.hideUntil?.serverVersion,
-      supportsHideUntil: props.hideUntil !== undefined,
-      now: Date.now(),
-    });
+    const body = textareaRef.current?.value ?? "";
+    const edit = annotationEditorDraftEdit({ original, body, draft, hideUntil: props.hideUntil });
     if (edit === undefined) return;
     setSaving(true);
-    const saved = Object.keys(edit).length === 0 || (await props.onSave(edit));
+    const saved = await saveAnnotationEditorEdit(edit, props.onSave);
     setSaving(false);
     if (saved) props.onOpenChange(false);
   };
 
+  return { ...snapshot, textareaRef, submit };
+}
+
+/** What the editor offers to save for its snapshot and current drafts. */
+function annotationEditorSaveState(input: {
+  original: ThreadAnnotationModel | null;
+  draft: HideUntilDraft;
+  hasBody: boolean;
+  hideUntil: AnnotationEditorHideUntil | undefined;
+  now: number;
+}) {
+  const { original, draft, hasBody, hideUntil, now } = input;
+  const triggerEdit = hideUntil
+    ? annotationTriggerEdit(original?.hideUntil, draft, hideUntil.serverVersion, now)
+    : null;
+  return {
+    triggerInvalid: triggerEdit === null,
+    canSave: hideUntil ? canSaveAnnotationEdit(hasBody, original, triggerEdit) : hasBody,
+    willHide: draft.kind !== "none" && (triggerEdit === null || Boolean(triggerEdit.hideUntil)),
+    hideUntilField: original?.resolvedAt == null ? hideUntil : undefined,
+  };
+}
+
+function AnnotationEditorDescription(props: {
+  annotation: ThreadAnnotationModel | null;
+  /** Present only when the destination supports hiding, so its reveal can be summarized. */
+  threadRef: ScopedThreadRef | undefined;
+}) {
+  if (props.annotation?.hideUntil) {
+    return <ThreadAnnotationHiddenSince at={props.annotation.hideUntil.hiddenAt} />;
+  }
+  if (props.annotation?.reveal && props.threadRef) {
+    return (
+      <ThreadAnnotationRevealSummary reveal={props.annotation.reveal} threadRef={props.threadRef} />
+    );
+  }
+  return (
+    <T>
+      <Var>{"Markdown"}</Var> supports headings, lists, task lists, links, and tags.
+    </T>
+  );
+}
+
+function AnnotationEditorHeader(props: {
+  editing: boolean;
+  annotation: ThreadAnnotationModel | null;
+  threadRef: ScopedThreadRef | undefined;
+}) {
+  const gt = useGT();
+  return (
+    <DialogHeader>
+      <DialogTitle>{props.editing ? gt`Edit annotation` : gt`Annotate thread`}</DialogTitle>
+      <DialogDescription>
+        <AnnotationEditorDescription annotation={props.annotation} threadRef={props.threadRef} />
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
+function isSubmitShortcut(event: KeyboardEvent) {
+  if (event.key !== "Enter") return false;
+  return event.metaKey || event.ctrlKey;
+}
+
+function AnnotationEditorTextarea({
+  textareaRef,
+  ...props
+}: {
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  defaultValue: string;
+  disabled: boolean;
+  /** The hide-until field shares the dialog, so the textarea is shorter. */
+  hideUntilAvailable: boolean;
+  hiding: boolean;
+  onHasBodyChange: (hasBody: boolean) => void;
+  onSubmit: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Textarea
+      ref={textareaRef}
+      defaultValue={props.defaultValue}
+      aria-label={gt`Thread annotation`}
+      autoFocus
+      className={
+        props.hideUntilAvailable
+          ? "[&_[data-slot=textarea]]:h-32 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
+          : "[&_[data-slot=textarea]]:h-52 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
+      }
+      disabled={props.disabled}
+      maxLength={THREAD_ANNOTATION_MAX_BODY_CHARS}
+      placeholder={
+        props.hideUntilAvailable && props.hiding
+          ? gt`Optional when hiding: why come back to it?`
+          : "# Follow up\n\n- [ ] Next step\n- #tag"
+      }
+      variant="code"
+      onChange={(event) => props.onHasBodyChange(event.target.value.trim().length > 0)}
+      onKeyDown={(event) => {
+        if (!isSubmitShortcut(event)) return;
+        event.preventDefault();
+        props.onSubmit();
+      }}
+    />
+  );
+}
+
+function AnnotationEditorSubmitLabel(props: {
+  editing: boolean;
+  saving: boolean;
+  willHide: boolean;
+}) {
+  const gt = useGT();
+  if (props.saving) return gt`Saving…`;
+  if (props.willHide) {
+    return (
+      <>
+        <EyeOffIcon aria-hidden className="size-4" />
+        <T>Hide thread</T>
+      </>
+    );
+  }
+  return props.editing ? gt({ context: "save the annotation" })`Save` : gt`Add annotation`;
+}
+
+function AnnotationEditorFooter(props: {
+  formId: string;
+  editing: boolean;
+  canSave: boolean;
+  saving: boolean;
+  willHide: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <DialogFooter>
+      <Button type="button" variant="ghost" onClick={props.onCancel}>
+        <T>Cancel</T>
+      </Button>
+      <Button disabled={!props.canSave || props.saving} form={props.formId} type="submit">
+        <AnnotationEditorSubmitLabel
+          editing={props.editing}
+          saving={props.saving}
+          willHide={props.willHide}
+        />
+      </Button>
+    </DialogFooter>
+  );
+}
+
+export function ThreadAnnotationEditorDialog(props: AnnotationEditorProps) {
+  const formId = useId();
+  const { original, draft, setDraft, hasBody, setHasBody, now, saving, textareaRef, submit } =
+    useAnnotationEditorSession(props);
+  const { hideUntil } = props;
+  const saveState = annotationEditorSaveState({ original, draft, hasBody, hideUntil, now });
+  const { hideUntilField } = saveState;
+  const editing = props.annotation !== null;
+
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{props.annotation ? gt`Edit annotation` : gt`Annotate thread`}</DialogTitle>
-          <DialogDescription>
-            {original?.hideUntil ? (
-              <ThreadAnnotationHiddenSince at={original.hideUntil.hiddenAt} />
-            ) : original?.reveal && props.hideUntil ? (
-              <ThreadAnnotationRevealSummary
-                reveal={original.reveal}
-                threadRef={props.hideUntil.threadRef}
-              />
-            ) : (
-              <T>
-                <Var>{"Markdown"}</Var> supports headings, lists, task lists, links, and tags.
-              </T>
-            )}
-          </DialogDescription>
-        </DialogHeader>
+        <AnnotationEditorHeader
+          annotation={original}
+          editing={editing}
+          threadRef={hideUntil?.threadRef}
+        />
         <DialogPanel scrollFade={false}>
-          <form id={formId} onSubmit={(event) => void submit(event)}>
-            <Textarea
-              ref={textareaRef}
-              defaultValue={originalBody}
-              aria-label={gt`Thread annotation`}
-              autoFocus
-              className={
-                hideUntilField
-                  ? "[&_[data-slot=textarea]]:h-32 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
-                  : "[&_[data-slot=textarea]]:h-52 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
-              }
+          <form
+            id={formId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <AnnotationEditorTextarea
+              defaultValue={threadAnnotationAuthoredBody(original)}
               disabled={saving}
-              maxLength={THREAD_ANNOTATION_MAX_BODY_CHARS}
-              placeholder={
-                hideUntilField && draft.kind !== "none"
-                  ? gt`Optional when hiding: why come back to it?`
-                  : "# Follow up\n\n- [ ] Next step\n- #tag"
-              }
-              variant="code"
-              onChange={(event) => setHasBody(event.target.value.trim().length > 0)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                  event.preventDefault();
-                  void submit();
-                }
-              }}
+              hideUntilAvailable={hideUntilField !== undefined}
+              hiding={draft.kind !== "none"}
+              textareaRef={textareaRef}
+              onHasBodyChange={setHasBody}
+              onSubmit={() => void submit()}
             />
             {hideUntilField ? (
               <ThreadAnnotationHideUntilField
                 disabled={saving}
                 draft={draft}
-                invalid={triggerEdit === null}
+                invalid={saveState.triggerInvalid}
                 now={now}
                 serverVersion={hideUntilField.serverVersion}
                 threadRef={hideUntilField.threadRef}
@@ -223,25 +385,14 @@ export function ThreadAnnotationEditorDialog(props: {
             ) : null}
           </form>
         </DialogPanel>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
-            <T>Cancel</T>
-          </Button>
-          <Button disabled={!canSave || saving} form={formId} type="submit">
-            {saving ? (
-              gt`Saving…`
-            ) : willHide ? (
-              <>
-                <EyeOffIcon aria-hidden className="size-4" />
-                <T>Hide thread</T>
-              </>
-            ) : props.annotation ? (
-              gt({ context: "save the annotation" })`Save`
-            ) : (
-              gt`Add annotation`
-            )}
-          </Button>
-        </DialogFooter>
+        <AnnotationEditorFooter
+          canSave={saveState.canSave}
+          editing={editing}
+          formId={formId}
+          saving={saving}
+          willHide={saveState.willHide}
+          onCancel={() => props.onOpenChange(false)}
+        />
       </DialogPopup>
     </Dialog>
   );
