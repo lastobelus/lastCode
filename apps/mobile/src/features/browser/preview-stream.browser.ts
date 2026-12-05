@@ -190,9 +190,12 @@ export function start(configuration: PreviewStreamConfiguration) {
     sendPictureInPictureFrame();
   });
   const send = (message: PreviewStreamInput) => client?.send(message) ?? false;
-  const clearInput = () => {
+  const cancelInputFrames = () => {
     if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
     if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
+  };
+  const clearInput = () => {
+    cancelInputFrames();
     wheelFrame = mouseFrame = null;
     pendingWheel = pendingMouse = null;
     mouseButtons = 0;
@@ -755,8 +758,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       visualViewport?.removeEventListener("resize", followVisualViewport);
       visualViewport?.removeEventListener("scroll", followVisualViewport);
       if (resizeTimer !== null) clearTimeout(resizeTimer);
-      if (wheelFrame !== null) cancelAnimationFrame(wheelFrame);
-      if (mouseFrame !== null) cancelAnimationFrame(mouseFrame);
+      cancelInputFrames();
       if (agentCursorTimer !== null) clearTimeout(agentCursorTimer);
       painter.stop();
       client?.stop();
