@@ -86,6 +86,24 @@ const make = Effect.gen(function* () {
     if (Option.isNone(project))
       return yield* new ForkWorkspacePreparationError({ operation: "project-not-found" });
     const { workspaceRoot: cwd } = project.value;
+    const { stdout: rootProbe } = yield* git
+      .execute({
+        operation: "LastCodeForkWorkspace.checkRoot",
+        cwd,
+        args: ["rev-parse", "--is-inside-work-tree", "--show-prefix"],
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) =>
+            new ForkWorkspacePreparationError({
+              operation: "missing-project-repository",
+              cause,
+            }),
+        ),
+      );
+    // A checkout root reports true with an empty directory prefix.
+    if (rootProbe.trim() !== "true")
+      return yield* new ForkWorkspacePreparationError({ operation: "missing-project-repository" });
     const taskPlan = yield* taskFolders.plan({ projectId }).pipe(
       Effect.mapError(
         (cause) =>

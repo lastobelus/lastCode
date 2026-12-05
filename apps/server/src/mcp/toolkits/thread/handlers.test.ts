@@ -277,6 +277,11 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
       yield* run(path, "commit", "--allow-empty", "-m", "Initial commit");
     });
     yield* initRepo(cwd);
+    const folderProject = `${cwd}/folder-project`;
+    yield* fs.makeDirectory(folderProject);
+    yield* fs.writeFileString(`${folderProject}/README.md`, "A project within the repository");
+    yield* run(cwd, "add", "folder-project");
+    yield* run(cwd, "commit", "-m", "Track the folder project");
     const sourcePath = `${cwd}/source`;
     yield* run(cwd, "worktree", "add", "-b", "implementer", sourcePath);
     yield* run(sourcePath, "commit", "--allow-empty", "-m", "Source commit");
@@ -418,14 +423,22 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
         yield* run(`${task.worktreePath}/shared-library`, "branch", "--show-current"),
       ).toMatchObject({ stdout: "experiment/with-library\n" });
 
-      folders.workspaceRoot = `${cwd}/folder-project`;
-      yield* fs.makeDirectory(folders.workspaceRoot);
+      folders.workspaceRoot = folderProject;
+      const worktreesBeforeFolderForks = yield* git.listWorktreePaths(cwd);
       expect(
         declaredFailure(yield* fork({ ...strategy, branch: "experiment/folder" })),
       ).toMatchObject({
         code: "invalid_request",
         message: expect.stringContaining("at the source project's root"),
       });
+      folders.trackedFolders = [];
+      expect(
+        declaredFailure(yield* fork({ ...strategy, branch: "experiment/nested-folder" })),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("at the source project's root"),
+      });
+      expect(yield* git.listWorktreePaths(cwd)).toEqual(worktreesBeforeFolderForks);
 
       expect((yield* git.listLocalBranchNames(cwd)).sort()).toEqual([
         "experiment/arm-a",
@@ -438,7 +451,6 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
       expect(yield* fs.readFileString(`${sourcePath}/local.txt`)).toBe("Source only");
 
       folders.workspaceRoot = cwd;
-      folders.trackedFolders = [];
       yield* store.apply({
         id: EventId.make("fork-workspace:limit-setup"),
         type: "thread.metadata-updated",
