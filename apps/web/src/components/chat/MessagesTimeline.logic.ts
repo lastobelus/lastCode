@@ -1455,82 +1455,93 @@ function deriveTurnFolds(input: {
   return foldsByAnchorEntryId;
 }
 
+type MessageTimelineRow = Extract<MessagesTimelineRow, { kind: "message" }>;
+type AssistantMetaTimelineRow = Extract<MessagesTimelineRow, { kind: "assistant-meta" }>;
+
+function assistantMetaRunId(row: MessageTimelineRow) {
+  if (row.message.role !== "assistant" || !row.showAssistantMeta) return null;
+  return row.message.runId ?? null;
+}
+
+function isFailedErrorEntry(entry: WorkLogEntry): boolean {
+  return entry.projectedItem?.item.type === "error" && entry.projectedItem.item.status === "failed";
+}
+
+function workRowShowsToolGroup(row: Extract<MessagesTimelineRow, { kind: "work" }>): boolean {
+  return (
+    !row.isExpandedToolGroup &&
+    row.groupedEntries.some((entry) => workLogEntryIsToolLike(entry) || isFailedErrorEntry(entry))
+  );
+}
+
+/** How a row after an assistant message relates to that message's run. */
+function trailingRunRowMatch(
+  row: MessagesTimelineRow,
+  runId: RunId,
+): "tool-group" | "run-work" | "other" {
+  switch (row.kind) {
+    case "work-toggle":
+      return row.runId === runId ? "tool-group" : "other";
+    case "event":
+      return row.resourceSummary && row.projectedItem.item.runId === runId ? "tool-group" : "other";
+    case "work":
+      if (!row.groupedEntries.some((entry) => entry.runId === runId)) return "other";
+      return workRowShowsToolGroup(row) ? "tool-group" : "run-work";
+    default:
+      return "other";
+  }
+}
+
+/** Index of the last run row after the message once a tool group has appeared, or -1. */
+function lastTrailingToolGroupIndex(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  messageIndex: number,
+  runId: RunId,
+): number {
+  let lastIndex = -1;
+  let hasToolGroup = false;
+  for (let index = messageIndex + 1; index < rows.length; index += 1) {
+    const candidate = rows[index];
+    if (!candidate || candidate.kind === "message") break;
+    const match = trailingRunRowMatch(candidate, runId);
+    if (match === "tool-group") hasToolGroup = true;
+    if (match !== "other" && hasToolGroup) lastIndex = index;
+  }
+  return lastIndex;
+}
+
+function assistantMetaRowAfter(
+  row: MessageTimelineRow,
+  anchor: MessagesTimelineRow | undefined,
+): AssistantMetaTimelineRow {
+  return {
+    kind: "assistant-meta",
+    id: `assistant-meta:${row.message.id}`,
+    ...(row.projectedItem === undefined ? {} : { projectedItem: row.projectedItem }),
+    createdAt: anchor?.createdAt ?? row.message.updatedAt,
+    message: row.message,
+    showAssistantCopyButton: row.showAssistantCopyButton,
+    assistantCopyStreaming: row.assistantCopyStreaming,
+  };
+}
+
 function attachTrailingToolGroupsToAssistant(
   rows: ReadonlyArray<MessagesTimelineRow>,
 ): MessagesTimelineRow[] {
   const messageRowsWithoutMeta = new Set<string>();
-  const metaRowsAfterIndex = new Map<
-    number,
-    Extract<MessagesTimelineRow, { kind: "assistant-meta" }>
-  >();
+  const metaRowsAfterIndex = new Map<number, AssistantMetaTimelineRow>();
 
   for (const [messageIndex, row] of rows.entries()) {
-    const runId = row.kind === "message" ? (row.message.runId ?? null) : null;
-    if (
-      row.kind !== "message" ||
-      row.message.role !== "assistant" ||
-      !row.showAssistantMeta ||
-      runId === null
-    ) {
-      continue;
-    }
-
-    let lastTrailingWorkIndex = -1;
-    let hasTrailingToolGroup = false;
-    for (let index = messageIndex + 1; index < rows.length; index += 1) {
-      const candidate = rows[index];
-      if (!candidate || candidate.kind === "message") {
-        break;
-      }
-      if (candidate.kind === "work-toggle" && candidate.runId === runId) {
-        hasTrailingToolGroup = true;
-        lastTrailingWorkIndex = index;
-        continue;
-      }
-      if (
-        candidate.kind === "event" &&
-        candidate.resourceSummary &&
-        candidate.projectedItem.item.runId === runId
-      ) {
-        hasTrailingToolGroup = true;
-        lastTrailingWorkIndex = index;
-        continue;
-      }
-      if (
-        candidate.kind === "work" &&
-        candidate.groupedEntries.some((entry) => entry.runId === runId)
-      ) {
-        if (
-          !candidate.isExpandedToolGroup &&
-          candidate.groupedEntries.some(
-            (entry) =>
-              workLogEntryIsToolLike(entry) ||
-              (entry.projectedItem?.item.type === "error" &&
-                entry.projectedItem.item.status === "failed"),
-          )
-        ) {
-          hasTrailingToolGroup = true;
-        }
-        if (hasTrailingToolGroup) {
-          lastTrailingWorkIndex = index;
-        }
-      }
-    }
-
-    if (lastTrailingWorkIndex < 0) {
-      continue;
-    }
-
+    if (row.kind !== "message") continue;
+    const runId = assistantMetaRunId(row);
+    if (runId === null) continue;
+    const lastTrailingWorkIndex = lastTrailingToolGroupIndex(rows, messageIndex, runId);
+    if (lastTrailingWorkIndex < 0) continue;
     messageRowsWithoutMeta.add(row.id);
-    metaRowsAfterIndex.set(lastTrailingWorkIndex, {
-      kind: "assistant-meta",
-      id: `assistant-meta:${row.message.id}`,
-      ...(row.projectedItem === undefined ? {} : { projectedItem: row.projectedItem }),
-      createdAt: rows[lastTrailingWorkIndex]?.createdAt ?? row.message.updatedAt,
-      message: row.message,
-      showAssistantCopyButton: row.showAssistantCopyButton,
-      assistantCopyStreaming: row.assistantCopyStreaming,
-    });
+    metaRowsAfterIndex.set(
+      lastTrailingWorkIndex,
+      assistantMetaRowAfter(row, rows[lastTrailingWorkIndex]),
+    );
   }
 
   const result: MessagesTimelineRow[] = [];
