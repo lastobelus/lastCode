@@ -264,6 +264,13 @@ export interface PreviewStreamProbe {
   readonly editable: boolean;
 }
 
+function isPreviewStreamProbe(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamProbe {
+  const { x, y, editable } = message;
+  return typeof x === "number" && typeof y === "number" && typeof editable === "boolean";
+}
+
 export interface PreviewStreamPointer {
   readonly phase: "move" | "click";
   readonly x: number;
@@ -445,7 +452,7 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type, x, y, width, height, editable, text, id, tabId, href } = payload;
+      const { type, width, height, text, id, tabId, href } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
@@ -488,12 +495,8 @@ export function createPreviewStreamClient(
       } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
         failures = 0;
         events.onViewport({ width, height });
-      } else if (
-        type === "probe" &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof editable === "boolean"
-      ) {
+      } else if (type === "probe" && isPreviewStreamProbe(payload)) {
+        const { x, y, editable } = payload;
         events.onProbe?.({ x, y, editable });
       } else if (type === "control") {
         const nextControl = decodePreviewStreamControl(payload);
