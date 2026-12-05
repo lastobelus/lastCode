@@ -153,6 +153,41 @@ function officeWorker() {
   );
 }
 
+// Keeps saved settings in memory so a test can switch the app language; disposal restores English.
+function appLanguageSettings() {
+  const { persistence } = ensureLocalApi();
+  let savedSettings: ClientSettings | null = null;
+  const setLanguage = (language: string) =>
+    act(async () => {
+      await updateClientSettings({ language });
+      await whenLocaleReady();
+    });
+  const cleanup = new AsyncDisposableStack();
+  cleanup.use(
+    vi.spyOn(persistence, "getClientSettings").mockImplementation(async () => savedSettings),
+  );
+  cleanup.use(
+    vi.spyOn(persistence, "setClientSettings").mockImplementation(async (settings) => {
+      savedSettings = settings;
+    }),
+  );
+  __resetClientSettingsPersistenceForTests();
+  cleanup.defer(async () => {
+    await setLanguage("en");
+    __resetClientSettingsPersistenceForTests();
+  });
+  return Object.assign(cleanup, {
+    switchTo: async (language: string) => {
+      startI18n();
+      await setLanguage(language);
+    },
+  });
+}
+
+function renderTranslated(element: ReactElement) {
+  return render(<I18nProvider>{element}</I18nProvider>, { locale: false });
+}
+
 async function sqliteBytes(sql: string) {
   const [{ default: initSqlJs }, { default: wasmUrl }] = await Promise.all([
     import("sql.js"),
@@ -711,23 +746,6 @@ describe("bounded binary previews", () => {
   });
 
   it("formats archive and SQLite counts and dates in the app language, not the browser's", async () => {
-    const { persistence } = ensureLocalApi();
-    let savedSettings: ClientSettings | null = null;
-    using _readSettings = vi
-      .spyOn(persistence, "getClientSettings")
-      .mockImplementation(async () => savedSettings);
-    using _writeSettings = vi
-      .spyOn(persistence, "setClientSettings")
-      .mockImplementation(async (settings) => {
-        savedSettings = settings;
-      });
-    __resetClientSettingsPersistenceForTests();
-    const setLanguage = async (language: string) => {
-      await act(async () => {
-        await updateClientSettings({ language });
-        await whenLocaleReady();
-      });
-    };
     const zip = new JSZip();
     const date = new Date("2026-11-25T12:00:00Z");
     for (let i = 0; i < 1000; i++) {
@@ -741,41 +759,30 @@ describe("bounded binary previews", () => {
         "CREATE TABLE items (id INTEGER); WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 1050) INSERT INTO items SELECT x FROM cnt;",
       ),
     ]);
-    try {
-      startI18n();
-      await setLanguage("de");
-      {
-        await using screen = await render(
-          <I18nProvider>
-            <BinaryViewer src={archive.url} name="bundle.zip" kind="archive" />
-          </I18nProvider>,
-          { locale: false },
-        );
-        await vi.waitFor(() => {
-          expect(screen.container.textContent).toContain("1.000 Einträge");
-          expect(
-            [...screen.container.querySelectorAll("tbody td")].map((cell) =>
-              cell.textContent?.trim(),
-            ),
-          ).toContain("25.11.2026");
-        }, 10_000);
-      }
-      {
-        await using screen = await render(
-          <I18nProvider>
-            <BinaryViewer src={database.url} name="catalog.sqlite" kind="sqlite" />
-          </I18nProvider>,
-          { locale: false },
-        );
-        await vi.waitFor(() => {
-          expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
-          expect(screen.container.textContent).toContain("1–50 von 1.050");
-          expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
-        }, 10_000);
-      }
-    } finally {
-      await setLanguage("en");
-      __resetClientSettingsPersistenceForTests();
+    await using settings = appLanguageSettings();
+    await settings.switchTo("de");
+    {
+      await using screen = await renderTranslated(
+        <BinaryViewer src={archive.url} name="bundle.zip" kind="archive" />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("1.000 Einträge");
+        expect(
+          [...screen.container.querySelectorAll("tbody td")].map((cell) =>
+            cell.textContent?.trim(),
+          ),
+        ).toContain("25.11.2026");
+      }, 10_000);
+    }
+    {
+      await using screen = await renderTranslated(
+        <BinaryViewer src={database.url} name="catalog.sqlite" kind="sqlite" />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
+        expect(screen.container.textContent).toContain("1–50 von 1.050");
+        expect(screen.container.textContent).toContain("1.050 Zeilen · 1 Spalte");
+      }, 10_000);
     }
   });
 });
@@ -1407,38 +1414,13 @@ describe("large text preview recovery", () => {
   );
 
   it("formats the line count in the app language, not the browser's", async () => {
-    const { persistence } = ensureLocalApi();
-    let savedSettings: ClientSettings | null = null;
-    using _readSettings = vi
-      .spyOn(persistence, "getClientSettings")
-      .mockImplementation(async () => savedSettings);
-    using _writeSettings = vi
-      .spyOn(persistence, "setClientSettings")
-      .mockImplementation(async (settings) => {
-        savedSettings = settings;
-      });
-    __resetClientSettingsPersistenceForTests();
-    const setLanguage = async (language: string) => {
-      await act(async () => {
-        await updateClientSettings({ language });
-        await whenLocaleReady();
-      });
-    };
-    try {
-      startI18n();
-      await setLanguage("de");
-      await using screen = await render(
-        <I18nProvider>
-          <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
-        </I18nProvider>,
-        { locale: false },
-      );
-      const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
-      await vi.waitFor(() => expect(status()).toMatch(/^1\.234 Zeilen/), 10_000);
-    } finally {
-      await setLanguage("en");
-      __resetClientSettingsPersistenceForTests();
-    }
+    await using settings = appLanguageSettings();
+    await settings.switchTo("de");
+    await using screen = await renderTranslated(
+      <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />,
+    );
+    const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
+    await vi.waitFor(() => expect(status()).toMatch(/^1\.234 Zeilen/), 10_000);
   });
 
   it("reloads a partial page when the indexed row count grows", async () => {
@@ -1771,44 +1753,19 @@ it("keeps an attachment URL when the parent passes a fresh asset object for the 
 });
 
 it("groups a truncated attachment's byte count in the app language, not the browser's", async () => {
-  const { persistence } = ensureLocalApi();
-  let savedSettings: ClientSettings | null = null;
-  using _readSettings = vi
-    .spyOn(persistence, "getClientSettings")
-    .mockImplementation(async () => savedSettings);
-  using _writeSettings = vi
-    .spyOn(persistence, "setClientSettings")
-    .mockImplementation(async (settings) => {
-      savedSettings = settings;
-    });
-  __resetClientSettingsPersistenceForTests();
-  const setLanguage = async (language: string) => {
-    await act(async () => {
-      await updateClientSettings({ language });
-      await whenLocaleReady();
-    });
-  };
-  try {
-    startI18n();
-    await setLanguage("de");
-    const file = new Blob(["a".repeat(2_345_678)], { type: "text/markdown" });
-    await using screen = await render(
-      <I18nProvider>
-        <AttachmentFilePreview
-          name="notes.md"
-          mimeType="text/markdown"
-          sizeBytes={file.size}
-          file={file}
-        />
-      </I18nProvider>,
-      { locale: false },
-    );
-    const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
-    await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
-  } finally {
-    await setLanguage("en");
-    __resetClientSettingsPersistenceForTests();
-  }
+  await using settings = appLanguageSettings();
+  await settings.switchTo("de");
+  const file = new Blob(["a".repeat(2_345_678)], { type: "text/markdown" });
+  await using screen = await renderTranslated(
+    <AttachmentFilePreview
+      name="notes.md"
+      mimeType="text/markdown"
+      sizeBytes={file.size}
+      file={file}
+    />,
+  );
+  const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
+  await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
 });
 
 it("opens a known empty attachment even when its range response is inaccessible", async () => {
