@@ -2960,77 +2960,65 @@ export function computeStableMessagesTimelineRows(
   return anyChanged ? { byId: next, result } : previous;
 }
 
+function sameFields<T>(a: T, b: T, keys: ReadonlyArray<keyof T>): boolean {
+  return keys.every((key) => a[key] === b[key]);
+}
+
+function sameIds(a: ReadonlyArray<string>, b: ReadonlyArray<string>): boolean {
+  return a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
 function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean {
-  if (a.kind !== b.kind || a.id !== b.id || a.continuesWorkLog !== b.continuesWorkLog) return false;
+  if (!sameFields(a, b, ["kind", "id", "continuesWorkLog"])) return false;
 
   switch (a.kind) {
     case "working":
-      return (
-        a.createdAt === (b as typeof a).createdAt && a.compacting === (b as typeof a).compacting
-      );
-    case "thinking": {
-      const bt = b as typeof a;
-      return (
-        a.createdAt === bt.createdAt &&
-        a.groupId === bt.groupId &&
-        a.expanded === bt.expanded &&
-        a.label === bt.label
-      );
-    }
-    case "worktree-setup": {
-      const bw = b as typeof a;
-      return a.snapshot === bw.snapshot && a.embedded === bw.embedded;
-    }
+      return sameFields(a, b as typeof a, ["createdAt", "compacting"]);
+    case "thinking":
+      return sameFields(a, b as typeof a, ["createdAt", "groupId", "expanded", "label"]);
+    case "worktree-setup":
+      return sameFields(a, b as typeof a, ["snapshot", "embedded"]);
 
-    case "assistant-meta": {
-      const bm = b as typeof a;
-      return (
-        a.createdAt === bm.createdAt &&
-        a.projectedItem === bm.projectedItem &&
-        a.message === bm.message &&
-        a.showAssistantCopyButton === bm.showAssistantCopyButton &&
-        a.assistantCopyStreaming === bm.assistantCopyStreaming
-      );
-    }
+    case "assistant-meta":
+      return sameFields(a, b as typeof a, [
+        "createdAt",
+        "projectedItem",
+        "message",
+        "showAssistantCopyButton",
+        "assistantCopyStreaming",
+      ]);
 
     case "attempt-fold":
     case "turn-fold": {
       const bf = b as typeof a;
-      const anchors = a.deferredWorkItemIds ?? [];
-      const nextAnchors = bf.deferredWorkItemIds ?? [];
       return (
-        a.createdAt === bf.createdAt &&
-        a.label === bf.label &&
-        a.expanded === bf.expanded &&
-        anchors.length === nextAnchors.length &&
-        anchors.every((id, index) => id === nextAnchors[index])
+        sameFields(a, bf, ["createdAt", "label", "expanded"]) &&
+        sameIds(a.deferredWorkItemIds ?? [], bf.deferredWorkItemIds ?? [])
       );
     }
 
-    case "context-compaction": {
-      const bc = b as typeof a;
-      return (
-        a.createdAt === bc.createdAt &&
-        a.label === bc.label &&
-        a.active === bc.active &&
-        a.title === bc.title &&
-        a.failed === bc.failed &&
-        a.failure === bc.failure
-      );
-    }
+    case "context-compaction":
+      return sameFields(a, b as typeof a, [
+        "createdAt",
+        "label",
+        "active",
+        "title",
+        "failed",
+        "failure",
+      ]);
 
     case "proposed-plan":
-      return a.proposedPlan === (b as typeof a).proposedPlan;
+      return sameFields(a, b as typeof a, ["proposedPlan"]);
 
     case "viewed-images": {
       const bv = b as typeof a;
       return (
         a.createdAt === bv.createdAt &&
         a.images.length === bv.images.length &&
-        a.images.every(
-          (image, index) =>
-            image.path === bv.images[index]?.path && image.pending === bv.images[index]?.pending,
-        )
+        a.images.every((image, index) => {
+          const other = bv.images[index];
+          return image.path === other?.path && image.pending === other?.pending;
+        })
       );
     }
 
@@ -3040,32 +3028,28 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return a.createdAt === bh.createdAt && htmlRenderReferencesEqual(a.htmlRender, bh.htmlRender);
     }
 
-    case "sent-message": {
-      const bs = b as typeof a;
-      return a.createdAt === bs.createdAt && a.text === bs.text;
-    }
+    case "sent-message":
+      return sameFields(a, b as typeof a, ["createdAt", "text"]);
 
     case "mcp-app": {
       const bm = b as typeof a;
       return (
-        a.createdAt === bm.createdAt &&
-        a.revision === bm.revision &&
-        mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
+        sameFields(a, bm, ["createdAt", "revision"]) && mcpAppReferencesEqual(a.mcpApp, bm.mcpApp)
       );
     }
 
-    case "event":
+    case "event": {
+      const be = b as typeof a;
       return (
-        a.projectedItem === (b as typeof a).projectedItem &&
-        a.resourceSummary === (b as typeof a).resourceSummary &&
-        Equal.equals(a.subagents, (b as typeof a).subagents)
+        sameFields(a, be, ["projectedItem", "resourceSummary"]) &&
+        Equal.equals(a.subagents, be.subagents)
       );
+    }
 
     case "work": {
       const bw = b as typeof a;
       return (
-        a.isExpandedToolGroup === bw.isExpandedToolGroup &&
-        a.displayLabel === bw.displayLabel &&
+        sameFields(a, bw, ["isExpandedToolGroup", "displayLabel"]) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );
     }
@@ -3073,10 +3057,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "work-live": {
       const bw = b as typeof a;
       return (
-        a.createdAt === bw.createdAt &&
-        a.groupId === bw.groupId &&
-        a.expanded === bw.expanded &&
-        a.active === bw.active &&
+        sameFields(a, bw, ["createdAt", "groupId", "expanded", "active"]) &&
         Equal.equals(a.entry, bw.entry) &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );
@@ -3085,34 +3066,33 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
     case "work-toggle": {
       const bw = b as typeof a;
       return (
-        a.createdAt === bw.createdAt &&
-        a.runId === bw.runId &&
-        a.groupId === bw.groupId &&
-        a.hiddenCount === bw.hiddenCount &&
-        a.expanded === bw.expanded &&
-        a.summary === bw.summary &&
-        a.summaryKind === bw.summaryKind &&
-        a.toolSurface === bw.toolSurface &&
-        Equal.equals(a.toolIcon, bw.toolIcon) &&
-        a.hasFailure === bw.hasFailure
+        sameFields(a, bw, [
+          "createdAt",
+          "runId",
+          "groupId",
+          "hiddenCount",
+          "expanded",
+          "summary",
+          "summaryKind",
+          "toolSurface",
+          "hasFailure",
+        ]) && Equal.equals(a.toolIcon, bw.toolIcon)
       );
     }
 
-    case "message": {
-      const bm = b as typeof a;
-      return (
-        a.message === bm.message &&
-        a.projectedItem === bm.projectedItem &&
-        a.showAssistantMeta === bm.showAssistantMeta &&
-        a.suppressEmptyResponse === bm.suppressEmptyResponse &&
-        a.showAssistantCopyButton === bm.showAssistantCopyButton &&
-        a.assistantCopyStreaming === bm.assistantCopyStreaming &&
-        a.revertTurnCount === bm.revertTurnCount &&
-        a.groupedWithNext === bm.groupedWithNext &&
-        a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
-      );
-    }
+    case "message":
+      return sameFields(a, b as typeof a, [
+        "message",
+        "projectedItem",
+        "showAssistantMeta",
+        "suppressEmptyResponse",
+        "showAssistantCopyButton",
+        "assistantCopyStreaming",
+        "revertTurnCount",
+        "groupedWithNext",
+        "groupedWithPrevious",
+        "continuesSteer",
+      ]);
   }
 }
 
