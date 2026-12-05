@@ -1,5 +1,5 @@
 import type { DeviceHubAccess } from "@t3tools/client-runtime/device/hub-access";
-import type { PreviewStreamHostSetup } from "@t3tools/contracts";
+import type { PreviewStreamHostSetup, PreviewViewerAppearance } from "@t3tools/contracts";
 import type {
   PreviewStreamControl,
   PreviewStreamDownload,
@@ -13,6 +13,7 @@ export interface PreviewStreamConfiguration {
   readonly tabId: string;
   readonly interactive: boolean;
   readonly background: string;
+  readonly appearance: PreviewViewerAppearance;
   /** Translated in React Native: the WebView cannot load the catalogs. */
   readonly labels: {
     readonly page: string;

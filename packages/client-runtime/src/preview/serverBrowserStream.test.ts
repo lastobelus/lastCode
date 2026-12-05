@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { PreviewViewerAppearance } from "@t3tools/contracts";
 
 import {
   createPreviewStreamClient,
@@ -66,6 +67,64 @@ describe("preview stream control", () => {
     generation: 1,
     dialog: null,
   };
+
+  it("reports the latest appearance on connect and updates it in place without claiming control", async () => {
+    vi.useFakeTimers();
+    let currentAppearance: PreviewViewerAppearance = "light";
+    const listeners = new Set<() => void>();
+    const setAppearance = (appearance: PreviewViewerAppearance) => {
+      currentAppearance = appearance;
+      for (const listener of listeners) listener();
+    };
+    const client = createPreviewStreamClient(
+      {
+        ...target,
+        interactive: false,
+        appearance: {
+          current: () => currentAppearance,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        },
+      },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      },
+    );
+    try {
+      const socket = FakeSocket.current;
+      expect(new URL(socket.url).searchParams.get("appearance")).toBe("light");
+      socket.readyState = 0;
+      setAppearance("dark");
+      expect(socket.sent).toEqual([]);
+      socket.readyState = FakeSocket.OPEN;
+      socket.dispatchEvent(new Event("open"));
+      setAppearance("light");
+      setAppearance("light");
+      expect(FakeSocket.current).toBe(socket);
+      expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+        { type: "appearance", appearance: "dark" },
+        { type: "appearance", appearance: "light" },
+      ]);
+
+      socket.close();
+      socket.dispatchEvent(new Event("close"));
+      setAppearance("dark");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(FakeSocket.current).not.toBe(socket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("appearance")).toBe("dark");
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
+    expect(listeners.size).toBe(0);
+  });
 
   it("forwards only recognized thread links from the authenticated Browser stream", () => {
     const onThreadLink = vi.fn();

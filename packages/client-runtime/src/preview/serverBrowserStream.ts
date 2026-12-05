@@ -5,6 +5,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PreviewThreadLinkIntent,
   type PreviewStreamHostSetup,
+  type PreviewViewerAppearance,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -228,6 +229,10 @@ export interface PreviewStreamTarget {
   readonly maxHeight: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
+  readonly appearance?: {
+    readonly current: () => PreviewViewerAppearance;
+    readonly subscribe?: (listener: () => void) => () => void;
+  };
 }
 
 export interface PreviewStreamEvents {
@@ -268,14 +273,23 @@ export function createPreviewStreamClient(
     maxHeight: String(Math.max(1, Math.round(target.maxHeight))),
   });
   if (target.interactive === false) query.set("interactive", "false");
-  const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   let stopped = false;
   let socket: WebSocket | null = null;
+  let lastAppearance: PreviewViewerAppearance | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
   let fileChooser: string | null = null;
   let selectMenu: string | null = null;
+
+  const reportAppearance = () => {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const appearance = target.appearance?.current();
+    if (appearance === undefined || appearance === lastAppearance) return;
+    lastAppearance = appearance;
+    socket.send(JSON.stringify({ type: "appearance", appearance }));
+  };
+  const stopReporting = target.appearance?.subscribe?.(reportAppearance);
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -292,6 +306,9 @@ export function createPreviewStreamClient(
 
   const connect = () => {
     if (stopped) return;
+    lastAppearance = target.appearance?.current();
+    if (lastAppearance !== undefined) query.set("appearance", lastAppearance);
+    const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query}`, target.access);
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     socket = ws;
@@ -300,6 +317,7 @@ export function createPreviewStreamClient(
     ws.addEventListener("open", () => {
       if (socket !== ws) return;
       opened = true;
+      reportAppearance();
       events.onConnectedChange(true);
     });
     ws.addEventListener("message", (event) => {
@@ -445,17 +463,20 @@ export function createPreviewStreamClient(
       if (stopped) return;
       if (event.code === 4404) {
         stopped = true;
+        stopReporting?.();
         events.onGone?.();
         return;
       }
       if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
         stopped = true;
+        stopReporting?.();
         events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
         return;
       }
       // Rejected upgrades surface as 1006 before open for both cookies and tickets.
       if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
         stopped = true;
+        stopReporting?.();
         events.onUnauthorized();
         return;
       }
@@ -477,6 +498,7 @@ export function createPreviewStreamClient(
       return true;
     },
     stop: () => {
+      if (!stopped) stopReporting?.();
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
