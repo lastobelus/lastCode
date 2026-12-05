@@ -508,6 +508,13 @@ export function createPreviewStreamClient(
     if (frame.byteLength > 0) events.onFrame(frame);
   };
 
+  const receiveViewport = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamViewport(payload)) return;
+    const { width, height } = payload;
+    failures = 0;
+    events.onViewport({ width, height });
+  };
+
   const receiveControl = (payload: Record<string, unknown>) => {
     if (!isPreviewStreamControl(payload)) return;
     const { canOperate, controller, generation, dialog } = payload;
@@ -591,10 +598,8 @@ export function createPreviewStreamClient(
         events.onClipboard?.(text);
       } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
         offerDownload(payload);
-      } else if (type === "viewport" && isPreviewStreamViewport(payload)) {
-        const { width, height } = payload;
-        failures = 0;
-        events.onViewport({ width, height });
+      } else if (type === "viewport") {
+        receiveViewport(payload);
       } else if (type === "control") {
         receiveControl(payload);
       } else {
