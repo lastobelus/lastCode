@@ -466,7 +466,9 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
   };
 
-  const offerDownload = ({ id, fileName, sizeBytes }: PreviewStreamDownloadOffer) => {
+  const offerDownload = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamDownloadOffer(payload)) return;
+    const { id, fileName, sizeBytes } = payload;
     events.onDownload?.({
       fileName,
       sizeBytes,
@@ -596,7 +598,7 @@ export function createPreviewStreamClient(
         forwardPointerMessage(type, payload);
       } else if (type === "clipboard" && typeof text === "string") {
         events.onClipboard?.(text);
-      } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
+      } else if (type === "download") {
         offerDownload(payload);
       } else if (type === "viewport") {
         receiveViewport(payload);
