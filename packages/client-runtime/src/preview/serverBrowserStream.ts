@@ -256,21 +256,17 @@ function hasPreviewStreamPoint(
   return typeof message.x === "number" && typeof message.y === "number";
 }
 
-function decodePreviewStreamSelectMenu(
+function isPreviewStreamSelectMenu(
   message: Record<string, unknown>,
-): PreviewStreamSelectMenu | null {
+): message is Record<string, unknown> & PreviewStreamSelectMenu {
   const { id, options, selectedIndex } = message;
-  if (
-    typeof id !== "string" ||
-    !isSelectMenuOptions(options) ||
-    typeof selectedIndex !== "number" ||
-    !hasPreviewStreamPoint(message) ||
-    !isPreviewStreamViewport(message)
-  ) {
-    return null;
-  }
-  const { x, y, width, height } = message;
-  return { id, options, selectedIndex, x, y, width, height };
+  return (
+    typeof id === "string" &&
+    isSelectMenuOptions(options) &&
+    typeof selectedIndex === "number" &&
+    hasPreviewStreamPoint(message) &&
+    isPreviewStreamViewport(message)
+  );
 }
 
 export interface PreviewStreamProbe {
@@ -502,11 +498,10 @@ export function createPreviewStreamClient(
           uploadUrl: previewStreamUploadUrl(target, id),
           credentials: target.access.credentials,
         });
-      } else if (type === "selectMenu") {
-        const menu = decodePreviewStreamSelectMenu(payload);
-        if (menu === null) return;
-        selectMenu = menu.id;
-        events.onSelectMenu?.(menu);
+      } else if (type === "selectMenu" && isPreviewStreamSelectMenu(payload)) {
+        const { id, options, selectedIndex, x, y, width, height } = payload;
+        selectMenu = id;
+        events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
       } else if (type === "selectMenuClosed" && id === selectMenu) {
         withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && id === fileChooser) {
