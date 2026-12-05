@@ -561,8 +561,9 @@ function bannerDescription(
   resolve: MessageResolver,
 ) {
   const reveal = props.annotation.reveal;
+  const hasStatusLine = Boolean(trigger || reveal);
   // The expanded body already carries the hide or reveal line.
-  if (props.expanded && (trigger || reveal)) return undefined;
+  if (props.expanded && hasStatusLine) return undefined;
   if (trigger) return hiddenBannerDescription(props, trigger);
   if (reveal) {
     return (
