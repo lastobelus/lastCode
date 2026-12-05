@@ -149,6 +149,17 @@ export interface PreviewStreamDownload {
   readonly url: string;
 }
 
+type PreviewStreamDownloadOffer = Pick<PreviewStreamDownload, "fileName" | "sizeBytes"> & {
+  readonly id: string;
+};
+
+function isPreviewStreamDownloadOffer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamDownloadOffer {
+  const { id, fileName, sizeBytes } = message;
+  return typeof id === "string" && typeof fileName === "string" && typeof sizeBytes === "number";
+}
+
 export interface PreviewStreamFileChooser {
   readonly multiple: boolean;
   readonly accept: string;
@@ -434,8 +445,7 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type, x, y, width, height, editable, text, id, fileName, sizeBytes, tabId, href } =
-        payload;
+      const { type, x, y, width, height, editable, text, id, tabId, href } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" && isPreviewStreamFileChooserOffer(payload)) {
@@ -468,12 +478,8 @@ export function createPreviewStreamClient(
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
         events.onClipboard?.(text);
-      } else if (
-        type === "download" &&
-        typeof id === "string" &&
-        typeof fileName === "string" &&
-        typeof sizeBytes === "number"
-      ) {
+      } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
+        const { id, fileName, sizeBytes } = payload;
         events.onDownload?.({
           fileName,
           sizeBytes,
