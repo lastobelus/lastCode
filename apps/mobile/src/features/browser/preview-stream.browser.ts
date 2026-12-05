@@ -55,6 +55,15 @@ interface StreamDimensions {
   readonly height: number;
 }
 
+interface TouchProbe {
+  readonly x: number;
+  readonly y: number;
+  readonly clientX: number;
+  readonly clientY: number;
+  editable: boolean | null;
+  end: "touching" | "acted" | "late" | "panned";
+}
+
 function fitFrame(frame: StreamDimensions, boxWidth: number, boxHeight: number) {
   const fit = Math.min(boxWidth / frame.width, boxHeight / frame.height);
   const width = frame.width * fit;
@@ -149,14 +158,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   let pendingMouse: MouseInput | null = null;
   let mouseButtons = 0;
   const mouseClicks = { left: 1, middle: 1, right: 1, none: 1 };
-  let probe: {
-    readonly x: number;
-    readonly y: number;
-    readonly clientX: number;
-    readonly clientY: number;
-    editable: boolean | null;
-    end: "touching" | "acted" | "late" | "panned";
-  } | null = null;
+  let probe: TouchProbe | null = null;
   let probeCache: {
     readonly clientX: number;
     readonly clientY: number;
@@ -211,6 +213,18 @@ export function start(configuration: PreviewStreamConfiguration) {
     else if (editable === false) input.blur();
   };
 
+  const applyProbeEditability = (current: TouchProbe, editable: boolean) => {
+    if (current.end === "touching") {
+      current.editable = editable;
+      return;
+    }
+    probe = null;
+    if (current.end === "panned") return;
+    if (current.end === "acted" && current.editable === editable) return;
+    // Late answers can raise Android's keyboard; iOS needs another tap.
+    updateTapFocus(editable);
+  };
+
   const onProbe = (result: PreviewStreamProbe) => {
     const current = probe;
     if (!current || control?.controller !== "you") return;
@@ -221,15 +235,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       editable: result.editable,
       time: performance.now(),
     };
-    if (current.end === "touching") {
-      current.editable = result.editable;
-      return;
-    }
-    probe = null;
-    if (current.end === "panned") return;
-    if (current.end === "acted" && current.editable === result.editable) return;
-    // Late answers can raise Android's keyboard; iOS needs another tap.
-    updateTapFocus(result.editable);
+    applyProbeEditability(current, result.editable);
   };
 
   const applyControl = (nextControl: PreviewStreamControl, stream: PreviewStreamClient) => {
