@@ -355,6 +355,32 @@ function usePreviewStreamImperativeHandle(
   }));
 }
 
+function usePreviewStreamDocument(
+  webView: RefObject<WebView<object> | null>,
+  configuration: PreviewStreamConnectionConfiguration,
+  background: string,
+) {
+  const gt = useGT();
+  const { themeAppearance } = useAppearancePreferences();
+  const [source] = useState(() => ({
+    html: previewStreamDocument(
+      JSON.stringify({ ...configuration, background, appearance: themeAppearance }),
+      previewStreamScript,
+      gt`Browser viewer stopped unexpectedly.`,
+    ),
+    baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
+  }));
+  const appearanceScript = `window.T3PreviewStream?.updateAppearance(${JSON.stringify(themeAppearance)},${JSON.stringify(background)}); true;`;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the mounted native WebView stream when the app appearance changes
+  useLayoutEffect(() => {
+    webView.current?.injectJavaScript(appearanceScript);
+  }, [appearanceScript, webView]);
+  return {
+    source,
+    applyAppearance: () => webView.current?.injectJavaScript(appearanceScript),
+  };
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -382,22 +408,9 @@ function PreviewStreamDocumentView({
 }) {
   const webView = useRef<WebView<object>>(null);
   const gt = useGT();
-  const { themeAppearance } = useAppearancePreferences();
   const reportControl = onControl ?? ignoreStreamNotification;
   const reportStreamingChange = onStreamingChange ?? ignoreStreamNotification;
-  const [source] = useState(() => ({
-    html: previewStreamDocument(
-      JSON.stringify({ ...configuration, background, appearance: themeAppearance }),
-      previewStreamScript,
-      gt`Browser viewer stopped unexpectedly.`,
-    ),
-    baseUrl: Platform.OS === "android" ? "https://localhost/" : "file:///",
-  }));
-  const appearanceScript = `window.T3PreviewStream?.updateAppearance(${JSON.stringify(themeAppearance)},${JSON.stringify(background)}); true;`;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- updates the mounted native WebView stream when the app appearance changes
-  useLayoutEffect(() => {
-    webView.current?.injectJavaScript(appearanceScript);
-  }, [appearanceScript]);
+  const { source, applyAppearance } = usePreviewStreamDocument(webView, configuration, background);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
@@ -460,7 +473,7 @@ function PreviewStreamDocumentView({
           allowsPictureInPictureMediaPlayback
           mediaPlaybackRequiresUserAction={false}
           style={{ flex: 1, backgroundColor: background }}
-          onLoad={() => webView.current?.injectJavaScript(appearanceScript)}
+          onLoad={applyAppearance}
           onError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onHttpError={() => fail(m(msg("Browser viewer could not load. Reconnect to try again.")))}
           onContentProcessDidTerminate={processTerminated}
