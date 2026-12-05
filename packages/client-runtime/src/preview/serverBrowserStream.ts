@@ -249,6 +249,18 @@ export interface PreviewStreamPointer {
   readonly sequence: number;
 }
 
+function isPreviewStreamPointer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamPointer {
+  const { phase, x, y, sequence } = message;
+  return (
+    (phase === "move" || phase === "click") &&
+    typeof x === "number" &&
+    typeof y === "number" &&
+    typeof sequence === "number"
+  );
+}
+
 export const previewStreamModifiers = (event: {
   readonly altKey: boolean;
   readonly ctrlKey: boolean;
@@ -419,8 +431,6 @@ export function createPreviewStreamClient(
         sizeBytes,
         multiple,
         accept,
-        phase,
-        sequence,
         tabId,
         href,
       } = payload;
@@ -450,13 +460,8 @@ export function createPreviewStreamClient(
         if (fileChooser !== id) return;
         fileChooser = null;
         events.onFileChooser?.(null);
-      } else if (
-        type === "pointer" &&
-        (phase === "move" || phase === "click") &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof sequence === "number"
-      ) {
+      } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
+        const { phase, x, y, sequence } = payload;
         events.onPointer?.({ phase, x, y, sequence });
       } else if (type === "threadLink" && typeof href === "string" && parseThreadLinkHref(href)) {
         events.onThreadLink?.(href);
