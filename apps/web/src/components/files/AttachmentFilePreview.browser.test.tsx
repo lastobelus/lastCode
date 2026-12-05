@@ -189,6 +189,32 @@ function terminating(worker: Worker) {
   return Object.assign(worker, { [Symbol.dispose]: () => worker.terminate() });
 }
 
+// The real archive worker, with requests that resolve to its next reply.
+function binaryPreviewWorker() {
+  const worker = terminating(
+    new Worker(new URL("./binaryPreview.worker.ts", import.meta.url), { type: "module" }),
+  );
+  const request = (input: object) =>
+    new Promise<BinaryWorkerResult>((resolve, reject) => {
+      worker.addEventListener("message", (event) => resolve(event.data), { once: true });
+      worker.addEventListener("error", reject, { once: true });
+      worker.postMessage(input, []);
+    });
+  const openArchive = async (name: string, members: BlobPart[]) => {
+    const bytes = await new Blob(members).arrayBuffer();
+    const result = await request({ type: "open", kind: "archive", name, bytes });
+    expect(result.type).toBe("archive");
+    if (result.type !== "archive") throw new Error("Expected archive");
+    return result.entries;
+  };
+  const entry = async (path: string) => {
+    const result = await request({ type: "entry", path });
+    if (result.type !== "entry") throw new Error(`Expected entry ${path}`);
+    return result;
+  };
+  return Object.assign(worker, { openArchive, entry });
+}
+
 function officeWorker() {
   return terminating(
     new Worker(new URL("./officePreview.worker.ts", import.meta.url), { type: "module" }),
@@ -311,11 +337,28 @@ function grantAssetUrl(
   assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt: 0, ...grant });
 }
 
+const FORCED_EIGHT_LINES = Array.from({ length: 8 }, (_, i) => `L${i + 1}`).join("\n");
+const WRAPPED_TWELVE_WORDS = Array.from({ length: 12 }, (_, i) => `segment${i + 1}`).join(" ");
+
+// Column 34 wraps words in row 0 and wide glyphs without spaces or newlines in row 2.
+const WIDE_WRAPPED_COLUMN_34: Record<number, string> = {
+  0: WRAPPED_TWELVE_WORDS,
+  2: "m".repeat(11),
+};
+
+// Row 0 has tall cells in columns 10-27; column 33 has one every third row from row 1.
+function wideWrappedCell(row: number, column: number) {
+  const tall = row === 0 ? column >= 10 && column < 28 : column === 33 && row % 3 === 1;
+  if (tall) return FORCED_EIGHT_LINES;
+  return (column === 34 && WIDE_WRAPPED_COLUMN_34[row]) || `r${row + 1}-c${column}`;
+}
+
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
   it("preserves length-delimited local and global PAX attributes", async () => {
-    const bytes = await new Blob([
+    using worker = binaryPreviewWorker();
+    const entries = await worker.openArchive("pax.tar", [
       tarMember("Global", paxAttributes({ size: "5", mtime: "-86400" }), { type: "g" }),
       tarMember("Local", paxAttributes({ path: "café\n9 size=1\nname.txt" }), { type: "x" }),
       tarMember("first.txt", "hello", { size: 0 }),
@@ -333,25 +376,8 @@ describe("bounded binary previews", () => {
       tarMember("gnu-link.txt", "", { type: "1", linkname: "wrong-target" }),
       tarMember("original.txt", "replacement"),
       new Uint8Array(1024),
-    ]).arrayBuffer();
-    using worker = terminating(
-      new Worker(new URL("./binaryPreview.worker.ts", import.meta.url), { type: "module" }),
-    );
-    const request = (input: object) =>
-      new Promise<BinaryWorkerResult>((resolve, reject) => {
-        worker.addEventListener("message", (event) => resolve(event.data), { once: true });
-        worker.addEventListener("error", reject, { once: true });
-        worker.postMessage(input, []);
-      });
-    const result = await request({
-      type: "open",
-      kind: "archive",
-      name: "pax.tar",
-      bytes,
-    });
-    expect(result.type).toBe("archive");
-    if (result.type !== "archive") throw new Error("Expected archive");
-    expect(result.entries.map((entry) => [entry.path, entry.size, entry.modified])).toEqual([
+    ]);
+    expect(entries.map((entry) => [entry.path, entry.size, entry.modified])).toEqual([
       ["café\n9 size=1\nname.txt", 5, "1969-12-31T00:00:00.000Z"],
       ["world.txt", 5, "1969-12-31T00:00:00.000Z"],
       ["short.txt", 3, "1969-12-30T00:00:00.000Z"],
@@ -362,21 +388,18 @@ describe("bounded binary previews", () => {
         "1970-01-01T00:00:00.000Z",
       ]),
     ]);
-    const entry = await request({ type: "entry", path: "café\n9 size=1\nname.txt" });
-    if (entry.type !== "entry") throw new Error("Expected entry");
+    const entry = await worker.entry("café\n9 size=1\nname.txt");
     expect(new TextDecoder().decode(entry.bytes)).toBe("hello");
     expect(entry.bytes.buffer.byteLength).toBe(5);
     entry.bytes[0] = 0;
-    const reopened = await request({ type: "entry", path: entry.path });
-    if (reopened.type !== "entry") throw new Error("Expected entry");
+    const reopened = await worker.entry(entry.path);
     expect(new TextDecoder().decode(reopened.bytes)).toBe("hello");
     expect(reopened.bytes.buffer.byteLength).toBe(5);
     for (const path of ["alias.txt", "chain.txt", "pax-link.txt", "gnu-link.txt"]) {
-      const linked = await request({ type: "entry", path });
-      if (linked.type !== "entry") throw new Error("Expected hard link entry");
+      const linked = await worker.entry(path);
       expect(new TextDecoder().decode(linked.bytes)).toBe("hello world");
     }
-    const unresolved = await new Blob([
+    const skipped = await worker.openArchive("links.tar", [
       tarMember("missing.txt", "", { type: "1", linkname: "nowhere.txt" }),
       tarMember("early.txt", "", { type: "1", linkname: "later.txt" }),
       tarMember("later.txt", "hello"),
@@ -388,15 +411,8 @@ describe("bounded binary previews", () => {
       tarMember("Local", paxAttributes({ linkpath: "" }), { type: "x" }),
       tarMember("emptied.txt", "", { type: "1", linkname: "later.txt" }),
       new Uint8Array(1024),
-    ]).arrayBuffer();
-    const skipped = await request({
-      type: "open",
-      kind: "archive",
-      name: "links.tar",
-      bytes: unresolved,
-    });
-    if (skipped.type !== "archive") throw new Error("Expected archive");
-    expect(skipped.entries.map((entry) => entry.path)).toEqual(["later.txt", "folder/"]);
+    ]);
+    expect(skipped.map((entry) => entry.path)).toEqual(["later.txt", "folder/"]);
   });
 
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
@@ -1149,21 +1165,10 @@ describe("large text preview recovery", () => {
   it("keeps row height and vertical position stable across horizontal scroll, fresh row arrays, resize, and typography changes", async () => {
     const columns = 35;
     const header = Array.from({ length: columns }, (_, i) => `Col ${i}`);
-    const forcedEightLines = Array.from({ length: 8 }, (_, i) => `L${i + 1}`).join("\n");
-    const wrappedTwelveWords = Array.from({ length: 12 }, (_, i) => `segment${i + 1}`).join(" ");
     const makeRows = () => [
       header,
-      ...Array.from({ length: 24 }, (_, rowIndex) =>
-        Array.from({ length: columns }, (_, columnIndex) => {
-          if (rowIndex === 0) {
-            if (columnIndex >= 10 && columnIndex < 28) return forcedEightLines;
-            if (columnIndex === 34) return wrappedTwelveWords;
-          }
-          if (columnIndex === 33 && rowIndex % 3 === 1) return forcedEightLines;
-          // Wide lowercase glyphs that wrap without spaces or newlines.
-          if (rowIndex === 2 && columnIndex === 34) return "m".repeat(11);
-          return `r${rowIndex + 1}-c${columnIndex}`;
-        }),
+      ...Array.from({ length: 24 }, (_, row) =>
+        Array.from({ length: columns }, (_, column) => wideWrappedCell(row, column)),
       ),
     ];
     const view = (width: number) =>
@@ -1537,8 +1542,23 @@ describe("attachment HTML preview recovery", () => {
   const originalUrl = "data:text/html,original";
   const renewedUrl = "data:text/html,renewed";
 
+  // Starts the clock at zero and serves the same HTML to every attachment fetch.
   function setup() {
     refresh.mockReset().mockResolvedValueOnce(originalUrl).mockResolvedValue(renewedUrl);
+    let now = 0;
+    const cleanup = new DisposableStack();
+    cleanup.use(vi.spyOn(Date, "now").mockImplementation(() => now));
+    cleanup.use(
+      stubGlobal(
+        "fetch",
+        vi.fn(async () => new Response("<p>Captured HTML</p>")),
+      ),
+    );
+    return Object.assign(cleanup, {
+      expireOriginalUrl: () => {
+        now = 61 * 60_000;
+      },
+    });
   }
 
   const openRemote = () =>
@@ -1568,16 +1588,10 @@ describe("attachment HTML preview recovery", () => {
       .filter((url) => typeof url === "string" && url.startsWith("data:text/html"));
 
   it("keeps a renewed URL for subsequent rendered and source views", async () => {
-    setup();
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
-    using _fetch = stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<p>Captured HTML</p>")),
-    );
+    using session = setup();
     await using screen = await openRemote();
     expect(screen.container.querySelector("iframe")?.getAttribute("src")).toBe(originalUrl);
-    now = 61 * 60_000;
+    session.expireOriginalUrl();
     await toggleMode(screen, "Show HTML source");
     await act(async () => {
       await import("./ReadOnlySourcePreview");
@@ -1595,15 +1609,9 @@ describe("attachment HTML preview recovery", () => {
   });
 
   it("does not fetch or mark an expired URL fresh when reauthorization is unavailable", async () => {
-    setup();
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
-    using _fetch = stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<p>Captured HTML</p>")),
-    );
+    using session = setup();
     await using screen = await openRemote();
-    now = 61 * 60_000;
+    session.expireOriginalUrl();
     refresh.mockResolvedValue(null);
     await toggleMode(screen, "Show HTML source");
     expect(attachmentFetches()).toEqual([]);
@@ -1616,13 +1624,7 @@ describe("attachment HTML preview recovery", () => {
   });
 
   it("can return to rendered HTML after local source decoding fails", async () => {
-    setup();
-    let now = 0;
-    using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
-    using _fetch = stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("<p>Captured HTML</p>")),
-    );
+    using _session = setup();
     const file = new Blob([new Uint8Array([0x3c, 0x70, 0x3e, 0xe9])], { type: "text/html" });
     await using screen = await render(fileAttachment("document.html", file, "text/html"));
     await toggleMode(screen, "Show HTML source");
