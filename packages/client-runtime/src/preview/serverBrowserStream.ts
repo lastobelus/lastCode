@@ -437,6 +437,13 @@ export function createPreviewStreamClient(
     if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
   };
 
+  const receiveFrame = (ws: WebSocket, frame: ArrayBuffer) => {
+    failures = 0;
+    ws.send(ACK_MESSAGE);
+    // An empty message is the server timing the link by its ack.
+    if (frame.byteLength > 0) events.onFrame(frame);
+  };
+
   const finishSocketClose = (
     event: CloseEvent,
     opened: boolean,
@@ -481,10 +488,7 @@ export function createPreviewStreamClient(
     ws.addEventListener("message", (event) => {
       if (socket !== ws) return;
       if (event.data instanceof ArrayBuffer) {
-        failures = 0;
-        ws.send(ACK_MESSAGE);
-        // An empty message is the server timing the link by its ack.
-        if (event.data.byteLength > 0) events.onFrame(event.data);
+        receiveFrame(ws, event.data);
         return;
       }
       const payload = parsePreviewStreamMessage(event.data);
