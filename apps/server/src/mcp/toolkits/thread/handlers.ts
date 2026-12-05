@@ -115,6 +115,12 @@ const required = <A>(value: A | undefined, name: string) =>
       )
     : Effect.succeed(value);
 
+function definedFields<T extends Record<string, unknown>>(fields: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(fields).filter(([, value]) => value !== undefined),
+  ) as Partial<T>;
+}
+
 /** Failed participants inspect, retry, and dismiss the original archive owner's attempt. */
 const readArchiveThread = Effect.fn("mcp.readArchiveThread")(function* (threadId?: ThreadId) {
   const context = yield* readThread(threadId);
@@ -553,40 +559,26 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
           command = {
             ...common,
             type: "thread.archive",
-            ...(input.childDisposition === undefined
-              ? {}
-              : { childDisposition: input.childDisposition }),
-            ...(input.expectedChildThreadIds === undefined
-              ? {}
-              : { expectedChildThreadIds: input.expectedChildThreadIds }),
-            ...(input.expectedArchiveThreadIds === undefined
-              ? {}
-              : { expectedArchiveThreadIds: input.expectedArchiveThreadIds }),
-            ...(input.expectedTemporaryProjects === undefined
-              ? {}
-              : { expectedTemporaryProjects: input.expectedTemporaryProjects }),
-            ...(input.linkedArchiveSelection === undefined
-              ? {}
-              : { linkedArchiveSelection: input.linkedArchiveSelection }),
-            ...(input.expectedLinkedArchiveCommandId === undefined
-              ? {}
-              : { expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId }),
-            ...(input.includeTypedInThreadIds === undefined
-              ? {}
-              : { includeTypedInThreadIds: input.includeTypedInThreadIds }),
-            ...(expectedArchiveCommandId === undefined ? {} : { expectedArchiveCommandId }),
+            ...definedFields({
+              childDisposition: input.childDisposition,
+              expectedChildThreadIds: input.expectedChildThreadIds,
+              expectedArchiveThreadIds: input.expectedArchiveThreadIds,
+              expectedTemporaryProjects: input.expectedTemporaryProjects,
+              linkedArchiveSelection: input.linkedArchiveSelection,
+              expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
+              includeTypedInThreadIds: input.includeTypedInThreadIds,
+              expectedArchiveCommandId,
+            }),
           };
           break;
         case "unarchive":
           command = {
             ...common,
             type: "thread.unarchive",
-            ...(input.expectedLinkedArchiveCommandId === undefined
-              ? {}
-              : { expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId }),
-            ...(input.expectedArchiveCommandId === undefined
-              ? {}
-              : { expectedArchiveCommandId: input.expectedArchiveCommandId }),
+            ...definedFields({
+              expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
+              expectedArchiveCommandId: input.expectedArchiveCommandId,
+            }),
           };
           break;
         case "snooze":
