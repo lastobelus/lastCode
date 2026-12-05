@@ -308,6 +308,17 @@ function acceptDialogInput(
   }
 }
 
+function usePreviewSelectMenu(command: (input: PreviewStreamInput) => void) {
+  const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
+  const dismissSelectMenu = (id: string) =>
+    setSelectMenu((current) => (current?.id === id ? null : current));
+  const selectMenuOption = (id: string, index: number) => {
+    setSelectMenu(null);
+    command({ type: "selectMenu", id, index });
+  };
+  return { selectMenu, setSelectMenu, dismissSelectMenu, selectMenuOption };
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -369,11 +380,12 @@ function PreviewStreamDocumentView({
       ),
     );
   };
-  const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
       `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
     );
+  const { selectMenu, setSelectMenu, dismissSelectMenu, selectMenuOption } =
+    usePreviewSelectMenu(command);
   // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
   // this view and nulls its WebView ref, so the text can never type into another tab.
   const paste = () =>
@@ -529,9 +541,7 @@ function PreviewStreamDocumentView({
         <Sheet
           key={selectMenu.id}
           title={gt`Choose an option`}
-          onClose={() =>
-            setSelectMenu((current) => (current?.id === selectMenu.id ? null : current))
-          }
+          onClose={() => dismissSelectMenu(selectMenu.id)}
         >
           {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- Sheet content; the sheet keeps its own header handling. */}
           <LegendList
@@ -550,10 +560,7 @@ function PreviewStreamDocumentView({
                 selected={index === selectMenu.selectedIndex}
                 separated={index > 0}
                 disabled={item.disabled}
-                onPress={() => {
-                  setSelectMenu(null);
-                  command({ type: "selectMenu", id: selectMenu.id, index });
-                }}
+                onPress={() => selectMenuOption(selectMenu.id, index)}
               />
             )}
           />
