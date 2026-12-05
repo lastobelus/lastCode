@@ -160,31 +160,28 @@ export function PreviewStreamWebView(
       />
     );
   }
+  if (props.compact) {
+    return (
+      <View className="flex-1 items-center justify-center">
+        <AppActivityIndicator colorClassName="accent-icon" />
+      </View>
+    );
+  }
   return (
-    <View
-      className={
-        props.compact
-          ? "flex-1 items-center justify-center"
-          : "flex-1 items-center justify-center gap-4 px-6"
-      }
-    >
-      {props.compact || !error ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
-      {!props.compact && (
-        <>
-          <AppText
-            selectable={!!error}
-            className={
-              error ? "text-center text-sm text-foreground-muted" : "text-sm text-foreground-muted"
-            }
-          >
-            {error || gt`Connecting to browser...`}
-          </AppText>
-          {error && (
-            <View className="items-center">
-              <Button label={gt`Retry`} tone="secondary" onPress={refresh} />
-            </View>
-          )}
-        </>
+    <View className="flex-1 items-center justify-center gap-4 px-6">
+      {!error ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
+      <AppText
+        selectable={!!error}
+        className={
+          error ? "text-center text-sm text-foreground-muted" : "text-sm text-foreground-muted"
+        }
+      >
+        {error || gt`Connecting to browser...`}
+      </AppText>
+      {error && (
+        <View className="items-center">
+          <Button label={gt`Retry`} tone="secondary" onPress={refresh} />
+        </View>
       )}
     </View>
   );
