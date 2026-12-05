@@ -418,6 +418,55 @@ export function threadAnnotationBannerPresentation(
   };
 }
 
+const ANNOTATION_ACTION_LINK_CLASS =
+  "font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50";
+
+function AnnotationResolveToggle(props: {
+  annotation: ThreadAnnotationModel;
+  pending: boolean | undefined;
+  reopenBlocked: boolean;
+  reopenBlockedReasonId: string;
+  onResolve: () => void;
+  onReopen: () => void;
+}) {
+  const gt = useGT();
+  const resolved = Boolean(props.annotation.resolvedAt);
+  return (
+    <button
+      aria-describedby={props.reopenBlocked ? props.reopenBlockedReasonId : undefined}
+      className={`${ANNOTATION_ACTION_LINK_CLASS} disabled:hover:no-underline`}
+      disabled={props.pending || props.reopenBlocked}
+      type="button"
+      onClick={resolved ? props.onReopen : props.onResolve}
+    >
+      {resolved
+        ? gt({ context: "reopen the annotation" })`Reopen`
+        : gt({ context: "resolve the annotation" })`Resolve`}
+    </button>
+  );
+}
+
+function AnnotationExpandToggle(props: {
+  expanded: boolean | undefined;
+  pending: boolean | undefined;
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      aria-expanded={props.expanded === true}
+      aria-label={props.expanded ? gt`Collapse annotation` : gt`Expand annotation`}
+      disabled={props.pending}
+      size="icon-xs"
+      type="button"
+      variant="ghost-warning"
+      onClick={props.onToggle}
+    >
+      <ChevronDownIcon className={props.expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
+    </Button>
+  );
+}
+
 export function ThreadAnnotationActions(props: {
   annotation: ThreadAnnotationModel;
   onEdit: () => void;
@@ -431,14 +480,13 @@ export function ThreadAnnotationActions(props: {
   onToggleExpanded?: (() => void) | undefined;
   trailing?: ReactNode;
 }) {
-  const gt = useGT();
   const reopenBlockedReasonId = useId();
   const reopenBlocked = props.reopenBlocked === true && Boolean(props.annotation.resolvedAt);
   return (
     <>
       <div className="flex items-center gap-3 text-xs">
         <button
-          className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50"
+          className={ANNOTATION_ACTION_LINK_CLASS}
           disabled={props.pending}
           type="button"
           onClick={props.onEdit}
@@ -447,7 +495,7 @@ export function ThreadAnnotationActions(props: {
         </button>
         {props.onShowNow && isThreadAnnotationHidden(props.annotation) ? (
           <button
-            className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50"
+            className={ANNOTATION_ACTION_LINK_CLASS}
             disabled={props.pending}
             type="button"
             onClick={props.onShowNow}
@@ -455,29 +503,20 @@ export function ThreadAnnotationActions(props: {
             <T>Show now</T>
           </button>
         ) : null}
-        <button
-          aria-describedby={reopenBlocked ? reopenBlockedReasonId : undefined}
-          className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50 disabled:hover:no-underline"
-          disabled={props.pending || reopenBlocked}
-          type="button"
-          onClick={props.annotation.resolvedAt ? props.onReopen : props.onResolve}
-        >
-          {props.annotation.resolvedAt
-            ? gt({ context: "reopen the annotation" })`Reopen`
-            : gt({ context: "resolve the annotation" })`Resolve`}
-        </button>
+        <AnnotationResolveToggle
+          annotation={props.annotation}
+          pending={props.pending}
+          reopenBlocked={reopenBlocked}
+          reopenBlockedReasonId={reopenBlockedReasonId}
+          onReopen={props.onReopen}
+          onResolve={props.onResolve}
+        />
         {props.onToggleExpanded ? (
-          <Button
-            aria-expanded={props.expanded === true}
-            aria-label={props.expanded ? gt`Collapse annotation` : gt`Expand annotation`}
-            disabled={props.pending}
-            size="icon-xs"
-            type="button"
-            variant="ghost-warning"
-            onClick={props.onToggleExpanded}
-          >
-            <ChevronDownIcon className={props.expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
-          </Button>
+          <AnnotationExpandToggle
+            expanded={props.expanded}
+            pending={props.pending}
+            onToggle={props.onToggleExpanded}
+          />
         ) : null}
         {props.trailing}
       </div>
