@@ -110,6 +110,20 @@ async function sendFilesToPage(chooser: PreviewStreamFileChooser, pick: boolean)
   if (!response.ok) throw new Error((await response.text()) || m(msg("The upload was refused.")));
 }
 
+function usePreviewFileChooser() {
+  const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
+  const answerFileChooser = (chooser: PreviewStreamFileChooser, pick: boolean) => {
+    setFileChooser(null);
+    void sendFilesToPage(chooser, pick).catch((cause: unknown) =>
+      Dialog.alert(
+        m(msg("Could not send the files to the page")),
+        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
+      ),
+    );
+  };
+  return { fileChooser, setFileChooser, answerFileChooser };
+}
+
 function offerDownload(download: PreviewStreamDownload) {
   Dialog.alert(m(msg`Downloaded ${{ fileName: download.fileName }}`), undefined, [
     { text: m(msg("Not now")), style: "cancel" },
@@ -370,16 +384,7 @@ function PreviewStreamDocumentView({
   const dialogRef = useRef<PreviewStreamControl["dialog"]>(null);
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
-  const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
-  const answerFileChooser = (chooser: PreviewStreamFileChooser, pick: boolean) => {
-    setFileChooser(null);
-    void sendFilesToPage(chooser, pick).catch((cause: unknown) =>
-      Dialog.alert(
-        m(msg("Could not send the files to the page")),
-        cause instanceof Error ? (errorDisplayMessage(cause, m) ?? cause.message) : undefined,
-      ),
-    );
-  };
+  const { fileChooser, setFileChooser, answerFileChooser } = usePreviewFileChooser();
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
       `window.T3PreviewStream?.command(${JSON.stringify(input)}); true;`,
