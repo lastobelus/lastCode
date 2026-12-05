@@ -454,6 +454,64 @@ function listCursorAt(
   return resumeAfter === undefined ? cursor : `${cursor}|${resumeAfter}`;
 }
 
+// The boundary instant was asked for inclusively, so the rows already sent at it come back with
+// the slice. Dropping them here rather than asking for strictly older is what keeps their
+// neighbours at the same instant from being skipped.
+function unsentSinceCursor<Item extends Pick<ProviderChangeRequest, "updatedAt" | "number">>(
+  items: ReadonlyArray<Item>,
+  cursor: ListCursor | undefined,
+): ReadonlyArray<Item> {
+  if (cursor === undefined) return items;
+  return items.filter(
+    (item) => item.updatedAt !== cursor.updatedBefore || !cursor.seenAt.includes(item.number),
+  );
+}
+
+interface ResolvedViewer {
+  readonly host: string;
+  readonly kind: SourceControlProviderKind;
+  readonly viewer: string | null;
+  readonly error: PullRequestProviderError | null;
+}
+
+function listProviderSummaries(
+  requirementOf: UnavailableRequirementOf,
+  workspace: Pick<WorkspaceProjects, "supported" | "unimplemented" | "refinedProjectIdsByHost">,
+  viewerResults: ReadonlyArray<ResolvedViewer>,
+): ReadonlyArray<PullRequestProviderSummary> {
+  const { supported: projects, unimplemented, refinedProjectIdsByHost } = workspace;
+  const projectCounts = new Map<string, number>();
+  for (const { host } of projects) {
+    projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
+  }
+  return [
+    ...viewerResults.map((result) => {
+      const capabilities = projects.find((project) => project.host === result.host)?.api
+        .capabilities;
+      return {
+        host: result.host,
+        kind: result.kind,
+        searchesOnHost: capabilities?.search ?? false,
+        actions: capabilities?.actions ?? [],
+        projectCount: projectCounts.get(result.host) ?? 1,
+        projectIds: refinedProjectIdsByHost.get(result.host),
+        configured: result.viewer !== null,
+        detail: result.error === null ? null : providerDetail(requirementOf, result.error),
+      };
+    }),
+    ...[...unimplemented].map(([host, { kind, projectCount }]) => ({
+      host,
+      kind,
+      searchesOnHost: false,
+      actions: [],
+      projectCount,
+      projectIds: refinedProjectIdsByHost.get(host),
+      configured: false,
+      detail: "This host cannot be browsed here yet.",
+    })),
+  ];
+}
+
 function isProviderUnusable(error: PullRequestProviderError): boolean {
   return error.reason === "missing-tool" || error.reason === "unauthenticated";
 }
@@ -1287,12 +1345,6 @@ export const make = Effect.gen(function* () {
     return Effect.succeed(decoded);
   };
 
-  type ResolvedViewer = {
-    readonly host: string;
-    readonly kind: SourceControlProviderKind;
-    readonly viewer: string | null;
-    readonly error: PullRequestProviderError | null;
-  };
   const viewersByHost = new Map<string, { readonly at: number; readonly result: ResolvedViewer }>();
   const viewerFlights = yield* Cache.makeWith(
     (key: string): Effect.Effect<ResolvedViewer> => {
@@ -1454,49 +1506,16 @@ export const make = Effect.gen(function* () {
     const involvement = input.involvement ?? "all";
     const epochAtStart = epochCounter;
     const continuation = yield* decodeCursors(input.cursors);
-    const {
-      supported: projects,
-      unimplemented,
-      viewerRoots,
-      refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
-    const projectCounts = new Map<string, number>();
-    for (const { host } of projects) {
-      projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
-    }
+    const workspace = yield* listWorkspaceProjects(input);
+    const projects = workspace.supported;
 
-    const viewerResults = yield* resolveViewers(projects, viewerRoots);
+    const viewerResults = yield* resolveViewers(projects, workspace.viewerRoots);
     const viewers: Record<string, string> = {};
     for (const result of viewerResults) {
       if (result.viewer !== null) viewers[result.host] = result.viewer;
     }
 
-    const providers: ReadonlyArray<PullRequestProviderSummary> = [
-      ...viewerResults.map((result) => {
-        const capabilities = projects.find((project) => project.host === result.host)?.api
-          .capabilities;
-        return {
-          host: result.host,
-          kind: result.kind,
-          searchesOnHost: capabilities?.search ?? false,
-          actions: capabilities?.actions ?? [],
-          projectCount: projectCounts.get(result.host) ?? 1,
-          projectIds: refinedProjectIdsByHost.get(result.host),
-          configured: result.viewer !== null,
-          detail: result.error === null ? null : providerDetail(requirementOf, result.error),
-        };
-      }),
-      ...[...unimplemented].map(([host, { kind, projectCount }]) => ({
-        host,
-        kind,
-        searchesOnHost: false,
-        actions: [],
-        projectCount,
-        projectIds: refinedProjectIdsByHost.get(host),
-        configured: false,
-        detail: "This host cannot be browsed here yet.",
-      })),
-    ];
+    const providers = listProviderSummaries(requirementOf, workspace, viewerResults);
 
     const selected =
       continuation === null
@@ -1571,17 +1590,7 @@ export const make = Effect.gen(function* () {
           .pipe(
             observeRead,
             Effect.map(({ value: page, observedAt }): RepositoryBatch => {
-              // The boundary instant was asked for inclusively, so the rows already sent at it
-              // come back with the slice. Dropping them here rather than asking for strictly
-              // older is what keeps their neighbours at the same instant from being skipped.
-              const items =
-                cursor === undefined
-                  ? page.items
-                  : page.items.filter(
-                      (item) =>
-                        item.updatedAt !== cursor.updatedBefore ||
-                        !cursor.seenAt.includes(item.number),
-                    );
+              const items = unsentSinceCursor(page.items, cursor);
               return {
                 key,
                 entries: items
@@ -1711,14 +1720,7 @@ export const make = Effect.gen(function* () {
               const fetched = rows.get(key) ?? [];
               if (fetched.length === 0 && unresolved.has(key)) return readRepository(project);
               const cursorHere = cursorOf(project);
-              const items =
-                cursorHere === undefined
-                  ? fetched
-                  : fetched.filter(
-                      (item) =>
-                        item.updatedAt !== cursorHere.updatedBefore ||
-                        !cursorHere.seenAt.includes(item.number),
-                    );
+              const items = unsentSinceCursor(fetched, cursorHere);
               return Effect.succeed({
                 key: project.cursorKey,
                 entries: items
