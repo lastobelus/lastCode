@@ -103,73 +103,63 @@ import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewPro
 import { previewErrorText } from "./previewFailureMessages";
 import { PreviewPositionKey } from "./previewPosition";
 
+const utf8 = (value: string) => new TextEncoder().encode(value);
+
+// One TAR member: a 512-byte header, then the content padded to whole blocks. `size` overrides
+// the header's size field for members whose length comes from a PAX record or exceeds a limit.
+function tarMember(
+  name: string,
+  content: string | Uint8Array = "",
+  { type = "0", size, linkname = "" }: { type?: string; size?: number; linkname?: string } = {},
+) {
+  const payload = typeof content === "string" ? utf8(content) : content;
+  const bytes = new Uint8Array(512 + Math.ceil(payload.length / 512) * 512);
+  const write = (offset: number, value: string) => bytes.set(utf8(value), offset);
+  write(0, name);
+  write(124, (size ?? payload.length).toString(8).padStart(11, "0") + "\0");
+  bytes.fill(32, 148, 156);
+  write(156, type);
+  write(157, linkname);
+  const checksum = bytes.subarray(0, 512).reduce((sum, byte) => sum + byte, 0);
+  write(148, checksum.toString(8).padStart(6, "0") + "\0 ");
+  bytes.set(payload, 512);
+  return bytes;
+}
+
+// PAX records are prefixed with their own byte length, which counts the prefix's digits too.
+function paxAttributes(values: Record<string, string>) {
+  const record = ([key, value]: [string, string]) => {
+    const payload = ` ${key}=${value}\n`;
+    let text = `${utf8(payload).length + 1}${payload}`;
+    while (utf8(text).length !== Number.parseInt(text, 10)) text = `${utf8(text).length}${payload}`;
+    return text;
+  };
+  return utf8(Object.entries(values).map(record).join(""));
+}
+
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
 describe("bounded binary previews", () => {
   it("preserves length-delimited local and global PAX attributes", async () => {
-    const encode = (value: string) => new TextEncoder().encode(value);
-    const block = (
-      name: string,
-      content: Uint8Array,
-      type = "0",
-      size = content.length,
-      linkname = "",
-    ) => {
-      const bytes = new Uint8Array(512 + Math.ceil(content.length / 512) * 512);
-      const write = (offset: number, value: string) => bytes.set(encode(value), offset);
-      write(0, name);
-      write(124, size.toString(8).padStart(11, "0") + "\0");
-      bytes.fill(32, 148, 156);
-      write(156, type);
-      write(157, linkname);
-      write(
-        148,
-        bytes
-          .subarray(0, 512)
-          .reduce((sum, byte) => sum + byte, 0)
-          .toString(8)
-          .padStart(6, "0") + "\0 ",
-      );
-      bytes.set(content, 512);
-      return bytes;
-    };
-    const attributes = (values: Record<string, string>) =>
-      encode(
-        Object.entries(values)
-          .map(([key, value]) => {
-            const payload = ` ${key}=${value}\n`;
-            let record = `${encode(payload).length + 1}${payload}`;
-            while (encode(record).length !== Number.parseInt(record, 10))
-              record = `${encode(record).length}${payload}`;
-            return record;
-          })
-          .join(""),
-      );
-    const chunks = [
-      block("Global", attributes({ size: "5", mtime: "-86400" }), "g"),
-      block("Local", attributes({ path: "café\n9 size=1\nname.txt" }), "x"),
-      block("first.txt", encode("hello"), "0", 0),
-      block("world.txt", encode("world"), "0", 0),
-      block("Local", attributes({ size: "3", mtime: "-172800" }), "x"),
-      block("short.txt", encode("bye"), "0", 0),
-      block("again.txt", encode("again"), "0", 0),
-      block("Global", attributes({ size: "", mtime: "" }), "g"),
-      block("original.txt", encode("hello world")),
-      block("alias.txt", encode(""), "1", 0, "original.txt"),
-      block("chain.txt", encode(""), "1", 0, "alias.txt"),
-      block("Local", attributes({ linkpath: "original.txt" }), "x"),
-      block("pax-link.txt", encode(""), "1", 0, "wrong-target"),
-      block("LongLink", encode("original.txt\0"), "K"),
-      block("gnu-link.txt", encode(""), "1", 0, "wrong-target"),
-      block("original.txt", encode("replacement")),
+    const bytes = await new Blob([
+      tarMember("Global", paxAttributes({ size: "5", mtime: "-86400" }), { type: "g" }),
+      tarMember("Local", paxAttributes({ path: "café\n9 size=1\nname.txt" }), { type: "x" }),
+      tarMember("first.txt", "hello", { size: 0 }),
+      tarMember("world.txt", "world", { size: 0 }),
+      tarMember("Local", paxAttributes({ size: "3", mtime: "-172800" }), { type: "x" }),
+      tarMember("short.txt", "bye", { size: 0 }),
+      tarMember("again.txt", "again", { size: 0 }),
+      tarMember("Global", paxAttributes({ size: "", mtime: "" }), { type: "g" }),
+      tarMember("original.txt", "hello world"),
+      tarMember("alias.txt", "", { type: "1", linkname: "original.txt" }),
+      tarMember("chain.txt", "", { type: "1", linkname: "alias.txt" }),
+      tarMember("Local", paxAttributes({ linkpath: "original.txt" }), { type: "x" }),
+      tarMember("pax-link.txt", "", { type: "1", linkname: "wrong-target" }),
+      tarMember("LongLink", "original.txt\0", { type: "K" }),
+      tarMember("gnu-link.txt", "", { type: "1", linkname: "wrong-target" }),
+      tarMember("original.txt", "replacement"),
       new Uint8Array(1024),
-    ];
-    const bytes = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.length, 0));
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.length;
-    }
+    ]).arrayBuffer();
     const worker = new Worker(new URL("./binaryPreview.worker.ts", import.meta.url), {
       type: "module",
     });
@@ -184,7 +174,7 @@ describe("bounded binary previews", () => {
         type: "open",
         kind: "archive",
         name: "pax.tar",
-        bytes: bytes.buffer,
+        bytes,
       });
       expect(result.type).toBe("archive");
       if (result.type !== "archive") throw new Error("Expected archive");
@@ -211,26 +201,24 @@ describe("bounded binary previews", () => {
         if (linked.type !== "entry") throw new Error("Expected hard link entry");
         expect(new TextDecoder().decode(linked.bytes)).toBe("hello world");
       }
-      const unresolved = new Uint8Array(
-        await new Blob([
-          block("missing.txt", encode(""), "1", 0, "nowhere.txt"),
-          block("early.txt", encode(""), "1", 0, "later.txt"),
-          block("later.txt", encode("hello")),
-          block("folder/", encode(""), "5"),
-          block("to-folder.txt", encode(""), "1", 0, "folder/"),
-          block("replaced.txt", encode("stale")),
-          block("replaced.txt", encode(""), "2", 0, "elsewhere.txt"),
-          block("to-replaced.txt", encode(""), "1", 0, "replaced.txt"),
-          block("Local", attributes({ linkpath: "" }), "x"),
-          block("emptied.txt", encode(""), "1", 0, "later.txt"),
-          new Uint8Array(1024),
-        ]).arrayBuffer(),
-      );
+      const unresolved = await new Blob([
+        tarMember("missing.txt", "", { type: "1", linkname: "nowhere.txt" }),
+        tarMember("early.txt", "", { type: "1", linkname: "later.txt" }),
+        tarMember("later.txt", "hello"),
+        tarMember("folder/", "", { type: "5" }),
+        tarMember("to-folder.txt", "", { type: "1", linkname: "folder/" }),
+        tarMember("replaced.txt", "stale"),
+        tarMember("replaced.txt", "", { type: "2", linkname: "elsewhere.txt" }),
+        tarMember("to-replaced.txt", "", { type: "1", linkname: "replaced.txt" }),
+        tarMember("Local", paxAttributes({ linkpath: "" }), { type: "x" }),
+        tarMember("emptied.txt", "", { type: "1", linkname: "later.txt" }),
+        new Uint8Array(1024),
+      ]).arrayBuffer();
       const skipped = await request({
         type: "open",
         kind: "archive",
         name: "links.tar",
-        bytes: unresolved.buffer,
+        bytes: unresolved,
       });
       if (skipped.type !== "archive") throw new Error("Expected archive");
       expect(skipped.entries.map((entry) => entry.path)).toEqual(["later.txt", "folder/"]);
@@ -240,31 +228,16 @@ describe("bounded binary previews", () => {
   });
 
   it("names archive folders whose paths have leading slashes, repeated slashes or ./", async () => {
-    const bytes = new Uint8Array(3584);
-    const write = (offset: number, value: string) =>
-      bytes.set(new TextEncoder().encode(value), offset);
-    const member = (offset: number, name: string, content: string, type = "0") => {
-      write(offset, name);
-      write(offset + 124, content.length.toString(8).padStart(11, "0") + "\0");
-      bytes.fill(32, offset + 148, offset + 156);
-      write(offset + 156, type);
-      write(
-        offset + 148,
-        bytes
-          .subarray(offset, offset + 512)
-          .reduce((sum, byte) => sum + byte, 0)
-          .toString(8)
-          .padStart(6, "0") + "\0 ",
-      );
-      write(offset + 512, content);
-    };
-    member(0, "/a//hello.txt", "nested hello");
-    member(1024, "a/hello.txt", "plain hello");
-    // `tar cf x.tar .` names every member from "./"; `tar cf x.tar a/./dot.txt` keeps the inner one.
-    member(2048, "./a/./dot.txt", "dot hello");
-    // ...and starts with a directory member for the root itself, named ".".
-    member(3072, ".", "", "5");
-    const src = URL.createObjectURL(new Blob([bytes]));
+    const src = URL.createObjectURL(
+      new Blob([
+        tarMember("/a//hello.txt", "nested hello"),
+        tarMember("a/hello.txt", "plain hello"),
+        // `tar cf x.tar .` names every member from "./"; `tar cf x.tar a/./dot.txt` keeps the inner one.
+        tarMember("./a/./dot.txt", "dot hello"),
+        // ...and starts with a directory member for the root itself, named ".".
+        tarMember(".", "", { type: "5" }),
+      ]),
+    );
     try {
       await using screen = await render(<BinaryViewer src={src} name="paths.tar" kind="archive" />);
       const buttons = () => [
@@ -299,14 +272,7 @@ describe("bounded binary previews", () => {
 
   it("keeps the archive listing after a dismissed member fails to open", async () => {
     const size = ARCHIVE_ENTRY_MAX_BYTES + 512;
-    const header = new Uint8Array(512);
-    const encode = (value: string) => new TextEncoder().encode(value);
-    header.set(encode("large.txt"));
-    header.set(encode(size.toString(8).padStart(11, "0") + "\0"), 124);
-    header.fill(32, 148, 156);
-    header.set(encode("0"), 156);
-    const checksum = header.reduce((sum, byte) => sum + byte, 0);
-    header.set(encode(checksum.toString(8).padStart(6, "0") + "\0 "), 148);
+    const header = tarMember("large.txt", "", { size });
     const src = URL.createObjectURL(new Blob([header, new Uint8Array(size + 1024)]));
     try {
       await using screen = await render(<BinaryViewer src={src} name="large.tar" kind="archive" />);
@@ -444,36 +410,14 @@ describe("bounded binary previews", () => {
   });
 
   it("uses a PAX size override for the following TAR payload and bounds it", async () => {
-    const archive = (size: string) => {
-      const header = (name: string, size: number, type: string) => {
-        const bytes = new Uint8Array(512);
-        const write = (offset: number, value: string) =>
-          bytes.set(new TextEncoder().encode(value), offset);
-        write(0, name);
-        write(124, size.toString(8).padStart(11, "0") + "\0");
-        bytes.fill(32, 148, 156);
-        write(156, type);
-        write(
-          148,
-          bytes
-            .reduce((sum, byte) => sum + byte, 0)
-            .toString(8)
-            .padStart(6, "0") + "\0 ",
-        );
-        return bytes;
-      };
-      const payload = ` size=${size}\n`;
-      let record = `${payload.length + 1}${payload}`;
-      while (record.length !== Number.parseInt(record, 10)) record = `${record.length}${payload}`;
-      const bytes = new Uint8Array(3072);
-      bytes.set(header("PaxHeader", record.length, "x"));
-      bytes.set(new TextEncoder().encode(record), 512);
-      bytes.set(header("hello.txt", 0, "0"), 1024);
-      bytes.set(new TextEncoder().encode("hello"), 1536);
-      return bytes;
-    };
+    const archive = (size: string) =>
+      new Blob([
+        tarMember("PaxHeader", paxAttributes({ size }), { type: "x" }),
+        tarMember("hello.txt", "hello", { size: 0 }),
+        new Uint8Array(1024),
+      ]);
     for (const size of ["5", "999999999999999999999"]) {
-      const src = URL.createObjectURL(new Blob([archive(size)]));
+      const src = URL.createObjectURL(archive(size));
       try {
         await using screen = await render(<BinaryViewer src={src} name="pax.tar" kind="archive" />);
         if (size === "5") {
