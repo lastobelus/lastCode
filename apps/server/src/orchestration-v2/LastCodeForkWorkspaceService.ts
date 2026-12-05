@@ -1,4 +1,5 @@
 import {
+  GitCommandFailureReason,
   type GitCommandError,
   type OrchestrationV2Command,
   ProjectId,
@@ -23,10 +24,26 @@ export type ForkCommand = Extract<OrchestrationV2Command, { readonly type: "thre
 export class ForkWorkspacePreparationError extends Schema.TaggedError<ForkWorkspacePreparationError>()(
   "ForkWorkspacePreparationError",
   {
-    code: Schema.Literals(["invalid_request", "orchestration_error"]),
-    message: Schema.String,
+    operation: Schema.Literals([
+      "read-project",
+      "project-not-found",
+      "plan-worktree",
+      "missing-project-repository",
+      "resolve-base",
+      "checkout",
+      "verify-checkout",
+      "checkout-mismatch",
+      "setup",
+    ]),
+    gitReason: Schema.optional(GitCommandFailureReason),
+    exitCode: Schema.optional(Schema.NullOr(Schema.Int)),
+    cause: Schema.optional(Schema.Defect()),
   },
-) {}
+) {
+  override get message() {
+    return `Fork worktree preparation failed during ${this.operation}.`;
+  }
+}
 
 type Dispatch = ReturnType<ThreadManagement.ThreadManagementService["Service"]["dispatch"]>;
 
@@ -59,33 +76,27 @@ const make = Effect.gen(function* () {
     yield* threads.validateForkSource(command);
     const project = yield* projects.getById(projectId).pipe(
       Effect.mapError(
-        () =>
+        (cause) =>
           new ForkWorkspacePreparationError({
-            code: "orchestration_error",
-            message: "The source thread's project could not be read.",
+            operation: "read-project",
+            cause,
           }),
       ),
     );
     if (Option.isNone(project))
-      return yield* new ForkWorkspacePreparationError({
-        code: "invalid_request",
-        message: "The source thread's project was not found.",
-      });
+      return yield* new ForkWorkspacePreparationError({ operation: "project-not-found" });
     const { workspaceRoot: cwd } = project.value;
     const taskPlan = yield* taskFolders.plan({ projectId }).pipe(
       Effect.mapError(
-        (error) =>
+        (cause) =>
           new ForkWorkspacePreparationError({
-            code: "invalid_request",
-            message: error.detail,
+            operation: "plan-worktree",
+            cause,
           }),
       ),
     );
     if (taskPlan?.projectIsRepository === false)
-      return yield* new ForkWorkspacePreparationError({
-        code: "invalid_request",
-        message: "A fork with a worktree needs a Git repository at the source project's root.",
-      });
+      return yield* new ForkWorkspacePreparationError({ operation: "missing-project-repository" });
     const { stdout: revision } = yield* git
       .execute({
         operation: "LastCodeForkWorkspace.resolveBase",
@@ -94,10 +105,10 @@ const make = Effect.gen(function* () {
       })
       .pipe(
         Effect.mapError(
-          () =>
+          (cause) =>
             new ForkWorkspacePreparationError({
-              code: "invalid_request",
-              message: `Worktree base '${baseRef}' is unavailable in the source project's Git repository.`,
+              operation: "resolve-base",
+              cause,
             }),
         ),
       );
@@ -107,13 +118,13 @@ const make = Effect.gen(function* () {
     return yield* Effect.uninterruptibleMask((restore) => {
       let owned: { worktreePath: string; branch: string; taskFolder?: string } | undefined;
       let setupTerminal: string | undefined;
-      const worktreeError = (error: GitCommandError | TaskFolderError) =>
+      const worktreeError = (cause: GitCommandError | TaskFolderError) =>
         new ForkWorkspacePreparationError({
-          code: "orchestration_error",
-          message:
-            error._tag === "GitCommandError" && error.reason === "branch_already_exists"
-              ? `Branch '${branch}' already exists. Choose a new branch for the fork.`
-              : `Could not create the fork's worktree on '${branch}': ${error.detail}`,
+          operation: "checkout",
+          ...(cause._tag === "GitCommandError" && cause.reason !== undefined
+            ? { gitReason: cause.reason }
+            : {}),
+          cause,
         });
       return Effect.gen(function* () {
         if (taskPlan === null) {
@@ -162,16 +173,21 @@ const make = Effect.gen(function* () {
               cwd: owned.worktreePath,
               revision: "HEAD",
             })
-            .pipe(Effect.mapError(worktreeError));
+            .pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ForkWorkspacePreparationError({
+                    operation: "verify-checkout",
+                    cause,
+                  }),
+              ),
+            );
           if (
             !created.taskFolder.projectIsWorktree ||
             owned.branch !== branch ||
             checkedOut.commitSha !== refName
           )
-            return yield* new ForkWorkspacePreparationError({
-              code: "orchestration_error",
-              message: `The project worktree did not have the requested branch '${branch}' and base '${baseRef}'.`,
-            });
+            return yield* new ForkWorkspacePreparationError({ operation: "checkout-mismatch" });
         }
         const { worktreePath, branch: forkBranch } = owned;
         return yield* withWorkspaceLease(
@@ -189,10 +205,10 @@ const make = Effect.gen(function* () {
                 }),
               ).pipe(
                 Effect.mapError(
-                  (error) =>
+                  (cause) =>
                     new ForkWorkspacePreparationError({
-                      code: "orchestration_error",
-                      message: error.message,
+                      operation: "setup",
+                      cause,
                     }),
                 ),
               );
@@ -204,8 +220,8 @@ const make = Effect.gen(function* () {
                     const { exitCode } = yield* restore(setup.completion);
                     if (exitCode !== 0)
                       return yield* new ForkWorkspacePreparationError({
-                        code: "orchestration_error",
-                        message: `Worktree setup exited with ${exitCode ?? "no exit code"}.`,
+                        operation: "setup",
+                        exitCode,
                       });
                   }
                 }

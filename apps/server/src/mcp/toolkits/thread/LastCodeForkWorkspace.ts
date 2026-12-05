@@ -23,6 +23,58 @@ export const dependencies = [
   ServerSettings.ServerSettingsService,
 ] as const;
 
+function preparationFailure(error: ForkWorkspace.ForkWorkspacePreparationError) {
+  switch (error.operation) {
+    case "project-not-found":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The source thread's project was not found.",
+      });
+    case "read-project":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "The source thread's project could not be read.",
+      });
+    case "plan-worktree":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "LastCode could not plan the fork's project worktree.",
+      });
+    case "missing-project-repository":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "A fork with a worktree needs a Git repository at the source project's root.",
+      });
+    case "resolve-base":
+      return new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "The requested base is unavailable in the source project's local Git repository.",
+      });
+    case "checkout":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message:
+          error.gitReason === "branch_already_exists"
+            ? "The requested branch already exists. Choose a new branch for the fork."
+            : "LastCode could not create the fork's worktree.",
+      });
+    case "verify-checkout":
+    case "checkout-mismatch":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "LastCode could not verify the branch and base of the new worktree.",
+      });
+    case "setup":
+      return new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message:
+          error.exitCode === undefined
+            ? "LastCode could not run the fork's worktree setup."
+            : `Worktree setup exited with ${error.exitCode ?? "no exit code"}.`,
+      });
+  }
+}
+
 export const dispatchFork = Effect.fn("mcp.dispatchFork")(function* (
   threads: ThreadManagementService["Service"],
   source: Pick<
@@ -66,7 +118,7 @@ export const dispatchFork = Effect.fn("mcp.dispatchFork")(function* (
     .pipe(
       Effect.mapError((error) =>
         error._tag === "ForkWorkspacePreparationError"
-          ? new OrchestratorMcpFailure({ code: error.code, message: error.message })
+          ? preparationFailure(error)
           : dispatchFailure(error),
       ),
     );

@@ -55,6 +55,7 @@ import * as ActionResume from "../actionResume/ActionResume.ts";
 import * as ThreadReadBroker from "../mcp/ThreadReadBroker.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import { layerUnusedForkPreparation } from "../mcp/toolkits/thread/LastCodeForkWorkspace.testkit.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -980,6 +981,7 @@ const boxToolkitLayer = (thread: BoxThread, owned: boolean, worktrees: boolean) 
         Layer.mock(ThreadRecoveryRepair.ThreadRecoveryRepairService)({}),
         Layer.mock(ThreadImportService.ThreadImportService)({}),
         HandoffTestkit.layerUnused,
+        layerUnusedForkPreparation,
       ),
     ),
     Layer.provide(
