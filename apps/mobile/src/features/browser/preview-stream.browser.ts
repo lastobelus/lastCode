@@ -430,23 +430,19 @@ export function start(configuration: PreviewStreamConfiguration) {
     clickCount,
     modifiers: previewStreamModifiers(event),
   });
-  const onPointerDown = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
-    if (!event.isPrimary) return;
-    event.preventDefault();
-    if (event.pointerType !== "touch") {
-      const point = pagePoint(event.clientX, event.clientY, false);
-      if (!point) return;
-      canvas.setPointerCapture(event.pointerId);
-      input.focus({ preventScroll: true });
-      flushMouse();
-      flushWheel();
-      mouseButtons = event.buttons & 7;
-      const button = mouseButton(event.button);
-      mouseClicks[button] = countClick(event, button);
-      send(mouseInput(event, point, "down", button));
-      return;
-    }
+  const pressMouse = (event: PointerEvent) => {
+    const point = pagePoint(event.clientX, event.clientY, false);
+    if (!point) return;
+    canvas.setPointerCapture(event.pointerId);
+    input.focus({ preventScroll: true });
+    flushMouse();
+    flushWheel();
+    mouseButtons = event.buttons & 7;
+    const button = mouseButton(event.button);
+    mouseClicks[button] = countClick(event, button);
+    send(mouseInput(event, point, "down", button));
+  };
+  const beginTouch = (event: PointerEvent) => {
     touch = { start: event, last: event, panning: false };
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) {
@@ -467,6 +463,12 @@ export function start(configuration: PreviewStreamConfiguration) {
       end: "touching",
     };
     send({ type: "probe", x: point.x, y: point.y });
+  };
+  const onPointerDown = (event: PointerEvent) => {
+    if (control?.controller !== "you" || !event.isPrimary) return;
+    event.preventDefault();
+    if (event.pointerType === "touch") beginTouch(event);
+    else pressMouse(event);
   };
   const updateChordedButtons = (event: PointerEvent, point: { x: number; y: number }) => {
     // Chorded presses and releases arrive as pointermove while another button is held.
