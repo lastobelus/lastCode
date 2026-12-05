@@ -1,5 +1,6 @@
 import {
   THREAD_ANNOTATION_MAX_BODY_CHARS,
+  type AnnotationHideTrigger,
   type ScopedThreadRef,
   type ThreadAnnotation as ThreadAnnotationModel,
 } from "@t3tools/contracts";
@@ -309,63 +310,98 @@ export function ThreadAnnotationBody(props: {
   );
 }
 
+type ThreadAnnotationBannerProps = {
+  annotation: ThreadAnnotationModel;
+  threadRef: ScopedThreadRef;
+  cwd?: string | undefined;
+  expanded: boolean;
+  onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
+};
+
+function annotationBodySummary(annotation: ThreadAnnotationModel) {
+  return threadAnnotationAuthoredBody(annotation)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find(Boolean)
+    ?.replace(/^#{1,6}\s+/, "");
+}
+
+function bannerTitle(
+  trigger: AnnotationHideTrigger | undefined,
+  expanded: boolean,
+  resolve: MessageResolver,
+) {
+  if (!trigger) return resolve(msg("NOTE:"));
+  const autoValidates = trigger.kind === "checkpoints" && trigger.validateOnReveal === true;
+  return !expanded && autoValidates
+    ? resolve(msg("HIDDEN (AUTO-VALIDATION ON):"))
+    : resolve(msg("HIDDEN:"));
+}
+
+function hiddenBannerDescription(
+  props: ThreadAnnotationBannerProps,
+  trigger: AnnotationHideTrigger,
+) {
+  const bodySummary = annotationBodySummary(props.annotation);
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 truncate text-foreground/80">
+        <ThreadAnnotationHideSummary trigger={trigger} threadRef={props.threadRef} />
+      </span>
+      {bodySummary ? (
+        <>
+          <ComposerBanner.Separator />
+          <span className="min-w-0 truncate text-foreground/60">{bodySummary}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+function noteBannerDescription(props: ThreadAnnotationBannerProps, resolve: MessageResolver) {
+  if (props.expanded) return <ThreadAnnotationTimestamp annotation={props.annotation} />;
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 truncate text-foreground/80">
+        {annotationBodySummary(props.annotation) ?? resolve(msg("Annotation"))}
+      </span>
+      <ComposerBanner.Separator />
+      <span className="shrink-0">
+        <ThreadAnnotationTimestamp annotation={props.annotation} />
+      </span>
+    </span>
+  );
+}
+
+function bannerDescription(
+  props: ThreadAnnotationBannerProps,
+  trigger: AnnotationHideTrigger | undefined,
+  resolve: MessageResolver,
+) {
+  const reveal = props.annotation.reveal;
+  // The expanded body already carries the hide or reveal line.
+  if (props.expanded && (trigger || reveal)) return undefined;
+  if (trigger) return hiddenBannerDescription(props, trigger);
+  if (reveal) {
+    return (
+      <span className="min-w-0 truncate text-foreground/80">
+        <ThreadAnnotationRevealSummary reveal={reveal} threadRef={props.threadRef} />
+      </span>
+    );
+  }
+  return noteBannerDescription(props, resolve);
+}
+
 export function threadAnnotationBannerPresentation(
-  props: {
-    annotation: ThreadAnnotationModel;
-    threadRef: ScopedThreadRef;
-    cwd?: string | undefined;
-    expanded: boolean;
-    onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
-  },
+  props: ThreadAnnotationBannerProps,
   resolve: MessageResolver = m,
 ): Pick<ComposerBannerStackItem, "title" | "description" | "children"> {
   const trigger = isThreadAnnotationHidden(props.annotation)
     ? props.annotation.hideUntil
     : undefined;
-  const reveal = props.annotation.reveal;
-  const bodySummary = threadAnnotationAuthoredBody(props.annotation)
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find(Boolean)
-    ?.replace(/^#{1,6}\s+/, "");
-  const collapsedWithAutoValidation =
-    !props.expanded && trigger?.kind === "checkpoints" && trigger.validateOnReveal === true;
   return {
-    title: collapsedWithAutoValidation
-      ? resolve(msg("HIDDEN (AUTO-VALIDATION ON):"))
-      : trigger
-        ? resolve(msg("HIDDEN:"))
-        : resolve(msg("NOTE:")),
-    description:
-      props.expanded && (trigger || reveal) ? undefined : trigger ? (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate text-foreground/80">
-            <ThreadAnnotationHideSummary trigger={trigger} threadRef={props.threadRef} />
-          </span>
-          {bodySummary ? (
-            <>
-              <ComposerBanner.Separator />
-              <span className="min-w-0 truncate text-foreground/60">{bodySummary}</span>
-            </>
-          ) : null}
-        </span>
-      ) : reveal ? (
-        <span className="min-w-0 truncate text-foreground/80">
-          <ThreadAnnotationRevealSummary reveal={reveal} threadRef={props.threadRef} />
-        </span>
-      ) : props.expanded ? (
-        <ThreadAnnotationTimestamp annotation={props.annotation} />
-      ) : (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate text-foreground/80">
-            {bodySummary ?? resolve(msg("Annotation"))}
-          </span>
-          <ComposerBanner.Separator />
-          <span className="shrink-0">
-            <ThreadAnnotationTimestamp annotation={props.annotation} />
-          </span>
-        </span>
-      ),
+    title: bannerTitle(trigger, props.expanded, resolve),
+    description: bannerDescription(props, trigger, resolve),
     children: props.expanded ? (
       <ComposerBanner.Body className="pe-1 pb-1">
         <ComposerBanner.Scroll className="max-h-48">
