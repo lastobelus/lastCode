@@ -256,6 +256,42 @@ function stopPreviewStream(view: WebView<object> | null) {
   view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
 }
 
+function usePreviewStreamLifecycle(
+  webView: RefObject<WebView<object> | null>,
+  onFailure: (message: string) => void,
+  onEnd: () => void,
+) {
+  const active = useRef(false);
+  const failed = useRef(false);
+  const canHandleStreamEvent = () => active.current && !failed.current;
+  const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fail = (message: string) => {
+    if (!canHandleStreamEvent()) return;
+    failed.current = true;
+    clearBootstrapTimer(bootstrapTimer);
+    stopPreviewStream(webView.current);
+    onFailure(message);
+  };
+  const bootstrapTimedOut = useEffectEvent(() =>
+    fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
+  );
+  const streamEnded = useEffectEvent(() => onEnd());
+  // The stream lives exactly as long as this view.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
+  useLayoutEffect(() => {
+    active.current = true;
+    const view = webView.current;
+    bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
+    return () => {
+      clearBootstrapTimer(bootstrapTimer);
+      active.current = false;
+      stopPreviewStream(view);
+      streamEnded();
+    };
+  }, [webView]);
+  return { canHandleStreamEvent, finishBootstrap: () => clearBootstrapTimer(bootstrapTimer), fail };
+}
+
 function acceptDialogInput(
   dialog: NonNullable<PreviewStreamControl["dialog"]>,
   promptText: string,
@@ -315,10 +351,6 @@ function PreviewStreamDocumentView({
   useLayoutEffect(() => {
     webView.current?.injectJavaScript(appearanceScript);
   }, [appearanceScript]);
-  const active = useRef(false);
-  const failed = useRef(false);
-  const canHandleStreamEvent = () => active.current && !failed.current;
-  const bootstrapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [status, setStatus] = useState<"connecting" | "streaming" | "error">("connecting");
   const [error, setError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
@@ -351,39 +383,22 @@ function PreviewStreamDocumentView({
       },
       () => Dialog.alert(m(msg("Could not read the clipboard"))),
     );
-  const fail = (message: string) => {
-    if (!canHandleStreamEvent()) return;
-    failed.current = true;
-    clearBootstrapTimer(bootstrapTimer);
-    stopPreviewStream(webView.current);
-    reportStreamingChange(false);
-    setControl(null);
-    setFileChooser(null);
-    setSelectMenu(null);
-    reportControl(null);
-    setError(message);
-    setStatus("error");
-  };
-  const bootstrapTimedOut = useEffectEvent(() =>
-    fail(m(msg("Browser viewer could not start. Reconnect to try again."))),
+  const { canHandleStreamEvent, finishBootstrap, fail } = usePreviewStreamLifecycle(
+    webView,
+    (message) => {
+      reportStreamingChange(false);
+      setControl(null);
+      setFileChooser(null);
+      setSelectMenu(null);
+      reportControl(null);
+      setError(message);
+      setStatus("error");
+    },
+    () => {
+      reportStreamingChange(false);
+      reportControl(null);
+    },
   );
-  const streamEnded = useEffectEvent(() => {
-    reportStreamingChange(false);
-    reportControl(null);
-  });
-  // The stream lives exactly as long as this view.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the bootstrap timeout and stops the WebView stream when this view unmounts
-  useLayoutEffect(() => {
-    active.current = true;
-    const view = webView.current;
-    bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
-    return () => {
-      clearBootstrapTimer(bootstrapTimer);
-      active.current = false;
-      stopPreviewStream(view);
-      streamEnded();
-    };
-  }, []);
   useImperativeHandle(ref, () => ({
     command,
     paste,
@@ -484,7 +499,7 @@ function PreviewStreamDocumentView({
                 onPictureInPicture?.(message, message.detail);
                 return;
               case "status":
-                if (message.status !== "connecting") clearBootstrapTimer(bootstrapTimer);
+                if (message.status !== "connecting") finishBootstrap();
                 if (message.status === "error") {
                   fail(message.detail ?? m(msg("Browser stream failed.")));
                   return;
