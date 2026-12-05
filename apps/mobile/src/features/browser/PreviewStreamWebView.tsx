@@ -47,6 +47,7 @@ import {
   previewStreamDocument,
   previewStreamMessage,
   type PreviewStreamConfiguration,
+  type PreviewStreamMessage,
 } from "./preview-stream-document";
 
 export interface PreviewStreamRef {
@@ -426,6 +427,22 @@ function usePreviewStreamDocument(
   };
 }
 
+type PreviewStreamMessagesByType = {
+  [Type in PreviewStreamMessage["type"]]: Extract<PreviewStreamMessage, { type: Type }>;
+};
+
+type PreviewStreamMessageHandlers = {
+  [Type in keyof PreviewStreamMessagesByType]: (message: PreviewStreamMessagesByType[Type]) => void;
+};
+
+function dispatchPreviewStreamMessage<Type extends keyof PreviewStreamMessagesByType>(
+  message: PreviewStreamMessagesByType[Type] & { readonly type: Type },
+  handlers: PreviewStreamMessageHandlers,
+) {
+  const { type } = message;
+  if (typeof type === "string" && Object.hasOwn(handlers, type)) handlers[type](message);
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -487,6 +504,52 @@ function PreviewStreamDocumentView({
       onRecoverProcess,
     });
   usePreviewStreamImperativeHandle(ref, webView, command);
+  const messageHandlers: PreviewStreamMessageHandlers = {
+    control: (message) => {
+      setControl(message);
+      if (message.controller !== "you") setSelectMenu(null);
+      updateDialogDrafts(message.dialog);
+      reportControl(message);
+    },
+    unauthorized: () => {
+      if (!onUnauthorized()) {
+        fail(m(msg("This session can't open the browser stream. Reconnect to try again.")));
+      }
+    },
+    gone: () => {
+      setGone(true);
+      fail(m(msg("This tab was closed.")));
+      onGone?.();
+    },
+    hostSetup: (message) => {
+      setHostSetup({ need: message.need, command: message.command });
+      fail(previewStreamHostSetupMessage(message, m));
+    },
+    threadLink: ({ href }) => onThreadLink?.(href),
+    viewport: (message) => onViewport?.(message),
+    scroll: ({ direction }) => onScrollDirection?.(direction),
+    clipboard: ({ text }) => void Clipboard.setStringAsync(text).catch(() => undefined),
+    download: offerDownload,
+    fileChooser: ({ chooser }) => setFileChooser(chooser),
+    selectMenu: ({ menu }) => setSelectMenu(menu),
+    pictureInPicture: (message) => onPictureInPicture?.(message, message.detail),
+    status: ({ status, detail }) => {
+      if (status !== "connecting") finishBootstrap();
+      if (status === "error") {
+        fail(detail ?? m(msg("Browser stream failed.")));
+        return;
+      }
+      setStatus(status);
+      if (status === "connecting") {
+        forgetPreviousDialog();
+        setControl(null);
+        reportControl(null);
+      }
+      const streaming = status === "streaming";
+      reportStreamingChange(streaming);
+      if (streaming) onStreaming();
+    },
+  };
   const controller = control?.controller;
   const hasControl = controller === "you";
   const showPagePickers = !compact && hasControl;
@@ -525,69 +588,7 @@ function PreviewStreamDocumentView({
             if (!canHandleStreamEvent()) return;
             const message = previewStreamMessage(event.nativeEvent.data);
             if (message === null) return;
-            switch (message.type) {
-              case "control": {
-                setControl(message);
-                if (message.controller !== "you") setSelectMenu(null);
-                updateDialogDrafts(message.dialog);
-                reportControl(message);
-                return;
-              }
-              case "unauthorized":
-                if (!onUnauthorized()) {
-                  fail(
-                    m(msg("This session can't open the browser stream. Reconnect to try again.")),
-                  );
-                }
-                return;
-              case "gone":
-                setGone(true);
-                fail(m(msg("This tab was closed.")));
-                onGone?.();
-                return;
-              case "hostSetup":
-                setHostSetup({ need: message.need, command: message.command });
-                fail(previewStreamHostSetupMessage(message, m));
-                return;
-              case "threadLink":
-                onThreadLink?.(message.href);
-                return;
-              case "viewport":
-                onViewport?.(message);
-                return;
-              case "scroll":
-                onScrollDirection?.(message.direction);
-                return;
-              case "clipboard":
-                void Clipboard.setStringAsync(message.text).catch(() => undefined);
-                return;
-              case "download":
-                offerDownload(message);
-                return;
-              case "fileChooser":
-                setFileChooser(message.chooser);
-                return;
-              case "selectMenu":
-                setSelectMenu(message.menu);
-                return;
-              case "pictureInPicture":
-                onPictureInPicture?.(message, message.detail);
-                return;
-              case "status":
-                if (message.status !== "connecting") finishBootstrap();
-                if (message.status === "error") {
-                  fail(message.detail ?? m(msg("Browser stream failed.")));
-                  return;
-                }
-                setStatus(message.status);
-                if (message.status === "connecting") {
-                  forgetPreviousDialog();
-                  setControl(null);
-                  reportControl(null);
-                }
-                reportStreamingChange(message.status === "streaming");
-                if (message.status === "streaming") onStreaming();
-            }
+            dispatchPreviewStreamMessage(message, messageHandlers);
           }}
         />
         {pdfUri ? (
