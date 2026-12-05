@@ -629,6 +629,9 @@ export interface OrchestratorV2Shape {
     command: OrchestrationV2ServerCommand,
     options?: OrchestratorV2DispatchOptions,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  readonly validateForkSource: (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly transitionWorktreeSuspension: (
     input: WorktreeSuspensionTransitionInput,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
@@ -8233,6 +8236,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const validateForkSourceRun = Effect.fn("Orchestrator.validateForkSourceRun")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
+    sourceRun: OrchestrationV2Run | null,
+  ) {
+    // A side chat may open during the parent's first turn; it starts from a digest instead.
+    if (
+      sourceRun === null &&
+      !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
+      });
+    }
+    if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: forkableSourceRunStatusError(sourceRun),
+      });
+    }
+  });
+
+  const validateForkSource: OrchestratorV2Shape["validateForkSource"] = Effect.fn(
+    "Orchestrator.validateForkSource",
+  )(function* (command) {
+    if (command.sourcePoint.type === "latest_stable")
+      yield* awaitLatestRunCapture(command.sourceThreadId);
+    const projection = yield* projectionStore
+      .getThreadRecords(command.sourceThreadId, [
+        "runs",
+        ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
+      ])
+      .pipe(mapDispatchError(command));
+    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, projection.thread);
+    if (projection.thread.deletedAt !== null)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} was deleted.`,
+      });
+    yield* validateForkSourceRun(command, runForSourcePoint(projection, command.sourcePoint));
+  });
+
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -8308,25 +8356,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
-
-    // A side chat may open during the parent's first turn; it starts from a digest instead.
-    if (
-      sourceRun === null &&
-      !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
-      });
-    }
-    if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: forkableSourceRunStatusError(sourceRun),
-      });
-    }
+    yield* validateForkSourceRun(command, sourceRun);
     const sourceProviderThread =
       sourceRun === null ? undefined : providerThreadForRun(sourceProjection, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
@@ -23617,6 +23647,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    validateForkSource,
     transitionWorktreeSuspension: Effect.fn("Orchestrator.transitionWorktreeSuspension")(
       function* (input) {
         return yield* dispatchWithReceipt({

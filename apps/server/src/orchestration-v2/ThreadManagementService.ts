@@ -488,6 +488,7 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2LaunchDispatchResult,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
   >;
+  readonly validateForkSource: Orchestrator.OrchestratorV2["Service"]["validateForkSource"];
   readonly getThreadHistoryPage: Orchestrator.OrchestratorV2["Service"]["getThreadHistoryPage"];
   readonly getLastUserMessageTarget: (
     threadId: ThreadId,
@@ -2489,6 +2490,11 @@ const make = Effect.gen(function* () {
       );
     }),
     getThreadRecords,
+    validateForkSource: Effect.fn("ThreadManagementService.validateForkSource")(function (command) {
+      return ensureCommandTranscripts(command).pipe(
+        Effect.andThen(orchestrator.validateForkSource(command)),
+      );
+    }),
     setThreadParents,
     getWorkspaceMoveBlocker: orchestrator.getWorkspaceMoveBlocker,
     hasUnsettledCheckpointCapture: orchestrator.hasUnsettledCheckpointCapture,

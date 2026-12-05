@@ -56,6 +56,7 @@ const make = Effect.gen(function* () {
   const fork: LastCodeForkWorkspaceService["Service"]["fork"] = Effect.fn(
     "LastCodeForkWorkspaceService.fork",
   )(function* ({ command, projectId, worktree: { baseRef, branch }, projectCommands }) {
+    yield* threads.validateForkSource(command);
     const project = yield* projects.getById(projectId).pipe(
       Effect.mapError(
         () =>
@@ -71,7 +72,7 @@ const make = Effect.gen(function* () {
         message: "The source thread's project was not found.",
       });
     const { workspaceRoot: cwd } = project.value;
-    const taskPlan = yield* taskFolders.plan({ projectId: projectId }).pipe(
+    const taskPlan = yield* taskFolders.plan({ projectId }).pipe(
       Effect.mapError(
         (error) =>
           new ForkWorkspacePreparationError({

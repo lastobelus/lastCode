@@ -239,6 +239,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getThreadLinkMetadata: unused,
     ensureLegacyTranscript: unused,
     dispatch: unused,
+    validateForkSource: unused,
     setThreadParents: unused,
     deleteMany: unused,
     dispatchLaunch: unused,

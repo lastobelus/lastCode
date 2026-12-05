@@ -283,18 +283,25 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
     const sourceHead = yield* git.resolveCommit({ cwd: sourcePath, revision: "HEAD" });
     yield* fs.writeFileString(`${sourcePath}/local.txt`, "Source only");
 
+    let projectReads = 0;
     const projects = Layer.mock(ProjectService.ProjectService)({
       getById: (id) =>
-        Effect.succeedSome({
-          id,
-          title: "Fork workspace fixture",
-          workspaceRoot: folders.workspaceRoot,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-01-01T00:00:00.000Z",
-          updatedAt: "2026-01-01T00:00:00.000Z",
-          deletedAt: null,
-        }),
+        Effect.sync(() => {
+          projectReads += 1;
+        }).pipe(
+          Effect.andThen(
+            Effect.succeedSome({
+              id,
+              title: "Fork workspace fixture",
+              workspaceRoot: folders.workspaceRoot,
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: "2026-01-01T00:00:00.000Z",
+              updatedAt: "2026-01-01T00:00:00.000Z",
+              deletedAt: null,
+            }),
+          ),
+        ),
     });
     const preparation = Layer.mergeAll(
       layerTaskFoldersWithGit(folders),
@@ -389,9 +396,16 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
         code: "orchestration_error",
         message: expect.stringContaining("already exists"),
       });
+      const readsBeforeRejectedFork = projectReads;
+      const worktreesBeforeRejectedFork = yield* git.listWorktreePaths(cwd);
       expect(
         declaredFailure(yield* fork({ ...strategy, branch: "experiment/rejected" }, independentId)),
-      ).toMatchObject({ code: "orchestration_error" });
+      ).toMatchObject({
+        code: "orchestration_error",
+        message: expect.stringContaining("No stable source run"),
+      });
+      expect(projectReads).toBe(readsBeforeRejectedFork);
+      expect(yield* git.listWorktreePaths(cwd)).toEqual(worktreesBeforeRejectedFork);
 
       const hooks = `${cwd}/hooks`;
       yield* fs.makeDirectory(hooks);
