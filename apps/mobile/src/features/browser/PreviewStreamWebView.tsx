@@ -372,22 +372,26 @@ function PreviewStreamDocumentView({
     if (!active.current || failed.current) return;
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
   };
+  const controller = control?.controller;
+  const hasControl = controller === "you";
+  const takingControl = controller === "taking-control";
+  const dialog = control?.dialog;
   return (
     <View className="flex-1" style={{ backgroundColor: background }}>
       {/* With control, the bar's menu offers releasing it, so the row would only take space. */}
-      {!compact && control?.controller !== "you" ? (
+      {!compact && !hasControl ? (
         <View className="flex-row items-center justify-between gap-2 border-b border-secondary-border px-3 py-2">
           <AppText className="text-xs text-foreground-muted">
             {previewStreamControlLabel(control, messages)}
           </AppText>
           {control?.canOperate ? (
             <Button
-              label={control.controller === "taking-control" ? gt`Cancel` : gt`Take control`}
+              label={takingControl ? gt`Cancel` : gt`Take control`}
               tone="secondary"
-              disabled={control.controller === "another-viewer"}
+              disabled={controller === "another-viewer"}
               onPress={() =>
                 command({
-                  type: control.controller === "taking-control" ? "releaseControl" : "takeControl",
+                  type: takingControl ? "releaseControl" : "takeControl",
                 })
               }
             />
@@ -496,7 +500,7 @@ function PreviewStreamDocumentView({
           </View>
         ) : null}
       </View>
-      {!compact && fileChooser && control?.controller === "you" ? (
+      {!compact && fileChooser && hasControl ? (
         <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
           <AppText className="text-sm text-secondary-foreground">
             {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
@@ -511,7 +515,7 @@ function PreviewStreamDocumentView({
           </View>
         </View>
       ) : null}
-      {!compact && selectMenu && control?.controller === "you" ? (
+      {!compact && selectMenu && hasControl ? (
         <Sheet
           key={selectMenu.id}
           title={gt`Choose an option`}
@@ -545,12 +549,12 @@ function PreviewStreamDocumentView({
           />
         </Sheet>
       ) : null}
-      {!compact && control?.dialog ? (
+      {!compact && dialog ? (
         <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">{control.dialog.message}</AppText>
-          {control.controller === "you" || control.controller === "taking-control" ? (
+          <AppText className="text-sm text-secondary-foreground">{dialog.message}</AppText>
+          {hasControl || takingControl ? (
             <>
-              {control.dialog.type === "prompt" ? (
+              {dialog.type === "prompt" ? (
                 <TextInput
                   accessibilityLabel={gt`Dialog response`}
                   className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
@@ -560,7 +564,7 @@ function PreviewStreamDocumentView({
                   onChangeText={setPromptText}
                 />
               ) : null}
-              {control.dialog.type === "auth" ? (
+              {dialog.type === "auth" ? (
                 <>
                   <TextInput
                     accessibilityLabel={gt`Username`}
@@ -595,7 +599,7 @@ function PreviewStreamDocumentView({
                     command({
                       type: "dialog",
                       accept: false,
-                      authChallengeId: control.dialog?.authChallengeId,
+                      authChallengeId: dialog.authChallengeId,
                     })
                   }
                 />
@@ -606,10 +610,10 @@ function PreviewStreamDocumentView({
                     command({
                       type: "dialog",
                       accept: true,
-                      ...(control.dialog?.type === "prompt" ? { promptText } : {}),
-                      ...(control.dialog?.type === "auth"
+                      ...(dialog.type === "prompt" ? { promptText } : {}),
+                      ...(dialog.type === "auth"
                         ? {
-                            authChallengeId: control.dialog.authChallengeId,
+                            authChallengeId: dialog.authChallengeId,
                             username: promptText,
                             password,
                           }
