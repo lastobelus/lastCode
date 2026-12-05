@@ -99,7 +99,11 @@ import {
 } from "./binaryPreviewProtocol";
 import type { TextPreviewResult } from "./largeTextProtocol";
 import type { ReactElement } from "react";
-import type { OfficeWorkerRequest, OfficeWorkerResult } from "./officePreviewProtocol";
+import type {
+  NotebookCell,
+  OfficeWorkerRequest,
+  OfficeWorkerResult,
+} from "./officePreviewProtocol";
 import { previewErrorText } from "./previewFailureMessages";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -135,6 +139,44 @@ function paxAttributes(values: Record<string, string>) {
     return text;
   };
   return utf8(Object.entries(values).map(record).join(""));
+}
+
+// A 2 x 1 WhiteIsZero TIFF with one or two samples per pixel, whose SubIFDs and ExifIFD pointers
+// use TIFF type 13. `exifEntry` is the byte offset of the ExifIFD pointer's directory entry.
+function whiteIsZeroTiff(pixels: number[]) {
+  const samples = pixels.length / 2;
+  const start = samples === 2 ? 170 : 158;
+  const exif = start + pixels.length;
+  const tags = [
+    [256, 2],
+    [257, 1],
+    [258, 8],
+    [259, 1],
+    [262, 0],
+    [273, start],
+    [277, samples],
+    [278, 1],
+    [279, pixels.length],
+    [284, 1],
+    [330, 0, 13],
+    ...(samples === 2 ? [[338, 2]] : []),
+    [34665, exif, 13],
+  ];
+  const bytes = new ArrayBuffer(exif + 8);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, value, type = 4], index) => {
+    const offset = 10 + index * 12;
+    view.setUint16(offset, tag!, true);
+    view.setUint16(offset + 2, type, true);
+    view.setUint32(offset + 4, 1, true);
+    view.setUint32(offset + 8, value!, true);
+  });
+  new Uint8Array(bytes, start).set(pixels);
+  return { bytes, exifEntry: 10 + (tags.length - 1) * 12 };
 }
 
 // A blob URL revoked when its `using` scope ends, after any screen declared later unmounts.
@@ -238,6 +280,36 @@ const scrollAxis = (target: Element, axis: "scrollTop" | "scrollLeft", value: nu
     target[axis] = value;
     target.dispatchEvent(new Event("scroll", { bubbles: true }));
   });
+
+// Stubs Worker to record each text preview worker and when it finishes indexing its file.
+function recordTextWorkers() {
+  const workers: Worker[] = [];
+  const indexed: Promise<void>[] = [];
+  const stub = stubGlobal(
+    "Worker",
+    class extends Worker {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        workers.push(this);
+        indexed.push(
+          new Promise((resolve) =>
+            this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
+              if (event.data.type === "meta" && event.data.complete) resolve();
+            }),
+          ),
+        );
+      }
+    },
+  );
+  return Object.assign(stub, { workers, indexed });
+}
+
+function grantAssetUrl(
+  url: string,
+  grant: { expiresAt?: number; fileRevision?: string; waiting?: boolean } = {},
+) {
+  assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt: 0, ...grant });
+}
 
 // Real worker imports and WASM initialization can exceed waitFor's default second
 // when the full browser project runs concurrently on CI.
@@ -715,39 +787,7 @@ describe("bounded binary previews", () => {
       { pixels: [0, 255], expected: [255, 255, 255, 255, 0, 0, 0, 255] },
       { pixels: [0, 255, 255, 0], expected: [255, 255, 255, 255, 0, 0, 0, 0] },
     ]) {
-      const samples = pixels.length / 2;
-      const start = samples === 2 ? 170 : 158;
-      const exif = start + pixels.length;
-      const tags = [
-        [256, 2],
-        [257, 1],
-        [258, 8],
-        [259, 1],
-        [262, 0],
-        [273, start],
-        [277, samples],
-        [278, 1],
-        [279, pixels.length],
-        [284, 1],
-        [330, 0, 13],
-        ...(samples === 2 ? [[338, 2]] : []),
-        [34665, exif, 13],
-      ];
-      exifEntry = 10 + (tags.length - 1) * 12;
-      bytes = new ArrayBuffer(exif + 8);
-      const view = new DataView(bytes);
-      view.setUint16(0, 0x4949);
-      view.setUint16(2, 42, true);
-      view.setUint32(4, 8, true);
-      view.setUint16(8, tags.length, true);
-      tags.forEach(([tag, value, type = 4], index) => {
-        const offset = 10 + index * 12;
-        view.setUint16(offset, tag!, true);
-        view.setUint16(offset + 2, type, true);
-        view.setUint32(offset + 4, 1, true);
-        view.setUint32(offset + 8, value!, true);
-      });
-      new Uint8Array(bytes, start).set(pixels);
+      ({ bytes, exifEntry } = whiteIsZeroTiff(pixels));
       using tiff = objectUrl([bytes]);
       const blob = await decodeImagePreview(tiff.url, false, new AbortController().signal);
       const bitmap = await createImageBitmap(blob);
@@ -827,24 +867,8 @@ describe("large text preview recovery", () => {
     const { WorkspaceLargeTextPreview } = await import("./FilePreviewPanel");
     using original = objectUrl(["original\n".repeat(1000)]);
     using changed = objectUrl(["changed\n".repeat(1000)]);
-    const workers: Worker[] = [];
-    const indexed: Promise<void>[] = [];
-    using _worker = stubGlobal(
-      "Worker",
-      class extends Worker {
-        constructor(...args: ConstructorParameters<typeof Worker>) {
-          super(...args);
-          workers.push(this);
-          indexed.push(
-            new Promise((resolve) =>
-              this.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
-                if (event.data.type === "meta" && event.data.complete) resolve();
-              }),
-            ),
-          );
-        }
-      },
-    );
+    using textWorkers = recordTextWorkers();
+    const { workers, indexed } = textWorkers;
     const preview = (mutation: string, key = 0) => (
       <div style={{ display: "flex", flexDirection: "column", height: 400, width: 600 }}>
         <WorkspaceLargeTextPreview
@@ -882,6 +906,12 @@ describe("large text preview recovery", () => {
     // A cold worker can take longer than waitFor allows to load and index on CI.
     await indexed[0];
     await waitForText(screen, "1,000 lines");
+    // The prefetched first screen paints before the worker starts, so wait for the worker itself.
+    const expectReload = async (element: ReactElement, workerCount: number, text: string) => {
+      await screen.rerender(element);
+      await vi.waitFor(() => expect(workers).toHaveLength(workerCount));
+      await waitForText(screen, text);
+    };
     const viewport = scrollViewport(screen);
     await wheel(viewport, 250);
     await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
@@ -892,17 +922,10 @@ describe("large text preview recovery", () => {
     expect(viewport.scrollTop).toBe(scrollTop);
     expect(workers).toHaveLength(1);
     state(`${changed.url}#updated`, "two");
-    await screen.rerender(preview("file-edit"));
-    // The prefetched first screen paints before the worker starts, so wait for the worker itself.
-    await vi.waitFor(() => expect(workers).toHaveLength(2));
-    await waitForText(screen, "changed");
-    await screen.rerender(preview("file-edit", 1));
-    await vi.waitFor(() => expect(workers).toHaveLength(3));
-    await waitForText(screen, "changed");
+    await expectReload(preview("file-edit"), 2, "changed");
+    await expectReload(preview("file-edit", 1), 3, "changed");
     state(`${original.url}#legacy`);
-    await screen.rerender(preview("legacy-edit", 1));
-    await vi.waitFor(() => expect(workers).toHaveLength(4));
-    await waitForText(screen, "original");
+    await expectReload(preview("legacy-edit", 1), 4, "original");
     assetUrlState.mockReturnValue({ _tag: "Failure" });
     await screen.rerender(preview("legacy-edit", 1));
     expect(screen.container.textContent).toContain("Unable to load file preview.");
@@ -1925,84 +1948,70 @@ it("toggles a Mermaid attachment between diagram and source through the lazy pre
   expect(screen.container.querySelector('[role="alert"]')).toBeNull();
 });
 
-it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
+// Builds WorkspaceBrowserPreview elements for a file seen by a thread of the "/repo" workspace.
+async function workspaceBrowserPreview(threadId = "test") {
   const { WorkspaceBrowserPreview } = await import("./WorkspaceBrowserPreview");
+  const environmentId = EnvironmentId.make("test");
+  return (props: {
+    absolutePath: string;
+    title: string;
+    revision: number;
+    workspaceMutationId?: string | null;
+  }) => (
+    <WorkspaceBrowserPreview
+      environmentId={environmentId}
+      threadRef={{ environmentId, threadId: ThreadId.make(threadId) }}
+      draft={false}
+      workspaceRoot="/repo"
+      {...props}
+    />
+  );
+}
+
+it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
+  const workspacePreview = await workspaceBrowserPreview();
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
   using originalPdf = objectUrl(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   using editedPdf = objectUrl(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
   const original = originalPdf.url;
   const edited = editedPdf.url;
-  const preview = (mutation: string) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/planning.pdf"
-      title="Planning PDF"
-      revision={0}
-      workspaceMutationId={mutation}
-    />
-  );
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: `${original}#initial`,
-    expiresAt: 0,
-    fileRevision: "one",
-  });
+  const preview = (mutation: string) =>
+    workspacePreview({
+      absolutePath: "/repo/planning.pdf",
+      title: "Planning PDF",
+      revision: 0,
+      workspaceMutationId: mutation,
+    });
+  grantAssetUrl(`${original}#initial`, { fileRevision: "one" });
   await using screen = await render(preview("first"));
   const opened = screen.container.querySelector("iframe");
   expect(opened?.src.startsWith(original)).toBe(true);
 
   // An agent command renews the signed URL but leaves the file alone.
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: `${original}#renewed`,
-    expiresAt: 0,
-    fileRevision: "one",
-  });
+  grantAssetUrl(`${original}#renewed`, { fileRevision: "one" });
   await screen.rerender(preview("second"));
   expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
   expect(screen.container.querySelector("iframe")).toBe(opened);
 
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: edited,
-    expiresAt: 0,
-    fileRevision: "two",
-  });
+  grantAssetUrl(edited, { fileRevision: "two" });
   await screen.rerender(preview("third"));
   const reloaded = screen.container.querySelector("iframe");
   expect(reloaded).not.toBe(opened);
   expect(reloaded?.src.startsWith(edited)).toBe(true);
 
   // Servers without revisions hold the preview back until a fresh grant arrives.
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: `${edited}#stale`,
-    expiresAt: 0,
-    waiting: true,
-  });
+  grantAssetUrl(`${edited}#stale`, { waiting: true });
   await screen.rerender(preview("fourth"));
   expect(screen.container.querySelector("iframe")).toBeNull();
-  assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
+  grantAssetUrl(original);
   await screen.rerender(preview("fourth"));
   expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
 });
 
 it("loads an edited HTML file outside the workspace from a renewed URL", async () => {
-  const { WorkspaceBrowserPreview } = await import("./WorkspaceBrowserPreview");
-  const preview = (revision: number) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/tmp/report.html"
-      title="Report"
-      revision={revision}
-    />
-  );
+  const workspacePreview = await workspaceBrowserPreview();
+  const preview = (revision: number) =>
+    workspacePreview({ absolutePath: "/tmp/report.html", title: "Report", revision });
   refresh.mockReset().mockResolvedValue("data:text/html,original");
   await using screen = await render(preview(0));
   const opened = screen.container.querySelector("iframe");
@@ -2026,21 +2035,16 @@ it("loads an edited HTML file outside the workspace from a renewed URL", async (
 });
 
 it("keeps a workspace HTML reading session across commands and refreshes on explicit reload", async () => {
-  const { WorkspaceBrowserPreview } = await import("./WorkspaceBrowserPreview");
-  const preview = (mutation: string, revision = 0) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/report.html"
-      title="Report"
-      revision={revision}
-      workspaceMutationId={mutation}
-    />
-  );
+  const workspacePreview = await workspaceBrowserPreview();
+  const preview = (mutation: string, revision = 0) =>
+    workspacePreview({
+      absolutePath: "/repo/report.html",
+      title: "Report",
+      revision,
+      workspaceMutationId: mutation,
+    });
   const minted = (url: string, fileRevision: string, expiresAt: number) =>
-    assetUrlState.mockReturnValue({ _tag: "Success", url, expiresAt, fileRevision });
+    grantAssetUrl(url, { expiresAt, fileRevision });
   const shownSrc = (screen: Screen) =>
     screen.container.querySelector("iframe")?.getAttribute("src");
   const expiresAt = 60 * 60_000;
@@ -2126,31 +2130,22 @@ function nextPdfLoad() {
 }
 
 it("retries a failed workspace PDF with a URL renewed after the retry", async () => {
-  const { WorkspaceBrowserPreview } = await import("./WorkspaceBrowserPreview");
+  const workspacePreview = await workspaceBrowserPreview("pdf-renewal");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   const expired = URL.createObjectURL(planningPdf());
   URL.revokeObjectURL(expired);
   using renewed = objectUrl(planningPdf());
   const preview = (src: string, revision: number) => {
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${src}#preview`,
+    grantAssetUrl(`${src}#preview`, {
       fileRevision: "same-file",
       expiresAt: Number.MAX_SAFE_INTEGER,
     });
-    const environmentId = EnvironmentId.make("test");
-    return (
-      <WorkspaceBrowserPreview
-        environmentId={environmentId}
-        threadRef={{ environmentId, threadId: ThreadId.make("pdf-renewal") }}
-        draft={false}
-        absolutePath="/repo/planning.pdf"
-        workspaceRoot="/repo"
-        title="Planning PDF"
-        workspaceMutationId={null}
-        revision={revision}
-      />
-    );
+    return workspacePreview({
+      absolutePath: "/repo/planning.pdf",
+      title: "Planning PDF",
+      workspaceMutationId: null,
+      revision,
+    });
   };
   await using screen = await render(preview(expired, 0));
   const retry = screen.getByRole("button", { name: "Try again", exact: true });
@@ -2164,7 +2159,6 @@ it("retries a failed workspace PDF with a URL renewed after the retry", async ()
 it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it", async () => {
   assetUrlState.mockReset();
   pdfOpens.length = 0;
-  const { WorkspaceBrowserPreview } = await import("./WorkspaceBrowserPreview");
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
   using originalPdf = objectUrl(planningPdf());
   // A taller first page moves page 2, so only a page-relative restore lands on the same spot.
@@ -2173,6 +2167,7 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   );
   const original = originalPdf.url;
   const updated = updatedPdf.url;
+  const workspacePreview = await workspaceBrowserPreview(original);
   const preview = (src: string, mutation: string, path = "/repo/planning.pdf") => {
     assetUrlState.mockReturnValue({
       _tag: "Success",
@@ -2181,19 +2176,12 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
     });
     return (
       <div className="flex h-[600px] w-[320px]">
-        <WorkspaceBrowserPreview
-          environmentId={EnvironmentId.make("test")}
-          threadRef={{
-            environmentId: EnvironmentId.make("test"),
-            threadId: ThreadId.make(original),
-          }}
-          draft={false}
-          absolutePath={path}
-          workspaceRoot="/repo"
-          title="Planning PDF"
-          revision={0}
-          workspaceMutationId={mutation}
-        />
+        {workspacePreview({
+          absolutePath: path,
+          title: "Planning PDF",
+          revision: 0,
+          workspaceMutationId: mutation,
+        })}
       </div>
     );
   };
@@ -2326,14 +2314,13 @@ it.each([
 });
 
 it.each(["odt", "odp", "rtf"] as const)("preserves rendered %s spaces and tabs", async (kind) => {
-  const archive = new JSZip().file(
-    "content.xml",
-    `<office:document>${kind === "odt" ? "<office:text>" : "<draw:page>"}<text:p>A<text:s text:c="3"/>B<text:tab/>C</text:p>${kind === "odt" ? "</office:text>" : "</draw:page>"}</office:document>`,
-  );
+  const page = kind === "odt" ? "office:text" : "draw:page";
   const bytes =
     kind === "rtf"
-      ? new TextEncoder().encode(String.raw`{\rtf1\ansi A\tab B  C}`).buffer
-      : await archive.generateAsync({ type: "arraybuffer" });
+      ? utf8(String.raw`{\rtf1\ansi A\tab B  C}`).buffer
+      : await zipOf({
+          "content.xml": `<office:document><${page}><text:p>A<text:s text:c="3"/>B<text:tab/>C</text:p></${page}></office:document>`,
+        }).generateAsync({ type: "arraybuffer" });
   using worker = officeWorker();
   const result = await officeWorkerReply(worker, { type: "open", kind, bytes }, [bytes]);
   if (result.type !== "document") throw new Error("Expected document");
@@ -2374,59 +2361,68 @@ function officeWorkerReply(
   return response;
 }
 
-it.each(["rtf", "epub", "ods"] as const)(
-  "preserves %s document text through the worker and attachment viewer",
-  async (kind) => {
-    const archive = new JSZip();
-    if (kind === "epub") {
-      archive.file(
-        "META-INF/container.xml",
-        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-      );
-      archive.file(
-        "book.opf",
-        '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
-      );
-      archive.file(
-        "chapter.xhtml",
-        "<html><head><title>Handbook</title></head><body><p>first<br/>second<br/>third</p><hr/></body></html>",
-      );
-    } else if (kind === "ods") {
-      archive.file(
-        "content.xml",
+const SINGLE_CHAPTER_EPUB = {
+  "META-INF/container.xml":
+    '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+  "book.opf":
+    '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
+};
+
+function zipOf(files: Record<string, string | ArrayBuffer | Uint8Array>) {
+  const archive = new JSZip();
+  for (const [path, content] of Object.entries(files)) archive.file(path, content);
+  return archive;
+}
+
+function openDocumentFile(contentXml: string) {
+  return zipOf({ "content.xml": contentXml }).generateAsync({ type: "blob" });
+}
+
+const expectDocumentFrame = (screen: Screen, kind: string, text: string) =>
+  expect
+    .element(screen.getByTitle(new RegExp(`^report\\.${kind}: `)), { timeout: 10_000 })
+    .toHaveAttribute("srcdoc", expect.stringContaining(text));
+
+// Each format's file, what the conversion worker returns for it, and what the viewer then shows.
+const DOCUMENT_TEXT_CASES = {
+  rtf: {
+    file: async () =>
+      new Blob([
+        String.raw`{\rtf1\ansi 10\endash 20 \emdash \bullet \lquote a\rquote \ldblquote b\rdblquote\par Name\cell Value\cell\row 12\cell 34\cell\row{\*\private hidden\endash\cell\row}Unicode:\u8211\endash end}`,
+      ]),
+    converted: (result) => {
+      expect(result.type).toBe("document");
+      if (result.type !== "document") throw new Error("Expected document");
+      const body = new DOMParser().parseFromString(result.pages[0]!.html, "text/html").body;
+      expect(body.textContent).toContain("10–20 —•‘a’“b”");
+      expect(body.textContent).toContain("Name\tValue\t12\t34\t");
+      expect(body.textContent).toContain("Unicode:–end");
+      expect(body.textContent).not.toContain("hidden");
+      expect(body.querySelectorAll("br")).toHaveLength(3);
+    },
+    shown: (screen) => expectDocumentFrame(screen, "rtf", "10–20"),
+  },
+  epub: {
+    file: () =>
+      zipOf({
+        ...SINGLE_CHAPTER_EPUB,
+        "chapter.xhtml":
+          "<html><head><title>Handbook</title></head><body><p>first<br/>second<br/>third</p><hr/></body></html>",
+      }).generateAsync({ type: "blob" }),
+    converted: () => {},
+    shown: (screen) => expectDocumentFrame(screen, "epub", "first<br>second<br>third"),
+  },
+  ods: {
+    file: () =>
+      openDocumentFile(
         '<office:document><table:table table:name="Forecast"><table:table-row><table:table-cell><text:p>North<office:annotation><text:p>nested note</text:p></office:annotation></text:p><office:annotation><text:p>private note</text:p></office:annotation></table:table-cell><table:table-cell office:value="150"><office:annotation><text:p>revised from 120</text:p></office:annotation></table:table-cell><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row table:number-rows-repeated="1048570"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:document>',
-      );
-    }
-    const file =
-      kind === "rtf"
-        ? new Blob([
-            String.raw`{\rtf1\ansi 10\endash 20 \emdash \bullet \lquote a\rquote \ldblquote b\rdblquote\par Name\cell Value\cell\row 12\cell 34\cell\row{\*\private hidden\endash\cell\row}Unicode:\u8211\endash end}`,
-          ])
-        : await archive.generateAsync({ type: "blob" });
-    const bytes = await file.arrayBuffer();
-    {
-      using worker = officeWorker();
-      const result = await officeWorkerReply(worker, { type: "open", kind, bytes }, [bytes]);
-      if (kind === "ods") {
-        expect(result.type).toBe("ods");
-        if (result.type !== "ods") throw new Error("Expected spreadsheet");
-        expect(result.sheets[0]!.rows).toEqual([["North", "150"]]);
-      } else if (kind !== "epub") {
-        expect(result.type).toBe("document");
-        if (result.type !== "document") throw new Error("Expected document");
-        const body = new DOMParser().parseFromString(result.pages[0]!.html, "text/html").body;
-        expect(body.textContent).toContain("10–20 —•‘a’“b”");
-        expect(body.textContent).toContain("Name\tValue\t12\t34\t");
-        expect(body.textContent).toContain("Unicode:–end");
-        expect(body.textContent).not.toContain("hidden");
-        expect(body.querySelectorAll("br")).toHaveLength(3);
-      }
-    }
-    await using screen = await render(
-      sized(fileAttachment(`report.${kind}`, file, "application/octet-stream")),
-    );
-    // The viewer runs its own conversion worker behind lazy chunks.
-    if (kind === "ods") {
+      ),
+    converted: (result) => {
+      expect(result.type).toBe("ods");
+      if (result.type !== "ods") throw new Error("Expected spreadsheet");
+      expect(result.sheets[0]!.rows).toEqual([["North", "150"]]);
+    },
+    shown: async (screen) => {
       await expect
         .element(screen.getByRole("cell", { name: "North", exact: true }), { timeout: 10_000 })
         .toBeInTheDocument();
@@ -2435,25 +2431,40 @@ it.each(["rtf", "epub", "ods"] as const)(
       expect(screen.container.textContent).not.toContain("private note");
       expect(screen.container.textContent).toContain("1 row · 2 columns");
       expect(screen.container.textContent).not.toContain("Limited to 500");
-    } else {
-      await expect
-        .element(screen.getByTitle(new RegExp(`^report\\.${kind}: `)), { timeout: 10_000 })
-        .toHaveAttribute(
-          "srcdoc",
-          expect.stringContaining(kind === "rtf" ? "10–20" : "first<br>second<br>third"),
-        );
+    },
+  },
+} satisfies Record<
+  "rtf" | "epub" | "ods",
+  {
+    file: () => Promise<Blob>;
+    converted: (result: OfficeWorkerResult) => void;
+    shown: (screen: Screen) => Promise<void>;
+  }
+>;
+
+it.each(["rtf", "epub", "ods"] as const)(
+  "preserves %s document text through the worker and attachment viewer",
+  async (kind) => {
+    const { file, converted, shown } = DOCUMENT_TEXT_CASES[kind];
+    const upload = await file();
+    const bytes = await upload.arrayBuffer();
+    {
+      using worker = officeWorker();
+      converted(await officeWorkerReply(worker, { type: "open", kind, bytes }, [bytes]));
     }
+    await using screen = await render(
+      sized(fileAttachment(`report.${kind}`, upload, "application/octet-stream")),
+    );
+    // The viewer runs its own conversion worker behind lazy chunks.
+    await shown(screen);
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   },
 );
 
 it("does not call an OpenDocument sheet empty when its values are beyond the column limit", async () => {
-  const file = await new JSZip()
-    .file(
-      "content.xml",
-      '<office:document><table:table table:name="Shipments"><table:table-row><table:table-cell table:number-columns-repeated="50"/><table:table-cell office:value-type="string"><text:p>Final shipment</text:p></table:table-cell></table:table-row></table:table></office:document>',
-    )
-    .generateAsync({ type: "blob" });
+  const file = await openDocumentFile(
+    '<office:document><table:table table:name="Shipments"><table:table-row><table:table-cell table:number-columns-repeated="50"/><table:table-cell office:value-type="string"><text:p>Final shipment</text:p></table:table-cell></table:table-row></table:table></office:document>',
+  );
   await using screen = await render(
     sized(fileAttachment("shipments.ods", file, "application/octet-stream")),
   );
@@ -2471,9 +2482,9 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
       (_, row) =>
         `<table:table-row><table:table-cell><text:p>${name} ${row}</text:p></table:table-cell></table:table-row>`,
     ).join("")}</table:table>`;
-  const file = await new JSZip()
-    .file("content.xml", `<office:document>${table("A")}${table("B")}</office:document>`)
-    .generateAsync({ type: "blob" });
+  const file = await openDocumentFile(
+    `<office:document>${table("A")}${table("B")}</office:document>`,
+  );
   await using screen = await render(
     <PreviewPositionKey value="book.ods">
       {sized(fileAttachment("book.ods", file, "application/octet-stream"))}
@@ -2507,9 +2518,9 @@ it("opens each spreadsheet sheet at its own reading position", async () => {
 it("labels a blank OpenDocument sheet name with its numbered fallback", async () => {
   const sheet = (name: string) =>
     `<table:table table:name="${name}"><table:table-row><table:table-cell><text:p>${name}</text:p></table:table-cell></table:table-row></table:table>`;
-  const file = await new JSZip()
-    .file("content.xml", `<office:document>${sheet("   ")}${sheet("Second")}</office:document>`)
-    .generateAsync({ type: "blob" });
+  const file = await openDocumentFile(
+    `<office:document>${sheet("   ")}${sheet("Second")}</office:document>`,
+  );
   await using screen = await render(
     sized(fileAttachment("book.ods", file, "application/octet-stream")),
   );
@@ -2522,12 +2533,9 @@ it("labels a blank OpenDocument sheet name with its numbered fallback", async ()
 });
 
 it("labels a blank OpenDocument slide name with its numbered fallback", async () => {
-  const file = await new JSZip()
-    .file(
-      "content.xml",
-      '<office:document><draw:page draw:name="   "><text:p>Intro</text:p></draw:page></office:document>',
-    )
-    .generateAsync({ type: "blob" });
+  const file = await openDocumentFile(
+    '<office:document><draw:page draw:name="   "><text:p>Intro</text:p></draw:page></office:document>',
+  );
   await using screen = await render(
     sized(fileAttachment("deck.odp", file, "application/octet-stream")),
   );
@@ -2537,12 +2545,10 @@ it("labels a blank OpenDocument slide name with its numbered fallback", async ()
   );
 });
 
-it("renders EPUB publisher styles and follows an anchored link to a fixed-layout section", async () => {
-  const archive = new JSZip()
-    .file("META-INF/container.xml", '<container><rootfile full-path="OPS/book.opf"/></container>')
-    .file(
-      "OPS/book.opf",
-      `<package xmlns="http://www.idpf.org/2007/opf">
+// A reflowable front section, a fixed-layout art page and an SVG spine item with linked styles.
+const ILLUSTRATED_EPUB = {
+  "META-INF/container.xml": '<container><rootfile full-path="OPS/book.opf"/></container>',
+  "OPS/book.opf": `<package xmlns="http://www.idpf.org/2007/opf">
       <manifest>
         <item id="front" href="front.xhtml" media-type="application/xhtml+xml"/>
         <item id="art" href="art.xhtml" media-type="application/xhtml+xml"/>
@@ -2554,16 +2560,10 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
         <itemref idref="poster"/>
       </spine>
     </package>`,
-    )
-    .file(
-      "OPS/nav.xhtml",
-      `<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
+  "OPS/nav.xhtml": `<html xmlns:epub="http://www.idpf.org/2007/ops"><body>
       <nav epub:type="toc"><ol><li><a href="art.xhtml#figure">Illustration</a></li></ol></nav>
     </body></html>`,
-    )
-    .file(
-      "OPS/front.xhtml",
-      `<!DOCTYPE html []><html xmlns:epub="http://www.idpf.org/2007/ops"><head>
+  "OPS/front.xhtml": `<!DOCTYPE html []><html xmlns:epub="http://www.idpf.org/2007/ops"><head>
       <link rel="stylesheet" href="styles/book.css"/>
     </head><body dir="rtl"><section epub:type="chapter">
       <p id="opening"><span id="pagebreak"/>Opening</p><pre>
@@ -2593,18 +2593,12 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
       </svg>
       <style>#swatch { fill: blue; }</style>
     </section></body></html>`,
-    )
-    .file(
-      "OPS/styles/book.css",
-      `@import "accent.css";
+  "OPS/styles/book.css": `@import "accent.css";
       @namespace epub "http://www.idpf.org/2007/ops";
       section[epub|type="chapter"] { background-image: url("../illustration.svg"); }
       #opening { background-image: url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg=="); }`,
-    )
-    .file("OPS/styles/accent.css", "\uFEFF#opening { color: rgb(30, 45, 60); }")
-    .file(
-      "OPS/illustration.svg",
-      `<?xml-stylesheet href="styles/poster.css" type="text/css"?>
+  "OPS/styles/accent.css": "\uFEFF#opening { color: rgb(30, 45, 60); }",
+  "OPS/illustration.svg": `<?xml-stylesheet href="styles/poster.css" type="text/css"?>
         <svg xmlns="http://www.w3.org/2000/svg" xmlns:epub="http://www.idpf.org/2007/ops" epub:type="figure" viewBox="0 0 200 100">
           <defs><marker id="arrow" viewBox="0 0 10 10" refX="10" refY="5" orient="auto">
             <path d="M 0 0 L 10 5 L 0 10 z" />
@@ -2612,15 +2606,93 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
           <rect id="poster" epub:type="cover-image" width="200" height="100"/>
           <line x1="10" y1="10" x2="100" y2="10" stroke="black" marker-end="url(#arrow)"/>
         </svg>`,
-    )
-    .file("OPS/styles/poster.css", "#poster { fill: rgb(230, 200, 12); }")
-    .file(
-      "OPS/art.xhtml",
-      `<html><head><meta name="viewport" content="width=1000,height=500"/><base href="https://publisher.example/edition/"/></head>
+  "OPS/styles/poster.css": "#poster { fill: rgb(230, 200, 12); }",
+  "OPS/art.xhtml": `<html><head><meta name="viewport" content="width=1000,height=500"/><base href="https://publisher.example/edition/"/></head>
       <body><svg xmlns="http://www.w3.org/2000/svg" id="figure" viewBox="0 0 200 100"><rect width="200" height="100" fill="gold"/></svg>
       <a href="/illustrations">More illustrations</a></body></html>`,
-    );
-  const file = await archive.generateAsync({ type: "blob" });
+};
+
+// Front matter text, nested links and the borderless table keep their markup.
+function expectEpubFrontMatter(doc: Document | null | undefined) {
+  expect(doc?.querySelector("pre")?.textContent).toBe("\n      npm test");
+  expect(doc?.getElementById("pagebreak")?.textContent).toBe("");
+  const caption = doc?.querySelector("#caption > a");
+  expect(caption?.textContent).toBe("Figure See table for details.");
+  expect(caption?.querySelector("big")?.textContent).toBe("Figure");
+  expect(caption?.querySelector("a")?.getAttribute("data-epub-anchor")).toBe("figure");
+  expect(doc?.querySelector('a[href="#"][aria-disabled="true"]')?.textContent).toBe("Legacy link");
+  const table = doc?.querySelector("table");
+  const cell = table?.querySelector("td");
+  expect(table?.querySelector(":scope > tr > td")).toBe(cell);
+  expect(doc!.defaultView!.getComputedStyle(table!).borderSpacing).toBe("0px");
+  const cellStyle = doc!.defaultView!.getComputedStyle(cell!);
+  expect(cellStyle.paddingTop).toBe("0px");
+  expect(cellStyle.textAlign).toMatch(/center$/);
+  expect(cellStyle.verticalAlign).toBe("top");
+}
+
+// MathML stays in its namespace and mfenced expands to visible operators.
+function expectEpubMath(doc: Document | null | undefined) {
+  expect(doc?.querySelector("mfrac")?.namespaceURI).toBe("http://www.w3.org/1998/Math/MathML");
+  expect(
+    Array.from(doc?.querySelectorAll("#interval mo") ?? [], (operator) => operator.textContent),
+  ).toEqual(["[", ";", ";", "]"]);
+  const tupleFences = Array.from(doc?.querySelectorAll("#tuple > mo") ?? []);
+  expect(tupleFences.map((operator) => operator.textContent)).toEqual(["⟨", "⟩"]);
+  for (const fence of tupleFences) expect(fence.getBoundingClientRect().width).toBeGreaterThan(0);
+}
+
+// Media stops autoplaying and objects become their image or fallback content.
+function expectEpubEmbeds(doc: Document | null | undefined) {
+  const videos = doc?.querySelectorAll("video");
+  expect(videos?.[0]?.getAttribute("preload")).toBeNull();
+  expect(videos?.[0]?.autoplay).toBe(false);
+  expect(videos?.[1]?.preload).toBe("metadata");
+  expect(doc?.querySelector("object")).toBeNull();
+  expect(doc?.querySelector("#object-fallback")?.textContent).toBe("Fallback text");
+  const illustration = doc?.querySelector<HTMLImageElement>("img#illustrated-object");
+  expect(illustration?.alt).toBe("Illustration");
+  expect(illustration?.naturalWidth).toBeGreaterThan(0);
+}
+
+// Forms keep their values but cannot submit or take focus.
+function expectEpubWorkbook(doc: Document | null | undefined) {
+  const workbook = doc?.querySelector<HTMLFormElement>("#workbook");
+  expect(workbook?.querySelector("legend")?.textContent).toBe("Worksheet");
+  expect(workbook?.hasAttribute("action")).toBe(false);
+  expect(workbook?.hasAttribute("onsubmit")).toBe(false);
+  const answer = workbook?.querySelector<HTMLInputElement>("#answer");
+  expect(answer?.labels?.[0]?.textContent).toBe("Answer");
+  expect(answer?.checked).toBe(true);
+  expect(answer?.autofocus).toBe(false);
+  expect(workbook?.querySelector("textarea")?.value).toBe("\nExample");
+  expect(workbook?.querySelector("select")?.value).toBe("Second");
+  expect(workbook?.querySelector("button")?.hasAttribute("formaction")).toBe(false);
+  expect(workbook?.querySelector<HTMLInputElement>('input[type="image"]')?.src).toMatch(/^blob:/);
+  expect(workbook?.querySelector("meter")?.value).toBe(75);
+  expect(
+    workbook?.querySelectorAll(
+      "input:disabled, textarea:disabled, select:disabled, button:disabled",
+    ),
+  ).toHaveLength(5);
+}
+
+// External links are inert, and publisher and imported styles apply with local resources.
+function expectEpubLinksAndStyles(doc: Document | null | undefined) {
+  expect(doc?.querySelector('a[data-epub-external][href="#"]')?.textContent).toBe("External");
+  expect(
+    doc?.querySelector('a[href="https://example.invalid/"],a[href^="javascript:"]'),
+  ).toBeNull();
+  const style = (selector: string) =>
+    doc!.defaultView!.getComputedStyle(doc!.querySelector(selector)!);
+  expect(style("#opening").color).toBe("rgb(30, 45, 60)");
+  expect(style("#opening").backgroundImage).toContain("blob:");
+  expect(style("#swatch").fill).toBe("rgb(0, 0, 255)");
+  expect(style("section").backgroundImage).toContain("blob:");
+}
+
+it("renders EPUB publisher styles and follows an anchored link to a fixed-layout section", async () => {
+  const file = await zipOf(ILLUSTRATED_EPUB).generateAsync({ type: "blob" });
   await using screen = await render(
     sized(fileAttachment("illustrated.epub", file, "application/epub+zip")),
   );
@@ -2638,73 +2710,11 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
   );
   await vi.waitFor(() => {
     const doc = frame()?.contentDocument;
-    expect(doc?.querySelector("pre")?.textContent).toBe("\n      npm test");
-    expect(doc?.getElementById("pagebreak")?.textContent).toBe("");
-    const caption = doc?.querySelector("#caption > a");
-    expect(caption?.textContent).toBe("Figure See table for details.");
-    expect(caption?.querySelector("big")?.textContent).toBe("Figure");
-    expect(caption?.querySelector("a")?.getAttribute("data-epub-anchor")).toBe("figure");
-    expect(doc?.querySelector('a[href="#"][aria-disabled="true"]')?.textContent).toBe(
-      "Legacy link",
-    );
-    const table = doc?.querySelector("table");
-    const cell = table?.querySelector("td");
-    expect(table?.querySelector(":scope > tr > td")).toBe(cell);
-    expect(doc!.defaultView!.getComputedStyle(table!).borderSpacing).toBe("0px");
-    const cellStyle = doc!.defaultView!.getComputedStyle(cell!);
-    expect(cellStyle.paddingTop).toBe("0px");
-    expect(cellStyle.textAlign).toMatch(/center$/);
-    expect(cellStyle.verticalAlign).toBe("top");
-    expect(doc?.querySelector("mfrac")?.namespaceURI).toBe("http://www.w3.org/1998/Math/MathML");
-    expect(
-      Array.from(doc?.querySelectorAll("#interval mo") ?? [], (operator) => operator.textContent),
-    ).toEqual(["[", ";", ";", "]"]);
-    const tupleFences = Array.from(doc?.querySelectorAll("#tuple > mo") ?? []);
-    expect(tupleFences.map((operator) => operator.textContent)).toEqual(["⟨", "⟩"]);
-    for (const fence of tupleFences) expect(fence.getBoundingClientRect().width).toBeGreaterThan(0);
-    const videos = doc?.querySelectorAll("video");
-    expect(videos?.[0]?.getAttribute("preload")).toBeNull();
-    expect(videos?.[0]?.autoplay).toBe(false);
-    expect(videos?.[1]?.preload).toBe("metadata");
-    expect(doc?.querySelector("object")).toBeNull();
-    expect(doc?.querySelector("#object-fallback")?.textContent).toBe("Fallback text");
-    const illustration = doc?.querySelector<HTMLImageElement>("img#illustrated-object");
-    expect(illustration?.alt).toBe("Illustration");
-    expect(illustration?.naturalWidth).toBeGreaterThan(0);
-    const workbook = doc?.querySelector<HTMLFormElement>("#workbook");
-    expect(workbook?.querySelector("legend")?.textContent).toBe("Worksheet");
-    expect(workbook?.hasAttribute("action")).toBe(false);
-    expect(workbook?.hasAttribute("onsubmit")).toBe(false);
-    const answer = workbook?.querySelector<HTMLInputElement>("#answer");
-    expect(answer?.labels?.[0]?.textContent).toBe("Answer");
-    expect(answer?.checked).toBe(true);
-    expect(answer?.autofocus).toBe(false);
-    expect(workbook?.querySelector("textarea")?.value).toBe("\nExample");
-    expect(workbook?.querySelector("select")?.value).toBe("Second");
-    expect(workbook?.querySelector("button")?.hasAttribute("formaction")).toBe(false);
-    expect(workbook?.querySelector<HTMLInputElement>('input[type="image"]')?.src).toMatch(/^blob:/);
-    expect(workbook?.querySelector("meter")?.value).toBe(75);
-    expect(
-      workbook?.querySelectorAll(
-        "input:disabled, textarea:disabled, select:disabled, button:disabled",
-      ),
-    ).toHaveLength(5);
-    expect(doc?.querySelector('a[data-epub-external][href="#"]')?.textContent).toBe("External");
-    expect(
-      doc?.querySelector('a[href="https://example.invalid/"],a[href^="javascript:"]'),
-    ).toBeNull();
-    expect(doc!.defaultView!.getComputedStyle(doc!.querySelector("#opening")!).color).toBe(
-      "rgb(30, 45, 60)",
-    );
-    expect(
-      doc!.defaultView!.getComputedStyle(doc!.querySelector("#opening")!).backgroundImage,
-    ).toContain("blob:");
-    expect(doc!.defaultView!.getComputedStyle(doc!.querySelector("#swatch")!).fill).toBe(
-      "rgb(0, 0, 255)",
-    );
-    expect(
-      doc!.defaultView!.getComputedStyle(doc!.querySelector("section")!).backgroundImage,
-    ).toContain("blob:");
+    expectEpubFrontMatter(doc);
+    expectEpubMath(doc);
+    expectEpubEmbeds(doc);
+    expectEpubWorkbook(doc);
+    expectEpubLinksAndStyles(doc);
   });
   const link = frame()!.contentDocument!.querySelector<HTMLAnchorElement>("a[href]")!;
   link.click();
@@ -2737,14 +2747,13 @@ it("renders EPUB publisher styles and follows an anchored link to a fixed-layout
   await vi.waitFor(() => expect(frame()?.contentDocument?.querySelector("#opening")).toBeTruthy());
 });
 
-it("highlights EPUB narration cues during playback and pauses on chapter change", async () => {
-  const sampleRate = 8_000;
-  const pcm = new Uint8Array(44 + sampleRate * 2 * 8);
+// A silent 16-bit mono PCM WAV file.
+function silentWav(sampleRate: number, seconds: number) {
+  const pcm = new Uint8Array(44 + sampleRate * 2 * seconds);
   const header = new DataView(pcm.buffer);
-  const encoder = new TextEncoder();
-  pcm.set(encoder.encode("RIFF"), 0);
-  pcm.set(encoder.encode("WAVEfmt "), 8);
-  pcm.set(encoder.encode("data"), 36);
+  pcm.set(utf8("RIFF"), 0);
+  pcm.set(utf8("WAVEfmt "), 8);
+  pcm.set(utf8("data"), 36);
   header.setUint32(4, pcm.length - 8, true);
   header.setUint32(16, 16, true);
   header.setUint16(20, 1, true);
@@ -2754,34 +2763,30 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
   header.setUint16(32, 2, true);
   header.setUint16(34, 16, true);
   header.setUint32(40, pcm.length - 44, true);
-  const { default: JSZip } = await import("jszip");
-  const file = await new JSZip()
-    .file(
-      "META-INF/container.xml",
-      '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-    )
-    .file(
-      "book.opf",
-      `<package><manifest>
+  return pcm;
+}
+
+// A chapter whose two phrases each have a four-second narration clip, followed by a second chapter.
+const READ_ALONG_EPUB = {
+  "META-INF/container.xml": SINGLE_CHAPTER_EPUB["META-INF/container.xml"],
+  "book.opf": `<package><manifest>
       <item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml" media-overlay="read"/>
       <item id="end" href="end.xhtml" media-type="application/xhtml+xml"/>
       <item id="read" href="read.smil" media-type="application/smil+xml"/>
     </manifest><spine><itemref idref="chapter"/><itemref idref="end"/></spine></package>`,
-    )
-    .file(
-      "chapter.xhtml",
-      '<html><body><p id="first">First phrase</p><p id="second">Second phrase</p></body></html>',
-    )
-    .file("end.xhtml", "<html><body><p>End</p></body></html>")
-    .file(
-      "read.smil",
-      `<smil xmlns="http://www.w3.org/ns/SMIL"><body>
+  "chapter.xhtml":
+    '<html><body><p id="first">First phrase</p><p id="second">Second phrase</p></body></html>',
+  "end.xhtml": "<html><body><p>End</p></body></html>",
+  "read.smil": `<smil xmlns="http://www.w3.org/ns/SMIL"><body>
       <par><text src="chapter.xhtml#first"/><audio src="audio.wav" clipEnd="4s"/></par>
       <par><text src="chapter.xhtml#second"/><audio src="audio.wav" clipBegin="4s" clipEnd="8s"/></par>
     </body></smil>`,
-    )
-    .file("audio.wav", pcm)
-    .generateAsync({ type: "blob" });
+};
+
+it("highlights EPUB narration cues during playback and pauses on chapter change", async () => {
+  const file = await zipOf({ ...READ_ALONG_EPUB, "audio.wav": silentWav(8_000, 8) }).generateAsync({
+    type: "blob",
+  });
   await using screen = await render(
     <div className="flex h-[480px] w-[360px]">
       {fileAttachment("read-along.epub", file, "application/epub+zip")}
@@ -2803,111 +2808,125 @@ it("highlights EPUB narration cues during playback and pauses on chapter change"
   await vi.waitFor(() => expect(player.paused).toBe(true));
 });
 
+// Rewrites the pixel size a PNG declares in its IHDR chunk, or a JPEG in its baseline frame header.
+function setImageSize(image: ArrayBuffer, format: "jpeg" | "png", width: number, height: number) {
+  const view = new DataView(image);
+  if (format === "png") {
+    view.setUint32(16, width);
+    view.setUint32(20, height);
+    return;
+  }
+  let i = 2;
+  while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
+  view.setUint32(i + 5, (height << 16) | width);
+}
+
+const CAPTIONED_IMAGE_ARCHIVES = {
+  epub: {
+    ...SINGLE_CHAPTER_EPUB,
+    "chapter.xhtml": '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
+  },
+  odt: {
+    "content.xml":
+      '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
+  },
+};
+
+const IMAGE_CAPTION_TABLE = "<table><tr><td>retained caption</td></tr></table>";
+
+// Saved notebook HTML that embeds the image as a data URL, in the spelling each kind is named for.
+const CAPTIONED_IMAGE_HTML = {
+  html: (base64: string) => `${IMAGE_CAPTION_TABLE}<img src="data:image/png;base64,${base64}">`,
+  "encoded-html": (base64: string) =>
+    `${IMAGE_CAPTION_TABLE}<img src="&#100ata:image/png;base64,${base64}">`,
+  "wrapped-jpeg-html": (base64: string) =>
+    `${IMAGE_CAPTION_TABLE}<img src="data:image/jpeg;base64,${base64}">`,
+  unquoted: (base64: string) =>
+    `${IMAGE_CAPTION_TABLE}<p>"data:image/png;base64,${base64} chart</p><img src=data:image/png;base64,${base64} width=300 srcset="data:image/png;base64,${base64} 1.5x">`,
+};
+
+type ImageNotebookKind = "ipynb" | keyof typeof CAPTIONED_IMAGE_HTML;
+
+// A notebook whose one code cell saved the image, as an image output or inside HTML output.
+function captionedImageNotebook(kind: ImageNotebookKind, image: ArrayBuffer) {
+  const bytes = new Uint8Array(image, 0, kind === "unquoted" ? 24 : undefined);
+  let base64 = btoa(String.fromCharCode(...bytes));
+  if (kind === "wrapped-jpeg-html") base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
+  const data =
+    kind === "ipynb"
+      ? { "image/png": base64 }
+      : { "text/html": CAPTIONED_IMAGE_HTML[kind](base64) };
+  const output = { data: { ...data, "text/plain": "retained caption" } };
+  const notebook = {
+    nbformat: 4,
+    cells: [{ cell_type: "code", source: "plot()", outputs: [output] }],
+  };
+  return utf8(JSON.stringify(notebook)).buffer;
+}
+
+// The request that opens a `kind` document whose one captioned image is `image`.
+async function captionedImageRequest(
+  kind: keyof typeof CAPTIONED_IMAGE_ARCHIVES | ImageNotebookKind,
+  image: ArrayBuffer,
+): Promise<Extract<OfficeWorkerRequest, { type: "open" }>> {
+  if (kind === "epub" || kind === "odt") {
+    const archive = zipOf({ "cover.png": image, ...CAPTIONED_IMAGE_ARCHIVES[kind] });
+    return { type: "open", kind, bytes: await archive.generateAsync({ type: "arraybuffer" }) };
+  }
+  return { type: "open", kind: "ipynb", bytes: captionedImageNotebook(kind, image) };
+}
+
+function expectNotebookImageOutput(
+  output: NotebookCell["outputs"][number],
+  expectedKind: "html" | "image" | "text",
+) {
+  expect(output.kind).toBe(expectedKind);
+  if (output.kind === "html") {
+    const rendered = new DOMParser().parseFromString(
+      sanitizeDocumentHtml(output.text),
+      "text/html",
+    );
+    expect(rendered.images).toHaveLength(1);
+    expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
+  }
+  if (expectedKind === "text") expect(output.text).toBe("retained caption");
+}
+
+// The markup of the first page of an opened EPUB or page-based document.
+async function firstPageHtml(worker: Worker, result: OfficeWorkerResult) {
+  if (result.type === "epub") {
+    const page = await officeWorkerReply(worker, { type: "epub-page", index: result.first });
+    if (page.type !== "epub-page" || !("html" in page.result))
+      throw new Error("Expected EPUB chapter");
+    return page.result.html;
+  }
+  if (result.type !== "document") throw new Error("Expected document");
+  return result.pages[0]!.html;
+}
+
 it.each(["epub", "odt", "ipynb", "html", "encoded-html", "wrapped-jpeg-html", "unquoted"] as const)(
   "bounds %s image pixels before returning browser markup",
   async (kind) => {
-    const isJpeg = kind === "wrapped-jpeg-html";
-    const bare = kind === "unquoted";
-    const isHtml = kind.endsWith("html") || bare;
+    const format = kind === "wrapped-jpeg-html" ? "jpeg" : "png";
     const canvas = new OffscreenCanvas(2, 3);
     canvas.getContext("2d");
-    const blob = await canvas.convertToBlob({ type: isJpeg ? "image/jpeg" : "image/png" });
-    for (const width of [2, 12000]) {
+    const blob = await canvas.convertToBlob({ type: `image/${format}` });
+    // The worker keeps the 2 x 3 image and drops the 12000 x 12000 one, leaving its caption.
+    for (const [width, height, kept] of [
+      [2, 3, true],
+      [12000, 12000, false],
+    ] as const) {
       const image = await blob.arrayBuffer();
-      const view = new DataView(image);
-      if (isJpeg) {
-        let i = 2;
-        while (view.getUint8(i + 1) !== 0xc0) i += 2 + view.getUint16(i + 2);
-        view.setUint32(i + 5, ((width === 2 ? 3 : 12000) << 16) | width);
-      } else {
-        view.setUint32(16, width);
-        view.setUint32(20, width === 2 ? 3 : 12000);
-      }
-      const archive = new JSZip();
-      archive.file("cover.png", image);
-      if (kind === "epub") {
-        archive.file(
-          "META-INF/container.xml",
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-        );
-        archive.file(
-          "book.opf",
-          '<package><manifest><item id="chapter" href="chapter.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="chapter"/></spine></package>',
-        );
-        archive.file(
-          "chapter.xhtml",
-          '<html><body><p>retained caption</p><img src="cover.png"/></body></html>',
-        );
-      } else
-        archive.file(
-          "content.xml",
-          '<office:document><office:text><text:p>retained caption</text:p><draw:image xlink:href="cover.png"/></office:text></office:document>',
-        );
-      let base64 = btoa(String.fromCharCode(...new Uint8Array(image, 0, bare ? 24 : undefined)));
-      if (isJpeg) base64 = `${base64.replace(/.{76}/g, "$&\n")}\n`;
-      const bytes =
-        kind === "ipynb" || isHtml
-          ? new TextEncoder().encode(
-              JSON.stringify({
-                nbformat: 4,
-                cells: [
-                  {
-                    cell_type: "code",
-                    source: "plot()",
-                    outputs: [
-                      {
-                        data: {
-                          ...(isHtml
-                            ? {
-                                "text/html": `<table><tr><td>retained caption</td></tr></table>${bare ? `<p>"data:image/png;base64,${base64} chart</p>` : ""}<img src=${bare ? "" : '"'}${kind === "encoded-html" ? "&#100ata" : "data"}:image/${isJpeg ? "jpeg" : "png"};base64,${base64}${bare ? ` width=300 srcset="data:image/png;base64,${base64} 1.5x"` : '"'}>`,
-                              }
-                            : { "image/png": base64 }),
-                          "text/plain": "retained caption",
-                        },
-                      },
-                    ],
-                  },
-                ],
-              }),
-            ).buffer
-          : await archive.generateAsync({ type: "arraybuffer" });
+      setImageSize(image, format, width, height);
+      const request = await captionedImageRequest(kind, image);
       using worker = officeWorker();
-      const result = await officeWorkerReply(
-        worker,
-        {
-          type: "open",
-          kind: kind === "epub" || kind === "odt" ? kind : "ipynb",
-          bytes,
-        },
-        [bytes],
-      );
+      const result = await officeWorkerReply(worker, request, [request.bytes]);
       if (result.type === "notebook") {
-        const output = result.cells[0]!.outputs[0]!;
-        expect(output.kind).toBe(width === 2 ? (isHtml ? "html" : "image") : "text");
-        if (output.kind === "html") {
-          const rendered = new DOMParser().parseFromString(
-            sanitizeDocumentHtml(output.text),
-            "text/html",
-          );
-          expect(rendered.images).toHaveLength(1);
-          expect(rendered.querySelector("td")!.textContent).toBe("retained caption");
-        }
-        if (width !== 2) expect(result.cells[0]!.outputs[0]!.text).toBe("retained caption");
+        const keptKind = kind === "ipynb" ? "image" : "html";
+        expectNotebookImageOutput(result.cells[0]!.outputs[0]!, kept ? keptKind : "text");
       } else {
-        let html: string;
-        if (result.type === "epub") {
-          const page = await officeWorkerReply(worker, {
-            type: "epub-page",
-            index: result.first,
-          });
-          if (page.type !== "epub-page" || !("html" in page.result))
-            throw new Error("Expected EPUB chapter");
-          html = page.result.html;
-        } else {
-          if (result.type !== "document") throw new Error("Expected document");
-          html = result.pages[0]!.html;
-        }
-        expect(html.includes("<img")).toBe(width === 2);
+        const html = await firstPageHtml(worker, result);
+        expect(html.includes("<img")).toBe(kept);
         expect(html).toContain("retained caption");
       }
     }
