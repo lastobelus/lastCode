@@ -23,9 +23,17 @@ export interface PreviewStreamViewport {
 
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
 
+const PREVIEW_STREAM_CONTROLLERS = [
+  "agent",
+  "you",
+  "taking-control",
+  "another-viewer",
+  "unclaimed",
+] as const;
+
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
-  readonly controller: "agent" | "you" | "taking-control" | "another-viewer" | "unclaimed";
+  readonly controller: (typeof PREVIEW_STREAM_CONTROLLERS)[number];
   readonly generation: number;
   readonly dialog: null | {
     readonly type: string;
@@ -65,6 +73,20 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
     "defaultValue" in value &&
     typeof value.defaultValue === "string" &&
     (!("authChallengeId" in value) || typeof value.authChallengeId === "string"));
+
+function decodePreviewStreamControl(message: Record<string, unknown>): PreviewStreamControl | null {
+  const { canOperate, controller: rawController, generation, dialog } = message;
+  const controller = PREVIEW_STREAM_CONTROLLERS.find((value) => value === rawController);
+  if (
+    typeof canOperate !== "boolean" ||
+    controller === undefined ||
+    typeof generation !== "number" ||
+    !isPreviewStreamDialog(dialog)
+  ) {
+    return null;
+  }
+  return { canOperate, controller, generation, dialog };
+}
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
@@ -337,6 +359,7 @@ export function createPreviewStreamClient(
         return;
       }
       if (typeof message !== "object" || message === null) return;
+      const payload = message as Record<string, unknown>;
       const {
         type,
         x,
@@ -344,10 +367,6 @@ export function createPreviewStreamClient(
         width,
         height,
         editable,
-        canOperate,
-        controller,
-        generation,
-        dialog,
         text,
         id,
         fileName,
@@ -360,7 +379,7 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
         href,
-      } = message as Record<string, unknown>;
+      } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(event.data);
       } else if (
@@ -432,23 +451,9 @@ export function createPreviewStreamClient(
         typeof editable === "boolean"
       ) {
         events.onProbe?.({ x, y, editable });
-      } else if (
-        type === "control" &&
-        typeof canOperate === "boolean" &&
-        (controller === "agent" ||
-          controller === "you" ||
-          controller === "taking-control" ||
-          controller === "another-viewer" ||
-          controller === "unclaimed") &&
-        typeof generation === "number" &&
-        isPreviewStreamDialog(dialog)
-      ) {
-        const nextControl: PreviewStreamControl = {
-          canOperate,
-          controller,
-          generation,
-          dialog,
-        };
+      } else if (type === "control") {
+        const nextControl = decodePreviewStreamControl(payload);
+        if (nextControl === null) return;
         control = nextControl;
         events.onControl?.(nextControl);
       }
