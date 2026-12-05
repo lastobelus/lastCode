@@ -333,6 +333,28 @@ function usePreviewSelectMenu(command: (input: PreviewStreamInput) => void) {
   return { selectMenu, setSelectMenu, dismissSelectMenu, selectMenuOption };
 }
 
+function usePreviewStreamImperativeHandle(
+  ref: Ref<PreviewStreamRef> | undefined,
+  webView: RefObject<WebView<object> | null>,
+  command: (input: PreviewStreamInput) => void,
+) {
+  // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
+  // this view and nulls its WebView ref, so the text can never type into another tab.
+  const paste = () =>
+    void Clipboard.getStringAsync().then(
+      (text) => {
+        if (text) command({ type: "text", text });
+      },
+      () => Dialog.alert(m(msg("Could not read the clipboard"))),
+    );
+  useImperativeHandle(ref, () => ({
+    command,
+    paste,
+    togglePictureInPicture: () =>
+      webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
+  }));
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -391,15 +413,6 @@ function PreviewStreamDocumentView({
     );
   const { selectMenu, setSelectMenu, dismissSelectMenu, selectMenuOption } =
     usePreviewSelectMenu(command);
-  // Reads here rather than in the screen: a tab switch during the iOS paste prompt unmounts
-  // this view and nulls its WebView ref, so the text can never type into another tab.
-  const paste = () =>
-    void Clipboard.getStringAsync().then(
-      (text) => {
-        if (text) command({ type: "text", text });
-      },
-      () => Dialog.alert(m(msg("Could not read the clipboard"))),
-    );
   const { canHandleStreamEvent, finishBootstrap, fail } = usePreviewStreamLifecycle(
     webView,
     (message) => {
@@ -416,12 +429,7 @@ function PreviewStreamDocumentView({
       reportControl(null);
     },
   );
-  useImperativeHandle(ref, () => ({
-    command,
-    paste,
-    togglePictureInPicture: () =>
-      webView.current?.injectJavaScript("window.T3PreviewStream?.pictureInPicture(); true;"),
-  }));
+  usePreviewStreamImperativeHandle(ref, webView, command);
   const processTerminated = () => {
     if (!canHandleStreamEvent()) return;
     if (!onRecoverProcess()) fail(m(msg("Browser viewer stopped. Reconnect to try again.")));
