@@ -620,22 +620,22 @@ export function start(configuration: PreviewStreamConfiguration) {
       send({ type: "key", action, key, code: key, keyCode, modifiers: 0 });
     }
   };
+  const sendEnteredText = (value: string) => {
+    const text = value.startsWith(SENTINEL) ? value.slice(SENTINEL.length) : value;
+    if (text) send({ type: "text", text });
+  };
   const onInput = (event: Event) => {
-    if (event instanceof InputEvent && event.isComposing) return;
-    const inputType = event instanceof InputEvent ? event.inputType : "";
+    const inputEvent = event instanceof InputEvent ? event : null;
+    if (inputEvent?.isComposing) return;
+    const inputType = inputEvent?.inputType;
     if (keySent) keySent = false;
     else if (inputType === "deleteContentBackward") pressKey("Backspace", 8);
     else if (inputType === "deleteContentForward") pressKey("Delete", 46);
-    else {
-      const value = input.value;
-      const text = value.startsWith(SENTINEL) ? value.slice(SENTINEL.length) : value;
-      if (text) send({ type: "text", text });
-    }
+    else sendEnteredText(input.value);
     resetInput();
   };
   const onCompositionEnd = (event: CompositionEvent) => {
-    const text = event.data.startsWith(SENTINEL) ? event.data.slice(SENTINEL.length) : event.data;
-    if (text) send({ type: "text", text });
+    sendEnteredText(event.data);
     resetInput();
   };
 
