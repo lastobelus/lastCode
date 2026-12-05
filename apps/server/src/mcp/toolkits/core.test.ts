@@ -71,6 +71,7 @@ import { dispatchFailure } from "../threadAccess.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { ThreadToolkit } from "./thread/tools.ts";
+import { layerUnusedForkPreparation } from "./thread/LastCodeForkWorkspace.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -97,7 +98,14 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
   ThreadToolkit.tools.t3_thread_search.successSchema,
 );
 
-const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
+const layerThreadToolkitWithoutWorktree = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provide(layerUnusedForkPreparation),
+  Layer.provide(Layer.mock(ServerSettings.ServerSettingsService)({})),
+  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+);
+
+const layerThreadToolkit = layerThreadToolkitWithoutWorktree.pipe(
   Layer.provide(Layer.mock(ThreadRecovery.ThreadRecoveryService)({})),
   Layer.provide(Layer.mock(ThreadRecoveryRepair.ThreadRecoveryRepairService)({})),
   Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
@@ -963,7 +971,7 @@ it.effect("search names the calling thread, so an agent can tell its own match a
     expect(fromOlderPeer).toEqual({ matches: [] });
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      layerThreadToolkitWithoutWorktree.pipe(
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1188,7 +1196,7 @@ it.effect(
       expect(launches).toBe(1);
     }).pipe(
       Effect.provide(
-        McpHttpServer.layerThreadToolkit.pipe(
+        layerThreadToolkitWithoutWorktree.pipe(
           Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
           Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
           Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
@@ -1501,7 +1509,7 @@ it.effect.each([
     expect(JSON.stringify(result)).not.toContain("private-");
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      layerThreadToolkitWithoutWorktree.pipe(
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1543,7 +1551,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
     });
   }).pipe(
     Effect.provide(
-      McpHttpServer.layerThreadToolkit.pipe(
+      layerThreadToolkitWithoutWorktree.pipe(
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),

@@ -55,6 +55,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
@@ -215,6 +216,7 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
             Layer.mock(GitManager.GitManager)({}),
             Layer.mock(ActionResume)({}),
             Layer.mock(TaskFolders.TaskFolders)({}),
+            Layer.mock(TerminalManager.TerminalManager)({}),
             Layer.mock(WorktreeSuspension)({}),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThreadShell: () => Effect.succeed(null),

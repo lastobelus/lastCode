@@ -26,6 +26,7 @@ import { ThreadRecoveryRepairService } from "../orchestration-v2/ThreadRecoveryR
 import { PublishedDocumentPreview } from "../preview/PublishedDocumentPreview.ts";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import { TaskFolders } from "../workspace/TaskFolders.ts";
+import { TerminalManager } from "../terminal/Manager.ts";
 import { WorktreeSuspension } from "../workspace/WorktreeSuspension.ts";
 import { ServerSecretStore } from "../auth/ServerSecretStore.ts";
 import { ServerConfig } from "../config.ts";
@@ -97,6 +98,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ThreadRecoveryRepairService)({}),
   Layer.mock(PublishedDocumentPreview)({}),
   Layer.mock(TaskFolders)({}),
+  Layer.mock(TerminalManager)({}),
   Layer.mock(WorktreeSuspension)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),

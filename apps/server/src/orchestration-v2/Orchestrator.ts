@@ -1,4 +1,5 @@
 import { makeLastCodeArchivePlanner } from "./LastCodeArchivePlanner.ts";
+import { bindForkWorkspace, type ForkWorkspace } from "./LastCodeForkWorkspace.ts";
 import { makeThreadFamilyDeletion } from "./LastCodeThreadFamilyDeletion.ts";
 import { ArchiveTemporaryProjects } from "./LastCodeArchiveTemporaryProjects.ts";
 import { makeLastCodeThreadPromotion, threadPlacementParentId } from "./LastCodeThreadPromotion.ts";
@@ -548,6 +549,7 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2DispatchOptions {
+  readonly forkWorkspace?: ForkWorkspace;
   readonly threadReadIntent?: ThreadReadIntakeIntent;
   readonly workspaceUserAdopted?: true;
   // Commit the empty launch and its owner together, before a response can arrive.
@@ -627,6 +629,9 @@ export interface OrchestratorV2Shape {
     command: OrchestrationV2ServerCommand,
     options?: OrchestratorV2DispatchOptions,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
+  readonly validateForkSource: (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
+  ) => Effect.Effect<void, OrchestratorV2Error>;
   readonly transitionWorktreeSuspension: (
     input: WorktreeSuspensionTransitionInput,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
@@ -8231,9 +8236,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
   });
 
+  const validateForkSourceRun = Effect.fn("Orchestrator.validateForkSourceRun")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
+    sourceRun: OrchestrationV2Run | null,
+  ) {
+    // A side chat may open during the parent's first turn; it starts from a digest instead.
+    if (
+      sourceRun === null &&
+      !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
+      });
+    }
+    if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: forkableSourceRunStatusError(sourceRun),
+      });
+    }
+  });
+
+  const validateForkSource: OrchestratorV2Shape["validateForkSource"] = Effect.fn(
+    "Orchestrator.validateForkSource",
+  )(function* (command) {
+    if (command.sourcePoint.type === "latest_stable")
+      yield* awaitLatestRunCapture(command.sourceThreadId);
+    const projection = yield* projectionStore
+      .getThreadRecords(command.sourceThreadId, [
+        "runs",
+        ...(command.sourcePoint.type === "checkpoint" ? (["checkpoints"] as const) : []),
+      ])
+      .pipe(mapDispatchError(command));
+    yield* refuseAboveDispatchModeLimit(command, command.sourceThreadId, projection.thread);
+    if (projection.thread.deletedAt !== null)
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.sourceThreadId} was deleted.`,
+      });
+    yield* validateForkSourceRun(command, runForSourcePoint(projection, command.sourcePoint));
+  });
+
   const dispatchThreadFork = Effect.fn("orchestrationV2.dispatch.threadFork")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.fork" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    workspace: ForkWorkspace | undefined,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -8305,25 +8356,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     const sourceRun = runForSourcePoint(sourceProjection, command.sourcePoint);
-
-    // A side chat may open during the parent's first turn; it starts from a digest instead.
-    if (
-      sourceRun === null &&
-      !(command.sideChat === true && command.sourcePoint.type === "latest_stable")
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `No stable source run was found for fork source ${command.sourcePoint.type}.`,
-      });
-    }
-    if (sourceRun !== null && !isForkableSourceRunStatus(sourceRun.status)) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: forkableSourceRunStatusError(sourceRun),
-      });
-    }
+    yield* validateForkSourceRun(command, sourceRun);
     const sourceProviderThread =
       sourceRun === null ? undefined : providerThreadForRun(sourceProjection, sourceRun);
     const now = command.createdAt ?? (yield* DateTime.now);
@@ -8363,7 +8396,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.targetThreadId,
       providerInstanceId: targetThread.providerInstanceId,
       occurredAt: now,
-      payload: { ...targetThread, workspaceUserAdopted: command.createdBy === "user" },
+      payload: {
+        ...bindForkWorkspace(targetThread, workspace),
+        workspaceUserAdopted: command.createdBy === "user",
+      },
     });
     yield* emitEvent({
       type: "context-transfer.created",
@@ -20063,6 +20099,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
     pendingRestartStop: PendingRestartStop | undefined,
+    options: OrchestratorV2DispatchOptions | undefined,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -21084,7 +21121,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchInterruptUnresponsive(command, events);
         break;
       case "thread.fork":
-        yield* dispatchThreadFork(command, events);
+        yield* dispatchThreadFork(command, events, options?.forkWorkspace);
         break;
       case "thread.merge_back":
         yield* dispatchThreadMergeBack(command, events);
@@ -21495,7 +21532,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
 
-      let plan = yield* dispatchOnce(command, sideChatIds, pendingRestartStop).pipe(
+      let plan = yield* dispatchOnce(command, sideChatIds, pendingRestartStop, options).pipe(
         Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
         Effect.flatMap((planned) =>
           protectWorktreeBindings(command, planned.events).pipe(
@@ -23610,6 +23647,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return effectOutbox.awaitSettled(`effect:restart-continuation:${run.id}`).pipe(Effect.ignore);
     }),
     dispatch: dispatchWithReceipt,
+    validateForkSource,
     transitionWorktreeSuspension: Effect.fn("Orchestrator.transitionWorktreeSuspension")(
       function* (input) {
         return yield* dispatchWithReceipt({

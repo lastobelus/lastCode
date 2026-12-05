@@ -62,6 +62,7 @@ import * as ThreadRecovery from "../orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadRecoveryRepair from "../orchestration-v2/ThreadRecoveryRepairService.ts";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import { layerUnusedForkPreparation } from "./toolkits/thread/LastCodeForkWorkspace.testkit.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
@@ -72,6 +73,7 @@ const layerOrchestratorToolkit = Layer.mergeAll(
   McpHttpServer.layerOrchestratorToolkit,
   McpHttpServer.layerThreadToolkit,
 ).pipe(
+  Layer.provide(layerUnusedForkPreparation),
   Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
   Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
