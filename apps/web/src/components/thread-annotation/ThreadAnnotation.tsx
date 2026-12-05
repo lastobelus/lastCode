@@ -21,6 +21,7 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
+  type FocusEvent,
   type FormEvent,
   type ReactNode,
 } from "react";
@@ -595,6 +596,85 @@ export function ThreadAnnotationNavigationTrigger({
   );
 }
 
+type HoverCardOpenChangeDetails = PopoverPrimitive.Root.ChangeEventDetails;
+
+function keyboardFocusWithinHoverCard(popup: HTMLElement | null, navigationTriggerId: string) {
+  const activeElement = document.activeElement;
+  if (!activeElement || activeElement === popup) return false;
+  if (!activeElement.matches(":focus-visible")) return false;
+  const navigationTrigger = document.getElementById(navigationTriggerId);
+  return Boolean(popup?.contains(activeElement) || navigationTrigger?.contains(activeElement));
+}
+
+function cancelsHoverCardOpenChange(
+  open: boolean,
+  details: HoverCardOpenChangeDetails,
+  popup: HTMLElement | null,
+  navigationTriggerId: string,
+) {
+  // The detached trigger is the navigation row. Clicking it must not pin the hover card.
+  if (details.reason === "trigger-press") return details.trigger?.id === navigationTriggerId;
+  if (open || details.reason !== "trigger-hover") return false;
+  return keyboardFocusWithinHoverCard(popup, navigationTriggerId);
+}
+
+function keyboardFocusEnteredDescendant(event: FocusEvent<HTMLElement>) {
+  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return false;
+  if (event.target === event.currentTarget) return false;
+  return event.target.matches(":focus-visible");
+}
+
+function focusLeftHoverCard(event: FocusEvent<HTMLElement>, navigationTriggerId: string) {
+  const nextFocus = event.relatedTarget as Node | null;
+  const navigationTrigger = document.getElementById(navigationTriggerId);
+  // Base UI's hidden focus guards finish tab navigation and dismissal themselves.
+  if (nextFocus instanceof Element && nextFocus.getAttribute("aria-hidden") === "true") {
+    return false;
+  }
+  if (event.currentTarget.contains(nextFocus) || navigationTrigger?.contains(nextFocus)) {
+    return false;
+  }
+  // A focused card remains visible only while its row or popup is still hovered.
+  return !(event.currentTarget.matches(":hover") || navigationTrigger?.matches(":hover"));
+}
+
+function useAnnotationHoverCard(
+  handle: ReturnType<typeof PopoverCreateHandle>,
+  navigationTriggerId: string,
+) {
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const actionsRef = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const openedByHover = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the detached popover handle and its imperative mounted content when the annotation row unmounts
+  useEffect(() => {
+    // The detached row outlives annotations removed or resolved by another client.
+    const actions = actionsRef.current;
+    return () => {
+      handle.close();
+      actions?.unmount();
+    };
+  }, [handle]);
+  return {
+    popupRef,
+    actionsRef,
+    onOpenChange: (open: boolean, details: HoverCardOpenChangeDetails) => {
+      if (cancelsHoverCardOpenChange(open, details, popupRef.current, navigationTriggerId)) {
+        details.cancel();
+      }
+      if (!details.isCanceled) openedByHover.current = open && details.reason === "trigger-hover";
+    },
+    onFocusCapture: (event: FocusEvent<HTMLDivElement>) => {
+      // Keyboard interaction needs the popover's focus-out/Escape handling, unlike hover.
+      if (openedByHover.current && keyboardFocusEnteredDescendant(event)) {
+        handle.open(navigationTriggerId);
+      }
+    },
+    onBlurCapture: (event: FocusEvent<HTMLDivElement>) => {
+      if (focusLeftHoverCard(event, navigationTriggerId)) handle.close();
+    },
+  };
+}
+
 export function ThreadAnnotationHoverPopover(props: {
   annotation: ThreadAnnotationModel;
   threadRef: ScopedThreadRef;
@@ -610,44 +690,10 @@ export function ThreadAnnotationHoverPopover(props: {
   onBodyChange: (body: string) => Promise<boolean>;
 }) {
   const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
-  const popupRef = useRef<HTMLDivElement | null>(null);
-  const actionsRef = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const openedByHover = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the detached popover handle and its imperative mounted content when the annotation row unmounts
-  useEffect(() => {
-    // The detached row outlives annotations removed or resolved by another client.
-    const actions = actionsRef.current;
-    return () => {
-      props.handle.close();
-      actions?.unmount();
-    };
-  }, [props.handle]);
+  const { popupRef, actionsRef, onOpenChange, onFocusCapture, onBlurCapture } =
+    useAnnotationHoverCard(props.handle, props.navigationTriggerId);
   return (
-    <Popover
-      actionsRef={actionsRef}
-      handle={props.handle}
-      onOpenChange={(open, details) => {
-        // The detached trigger is the navigation row. Clicking it must not pin the hover card.
-        if (
-          details.reason === "trigger-press" &&
-          details.trigger?.id === props.navigationTriggerId
-        ) {
-          details.cancel();
-        }
-        const navigationTrigger = document.getElementById(props.navigationTriggerId);
-        const activeElement = document.activeElement;
-        if (
-          !open &&
-          details.reason === "trigger-hover" &&
-          activeElement !== popupRef.current &&
-          activeElement?.matches(":focus-visible") &&
-          (popupRef.current?.contains(activeElement) || navigationTrigger?.contains(activeElement))
-        ) {
-          details.cancel();
-        }
-        if (!details.isCanceled) openedByHover.current = open && details.reason === "trigger-hover";
-      }}
-    >
+    <Popover actionsRef={actionsRef} handle={props.handle} onOpenChange={onOpenChange}>
       <PopoverPopup
         ref={popupRef}
         align="start"
@@ -659,31 +705,8 @@ export function ThreadAnnotationHoverPopover(props: {
         side="right"
         tooltipStyle
         padding="none"
-        onFocusCapture={(event) => {
-          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-          // Keyboard interaction needs the popover's focus-out/Escape handling, unlike hover.
-          if (
-            openedByHover.current &&
-            event.target !== event.currentTarget &&
-            event.target.matches(":focus-visible")
-          ) {
-            props.handle.open(props.navigationTriggerId);
-          }
-        }}
-        onBlurCapture={(event) => {
-          const nextFocus = event.relatedTarget as Node | null;
-          const navigationTrigger = document.getElementById(props.navigationTriggerId);
-          // Base UI's hidden focus guards finish tab navigation and dismissal themselves.
-          if (nextFocus instanceof Element && nextFocus.getAttribute("aria-hidden") === "true") {
-            return;
-          }
-          if (event.currentTarget.contains(nextFocus) || navigationTrigger?.contains(nextFocus)) {
-            return;
-          }
-          // A focused card remains visible only while its row or popup is still hovered.
-          if (event.currentTarget.matches(":hover") || navigationTrigger?.matches(":hover")) return;
-          props.handle.close();
-        }}
+        onFocusCapture={onFocusCapture}
+        onBlurCapture={onBlurCapture}
       >
         <div className="flex min-h-0 min-w-0 w-80 max-h-(--available-height) max-w-80 flex-col">
           <div className="flex min-h-0 flex-col">{props.threadDetails}</div>
