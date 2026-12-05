@@ -166,7 +166,6 @@ export interface CreateWorktreeProgress {
 }
 
 export interface CreateWorktreeOptions {
-  readonly rollbackOnCheckoutFailure?: boolean;
   readonly reuseMissingRegistrationAt?: string | undefined;
   readonly acquireDestination?: (destination: string) => Effect.Effect<string, GitCommandError>;
   readonly progress?: CreateWorktreeProgress;

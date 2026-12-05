@@ -1224,7 +1224,6 @@ it.live("takes back a checkout whose hook failed and restores the repository's l
       const web = yield* repository("shop/tools/web");
       // Git keeps a worktree whose post-checkout hook failed.
       const hook = path.join(web, ".git", "hooks", "post-checkout");
-      yield* run(web, "config", "--local", "core.hooksPath", path.dirname(hook));
       yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fileSystem.chmod(hook, 0o755);
 
@@ -1245,7 +1244,6 @@ it.live("takes back a checkout whose hook failed when creating a task folder", (
       state.workspaceRoot = shop;
       // Git keeps a worktree whose post-checkout hook failed.
       const hook = path.join(api, ".git", "hooks", "post-checkout");
-      yield* run(api, "config", "--local", "core.hooksPath", path.dirname(hook));
       yield* fileSystem.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fileSystem.chmod(hook, 0o755);
 

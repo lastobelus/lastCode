@@ -132,7 +132,6 @@ const make = Effect.gen(function* () {
             git.createWorktree(
               { cwd, refName, newRefName: branch, baseRefName: baseRef, path: null },
               {
-                rollbackOnCheckoutFailure: true,
                 progress: {
                   onWorktreeClaimed: (path) =>
                     Effect.sync(() => {
@@ -152,7 +151,6 @@ const make = Effect.gen(function* () {
               baseBranch: baseRef,
               startFromOrigin: false,
               projectCommands,
-              rollbackOnCheckoutFailure: true,
               onClaimed: (folder, claimedBranch) =>
                 Effect.sync(() => {
                   owned = {

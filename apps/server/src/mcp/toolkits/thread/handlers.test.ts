@@ -407,20 +407,6 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
       expect(projectReads).toBe(readsBeforeRejectedFork);
       expect(yield* git.listWorktreePaths(cwd)).toEqual(worktreesBeforeRejectedFork);
 
-      const hooks = `${cwd}/hooks`;
-      yield* fs.makeDirectory(hooks);
-      yield* run(cwd, "config", "core.hooksPath", hooks);
-      const checkoutHook = `${hooks}/post-checkout`;
-      yield* fs.writeFileString(checkoutHook, "#!/bin/sh\nexit 1\n");
-      yield* fs.chmod(checkoutHook, 0o755);
-      const beforeHook = yield* git.listWorktreePaths(cwd);
-      const retry = { ...strategy, branch: "experiment/retry" };
-      expect(declaredFailure(yield* fork(retry))).toMatchObject({ code: "orchestration_error" });
-      expect(yield* git.listWorktreePaths(cwd)).toEqual(beforeHook);
-      expect(yield* git.listLocalBranchNames(cwd)).not.toContain(retry.branch);
-      yield* fs.writeFileString(checkoutHook, "#!/bin/sh\nexit 0\n");
-      expect((yield* fork(retry)).isError).toBeFalsy();
-
       const tracked = `${cwd}/shared-library`;
       yield* initRepo(tracked);
       folders.trackedFolders = [{ name: "Shared library", path: tracked }];
@@ -443,7 +429,6 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
 
       expect((yield* git.listLocalBranchNames(cwd)).sort()).toEqual([
         "experiment/arm-a",
-        "experiment/retry",
         "experiment/with-library",
         "implementer",
         "main",
