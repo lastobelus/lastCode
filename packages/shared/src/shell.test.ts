@@ -701,6 +701,36 @@ const emptyPathGitSearches = ({ cwd, empty, listed, xcodeGit }: EmptyPathDirecto
   return searches;
 };
 
+type EmptyPathSearch = ReturnType<typeof emptyPathSearches>[number];
+type ResolvedSearches = Record<string, { effect: string | null; spawn: string | null }>;
+
+const childSearches = (entries: ReadonlyArray<EmptyPathSearch>) =>
+  Object.fromEntries(
+    entries.map(([label, { PATH, cwd, cacheGroup }]) => [label, { PATH, cwd, cacheGroup }]),
+  );
+
+// A relative result is relative to the child's cwd.
+const anchorResolved = (resolved: ResolvedSearches, entries: ReadonlyArray<EmptyPathSearch>) => {
+  const directories = new Map(entries.map(([label, row]) => [label, row.cwd]));
+  const anchored = (found: string | null, directory: string) =>
+    found === null ? null : NodePath.resolve(directory, found);
+  return Object.fromEntries(
+    Object.entries(resolved).map(([label, found]) => {
+      const directory = directories.get(label);
+      if (directory === undefined) throw new Error(`Unexpected resolver case: ${label}`);
+      return [
+        label,
+        { effect: anchored(found.effect, directory), spawn: anchored(found.spawn, directory) },
+      ];
+    }),
+  );
+};
+
+const expectedResolved = (entries: ReadonlyArray<EmptyPathSearch>) =>
+  Object.fromEntries(
+    entries.map(([label, row]) => [label, { effect: row.expected, spawn: row.expected }]),
+  );
+
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
   // Windows rejects `"` in file names.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -1057,18 +1087,7 @@ console.log(JSON.stringify({ resolved, resolvedGit }));
         const gitEntries = emptyPathGitSearches(fixture);
         const stdout = runShellScript(resolveInChild, cwd, [
           command,
-          JSON.stringify(
-            Object.fromEntries(
-              entries.map(([label, row]) => [
-                label,
-                {
-                  PATH: row.PATH,
-                  cwd: row.cwd,
-                  cacheGroup: row.cacheGroup,
-                },
-              ]),
-            ),
-          ),
+          JSON.stringify(childSearches(entries)),
           JSON.stringify(gitEntries),
           gitShim,
           xcodeGit,
@@ -1077,33 +1096,11 @@ console.log(JSON.stringify({ resolved, resolvedGit }));
           resolved,
           resolvedGit,
         }: {
-          resolved: Record<string, { effect: string | null; spawn: string | null }>;
+          resolved: ResolvedSearches;
           resolvedGit: Record<string, { command: string; args: string[]; shell: boolean }>;
         } = JSON.parse(stdout);
 
-        // A relative result is relative to the child's cwd.
-        const anchored = (found: string | null, directory: string) =>
-          found === null ? null : path.resolve(directory, found);
-        const directories = Object.fromEntries(entries.map(([label, row]) => [label, row.cwd]));
-        expect(
-          Object.fromEntries(
-            Object.entries(resolved).map(([label, found]) => {
-              const directory = directories[label];
-              if (directory === undefined) throw new Error(`Unexpected resolver case: ${label}`);
-              return [
-                label,
-                {
-                  effect: anchored(found.effect, directory),
-                  spawn: anchored(found.spawn, directory),
-                },
-              ];
-            }),
-          ),
-        ).toEqual(
-          Object.fromEntries(
-            entries.map(([label, row]) => [label, { effect: row.expected, spawn: row.expected }]),
-          ),
-        );
+        expect(anchorResolved(resolved, entries)).toEqual(expectedResolved(entries));
         // A match through an empty component comes back absolute, so callers can launch it from
         // another cwd or through a wrapper; a literal "." keeps main's relative spelling.
         for (const label of [
