@@ -251,6 +251,22 @@ function clearBootstrapTimer(timer: RefObject<ReturnType<typeof setTimeout> | nu
   timer.current = null;
 }
 
+function acceptDialogInput(
+  dialog: NonNullable<PreviewStreamControl["dialog"]>,
+  promptText: string,
+  password: string,
+): PreviewStreamInput {
+  const input = { type: "dialog", accept: true } as const;
+  switch (dialog.type) {
+    case "prompt":
+      return { ...input, promptText };
+    case "auth":
+      return { ...input, authChallengeId: dialog.authChallengeId, username: promptText, password };
+    default:
+      return input;
+  }
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -609,20 +625,7 @@ function PreviewStreamDocumentView({
                 <Button
                   label={gt({ context: "accepts a page dialog" })`Accept`}
                   tone="secondary"
-                  onPress={() =>
-                    command({
-                      type: "dialog",
-                      accept: true,
-                      ...(dialog.type === "prompt" ? { promptText } : {}),
-                      ...(dialog.type === "auth"
-                        ? {
-                            authChallengeId: dialog.authChallengeId,
-                            username: promptText,
-                            password,
-                          }
-                        : {}),
-                    })
-                  }
+                  onPress={() => command(acceptDialogInput(dialog, promptText, password))}
                 />
               </View>
             </>
