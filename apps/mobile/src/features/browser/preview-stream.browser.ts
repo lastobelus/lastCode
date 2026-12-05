@@ -530,20 +530,8 @@ export function start(configuration: PreviewStreamConfiguration) {
       send(mouseInput(event, point, "up", button, buttons));
     }
   };
-  const onPointerEnd = (event: PointerEvent) => {
-    const cancelled = event.type === "pointercancel";
-    if (event.pointerType !== "touch") {
-      releaseMouse(event, cancelled);
-      return;
-    }
-    const ended = touch;
-    if (!ended || ended.start.pointerId !== event.pointerId) return;
-    touch = null;
+  const finishTouchTap = (event: PointerEvent) => {
     const answered = probe;
-    if (cancelled || ended.panning) {
-      if (answered) answered.end = "panned";
-      return;
-    }
     const point = pagePoint(event.clientX, event.clientY, false);
     if (!point) return;
     // Focusing inside the tap's user activation is what lets iOS raise the keyboard.
@@ -556,6 +544,21 @@ export function start(configuration: PreviewStreamConfiguration) {
     send({ type: "mouse", action: "move", ...at, button: "none", buttons: 0, clickCount: 0 });
     send({ type: "mouse", action: "down", ...at, button: "left", buttons: 1, clickCount });
     send({ type: "mouse", action: "up", ...at, button: "left", buttons: 0, clickCount });
+  };
+  const onPointerEnd = (event: PointerEvent) => {
+    const cancelled = event.type === "pointercancel";
+    if (event.pointerType !== "touch") {
+      releaseMouse(event, cancelled);
+      return;
+    }
+    const ended = touch;
+    if (!ended || ended.start.pointerId !== event.pointerId) return;
+    touch = null;
+    if (cancelled || ended.panning) {
+      if (probe) probe.end = "panned";
+      return;
+    }
+    finishTouchTap(event);
   };
   const onWheel = (event: WheelEvent) => {
     const point = pagePoint(event.clientX, event.clientY, false);
