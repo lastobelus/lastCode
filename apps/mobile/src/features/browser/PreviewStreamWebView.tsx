@@ -638,39 +638,48 @@ function PreviewStreamDocumentView({
         >
           {status === "connecting" ? <AppActivityIndicator colorClassName="accent-icon" /> : null}
           {compact ? null : (
-            <AppText
-              accessibilityLiveRegion="polite"
-              className="text-center text-sm text-foreground-muted"
-            >
-              {status === "error" ? error : gt`Connecting to browser...`}
-            </AppText>
+            <>
+              <AppText
+                accessibilityLiveRegion="polite"
+                className="text-center text-sm text-foreground-muted"
+              >
+                {status === "error" ? error : gt`Connecting to browser...`}
+              </AppText>
+              {status === "error" && (
+                <>
+                  {hostSetup && (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
+                      className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
+                      onPress={() => {
+                        void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
+                      }}
+                    >
+                      <AppText
+                        selectable
+                        className="flex-1 font-mono text-sm text-secondary-foreground"
+                      >
+                        {hostSetup.command}
+                      </AppText>
+                      <AppText className="text-xs text-foreground-muted">
+                        {gt({ context: "verb" })`Copy`}
+                      </AppText>
+                    </Pressable>
+                  )}
+                  {!gone && (
+                    <View className="items-center">
+                      <Button
+                        label={hostSetup ? gt`Try again` : gt`Reconnect`}
+                        tone="secondary"
+                        onPress={onRetry}
+                      />
+                    </View>
+                  )}
+                </>
+              )}
+            </>
           )}
-          {status === "error" && hostSetup && !compact ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
-              className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
-              onPress={() => {
-                void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
-              }}
-            >
-              <AppText selectable className="flex-1 font-mono text-sm text-secondary-foreground">
-                {hostSetup.command}
-              </AppText>
-              <AppText className="text-xs text-foreground-muted">
-                {gt({ context: "verb" })`Copy`}
-              </AppText>
-            </Pressable>
-          ) : null}
-          {status === "error" && !gone && !compact ? (
-            <View className="items-center">
-              <Button
-                label={hostSetup ? gt`Try again` : gt`Reconnect`}
-                tone="secondary"
-                onPress={onRetry}
-              />
-            </View>
-          ) : null}
         </View>
       ) : null}
     </View>
