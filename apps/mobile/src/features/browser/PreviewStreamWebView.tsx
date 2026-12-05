@@ -541,42 +541,15 @@ function PreviewStreamDocumentView({
         </Sheet>
       ) : null}
       {!compact && dialog ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">{dialog.message}</AppText>
-          {hasControl || takingControl ? (
-            <>
-              <PreviewDialogFields
-                dialogType={dialog.type}
-                promptText={promptText}
-                password={password}
-                onPromptTextChange={setPromptText}
-                onPasswordChange={setPassword}
-              />
-              <View className="flex-row justify-end gap-3">
-                <Button
-                  label={gt({ context: "rejects a page dialog" })`Dismiss`}
-                  tone="text"
-                  onPress={() =>
-                    command({
-                      type: "dialog",
-                      accept: false,
-                      authChallengeId: dialog.authChallengeId,
-                    })
-                  }
-                />
-                <Button
-                  label={gt({ context: "accepts a page dialog" })`Accept`}
-                  tone="secondary"
-                  onPress={() => command(acceptDialogInput(dialog, promptText, password))}
-                />
-              </View>
-            </>
-          ) : (
-            <AppText className="text-xs text-foreground-muted">
-              {gt`Take control to respond.`}
-            </AppText>
-          )}
-        </View>
+        <PreviewStreamDialogOverlay
+          dialog={dialog}
+          canRespond={hasControl || takingControl}
+          promptText={promptText}
+          password={password}
+          onPromptTextChange={setPromptText}
+          onPasswordChange={setPassword}
+          onCommand={command}
+        />
       ) : null}
       {status !== "streaming" ? (
         <PreviewStreamStatusOverlay
@@ -593,60 +566,89 @@ function PreviewStreamDocumentView({
   );
 }
 
-function PreviewDialogFields({
-  dialogType,
+function PreviewStreamDialogOverlay({
+  dialog,
+  canRespond,
   promptText,
   password,
   onPromptTextChange,
   onPasswordChange,
+  onCommand,
 }: {
-  readonly dialogType: NonNullable<PreviewStreamControl["dialog"]>["type"];
+  readonly dialog: NonNullable<PreviewStreamControl["dialog"]>;
+  readonly canRespond: boolean;
   readonly promptText: string;
   readonly password: string;
   readonly onPromptTextChange: (value: string) => void;
   readonly onPasswordChange: (value: string) => void;
+  readonly onCommand: (input: PreviewStreamInput) => void;
 }) {
   const gt = useGT();
   return (
-    <>
-      {dialogType === "prompt" ? (
-        <TextInput
-          accessibilityLabel={gt`Dialog response`}
-          className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
-          placeholderTextColorClassName="accent-placeholder"
-          selectionColorClassName="accent-focus/32"
-          value={promptText}
-          onChangeText={onPromptTextChange}
-        />
-      ) : null}
-      {dialogType === "auth" ? (
+    <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
+      <AppText className="text-sm text-secondary-foreground">{dialog.message}</AppText>
+      {canRespond ? (
         <>
-          <TextInput
-            accessibilityLabel={gt`Username`}
-            autoCapitalize="none"
-            autoCorrect={false}
-            className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
-            placeholder={gt`Username`}
-            placeholderTextColorClassName="accent-placeholder"
-            selectionColorClassName="accent-focus/32"
-            value={promptText}
-            onChangeText={onPromptTextChange}
-          />
-          <TextInput
-            accessibilityLabel={gt`Password`}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-            className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
-            placeholder={gt`Password`}
-            placeholderTextColorClassName="accent-placeholder"
-            selectionColorClassName="accent-focus/32"
-            value={password}
-            onChangeText={onPasswordChange}
-          />
+          {dialog.type === "prompt" ? (
+            <TextInput
+              accessibilityLabel={gt`Dialog response`}
+              className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
+              placeholderTextColorClassName="accent-placeholder"
+              selectionColorClassName="accent-focus/32"
+              value={promptText}
+              onChangeText={onPromptTextChange}
+            />
+          ) : null}
+          {dialog.type === "auth" ? (
+            <>
+              <TextInput
+                accessibilityLabel={gt`Username`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
+                placeholder={gt`Username`}
+                placeholderTextColorClassName="accent-placeholder"
+                selectionColorClassName="accent-focus/32"
+                value={promptText}
+                onChangeText={onPromptTextChange}
+              />
+              <TextInput
+                accessibilityLabel={gt`Password`}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
+                placeholder={gt`Password`}
+                placeholderTextColorClassName="accent-placeholder"
+                selectionColorClassName="accent-focus/32"
+                value={password}
+                onChangeText={onPasswordChange}
+              />
+            </>
+          ) : null}
+          <View className="flex-row justify-end gap-3">
+            <Button
+              label={gt({ context: "rejects a page dialog" })`Dismiss`}
+              tone="text"
+              onPress={() =>
+                onCommand({
+                  type: "dialog",
+                  accept: false,
+                  authChallengeId: dialog.authChallengeId,
+                })
+              }
+            />
+            <Button
+              label={gt({ context: "accepts a page dialog" })`Accept`}
+              tone="secondary"
+              onPress={() => onCommand(acceptDialogInput(dialog, promptText, password))}
+            />
+          </View>
         </>
-      ) : null}
-    </>
+      ) : (
+        <AppText className="text-xs text-foreground-muted">{gt`Take control to respond.`}</AppText>
+      )}
+    </View>
   );
 }
 
