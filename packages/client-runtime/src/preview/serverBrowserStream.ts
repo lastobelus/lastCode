@@ -432,6 +432,11 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
+  const forwardThreadLinkIntent = (payload: Record<string, unknown>) => {
+    const link = Option.getOrNull(decodeThreadLinkIntent(payload));
+    if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
+  };
+
   const finishSocketClose = (
     event: CloseEvent,
     opened: boolean,
@@ -510,8 +515,7 @@ export function createPreviewStreamClient(
       } else if (type === "threadLink" && isPreviewStreamThreadLinkHref(href)) {
         events.onThreadLink?.(href);
       } else if (type === "threadLinkIntent") {
-        const link = Option.getOrNull(decodeThreadLinkIntent(payload));
-        if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
+        forwardThreadLinkIntent(payload);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
