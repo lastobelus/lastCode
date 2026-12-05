@@ -24,6 +24,7 @@ import {
   useRef,
   useState,
   type Ref,
+  type RefObject,
 } from "react";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { Platform, Pressable, TextInput, View } from "react-native";
@@ -244,6 +245,12 @@ function AuthorizedPreviewStream({
   );
 }
 
+function clearBootstrapTimer(timer: RefObject<ReturnType<typeof setTimeout> | null>) {
+  if (timer.current === null) return;
+  clearTimeout(timer.current);
+  timer.current = null;
+}
+
 function PreviewStreamDocumentView({
   ref,
   configuration,
@@ -323,15 +330,10 @@ function PreviewStreamDocumentView({
       },
       () => Dialog.alert(m(msg("Could not read the clipboard"))),
     );
-  const clearBootstrapTimer = () => {
-    if (bootstrapTimer.current === null) return;
-    clearTimeout(bootstrapTimer.current);
-    bootstrapTimer.current = null;
-  };
   const fail = (message: string) => {
     if (!active.current || failed.current) return;
     failed.current = true;
-    clearBootstrapTimer();
+    clearBootstrapTimer(bootstrapTimer);
     webView.current?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
     onStreamingChange?.(false);
     setControl(null);
@@ -355,8 +357,7 @@ function PreviewStreamDocumentView({
     const view = webView.current;
     bootstrapTimer.current = setTimeout(bootstrapTimedOut, 15_000);
     return () => {
-      if (bootstrapTimer.current !== null) clearTimeout(bootstrapTimer.current);
-      bootstrapTimer.current = null;
+      clearBootstrapTimer(bootstrapTimer);
       active.current = false;
       view?.injectJavaScript("window.T3PreviewStream?.stop(); true;");
       streamEnded();
@@ -477,7 +478,7 @@ function PreviewStreamDocumentView({
                 onPictureInPicture?.(message, message.detail);
                 return;
               case "status":
-                if (message.status !== "connecting") clearBootstrapTimer();
+                if (message.status !== "connecting") clearBootstrapTimer(bootstrapTimer);
                 if (message.status === "error") {
                   fail(message.detail ?? m(msg("Browser stream failed.")));
                   return;
