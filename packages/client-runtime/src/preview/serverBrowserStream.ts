@@ -530,6 +530,27 @@ export function createPreviewStreamClient(
     if (typeof text === "string") events.onClipboard?.(text);
   };
 
+  const dispatchMessage = (payload: Record<string, unknown>) => {
+    const { type } = payload;
+    if (type === "fileChooser" || type === "fileChooserClosed") {
+      handleFileChooserMessage(type, payload);
+    } else if (type === "selectMenu" || type === "selectMenuClosed") {
+      handleSelectMenuMessage(type, payload);
+    } else if (type === "pointer" || type === "probe") {
+      forwardPointerMessage(type, payload);
+    } else if (type === "clipboard") {
+      receiveClipboard(payload);
+    } else if (type === "download") {
+      offerDownload(payload);
+    } else if (type === "viewport") {
+      receiveViewport(payload);
+    } else if (type === "control") {
+      receiveControl(payload);
+    } else {
+      forwardNavigationMessage(payload);
+    }
+  };
+
   const finishSocketClose = (
     event: CloseEvent,
     opened: boolean,
@@ -592,25 +613,10 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type } = payload;
-      if (type === "hostSetup") {
+      if (payload.type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
-      } else if (type === "fileChooser" || type === "fileChooserClosed") {
-        handleFileChooserMessage(type, payload);
-      } else if (type === "selectMenu" || type === "selectMenuClosed") {
-        handleSelectMenuMessage(type, payload);
-      } else if (type === "pointer" || type === "probe") {
-        forwardPointerMessage(type, payload);
-      } else if (type === "clipboard") {
-        receiveClipboard(payload);
-      } else if (type === "download") {
-        offerDownload(payload);
-      } else if (type === "viewport") {
-        receiveViewport(payload);
-      } else if (type === "control") {
-        receiveControl(payload);
       } else {
-        forwardNavigationMessage(payload);
+        dispatchMessage(payload);
       }
     });
     listenToCurrentSocket(ws, "close", (event) => {
