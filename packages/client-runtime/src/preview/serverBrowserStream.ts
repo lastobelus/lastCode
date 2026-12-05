@@ -3,8 +3,8 @@ import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
+  PreviewStreamHostSetup,
   PreviewThreadLinkIntent,
-  type PreviewStreamHostSetup,
   type PreviewViewerAppearance,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
@@ -15,6 +15,7 @@ import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 const decodeThreadLinkIntent = Schema.decodeUnknownOption(PreviewThreadLinkIntent);
+const decodeHostSetupPayload = Schema.decodeUnknownOption(PreviewStreamHostSetup);
 
 function isPreviewStreamThreadLinkHref(href: unknown): href is string {
   return typeof href === "string" && parseThreadLinkHref(href) !== null;
@@ -633,13 +634,11 @@ export function createPreviewFramePainter(
   };
 }
 
-const decodeHostSetup = (message: Record<string, unknown> | null): PreviewStreamHostSetup => {
-  const { need, command } = message ?? {};
-  if ((need === "sandbox" || need === "libraries") && typeof command === "string") {
-    return { need, command };
-  }
-  return { need: "sandbox", command: "sudo npx t3 browser setup" };
-};
+const decodeHostSetup = (message: Record<string, unknown> | null): PreviewStreamHostSetup =>
+  Option.getOrElse(decodeHostSetupPayload(message), () => ({
+    need: "sandbox",
+    command: "sudo npx t3 browser setup",
+  }));
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,
