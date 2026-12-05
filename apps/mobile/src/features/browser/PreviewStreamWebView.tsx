@@ -376,6 +376,7 @@ function PreviewStreamDocumentView({
   };
   const controller = control?.controller;
   const hasControl = controller === "you";
+  const showPagePickers = !compact && hasControl;
   const takingControl = controller === "taking-control";
   const dialog = control?.dialog;
   return (
@@ -502,7 +503,7 @@ function PreviewStreamDocumentView({
           </View>
         ) : null}
       </View>
-      {!compact && fileChooser && hasControl ? (
+      {showPagePickers && fileChooser ? (
         <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
           <AppText className="text-sm text-secondary-foreground">
             {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
@@ -517,7 +518,7 @@ function PreviewStreamDocumentView({
           </View>
         </View>
       ) : null}
-      {!compact && selectMenu && hasControl ? (
+      {showPagePickers && selectMenu ? (
         <Sheet
           key={selectMenu.id}
           title={gt`Choose an option`}
