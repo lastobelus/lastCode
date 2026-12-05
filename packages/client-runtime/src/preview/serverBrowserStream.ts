@@ -283,6 +283,23 @@ export interface PreviewStreamClient {
   readonly stop: () => void;
 }
 
+function classifyPreviewStreamClose(code: number, opened: boolean) {
+  switch (code) {
+    case 4404:
+      return "gone";
+    case PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE:
+      return "hostSetup";
+    case 1008:
+    case 4401:
+      return "unauthorized";
+    case 1006:
+      // Rejected upgrades surface as 1006 before open for both cookies and tickets.
+      return opened ? "retry" : "unauthorized";
+    default:
+      return "retry";
+  }
+}
+
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
@@ -466,26 +483,24 @@ export function createPreviewStreamClient(
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
-      if (event.code === 4404) {
-        stopped = true;
-        stopReporting?.();
-        events.onGone?.();
+      const outcome = classifyPreviewStreamClose(event.code, opened);
+      if (outcome === "retry") {
+        retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
         return;
       }
-      if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
-        stopped = true;
-        stopReporting?.();
-        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
-        return;
+      stopped = true;
+      stopReporting?.();
+      switch (outcome) {
+        case "gone":
+          events.onGone?.();
+          break;
+        case "hostSetup":
+          events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
+          break;
+        case "unauthorized":
+          events.onUnauthorized();
+          break;
       }
-      // Rejected upgrades surface as 1006 before open for both cookies and tickets.
-      if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
-        stopped = true;
-        stopReporting?.();
-        events.onUnauthorized();
-        return;
-      }
-      retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
     });
     ws.addEventListener("error", () => ws.close());
   };
