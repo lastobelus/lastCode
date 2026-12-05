@@ -1,9 +1,16 @@
-import { CommandId, MessageId, ThreadId, type ThreadAnnotation } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  ThreadId,
+  type AnnotationHideTrigger,
+  type ThreadAnnotation,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 import {
   annotationDatePreset,
   annotationEditorEdit,
   annotationRevealReason,
+  annotationTriggerEdit,
   annotationTriggerInput,
   formatAnnotationDateTime,
   storedHideUntilDraft,
@@ -124,6 +131,33 @@ describe("annotation trigger input", () => {
       annotationTriggerInput({ kind: "date", date, time: "09:00" }, serverVersion, now),
     ).toBeNull();
   });
+
+  it("handles validateOnReveal, expired preset timestamps, and incomplete targets", () => {
+    expect(
+      annotationTriggerInput(
+        { kind: "checkpoints", count: "2", validateOnReveal: true },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ kind: "checkpoints", count: 2, validateOnReveal: true });
+    expect(
+      annotationTriggerInput(
+        { kind: "date", date: "2026-11-22", time: "03:00", presetAt: now },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      annotationTriggerInput({ kind: "thread-archived", threadId: null }, serverVersion, now),
+    ).toBeNull();
+    expect(
+      annotationTriggerInput(
+        { kind: "pull-request-merged", pullRequest: null },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("annotation editor edits", () => {
@@ -141,6 +175,65 @@ describe("annotation editor edits", () => {
       hideUntil: null,
       expectedHideTriggerId: trigger.id,
     });
+  });
+
+  it("detects unchanged and modified drafts across trigger kinds", () => {
+    const pullRequest = {
+      kind: "pull-request-merged",
+      host: "github.com",
+      repository: "lastobelus/lastCode",
+      number: 42,
+    } as const;
+    const storedPullRequest: AnnotationHideTrigger = {
+      id: trigger.id,
+      hiddenAt: trigger.hiddenAt,
+      ...pullRequest,
+    };
+    const storedDate: AnnotationHideTrigger = {
+      id: trigger.id,
+      hiddenAt: trigger.hiddenAt,
+      kind: "date",
+      at: "2026-11-23T00:00:00.000Z",
+    };
+
+    expect(
+      annotationTriggerEdit(trigger, { kind: "checkpoints", count: "02" }, serverVersion, now),
+    ).toEqual({});
+    expect(
+      annotationTriggerEdit(
+        trigger,
+        { kind: "checkpoints", count: "2", validateOnReveal: true },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ hideUntil: { kind: "checkpoints", count: 2, validateOnReveal: true } });
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({});
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest: { ...pullRequest, number: 43 } },
+        serverVersion,
+        now,
+      ),
+    ).toEqual({ hideUntil: { ...pullRequest, number: 43 } });
+    expect(
+      annotationTriggerEdit(
+        storedPullRequest,
+        { kind: "pull-request-merged", pullRequest: null },
+        serverVersion,
+        now,
+      ),
+    ).toBeNull();
+    expect(
+      annotationTriggerEdit(storedDate, storedHideUntilDraft(storedDate), serverVersion, now),
+    ).toEqual({});
   });
 
   it("allows a hide without authored text and keeps legacy writes body-only", () => {

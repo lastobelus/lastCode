@@ -21,26 +21,56 @@ export interface AnnotationEdit {
 }
 
 type PullRequestTrigger = Extract<AnnotationHideTriggerInput, { kind: "pull-request-merged" }>;
+type CheckpointHideTrigger = Extract<AnnotationHideTrigger, { kind: "checkpoints" }>;
+type ArchiveHideTrigger = Extract<AnnotationHideTrigger, { kind: "thread-archived" }>;
+
+type CheckpointDraft = { kind: "checkpoints"; count: string; validateOnReveal?: true | undefined };
+type ThreadArchivedDraft = { kind: "thread-archived"; threadId: ThreadId | null };
+type PullRequestDraft = { kind: "pull-request-merged"; pullRequest: PullRequestTrigger | null };
 type DateDraft = { kind: "date"; date: string; time: string; presetAt?: number };
 export type HideUntilDraft =
   | { kind: "none" }
-  | { kind: "checkpoints"; count: string; validateOnReveal?: true | undefined }
-  | { kind: "thread-archived"; threadId: ThreadId | null }
-  | { kind: "pull-request-merged"; pullRequest: PullRequestTrigger | null }
+  | CheckpointDraft
+  | ThreadArchivedDraft
+  | PullRequestDraft
   | DateDraft;
 
-function localDateFields(value: string | number) {
+interface LocalDateFields {
+  readonly date: string;
+  readonly time: string;
+}
+
+interface TriggerInputContext {
+  readonly serverVersion: string | undefined;
+  readonly now: number;
+}
+
+interface TriggerMessageContext {
+  readonly targetTitle: string | undefined;
+  readonly locale: string;
+  readonly resolve: MessageResolver;
+}
+
+function localDateFields(value: string | number): LocalDateFields {
   const local = new Date(value);
-  const pad = (number: number) => String(number).padStart(2, "0");
+  const year = String(local.getFullYear()).padStart(4, "0");
+  const month = String(local.getMonth() + 1).padStart(2, "0");
+  const day = String(local.getDate()).padStart(2, "0");
+  const hours = String(local.getHours()).padStart(2, "0");
+  const minutes = String(local.getMinutes()).padStart(2, "0");
   return {
-    date: `${String(local.getFullYear()).padStart(4, "0")}-${pad(local.getMonth() + 1)}-${pad(local.getDate())}`,
-    time: `${pad(local.getHours())}:${pad(local.getMinutes())}`,
+    date: `${year}-${month}-${day}`,
+    time: `${hours}:${minutes}`,
   };
 }
 
+function sameLocalDateFields(left: LocalDateFields, right: LocalDateFields): boolean {
+  return left.date === right.date && left.time === right.time;
+}
+
 type CalendarPreset = "tomorrow" | "monday" | "week";
-function calendarDatePreset(date: string, preset: CalendarPreset): DateDraft {
-  const day = DateTime.makeUnsafe(`${date}T00:00:00Z`);
+function calendarDatePreset(localDate: LocalDateFields, preset: CalendarPreset): DateDraft {
+  const day = DateTime.makeUnsafe(`${localDate.date}T00:00:00Z`);
   const days =
     preset === "week" ? 7 : preset === "monday" ? (8 - DateTime.toParts(day).weekDay) % 7 || 7 : 1;
   return {
@@ -59,12 +89,16 @@ export function annotationDatePreset(
     // The displayed minute cannot distinguish the two occurrences of a repeated local hour.
     return { kind: "date", ...localDateFields(presetAt), presetAt };
   }
-  const { date } = localDateFields(now);
+  const localDate = localDateFields(now);
   if (preset === "afternoon" || preset === "tonight") {
-    const time = preset === "afternoon" ? "13:00" : "19:00";
-    return futureLocalInstant(date, time, now) === null ? null : { kind: "date", date, time };
+    const draft: DateDraft = {
+      kind: "date",
+      date: localDate.date,
+      time: preset === "afternoon" ? "13:00" : "19:00",
+    };
+    return futureLocalInstant(draft, { now }) === null ? null : draft;
   }
-  return calendarDatePreset(date, preset);
+  return calendarDatePreset(localDate, preset);
 }
 
 export function makeHideUntilDraft(kind: HideUntilDraft["kind"], now: number): HideUntilDraft {
@@ -78,7 +112,7 @@ export function makeHideUntilDraft(kind: HideUntilDraft["kind"], now: number): H
     case "pull-request-merged":
       return { kind, pullRequest: null };
     case "date":
-      return calendarDatePreset(localDateFields(now).date, "tomorrow");
+      return calendarDatePreset(localDateFields(now), "tomorrow");
   }
 }
 
@@ -102,17 +136,52 @@ export function storedHideUntilDraft(trigger: AnnotationHideTrigger | undefined)
   }
 }
 
-function futureLocalInstant(date: string, time: string, now: number) {
-  if (!/^\d{4}-\d{2}-\d{2}$/u.test(date) || !/^\d{2}:\d{2}$/u.test(time)) return null;
-  const input = `${date}T${time}:00.000Z`;
-  const instant = DateTime.makeZoned(input, {
+function futureLocalInstant(
+  fields: LocalDateFields,
+  clock: { readonly now: number },
+): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/u.test(fields.date) || !/^\d{2}:\d{2}$/u.test(fields.time)) {
+    return null;
+  }
+  const instant = DateTime.makeZoned(`${fields.date}T${fields.time}:00.000Z`, {
     timeZone: DateTime.zoneMakeLocal(),
     adjustForTimeZone: true,
     disambiguation: "reject",
   });
-  if (Option.isNone(instant) || DateTime.toEpochMillis(instant.value) <= now) return null;
-  const fields = localDateFields(DateTime.toEpochMillis(instant.value));
-  return fields.date === date && fields.time === time ? DateTime.formatIso(instant.value) : null;
+  if (Option.isNone(instant) || DateTime.toEpochMillis(instant.value) <= clock.now) return null;
+  const resolved = localDateFields(DateTime.toEpochMillis(instant.value));
+  return sameLocalDateFields(resolved, fields) ? DateTime.formatIso(instant.value) : null;
+}
+
+function parseCheckpointCount(draft: CheckpointDraft): number | null {
+  if (!/^\d+$/u.test(draft.count)) return null;
+  const count = Number(draft.count);
+  return Number.isSafeInteger(count) && count > 0 ? count : null;
+}
+
+function checkpointTriggerInput(
+  draft: CheckpointDraft,
+  context: TriggerInputContext,
+): Extract<AnnotationHideTriggerInput, { kind: "checkpoints" }> | null {
+  const count = parseCheckpointCount(draft);
+  if (count === null || context.serverVersion === undefined) return null;
+  if (parseLastCodeVersion(context.serverVersion) === null) return null;
+  return draft.validateOnReveal
+    ? { kind: draft.kind, count, validateOnReveal: true }
+    : { kind: draft.kind, count };
+}
+
+function dateTriggerInput(
+  draft: DateDraft,
+  context: TriggerInputContext,
+): Extract<AnnotationHideTriggerInput, { kind: "date" }> | null {
+  if (draft.presetAt !== undefined) {
+    return draft.presetAt > context.now
+      ? { kind: draft.kind, at: new Date(draft.presetAt).toISOString() }
+      : null;
+  }
+  const at = futureLocalInstant(draft, context);
+  return at === null ? null : { kind: draft.kind, at };
 }
 
 export function annotationTriggerInput(
@@ -120,61 +189,58 @@ export function annotationTriggerInput(
   serverVersion: string | undefined,
   now: number,
 ): AnnotationHideTriggerInput | null {
+  const context: TriggerInputContext = { serverVersion, now };
   switch (draft.kind) {
     case "none":
       return null;
-    case "checkpoints": {
-      const count = Number(draft.count);
-      return /^\d+$/u.test(draft.count) &&
-        Number.isSafeInteger(count) &&
-        count > 0 &&
-        serverVersion !== undefined &&
-        parseLastCodeVersion(serverVersion) !== null
-        ? { kind: draft.kind, count, ...(draft.validateOnReveal ? { validateOnReveal: true } : {}) }
-        : null;
-    }
+    case "checkpoints":
+      return checkpointTriggerInput(draft, context);
     case "thread-archived":
       return draft.threadId === null ? null : { kind: draft.kind, threadId: draft.threadId };
     case "pull-request-merged":
       return draft.pullRequest;
-    case "date": {
-      const at =
-        draft.presetAt === undefined
-          ? futureLocalInstant(draft.date, draft.time, now)
-          : draft.presetAt > now
-            ? new Date(draft.presetAt).toISOString()
-            : null;
-      return at === null ? null : { kind: draft.kind, at };
-    }
+    case "date":
+      return dateTriggerInput(draft, context);
   }
+}
+
+function sameCheckpointDraft(left: CheckpointDraft, right: HideUntilDraft): boolean {
+  if (right.kind !== "checkpoints") return false;
+  return (
+    Number(right.count) === Number(left.count) && right.validateOnReveal === left.validateOnReveal
+  );
+}
+
+function samePullRequestDraft(left: PullRequestDraft, right: HideUntilDraft): boolean {
+  if (right.kind !== "pull-request-merged") return false;
+  if (left.pullRequest === null || right.pullRequest === null) {
+    return left.pullRequest === right.pullRequest;
+  }
+  return (
+    left.pullRequest.host === right.pullRequest.host &&
+    left.pullRequest.repository === right.pullRequest.repository &&
+    left.pullRequest.number === right.pullRequest.number
+  );
+}
+
+function sameDateDraft(left: DateDraft, right: HideUntilDraft): boolean {
+  return (
+    right.kind === "date" && sameLocalDateFields(left, right) && right.presetAt === left.presetAt
+  );
 }
 
 function sameHideUntilDraft(left: HideUntilDraft, right: HideUntilDraft): boolean {
   switch (left.kind) {
     case "none":
-      return right.kind === left.kind;
+      return right.kind === "none";
     case "checkpoints":
-      return (
-        right.kind === left.kind &&
-        Number(right.count) === Number(left.count) &&
-        right.validateOnReveal === left.validateOnReveal
-      );
+      return sameCheckpointDraft(left, right);
     case "thread-archived":
-      return right.kind === left.kind && right.threadId === left.threadId;
+      return right.kind === "thread-archived" && right.threadId === left.threadId;
     case "pull-request-merged":
-      return (
-        right.kind === left.kind &&
-        right.pullRequest?.host === left.pullRequest?.host &&
-        right.pullRequest?.repository === left.pullRequest?.repository &&
-        right.pullRequest?.number === left.pullRequest?.number
-      );
+      return samePullRequestDraft(left, right);
     case "date":
-      return (
-        right.kind === left.kind &&
-        right.date === left.date &&
-        right.time === left.time &&
-        right.presetAt === left.presetAt
-      );
+      return sameDateDraft(left, right);
   }
 }
 
@@ -238,25 +304,95 @@ export function formatAnnotationDateTime(at: string, locale: string) {
   }).format(new Date(at));
 }
 
+function archiveTargetLabel(trigger: ArchiveHideTrigger, context: TriggerMessageContext): string {
+  return context.targetTitle ?? trigger.targetTitle ?? context.resolve(msg("the selected thread"));
+}
+
 export function annotationTriggerSummary(
   trigger: AnnotationHideTrigger,
   targetTitle: string | undefined,
   locale: string,
   resolve: MessageResolver = m,
 ): string {
+  const context: TriggerMessageContext = { targetTitle, locale, resolve };
   switch (trigger.kind) {
     case "checkpoints":
       return resolve(
         msg`${plural({ count: trigger.count }, { one: "until the next checkpoint is installed", other: part`until the next ${gtPound} checkpoints are installed` })}`,
       );
     case "thread-archived":
-      return resolve(
-        msg`until ${{ thread: targetTitle ?? trigger.targetTitle ?? resolve(msg("the selected thread")) }} is archived`,
-      );
+      return resolve(msg`until ${{ thread: archiveTargetLabel(trigger, context) }} is archived`);
     case "pull-request-merged":
       return resolve(msg`until PR #${{ number: trigger.number }} is merged`);
     case "date":
       return resolve(msg`until ${{ dateTime: formatAnnotationDateTime(trigger.at, locale) }}`);
+  }
+}
+
+function manualRevealReason(
+  trigger: AnnotationHideTrigger,
+  context: TriggerMessageContext,
+): string {
+  const { locale, resolve } = context;
+  switch (trigger.kind) {
+    case "checkpoints":
+      return resolve(
+        msg`${plural({ count: trigger.count }, { one: "Was waiting for the next checkpoint to install", other: part`Was waiting for the next ${gtPound} checkpoints to install` })}`,
+      );
+    case "thread-archived":
+      return resolve(
+        msg`Was waiting for ${{ thread: archiveTargetLabel(trigger, context) }} to be archived`,
+      );
+    case "pull-request-merged":
+      return resolve(msg`Was hidden until PR #${{ number: trigger.number }} merged`);
+    case "date":
+      return resolve(
+        msg`Was hidden until ${{ dateTime: formatAnnotationDateTime(trigger.at, locale) }}`,
+      );
+  }
+}
+
+function checkpointRevealReason(
+  trigger: CheckpointHideTrigger,
+  reveal: AnnotationReveal,
+  context: TriggerMessageContext,
+): string {
+  const { count } = trigger;
+  const { installedVersion } = reveal;
+  return installedVersion === undefined
+    ? context.resolve(
+        msg`${plural({ count }, { one: part`${gtPound} checkpoint installed`, other: part`${gtPound} checkpoints installed` })}`,
+      )
+    : context.resolve(
+        msg`${plural({ count }, { one: part`${gtPound} checkpoint installed`, other: part`${gtPound} checkpoints installed` })}, now ${{ version: formatLastCodeVersion(installedVersion) }}`,
+      );
+}
+
+function threadArchivedRevealReason(
+  trigger: ArchiveHideTrigger,
+  reveal: AnnotationReveal,
+  context: TriggerMessageContext,
+): string {
+  const thread =
+    context.targetTitle ?? trigger.targetTitle ?? context.resolve(msg("The selected thread"));
+  return reveal.outcome === "deleted"
+    ? context.resolve(msg`${{ thread }} was deleted`)
+    : context.resolve(msg`${{ thread }} was archived`);
+}
+
+function automaticRevealReason(reveal: AnnotationReveal, context: TriggerMessageContext): string {
+  const { trigger } = reveal;
+  switch (trigger.kind) {
+    case "checkpoints":
+      return checkpointRevealReason(trigger, reveal, context);
+    case "thread-archived":
+      return threadArchivedRevealReason(trigger, reveal, context);
+    case "pull-request-merged":
+      return reveal.outcome === "closed-unmerged"
+        ? context.resolve(msg`PR #${{ number: trigger.number }} was closed without merging`)
+        : context.resolve(msg`PR #${{ number: trigger.number }} was merged`);
+    case "date":
+      return context.resolve(msg("Scheduled time reached"));
   }
 }
 
@@ -266,49 +402,10 @@ export function annotationRevealReason(
   locale: string,
   resolve: MessageResolver = m,
 ): string {
-  const { trigger, installedVersion } = reveal;
-  if (reveal.by === "manual") {
-    switch (trigger.kind) {
-      case "checkpoints":
-        return resolve(
-          msg`${plural({ count: trigger.count }, { one: "Was waiting for the next checkpoint to install", other: part`Was waiting for the next ${gtPound} checkpoints to install` })}`,
-        );
-      case "thread-archived":
-        return resolve(
-          msg`Was waiting for ${{ thread: targetTitle ?? trigger.targetTitle ?? resolve(msg("the selected thread")) }} to be archived`,
-        );
-      case "pull-request-merged":
-        return resolve(msg`Was hidden until PR #${{ number: trigger.number }} merged`);
-      case "date":
-        return resolve(
-          msg`Was hidden until ${{ dateTime: formatAnnotationDateTime(trigger.at, locale) }}`,
-        );
-    }
-  }
-  switch (trigger.kind) {
-    case "checkpoints": {
-      const count = trigger.count;
-      return installedVersion === undefined
-        ? resolve(
-            msg`${plural({ count }, { one: part`${gtPound} checkpoint installed`, other: part`${gtPound} checkpoints installed` })}`,
-          )
-        : resolve(
-            msg`${plural({ count }, { one: part`${gtPound} checkpoint installed`, other: part`${gtPound} checkpoints installed` })}, now ${{ version: formatLastCodeVersion(installedVersion) }}`,
-          );
-    }
-    case "thread-archived": {
-      const thread = targetTitle ?? trigger.targetTitle ?? resolve(msg("The selected thread"));
-      return reveal.outcome === "deleted"
-        ? resolve(msg`${{ thread }} was deleted`)
-        : resolve(msg`${{ thread }} was archived`);
-    }
-    case "pull-request-merged":
-      return reveal.outcome === "closed-unmerged"
-        ? resolve(msg`PR #${{ number: trigger.number }} was closed without merging`)
-        : resolve(msg`PR #${{ number: trigger.number }} was merged`);
-    case "date":
-      return resolve(msg("Scheduled time reached"));
-  }
+  const context: TriggerMessageContext = { targetTitle, locale, resolve };
+  return reveal.by === "manual"
+    ? manualRevealReason(reveal.trigger, context)
+    : automaticRevealReason(reveal, context);
 }
 
 export function annotationRevealFailed(reveal: AnnotationReveal) {
