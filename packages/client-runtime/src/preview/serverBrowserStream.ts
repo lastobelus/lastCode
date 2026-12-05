@@ -525,6 +525,11 @@ export function createPreviewStreamClient(
     events.onControl?.(nextControl);
   };
 
+  const receiveClipboard = (payload: Record<string, unknown>) => {
+    const { text } = payload;
+    if (typeof text === "string") events.onClipboard?.(text);
+  };
+
   const finishSocketClose = (
     event: CloseEvent,
     opened: boolean,
@@ -587,7 +592,7 @@ export function createPreviewStreamClient(
       }
       const payload = parsePreviewStreamMessage(event.data);
       if (payload === null) return;
-      const { type, text } = payload;
+      const { type } = payload;
       if (type === "hostSetup") {
         hostSetup = decodeHostSetup(payload);
       } else if (type === "fileChooser" || type === "fileChooserClosed") {
@@ -596,8 +601,8 @@ export function createPreviewStreamClient(
         handleSelectMenuMessage(type, payload);
       } else if (type === "pointer" || type === "probe") {
         forwardPointerMessage(type, payload);
-      } else if (type === "clipboard" && typeof text === "string") {
-        events.onClipboard?.(text);
+      } else if (type === "clipboard") {
+        receiveClipboard(payload);
       } else if (type === "download") {
         offerDownload(payload);
       } else if (type === "viewport") {
