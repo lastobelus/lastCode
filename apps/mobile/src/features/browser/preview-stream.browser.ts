@@ -6,6 +6,7 @@ import {
   type PreviewStreamControl,
   type PreviewStreamInput,
   type PreviewStreamPointer,
+  type PreviewStreamProbe,
   type PreviewStreamViewport,
 } from "@t3tools/client-runtime/preview/server-browser-stream";
 import type { PreviewViewerAppearance } from "@t3tools/contracts";
@@ -169,6 +170,28 @@ export function start(configuration: PreviewStreamConfiguration) {
     input.blur();
   };
 
+  const onProbe = (result: PreviewStreamProbe) => {
+    if (control?.controller !== "you") return;
+    const current = probe;
+    if (!current || current.x !== result.x || current.y !== result.y) return;
+    probeCache = {
+      clientX: current.clientX,
+      clientY: current.clientY,
+      editable: result.editable,
+      time: performance.now(),
+    };
+    if (current.end === "touching") {
+      current.editable = result.editable;
+      return;
+    }
+    probe = null;
+    if (current.end === "panned") return;
+    if (current.end === "acted" && current.editable === result.editable) return;
+    // Late answers can raise Android's keyboard; iOS needs another tap.
+    if (result.editable) input.focus({ preventScroll: true });
+    else input.blur();
+  };
+
   const connect = () => {
     if (client) reportStatus("connecting");
     client?.stop();
@@ -206,27 +229,7 @@ export function start(configuration: PreviewStreamConfiguration) {
           viewport = page;
           post({ type: "viewport", width: page.width, height: page.height });
         },
-        onProbe: (result) => {
-          if (control?.controller !== "you") return;
-          const current = probe;
-          if (!current || current.x !== result.x || current.y !== result.y) return;
-          probeCache = {
-            clientX: current.clientX,
-            clientY: current.clientY,
-            editable: result.editable,
-            time: performance.now(),
-          };
-          if (current.end === "touching") {
-            current.editable = result.editable;
-            return;
-          }
-          probe = null;
-          if (current.end === "panned") return;
-          if (current.end === "acted" && current.editable === result.editable) return;
-          // Late answers can raise Android's keyboard; iOS needs another tap.
-          if (result.editable) input.focus({ preventScroll: true });
-          else input.blur();
-        },
+        onProbe,
         onControl: (nextControl) => {
           const previous = control;
           control = nextControl;
