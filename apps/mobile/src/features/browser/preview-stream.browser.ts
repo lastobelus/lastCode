@@ -707,18 +707,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     video = element;
     track = captured instanceof CanvasCaptureMediaStreamTrack ? captured : null;
   }
-  const togglePictureInPicture = () => {
-    const element = video;
-    if (!element) return;
-    if (pictureInPictureActive()) {
-      if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {});
-      else element.webkitSetPresentationMode?.("inline");
-      return;
-    }
-    if (element.readyState === HTMLMediaElement.HAVE_NOTHING) {
-      reportPictureInPicture(configuration.labels.pictureInPictureNotReady);
-      return;
-    }
+  const enterPictureInPicture = (element: PresentationVideo) => {
     // The page may have changed since the video's last frame. WebKit captures only on a draw.
     track?.requestFrame();
     canvas.getContext("2d")?.drawImage(canvas, 0, 0);
@@ -735,6 +724,20 @@ export function start(configuration: PreviewStreamConfiguration) {
       element.webkitSetPresentationMode?.("picture-in-picture");
       void element.play().catch(fail);
     }
+  };
+  const togglePictureInPicture = () => {
+    const element = video;
+    if (!element) return;
+    if (pictureInPictureActive()) {
+      if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => {});
+      else element.webkitSetPresentationMode?.("inline");
+      return;
+    }
+    if (element.readyState === HTMLMediaElement.HAVE_NOTHING) {
+      reportPictureInPicture(configuration.labels.pictureInPictureNotReady);
+      return;
+    }
+    enterPictureInPicture(element);
   };
 
   activeViewer = {
