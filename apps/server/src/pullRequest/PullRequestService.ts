@@ -433,11 +433,35 @@ function nextListCursor(
   cursorAdvance = delivered.length,
   resumeAfter?: string,
 ): string | null {
-  if (fetched.length === 0) return null;
   // Use all fetched rows: a slice containing only duplicates must still advance to older rows.
-  const oldest = fetched.reduce((left, right) => (right.updatedAt < left.updatedAt ? right : left));
-  return listCursorAt(previous, oldest.updatedAt, fetched, cursorAdvance, resumeAfter);
+  const boundary = oldestUpdatedAt(fetched);
+  return boundary === null
+    ? null
+    : listCursorAt(previous, boundary, fetched, cursorAdvance, resumeAfter);
 }
+
+function oldestUpdatedAt(items: ReadonlyArray<Pick<ProviderChangeRequest, "updatedAt">>) {
+  return items.reduce<string | null>(
+    (oldest, item) => (oldest === null || item.updatedAt < oldest ? item.updatedAt : oldest),
+    null,
+  );
+}
+
+function groupBy<Item>(
+  items: Iterable<Item>,
+  keyOf: (item: Item) => string,
+): Map<string, Array<Item>> {
+  const groups = new Map<string, Array<Item>>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [item]);
+    else group.push(item);
+  }
+  return groups;
+}
+
+const repositoryKey = (repository: string) => repository.trim().toLowerCase();
 
 function listCursorAt(
   previous: ListCursor | undefined,
@@ -510,6 +534,33 @@ function listProviderSummaries(
       detail: "This host cannot be browsed here yet.",
     })),
   ];
+}
+
+function repositoryReadError(
+  { project, repository }: Pick<SupportedProject, "project" | "repository">,
+  error?: PullRequestProviderError,
+): PullRequestListProjectError {
+  return {
+    projectId: project.id,
+    projectTitle: project.title,
+    message:
+      error?.accessHint === undefined
+        ? `${repository} could not be read.`
+        : `${repository} could not be read. ${error.accessHint}`,
+    ...(error === undefined || error.reason === "failed" ? {} : { reason: error.reason }),
+  };
+}
+
+function blockingViewerError(
+  viewerResults: ReadonlyArray<ResolvedViewer>,
+  selected: ReadonlyArray<Pick<SupportedProject, "host">>,
+): PullRequestProviderError | undefined {
+  const errors = viewerResults.flatMap((result) =>
+    result.error === null || !selected.some(({ host }) => host === result.host)
+      ? []
+      : [result.error],
+  );
+  return errors.find(isProviderUnusable) ?? errors[0];
 }
 
 function isProviderUnusable(error: PullRequestProviderError): boolean {
@@ -1510,10 +1561,9 @@ export const make = Effect.gen(function* () {
     const projects = workspace.supported;
 
     const viewerResults = yield* resolveViewers(projects, workspace.viewerRoots);
-    const viewers: Record<string, string> = {};
-    for (const result of viewerResults) {
-      if (result.viewer !== null) viewers[result.host] = result.viewer;
-    }
+    const viewers: Record<string, string> = Object.fromEntries(
+      viewerResults.flatMap(({ host, viewer }) => (viewer === null ? [] : [[host, viewer]])),
+    );
 
     const providers = listProviderSummaries(requirementOf, workspace, viewerResults);
 
@@ -1524,11 +1574,7 @@ export const make = Effect.gen(function* () {
     const readable = selected.filter(({ host }) => viewers[host] !== undefined);
     const unreadable = selected
       .filter(({ host }) => viewers[host] === undefined)
-      .map(({ project, repository }) => ({
-        projectId: project.id,
-        projectTitle: project.title,
-        message: `${repository} could not be read.`,
-      }));
+      .map((project) => repositoryReadError(project));
     if (readable.length === 0) {
       const listResult: PullRequestListResult = {
         viewers: viewers as PullRequestListResult["viewers"],
@@ -1538,100 +1584,85 @@ export const make = Effect.gen(function* () {
         truncated: false,
         nextCursors: {},
       };
-      const errors = viewerResults.flatMap((result) =>
-        result.error === null || !selected.some(({ host }) => host === result.host)
-          ? []
-          : [result.error],
-      );
-      const blocking = errors.find(isProviderUnusable) ?? errors[0];
-      if (blocking) {
-        // Preserve failure/retry semantics while letting clients try another server for these hosts.
-        const error = toPullRequestError("list")(blocking);
-        return yield* error._tag === "PullRequestUnavailableError"
-          ? new PullRequestUnavailableError({ ...error, listResult })
-          : new PullRequestOperationError({ ...error, listResult });
-      }
-      return listResult;
+      const blocking = blockingViewerError(viewerResults, selected);
+      if (blocking === undefined) return listResult;
+      // Preserve failure/retry semantics while letting clients try another server for these hosts.
+      const error = toPullRequestError("list")(blocking);
+      return yield* error._tag === "PullRequestUnavailableError"
+        ? new PullRequestUnavailableError({ ...error, listResult })
+        : new PullRequestOperationError({ ...error, listResult });
     }
 
     const limit = input.limit ?? DEFAULT_REPOSITORY_LIST_LIMIT;
     const cursorOf = (project: SupportedProject): ListCursor | undefined =>
       continuation?.get(project.cursorKey);
+    const requestFor = (project: SupportedProject) => ({
+      cwd: project.project.workspaceRoot,
+      host: project.host,
+      state: input.state,
+      involvement,
+      viewer: viewers[project.host]!,
+      limit,
+      query: input.query,
+      filters: input.filters,
+    });
+    const entriesOf = (
+      project: SupportedProject,
+      items: ReadonlyArray<ProviderChangeRequest>,
+      observedAt: number,
+    ) => {
+      const viewer = viewers[project.host]!;
+      return items
+        .filter((item) => matchesRowFilters(item, input.filters, viewer))
+        .map((item) => toEntry({ project, item, viewer, observedAt }));
+    };
 
     const readSlice = (
       project: SupportedProject,
       cursor: ListCursor | undefined,
     ): Effect.Effect<RepositoryBatch> => {
-      {
-        const viewer = viewers[project.host]!;
-        const key = project.cursorKey;
-        return project.api
-          .listChangeRequests({
-            cwd: project.project.workspaceRoot,
-            repository: project.repository,
-            host: project.host,
-            state: input.state,
-            involvement,
-            viewer,
-            limit,
-            query: input.query,
-            filters: input.filters,
-            ...(cursor === undefined
-              ? {}
-              : {
-                  cursor: {
-                    updatedBefore: cursor.updatedBefore,
-                    delivered: cursor.delivered,
-                    seenAt: cursor.seenAt,
-                    resumeAfter: cursor.resumeAfter,
-                  },
-                }),
-          })
-          .pipe(
-            observeRead,
-            Effect.map(({ value: page, observedAt }): RepositoryBatch => {
-              const items = unsentSinceCursor(page.items, cursor);
-              return {
-                key,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
-                errors: [],
-                truncated: page.truncated,
-                nextCursor:
-                  page.continues && page.truncated
-                    ? nextListCursor(
-                        cursor,
-                        page.items,
-                        items,
-                        page.cursorAdvance,
-                        page.resumeAfter,
-                      )
-                    : null,
-              };
-            }),
-            Effect.catch((error): Effect.Effect<RepositoryBatch> =>
-              Effect.succeed({
-                key,
-                entries: [],
-                errors: [
-                  {
-                    projectId: project.project.id,
-                    projectTitle: project.project.title,
-                    message:
-                      error.accessHint === undefined
-                        ? `${project.repository} could not be read.`
-                        : `${project.repository} could not be read. ${error.accessHint}`,
-                    ...(error.reason === "failed" ? {} : { reason: error.reason }),
-                  },
-                ],
-                // A continuation keeps its cursor so the next load retries the slice that failed.
-                truncated: cursor !== undefined,
-                nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
+      const key = project.cursorKey;
+      return project.api
+        .listChangeRequests({
+          ...requestFor(project),
+          repository: project.repository,
+          ...(cursor === undefined
+            ? {}
+            : {
+                cursor: {
+                  updatedBefore: cursor.updatedBefore,
+                  delivered: cursor.delivered,
+                  seenAt: cursor.seenAt,
+                  resumeAfter: cursor.resumeAfter,
+                },
               }),
-            ),
-          );
-      }
+        })
+        .pipe(
+          observeRead,
+          Effect.map(({ value: page, observedAt }): RepositoryBatch => {
+            const items = unsentSinceCursor(page.items, cursor);
+            return {
+              key,
+              entries: entriesOf(project, items, observedAt),
+              errors: [],
+              truncated: page.truncated,
+              nextCursor:
+                page.continues && page.truncated
+                  ? nextListCursor(cursor, page.items, items, page.cursorAdvance, page.resumeAfter)
+                  : null,
+            };
+          }),
+          Effect.catch((error): Effect.Effect<RepositoryBatch> =>
+            Effect.succeed({
+              key,
+              entries: [],
+              errors: [repositoryReadError(project, error)],
+              // A continuation keeps its cursor so the next load retries the slice that failed.
+              truncated: cursor !== undefined,
+              nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
+            }),
+          ),
+        );
     };
 
     // Filters a host cannot apply thin out the slices it hands over, so a repository keeps
@@ -1669,18 +1700,10 @@ export const make = Effect.gen(function* () {
       const separately = () =>
         Effect.forEach(chunk, readRepository, { concurrency: REPOSITORY_CONCURRENCY });
       if (readAcross === undefined) return separately();
-      const viewer = viewers[first.host]!;
       const cursor = cursorOf(first);
       return readAcross({
-        cwd: first.project.workspaceRoot,
-        host: first.host,
+        ...requestFor(first),
         repositories: chunk.map((project) => project.repository),
-        state: input.state,
-        involvement,
-        viewer,
-        limit,
-        query: input.query,
-        filters: input.filters,
         ...(cursor === undefined
           ? {}
           : {
@@ -1698,34 +1721,20 @@ export const make = Effect.gen(function* () {
       }).pipe(
         observeRead,
         Effect.flatMap(({ value: page, observedAt }) => {
-          const rows = new Map<string, Array<ProviderChangeRequest>>();
-          for (const item of page.items) {
-            const key = item.repository.trim().toLowerCase();
-            const held = rows.get(key);
-            if (held === undefined) rows.set(key, [item]);
-            else held.push(item);
-          }
-          const unresolved = new Set(
-            (page.unresolved ?? []).map((repository) => repository.trim().toLowerCase()),
-          );
-          const boundary = page.items.reduce<string | null>(
-            (oldest, item) =>
-              oldest === null || item.updatedAt < oldest ? item.updatedAt : oldest,
-            null,
-          );
+          const rows = groupBy(page.items, (item) => repositoryKey(item.repository));
+          const unresolved = new Set((page.unresolved ?? []).map(repositoryKey));
+          const boundary = oldestUpdatedAt(page.items);
           return Effect.forEach(
             chunk,
             (project): Effect.Effect<RepositoryBatch> => {
-              const key = project.repository.trim().toLowerCase();
+              const key = repositoryKey(project.repository);
               const fetched = rows.get(key) ?? [];
               if (fetched.length === 0 && unresolved.has(key)) return readRepository(project);
               const cursorHere = cursorOf(project);
               const items = unsentSinceCursor(fetched, cursorHere);
               return Effect.succeed({
                 key: project.cursorKey,
-                entries: items
-                  .filter((item) => matchesRowFilters(item, input.filters, viewer))
-                  .map((item) => toEntry({ project, item, viewer, observedAt })),
+                entries: entriesOf(project, items, observedAt),
                 errors: [],
                 truncated: page.truncated,
                 nextCursor:
@@ -1741,18 +1750,13 @@ export const make = Effect.gen(function* () {
       );
     };
 
-    const together = new Map<string, Array<SupportedProject>>();
-    const separate: Array<SupportedProject> = [];
-    for (const project of readable) {
-      if (project.api.listChangeRequestsAcross === undefined) {
-        separate.push(project);
-        continue;
-      }
-      const key = `${project.host}\n${cursorOf(project)?.updatedBefore ?? ""}`;
-      const group = together.get(key);
-      if (group === undefined) together.set(key, [project]);
-      else group.push(project);
-    }
+    const separate = readable.filter(
+      (project) => project.api.listChangeRequestsAcross === undefined,
+    );
+    const together = groupBy(
+      readable.filter((project) => project.api.listChangeRequestsAcross !== undefined),
+      (project) => `${project.host}\n${cursorOf(project)?.updatedBefore ?? ""}`,
+    );
     const reads: Array<Effect.Effect<ReadonlyArray<RepositoryBatch>>> = separate.map((project) =>
       readRepository(project).pipe(Effect.map((batch) => [batch])),
     );
