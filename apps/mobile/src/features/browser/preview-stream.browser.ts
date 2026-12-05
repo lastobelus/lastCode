@@ -50,6 +50,30 @@ const AGENT_CURSOR_ACTIVE_MS = 700;
 const AGENT_CURSOR_SVG =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="#fff" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
 
+interface StreamDimensions {
+  readonly width: number;
+  readonly height: number;
+}
+
+function growCaptureCap(
+  current: StreamDimensions | null,
+  size: StreamDimensions,
+  interactive: boolean,
+  devicePixelRatio: number,
+): StreamDimensions {
+  const ratio = Math.min(devicePixelRatio || 1, MAX_PIXEL_RATIO);
+  const side = Math.max(size.width, size.height);
+  const width = Math.max(
+    current?.width ?? 0,
+    Math.round((interactive ? size.width : side) * ratio),
+  );
+  const height = Math.max(
+    current?.height ?? 0,
+    Math.round((interactive ? size.height : side) * ratio),
+  );
+  return current?.width === width && current.height === height ? current : { width, height };
+}
+
 interface Viewer {
   readonly stop: () => void;
   readonly command: (input: PreviewStreamInput) => void;
@@ -108,8 +132,8 @@ export function start(configuration: PreviewStreamConfiguration) {
   let stopped = false;
   let streaming = false;
   let viewport: PreviewStreamViewport | null = null;
-  let size: { width: number; height: number } | null = null;
-  let cap: { width: number; height: number } | null = null;
+  let size: StreamDimensions | null = null;
+  let cap: StreamDimensions | null = null;
   let client: PreviewStreamClient | null = null;
   let control: PreviewStreamControl | null = null;
   let resizeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -274,12 +298,9 @@ export function start(configuration: PreviewStreamConfiguration) {
     if (size?.width === next.width && size.height === next.height) return;
     size = next;
     if (interactive) send({ type: "resize", ...next });
-    const ratio = Math.min(window.devicePixelRatio || 1, MAX_PIXEL_RATIO);
-    const side = Math.max(next.width, next.height);
-    const width = Math.round((interactive ? next.width : side) * ratio);
-    const height = Math.round((interactive ? next.height : side) * ratio);
-    if (cap && cap.width >= width && cap.height >= height) return;
-    cap = { width: Math.max(width, cap?.width ?? 0), height: Math.max(height, cap?.height ?? 0) };
+    const nextCap = growCaptureCap(cap, next, interactive, window.devicePixelRatio);
+    if (nextCap === cap) return;
+    cap = nextCap;
     connect();
   };
   const observer = new ResizeObserver(() => {
