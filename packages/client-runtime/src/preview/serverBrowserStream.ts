@@ -16,6 +16,10 @@ import type { M } from "gt-i18n";
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 const decodeThreadLinkIntent = Schema.decodeUnknownOption(PreviewThreadLinkIntent);
 
+function isPreviewStreamThreadLinkHref(href: unknown): href is string {
+  return typeof href === "string" && parseThreadLinkHref(href) !== null;
+}
+
 export interface PreviewStreamViewport {
   readonly width: number;
   readonly height: number;
@@ -482,11 +486,11 @@ export function createPreviewStreamClient(
       } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
         const { phase, x, y, sequence } = payload;
         events.onPointer?.({ phase, x, y, sequence });
-      } else if (type === "threadLink" && typeof href === "string" && parseThreadLinkHref(href)) {
+      } else if (type === "threadLink" && isPreviewStreamThreadLinkHref(href)) {
         events.onThreadLink?.(href);
       } else if (type === "threadLinkIntent") {
         const link = Option.getOrNull(decodeThreadLinkIntent(payload));
-        if (link && parseThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
+        if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {
