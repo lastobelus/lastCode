@@ -318,6 +318,17 @@ function classifyPreviewStreamClose(code: number, opened: boolean) {
   }
 }
 
+function canSendPreviewStreamInput(
+  control: PreviewStreamControl | null,
+  input: PreviewStreamInput,
+): boolean {
+  if (!control?.canOperate) return false;
+  if (control.controller === "taking-control") {
+    return input.type === "dialog" || input.type === "releaseControl";
+  }
+  return input.type === "takeControl" || control.controller === "you";
+}
+
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 export function createPreviewStreamClient(
   target: PreviewStreamTarget,
@@ -519,10 +530,7 @@ export function createPreviewStreamClient(
   return {
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
-      if (!control?.canOperate) return false;
-      if (control.controller === "taking-control") {
-        if (input.type !== "dialog" && input.type !== "releaseControl") return false;
-      } else if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (!canSendPreviewStreamInput(control, input)) return false;
       socket.send(JSON.stringify(input));
       return true;
     },
