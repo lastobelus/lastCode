@@ -7439,6 +7439,29 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             // Set inside the claim's uninterruptible region: a pending cancel still surfaces as it ends.
             let claimed = false;
             const onWorktreeClaimed = progress?.onWorktreeClaimed;
+            const removeFailedCheckout = Effect.gen(function* () {
+              if (lockReason !== undefined)
+                return yield* releaseWorktreeRegistration(input.cwd, lockReason, true);
+              if (!options?.rollbackOnCheckoutFailure || newRefName === undefined) return;
+              const target = yield* fileSystem.realPath(worktreePath).pipe(Effect.option);
+              if (Option.isNone(target)) return;
+              const { stdout, stdoutTruncated } = yield* executeWorktreeList(
+                "GitVcsDriver.createWorktree.findFailedCheckout",
+                input.cwd,
+                [],
+              );
+              if (
+                !stdoutTruncated &&
+                stdout.split("\0\0").some((entry) => {
+                  const fields = entry.split("\0");
+                  return (
+                    fields.includes(`worktree ${target.value}`) &&
+                    fields.includes(`branch refs/heads/${newRefName}`)
+                  );
+                })
+              )
+                yield* removeWorktree({ cwd: input.cwd, path: worktreePath, force: true });
+            });
             yield* (
               fastCheckout
                 ? checkoutCache
@@ -7471,11 +7494,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ),
               Effect.onError((cause) =>
                 newRefName && !claimed
-                  ? // A failed hook keeps its worktree, as Git does; only a cancel abandons it.
-                    (Cause.hasInterrupts(cause)
-                      ? lockReason
-                        ? releaseWorktreeRegistration(input.cwd, lockReason, true)
-                        : Effect.void
+                  ? // Open-ended worktree creation keeps a failed checkout for inspection.
+                    (Cause.hasInterrupts(cause) || options?.rollbackOnCheckoutFailure
+                      ? removeFailedCheckout
                       : Effect.void
                     ).pipe(
                       Effect.andThen(

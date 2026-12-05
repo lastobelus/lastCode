@@ -49,6 +49,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { layerUnusedForkPreparation } from "./toolkits/thread/LastCodeForkWorkspace.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -135,6 +136,7 @@ const layerTools = Layer.mergeAll(
   McpHttpServer.layerProjectRegistration,
 )
   .pipe(
+    Layer.provide(layerUnusedForkPreparation),
     Layer.provide(ThreadReadBroker.layer),
     Layer.provide(
       Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),

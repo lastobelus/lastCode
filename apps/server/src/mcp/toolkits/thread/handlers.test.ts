@@ -29,6 +29,13 @@ import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ServerConfig from "../../../config.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as TerminalManager from "../../../terminal/Manager.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import {
+  layerTaskFoldersWithGit,
+  type TaskFoldersTestState,
+} from "../../../workspace/TaskFolders.testkit.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -41,6 +48,7 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { layerUnusedForkPreparation } from "./LastCodeForkWorkspace.testkit.ts";
 
 const database = SqlitePersistence.layerMemory;
 const threadsLayer = ThreadManagement.layer.pipe(
@@ -64,6 +72,8 @@ const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
 );
 const layerWithoutWorktree = Layer.mergeAll(
+  layerUnusedForkPreparation,
+  Layer.mock(ServerSettings.ServerSettingsService)({}),
   Layer.mock(GitVcsDriver.GitVcsDriver)({}),
   Layer.mock(ProjectService.ProjectService)({}),
 );
@@ -254,14 +264,19 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
     const git = yield* GitVcsDriver.GitVcsDriver;
     const fs = yield* FileSystem.FileSystem;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "thread-fork-workspace-" });
+    const folders: TaskFoldersTestState = { workspaceRoot: cwd, trackedFolders: [], thread: null };
     const run = (directory: string, ...args: string[]) =>
       git.execute({ operation: "fork-workspace-test", cwd: directory, args });
 
-    yield* run(cwd, "init", "--initial-branch=main", "--template=");
-    yield* run(cwd, "config", "user.name", "Test");
-    yield* run(cwd, "config", "user.email", "test@example.test");
-    yield* run(cwd, "config", "commit.gpgsign", "false");
-    yield* run(cwd, "commit", "--allow-empty", "-m", "Initial commit");
+    const initRepo = Effect.fnUntraced(function* (path: string) {
+      yield* fs.makeDirectory(path, { recursive: true });
+      yield* run(path, "init", "--initial-branch=main", "--template=");
+      yield* run(path, "config", "user.name", "Test");
+      yield* run(path, "config", "user.email", "test@example.test");
+      yield* run(path, "config", "commit.gpgsign", "false");
+      yield* run(path, "commit", "--allow-empty", "-m", "Initial commit");
+    });
+    yield* initRepo(cwd);
     const sourcePath = `${cwd}/source`;
     yield* run(cwd, "worktree", "add", "-b", "implementer", sourcePath);
     yield* run(sourcePath, "commit", "--allow-empty", "-m", "Source commit");
@@ -273,7 +288,7 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
         Effect.succeedSome({
           id,
           title: "Fork workspace fixture",
-          workspaceRoot: cwd,
+          workspaceRoot: folders.workspaceRoot,
           defaultModelSelection: null,
           scripts: [],
           createdAt: "2026-01-01T00:00:00.000Z",
@@ -281,6 +296,25 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
           deletedAt: null,
         }),
     });
+    const preparation = Layer.mergeAll(
+      layerTaskFoldersWithGit(folders),
+      Layer.mock(TerminalManager.TerminalManager)({ close: () => Effect.void }),
+      Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
+        runForThread: ({ worktreePath }) =>
+          Effect.succeed({
+            status: "started",
+            scriptId: "fixture",
+            scriptName: "Fixture setup",
+            scriptCommand: "fixture-setup",
+            terminalId: "setup-fixture",
+            cwd: worktreePath,
+            async: false,
+            completion: fs
+              .writeFileString(`${worktreePath}/setup.txt`, "Setup completed")
+              .pipe(Effect.orDie, Effect.as({ exitCode: 0, durationMs: 0 })),
+          }),
+      }),
+    );
     yield* Effect.gen(function* () {
       const { store, runId, now } = yield* seedLiveCaller();
       const source = {
@@ -295,7 +329,7 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
         occurredAt: now,
         payload: source,
       });
-      const run = (yield* store.getThreadRecords(rootId, ["runs"])).runs[0]!;
+      const sourceRun = (yield* store.getThreadRecords(rootId, ["runs"])).runs[0]!;
       yield* store.apply({
         id: EventId.make("fork-workspace:stable-run"),
         type: "run.updated",
@@ -303,7 +337,7 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
         runId,
         occurredAt: now,
         payload: {
-          ...run,
+          ...sourceRun,
           status: "completed",
           completedAt: now,
           checkpointId: CheckpointId.make("fork-workspace:source-checkpoint"),
@@ -340,6 +374,7 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
       expect(target.contextTransfers).toMatchObject([{ type: "fork", status: "pending" }]);
       expect(yield* git.resolveCommit({ cwd: targetPath, revision: "HEAD" })).toEqual(sourceHead);
       expect(yield* fs.exists(`${targetPath}/local.txt`)).toBe(false);
+      expect(yield* fs.readFileString(`${targetPath}/setup.txt`)).toBe("Setup completed");
 
       const shared = yield* fork();
       const { targetThreadId: sharedId } = yield* decodeTarget(shared.structuredContent);
@@ -357,19 +392,75 @@ it.live("forks a stable thread into a fresh Git branch without changing its sour
       expect(
         declaredFailure(yield* fork({ ...strategy, branch: "experiment/rejected" }, independentId)),
       ).toMatchObject({ code: "orchestration_error" });
+
+      const hooks = `${cwd}/hooks`;
+      yield* fs.makeDirectory(hooks);
+      yield* run(cwd, "config", "core.hooksPath", hooks);
+      const checkoutHook = `${hooks}/post-checkout`;
+      yield* fs.writeFileString(checkoutHook, "#!/bin/sh\nexit 1\n");
+      yield* fs.chmod(checkoutHook, 0o755);
+      const beforeHook = yield* git.listWorktreePaths(cwd);
+      const retry = { ...strategy, branch: "experiment/retry" };
+      expect(declaredFailure(yield* fork(retry))).toMatchObject({ code: "orchestration_error" });
+      expect(yield* git.listWorktreePaths(cwd)).toEqual(beforeHook);
+      expect(yield* git.listLocalBranchNames(cwd)).not.toContain(retry.branch);
+      yield* fs.writeFileString(checkoutHook, "#!/bin/sh\nexit 0\n");
+      expect((yield* fork(retry)).isError).toBeFalsy();
+
+      const tracked = `${cwd}/shared-library`;
+      yield* initRepo(tracked);
+      folders.trackedFolders = [{ name: "Shared library", path: tracked }];
+      const taskFork = yield* fork({ ...strategy, branch: "experiment/with-library" });
+      expect(taskFork.isError, JSON.stringify(taskFork.content)).toBeFalsy();
+      const { targetThreadId: taskId } = yield* decodeTarget(taskFork.structuredContent);
+      const task = yield* store.getThread(taskId);
+      expect(
+        yield* run(`${task.worktreePath}/shared-library`, "branch", "--show-current"),
+      ).toMatchObject({ stdout: "experiment/with-library\n" });
+
+      folders.workspaceRoot = `${cwd}/folder-project`;
+      yield* fs.makeDirectory(folders.workspaceRoot);
+      expect(
+        declaredFailure(yield* fork({ ...strategy, branch: "experiment/folder" })),
+      ).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("at the source project's root"),
+      });
+
       expect((yield* git.listLocalBranchNames(cwd)).sort()).toEqual([
         "experiment/arm-a",
+        "experiment/retry",
+        "experiment/with-library",
         "implementer",
         "main",
       ]);
       expect(yield* store.getThread(rootId)).toEqual(source);
       expect(yield* git.resolveCommit({ cwd: sourcePath, revision: "HEAD" })).toEqual(sourceHead);
       expect(yield* fs.readFileString(`${sourcePath}/local.txt`)).toBe("Source only");
-    }).pipe(Effect.provide(testLayerWithWorktree.pipe(Layer.provide(projects))));
+
+      folders.workspaceRoot = cwd;
+      folders.trackedFolders = [];
+      yield* store.apply({
+        id: EventId.make("fork-workspace:limit-setup"),
+        type: "thread.metadata-updated",
+        threadId: rootId,
+        occurredAt: now,
+        payload: { ...source, runtimeMode: "approval-required" },
+      });
+      const limited = yield* fork({ ...strategy, branch: "experiment/limited" });
+      const { targetThreadId: limitedId } = yield* decodeTarget(limited.structuredContent);
+      const limitedThread = yield* store.getThread(limitedId);
+      expect(limitedThread.runtimeMode).toBe("approval-required");
+      expect(yield* fs.exists(`${limitedThread.worktreePath}/setup.txt`)).toBe(false);
+    }).pipe(
+      Effect.provide(testLayerWithWorktree.pipe(Layer.provide(Layer.merge(projects, preparation)))),
+    );
   }).pipe(
     Effect.provide(
       GitVcsDriver.layer.pipe(
-        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "mcp-fork-workspace-" })),
+        Layer.provideMerge(
+          ServerConfig.layerTest(process.cwd(), { prefix: "mcp-fork-workspace-" }),
+        ),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),

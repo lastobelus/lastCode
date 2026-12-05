@@ -71,6 +71,7 @@ import { dispatchFailure } from "../threadAccess.ts";
 import * as EnvironmentHandlers from "./environment/handlers.ts";
 import * as AttachmentHandlers from "./attachment/handlers.ts";
 import { ThreadToolkit } from "./thread/tools.ts";
+import { layerUnusedForkPreparation } from "./thread/LastCodeForkWorkspace.testkit.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
@@ -98,6 +99,8 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
 );
 
 const layerThreadToolkitWithoutWorktree = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provide(layerUnusedForkPreparation),
+  Layer.provide(Layer.mock(ServerSettings.ServerSettingsService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
   Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
 );

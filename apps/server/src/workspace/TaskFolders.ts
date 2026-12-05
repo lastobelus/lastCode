@@ -151,6 +151,7 @@ export class TaskFolders extends Context.Service<
        */
       readonly projectCommands: ProjectCommandsNow;
       readonly projectProgress?: GitVcsDriver.CreateWorktreeProgress;
+      readonly rollbackOnCheckoutFailure?: boolean;
       /** As soon as the folder is recorded, so a cancelled caller knows what to remove. */
       readonly onClaimed?: (taskFolder: TaskFolder, branch: string) => Effect.Effect<void>;
       readonly onRepository?: (progress: {
@@ -1317,7 +1318,12 @@ const make = Effect.gen(function* () {
                 baseRefName: input.projectStart.baseRefName,
                 path: empty.projectPath,
               },
-              input.projectProgress === undefined ? {} : { progress: input.projectProgress },
+              {
+                ...(input.projectProgress === undefined ? {} : { progress: input.projectProgress }),
+                ...(input.rollbackOnCheckoutFailure === undefined
+                  ? {}
+                  : { rollbackOnCheckoutFailure: input.rollbackOnCheckoutFailure }),
+              },
             )
             .pipe(Effect.onExit(recordBranch(taskPlan.projectRoot)));
         } else {
