@@ -565,22 +565,23 @@ export function createPreviewFramePainter(
   let stopped = false;
   let decoding = false;
   let waiting: ArrayBuffer | null = null;
+  const paintBitmap = (bitmap: ImageBitmap) => {
+    if (stopped || !context) {
+      bitmap.close();
+      return;
+    }
+    if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+    }
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    onPainted?.();
+  };
   const draw = (jpeg: ArrayBuffer) => {
     decoding = true;
     void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
-      .then((bitmap) => {
-        if (stopped || !context) {
-          bitmap.close();
-          return;
-        }
-        if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-        }
-        context.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        onPainted?.();
-      })
+      .then(paintBitmap)
       .catch(() => undefined)
       .finally(() => {
         decoding = false;
