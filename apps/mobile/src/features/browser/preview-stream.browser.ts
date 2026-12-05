@@ -62,6 +62,10 @@ function fitFrame(frame: StreamDimensions, boxWidth: number, boxHeight: number) 
   return { width, height, left: (boxWidth - width) / 2, top: (boxHeight - height) / 2 };
 }
 
+function isInsidePage(x: number, y: number, page: StreamDimensions) {
+  return x >= 0 && y >= 0 && x <= page.width && y <= page.height;
+}
+
 function growCaptureCap(
   current: StreamDimensions | null,
   size: StreamDimensions,
@@ -358,17 +362,16 @@ export function start(configuration: PreviewStreamConfiguration) {
     }, AGENT_CURSOR_ACTIVE_MS);
   };
 
-  const pagePoint = (clientX: number, clientY: number, clamp: boolean) => {
+  const pagePoint = (event: MouseEvent, clamp: boolean) => {
     const page = frameViewport();
     if (!page || control?.controller !== "you") return null;
     const rect = canvas.getBoundingClientRect();
     const frame = fitFrame(canvas, rect.width, rect.height);
     if (!(frame.width > 0 && frame.height > 0)) return null;
     const scale = page.width / frame.width;
-    const x = (clientX - rect.left - frame.left) * scale;
-    const y = (clientY - rect.top - frame.top) * (page.height / frame.height);
-    const inside = x >= 0 && y >= 0 && x <= page.width && y <= page.height;
-    if (!inside && !clamp) return null;
+    const x = (event.clientX - rect.left - frame.left) * scale;
+    const y = (event.clientY - rect.top - frame.top) * (page.height / frame.height);
+    if (!clamp && !isInsidePage(x, y, page)) return null;
     return {
       x: Math.min(Math.max(x, 0), page.width),
       y: Math.min(Math.max(y, 0), page.height),
@@ -439,7 +442,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     modifiers: previewStreamModifiers(event),
   });
   const pressMouse = (event: PointerEvent) => {
-    const point = pagePoint(event.clientX, event.clientY, false);
+    const point = pagePoint(event, false);
     if (!point) return;
     canvas.setPointerCapture(event.pointerId);
     input.focus({ preventScroll: true });
@@ -452,7 +455,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
   const beginTouch = (event: PointerEvent) => {
     touch = { start: event, last: event, panning: false };
-    const point = pagePoint(event.clientX, event.clientY, false);
+    const point = pagePoint(event, false);
     if (!point) {
       probe = null;
       return;
@@ -493,7 +496,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
   };
   const moveMouse = (event: PointerEvent) => {
-    const point = pagePoint(event.clientX, event.clientY, mouseButtons !== 0);
+    const point = pagePoint(event, mouseButtons !== 0);
     if (!point) return;
     updateChordedButtons(event, point);
     const button =
@@ -511,7 +514,7 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     touch.panning = true;
-    const point = pagePoint(event.clientX, event.clientY, true);
+    const point = pagePoint(event, true);
     if (point) {
       queueWheel(
         point,
@@ -532,7 +535,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     mouseButtons = cancelled ? 0 : event.buttons & 7;
     flushMouse();
     flushWheel();
-    const point = pagePoint(event.clientX, event.clientY, true);
+    const point = pagePoint(event, true);
     if (!point) return;
     for (const [bit, button] of MOUSE_BUTTON_BITS) {
       if (!(buttons & bit) || (mouseButtons & bit) !== 0) continue;
@@ -542,7 +545,7 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
   const finishTouchTap = (event: PointerEvent) => {
     const answered = probe;
-    const point = pagePoint(event.clientX, event.clientY, false);
+    const point = pagePoint(event, false);
     if (!point) return;
     // Focusing inside the tap's user activation is what lets iOS raise the keyboard.
     updateTapFocus(answered?.editable ?? null);
@@ -570,7 +573,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     finishTouchTap(event);
   };
   const onWheel = (event: WheelEvent) => {
-    const point = pagePoint(event.clientX, event.clientY, false);
+    const point = pagePoint(event, false);
     if (!point) return;
     event.preventDefault();
     const unit =
