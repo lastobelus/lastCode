@@ -259,6 +259,52 @@ function ThreadAnnotationTimestamp({ annotation }: { annotation: ThreadAnnotatio
   );
 }
 
+function visibleHideTrigger(annotation: ThreadAnnotationModel) {
+  return isThreadAnnotationHidden(annotation) ? annotation.hideUntil : undefined;
+}
+
+function AnnotationMarkdownBody(props: {
+  annotation: ThreadAnnotationModel;
+  body: string;
+  threadRef: ScopedThreadRef;
+  cwd: string | undefined;
+  compact: boolean | undefined;
+  /** A hide or reveal line sits above the body. */
+  belowStatusLine: boolean;
+  showTimestamp: boolean | undefined;
+  onBodyChange: ((body: string) => Promise<boolean>) | undefined;
+}) {
+  const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
+  const { body, onBodyChange } = props;
+  const onTaskListChange = onBodyChange
+    ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
+        const nextBody = setMarkdownTaskChecked(body, markerOffset, checked);
+        if (nextBody === body) return;
+        void onBodyChange(nextBody);
+      }
+    : undefined;
+
+  return (
+    <>
+      <ChatMarkdown
+        className={cn(
+          props.compact ? "thread-annotation-compact" : "text-sm text-warning-foreground",
+          props.belowStatusLine && "mt-2",
+        )}
+        cwd={props.cwd}
+        onTaskListChange={onTaskListChange}
+        parseRawHtml={false}
+        taskListDisabled={bodyChangePending}
+        text={body}
+        threadRef={props.threadRef}
+      />
+      {props.showTimestamp !== false ? (
+        <ThreadAnnotationTimestamp annotation={props.annotation} />
+      ) : null}
+    </>
+  );
+}
+
 export function ThreadAnnotationBody(props: {
   annotation: ThreadAnnotationModel;
   threadRef: ScopedThreadRef;
@@ -268,20 +314,9 @@ export function ThreadAnnotationBody(props: {
   showTimestamp?: boolean;
   onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
 }) {
-  const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
   const body = threadAnnotationAuthoredBody(props.annotation);
-  const trigger = isThreadAnnotationHidden(props.annotation)
-    ? props.annotation.hideUntil
-    : undefined;
+  const trigger = visibleHideTrigger(props.annotation);
   const reveal = props.annotation.resolvedAt === null ? props.annotation.reveal : undefined;
-
-  const onTaskListChange = props.onBodyChange
-    ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
-        const nextBody = setMarkdownTaskChecked(body, markerOffset, checked);
-        if (nextBody === body) return;
-        void props.onBodyChange!(nextBody);
-      }
-    : undefined;
 
   return (
     <div className={props.className}>
@@ -290,21 +325,16 @@ export function ThreadAnnotationBody(props: {
       ) : null}
       {reveal ? <ThreadAnnotationRevealLine reveal={reveal} threadRef={props.threadRef} /> : null}
       {body !== "" ? (
-        <ChatMarkdown
-          className={cn(
-            props.compact ? "thread-annotation-compact" : "text-sm text-warning-foreground",
-            (trigger || reveal) && "mt-2",
-          )}
+        <AnnotationMarkdownBody
+          annotation={props.annotation}
+          belowStatusLine={Boolean(trigger || reveal)}
+          body={body}
+          compact={props.compact}
           cwd={props.cwd}
-          onTaskListChange={onTaskListChange}
-          parseRawHtml={false}
-          taskListDisabled={bodyChangePending}
-          text={body}
+          onBodyChange={props.onBodyChange}
+          showTimestamp={props.showTimestamp}
           threadRef={props.threadRef}
         />
-      ) : null}
-      {body !== "" && props.showTimestamp !== false ? (
-        <ThreadAnnotationTimestamp annotation={props.annotation} />
       ) : null}
     </div>
   );
@@ -396,9 +426,7 @@ export function threadAnnotationBannerPresentation(
   props: ThreadAnnotationBannerProps,
   resolve: MessageResolver = m,
 ): Pick<ComposerBannerStackItem, "title" | "description" | "children"> {
-  const trigger = isThreadAnnotationHidden(props.annotation)
-    ? props.annotation.hideUntil
-    : undefined;
+  const trigger = visibleHideTrigger(props.annotation);
   return {
     title: bannerTitle(trigger, props.expanded, resolve),
     description: bannerDescription(props, trigger, resolve),
