@@ -55,6 +55,13 @@ interface StreamDimensions {
   readonly height: number;
 }
 
+function fitFrame(frame: StreamDimensions, boxWidth: number, boxHeight: number) {
+  const fit = Math.min(boxWidth / frame.width, boxHeight / frame.height);
+  const width = frame.width * fit;
+  const height = frame.height * fit;
+  return { width, height, left: (boxWidth - width) / 2, top: (boxHeight - height) / 2 };
+}
+
 function growCaptureCap(
   current: StreamDimensions | null,
   size: StreamDimensions,
@@ -321,16 +328,14 @@ export function start(configuration: PreviewStreamConfiguration) {
     visualViewport?.addEventListener("scroll", followVisualViewport);
   }
 
+  const frameViewport = () => (canvas.width === 0 || canvas.height === 0 ? null : viewport);
   let agentCursorTimer: ReturnType<typeof setTimeout> | null = null;
   const showAgentCursor = (pointer: PreviewStreamPointer) => {
-    if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller === "you")
-      return;
-    const box = { width: canvas.clientWidth, height: canvas.clientHeight };
-    const fit = Math.min(box.width / canvas.width, box.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    const left = (box.width - width) / 2 + (pointer.x * width) / viewport.width;
-    const top = (box.height - height) / 2 + (pointer.y * height) / viewport.height;
+    const page = frameViewport();
+    if (!page || control?.controller === "you") return;
+    const frame = fitFrame(canvas, canvas.clientWidth, canvas.clientHeight);
+    const left = frame.left + (pointer.x * frame.width) / page.width;
+    const top = frame.top + (pointer.y * frame.height) / page.height;
     agentCursor.style.transform = `translate3d(${left}px, ${top}px, 0)`;
     agentCursor.style.opacity = "1";
     if (pointer.phase === "click") {
@@ -346,21 +351,19 @@ export function start(configuration: PreviewStreamConfiguration) {
   };
 
   const pagePoint = (clientX: number, clientY: number, clamp: boolean) => {
-    if (!viewport || canvas.width === 0 || canvas.height === 0 || control?.controller !== "you")
-      return null;
+    const page = frameViewport();
+    if (!page || control?.controller !== "you") return null;
     const rect = canvas.getBoundingClientRect();
-    const fit = Math.min(rect.width / canvas.width, rect.height / canvas.height);
-    const width = canvas.width * fit;
-    const height = canvas.height * fit;
-    if (!(width > 0 && height > 0)) return null;
-    const scale = viewport.width / width;
-    const x = (clientX - rect.left - (rect.width - width) / 2) * scale;
-    const y = (clientY - rect.top - (rect.height - height) / 2) * (viewport.height / height);
-    const inside = x >= 0 && y >= 0 && x <= viewport.width && y <= viewport.height;
+    const frame = fitFrame(canvas, rect.width, rect.height);
+    if (!(frame.width > 0 && frame.height > 0)) return null;
+    const scale = page.width / frame.width;
+    const x = (clientX - rect.left - frame.left) * scale;
+    const y = (clientY - rect.top - frame.top) * (page.height / frame.height);
+    const inside = x >= 0 && y >= 0 && x <= page.width && y <= page.height;
     if (!inside && !clamp) return null;
     return {
-      x: Math.min(Math.max(x, 0), viewport.width),
-      y: Math.min(Math.max(y, 0), viewport.height),
+      x: Math.min(Math.max(x, 0), page.width),
+      y: Math.min(Math.max(y, 0), page.height),
       scale,
     };
   };
