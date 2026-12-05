@@ -558,11 +558,21 @@ export function ThreadAnnotationActions(props: {
   );
 }
 
+function isActivationKey(key: string) {
+  return key === "Enter" || key === " ";
+}
+
+function keyboardFocusOnElementItself(event: FocusEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget) return false;
+  return event.target.matches(":focus-visible");
+}
+
 /** Adds native hover handling to a navigation row that already owns keyboard activation. */
 export function ThreadAnnotationNavigationTrigger({
   annotationActive = true,
   ...props
 }: ComponentProps<typeof PopoverTrigger> & { annotationActive?: boolean }) {
+  const cardId = annotationActive ? props.id : undefined;
   return (
     <PopoverTrigger
       {...props}
@@ -575,22 +585,15 @@ export function ThreadAnnotationNavigationTrigger({
       onFocusCapture={(event) => {
         props.onFocusCapture?.(event);
         // Only keyboard focus on the row opens its card; nested controls retain their trigger.
-        if (
-          annotationActive &&
-          props.id &&
-          event.target === event.currentTarget &&
-          event.target.matches(":focus-visible")
-        ) {
-          props.handle?.open(props.id);
-        }
+        if (cardId && keyboardFocusOnElementItself(event)) props.handle?.open(cardId);
       }}
       onKeyDown={(event) => {
         props.onKeyDown?.(event);
-        if (event.key === "Enter" || event.key === " ") event.preventBaseUIHandler();
+        if (isActivationKey(event.key)) event.preventBaseUIHandler();
       }}
       onKeyUp={(event) => {
         props.onKeyUp?.(event);
-        if (event.key === "Enter" || event.key === " ") event.preventBaseUIHandler();
+        if (isActivationKey(event.key)) event.preventBaseUIHandler();
       }}
     />
   );
