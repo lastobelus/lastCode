@@ -636,6 +636,71 @@ describe("mergePathValues", () => {
   });
 });
 
+interface EmptyPathDirectories {
+  readonly cwd: string;
+  readonly empty: string;
+  readonly listed: string;
+  readonly inCwd: string;
+  readonly inListed: string;
+  readonly xcodeGit: string;
+}
+
+const emptyPathSearches = ({ cwd, empty, listed, inCwd, inListed }: EmptyPathDirectories) => {
+  const missing = NodePath.join(cwd, "missing");
+
+  const searches = {
+    dot: { PATH: ".", expected: inCwd },
+    leading: { PATH: `:${missing}`, expected: inCwd },
+    trailing: { PATH: `${missing}:`, expected: inCwd },
+    interior: { PATH: `${missing}::${missing}-2`, expected: inCwd },
+    leadingBeforeListed: { PATH: `:${listed}`, expected: inCwd },
+    listedBeforeTrailing: { PATH: `${listed}:`, expected: inListed },
+    dotBeforeEmpty: { PATH: `.:${missing}:`, expected: inCwd },
+    emptyBeforeDot: { PATH: `:.:${missing}`, expected: inCwd },
+    entirelyEmpty: { PATH: "", expected: null },
+    whitespaceOnly: { PATH: `${missing}: `, expected: null },
+  };
+
+  const cachedSearches = {
+    cachedMiss: { PATH: `:${missing}`, cwd: empty, cacheGroup: "miss", expected: null },
+    afterMiss: { PATH: `:${missing}`, cwd, cacheGroup: "miss", expected: inCwd },
+    cachedHit: { PATH: `:${missing}`, cwd, cacheGroup: "hit", expected: inCwd },
+    afterHit: { PATH: `:${missing}`, cwd: empty, cacheGroup: "hit", expected: null },
+    cachedListed: {
+      PATH: `:${listed}`,
+      cwd: empty,
+      cacheGroup: "listed",
+      expected: inListed,
+    },
+    beforeListed: { PATH: `:${listed}`, cwd, cacheGroup: "listed", expected: inCwd },
+    cachedLocal: { PATH: `:${listed}`, cwd, cacheGroup: "local", expected: inCwd },
+    afterLocal: { PATH: `:${listed}`, cwd: empty, cacheGroup: "local", expected: inListed },
+  };
+  return [
+    ...Object.entries(cachedSearches),
+    ...Object.entries(searches).map(
+      ([label, row]) => [label, { ...row, cwd, cacheGroup: label }] as const,
+    ),
+  ];
+};
+
+const emptyPathGitSearches = ({ cwd, empty, listed, xcodeGit }: EmptyPathDirectories) => {
+  const searches = ["", "."].flatMap((entry) => {
+    const PATH = `${entry}:${listed}`;
+    // An empty entry launches the local git it found; "." keeps its relative spelling.
+    const localGit = entry === "" ? NodePath.join(cwd, "git") : "git";
+    return [
+      { PATH, cwd: empty, cacheGroup: `xcode-first-${entry}`, expected: xcodeGit },
+      { PATH, cwd, cacheGroup: `xcode-first-${entry}`, expected: localGit },
+      { PATH, cwd, cacheGroup: `local-first-${entry}`, expected: localGit },
+      { PATH, cwd: empty, cacheGroup: `local-first-${entry}`, expected: xcodeGit },
+    ];
+  });
+  // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
+  searches.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
+  return searches;
+};
+
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
   // Windows rejects `"` in file names.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -987,55 +1052,9 @@ console.log(JSON.stringify({ resolved, resolvedGit }));
         yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
         yield* fs.utimes(cwd, 4_102_444_800, 4_102_444_800);
         yield* fs.utimes(empty, 4_102_444_800, 4_102_444_800);
-        const missing = path.join(cwd, "missing");
-
-        const searches = {
-          dot: { PATH: ".", expected: inCwd },
-          leading: { PATH: `:${missing}`, expected: inCwd },
-          trailing: { PATH: `${missing}:`, expected: inCwd },
-          interior: { PATH: `${missing}::${missing}-2`, expected: inCwd },
-          leadingBeforeListed: { PATH: `:${listed}`, expected: inCwd },
-          listedBeforeTrailing: { PATH: `${listed}:`, expected: inListed },
-          dotBeforeEmpty: { PATH: `.:${missing}:`, expected: inCwd },
-          emptyBeforeDot: { PATH: `:.:${missing}`, expected: inCwd },
-          entirelyEmpty: { PATH: "", expected: null },
-          whitespaceOnly: { PATH: `${missing}: `, expected: null },
-        };
-
-        const cachedSearches = {
-          cachedMiss: { PATH: `:${missing}`, cwd: empty, cacheGroup: "miss", expected: null },
-          afterMiss: { PATH: `:${missing}`, cwd, cacheGroup: "miss", expected: inCwd },
-          cachedHit: { PATH: `:${missing}`, cwd, cacheGroup: "hit", expected: inCwd },
-          afterHit: { PATH: `:${missing}`, cwd: empty, cacheGroup: "hit", expected: null },
-          cachedListed: {
-            PATH: `:${listed}`,
-            cwd: empty,
-            cacheGroup: "listed",
-            expected: inListed,
-          },
-          beforeListed: { PATH: `:${listed}`, cwd, cacheGroup: "listed", expected: inCwd },
-          cachedLocal: { PATH: `:${listed}`, cwd, cacheGroup: "local", expected: inCwd },
-          afterLocal: { PATH: `:${listed}`, cwd: empty, cacheGroup: "local", expected: inListed },
-        };
-        const entries = [
-          ...Object.entries(cachedSearches),
-          ...Object.entries(searches).map(
-            ([label, row]) => [label, { ...row, cwd, cacheGroup: label }] as const,
-          ),
-        ];
-        const gitEntries = ["", "."].flatMap((entry) => {
-          const PATH = `${entry}:${listed}`;
-          // An empty entry launches the local git it found; "." keeps its relative spelling.
-          const localGit = entry === "" ? path.join(cwd, "git") : "git";
-          return [
-            { PATH, cwd: empty, cacheGroup: `xcode-first-${entry}`, expected: xcodeGit },
-            { PATH, cwd, cacheGroup: `xcode-first-${entry}`, expected: localGit },
-            { PATH, cwd, cacheGroup: `local-first-${entry}`, expected: localGit },
-            { PATH, cwd: empty, cacheGroup: `local-first-${entry}`, expected: xcodeGit },
-          ];
-        });
-        // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
-        gitEntries.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
+        const fixture = { cwd, empty, listed, inCwd, inListed, xcodeGit };
+        const entries = emptyPathSearches(fixture);
+        const gitEntries = emptyPathGitSearches(fixture);
         const stdout = runShellScript(resolveInChild, cwd, [
           command,
           JSON.stringify(
