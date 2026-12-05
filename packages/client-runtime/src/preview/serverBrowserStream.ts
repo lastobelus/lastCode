@@ -84,18 +84,16 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
     typeof value.defaultValue === "string" &&
     (!("authChallengeId" in value) || typeof value.authChallengeId === "string"));
 
-function decodePreviewStreamControl(message: Record<string, unknown>): PreviewStreamControl | null {
-  const { canOperate, controller: rawController, generation, dialog } = message;
-  const controller = PREVIEW_STREAM_CONTROLLERS.find((value) => value === rawController);
-  if (
-    typeof canOperate !== "boolean" ||
-    controller === undefined ||
-    typeof generation !== "number" ||
-    !isPreviewStreamDialog(dialog)
-  ) {
-    return null;
-  }
-  return { canOperate, controller, generation, dialog };
+function isPreviewStreamControl(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamControl {
+  const { canOperate, controller, generation, dialog } = message;
+  return (
+    typeof canOperate === "boolean" &&
+    PREVIEW_STREAM_CONTROLLERS.some((value) => value === controller) &&
+    typeof generation === "number" &&
+    isPreviewStreamDialog(dialog)
+  );
 }
 
 /** Coordinates are page CSS px. */
@@ -532,9 +530,9 @@ export function createPreviewStreamClient(
       } else if (type === "probe" && isPreviewStreamProbe(payload)) {
         const { x, y, editable } = payload;
         events.onProbe?.({ x, y, editable });
-      } else if (type === "control") {
-        const nextControl = decodePreviewStreamControl(payload);
-        if (nextControl === null) return;
+      } else if (type === "control" && isPreviewStreamControl(payload)) {
+        const { canOperate, controller, generation, dialog } = payload;
+        const nextControl = { canOperate, controller, generation, dialog };
         control = nextControl;
         events.onControl?.(nextControl);
       }
