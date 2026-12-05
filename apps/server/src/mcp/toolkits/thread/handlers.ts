@@ -202,6 +202,98 @@ const transferThread: ThreadHandlers["t3_thread_transfer"] = McpToolAccess.eithe
   ),
 );
 
+const manageQueue: ThreadHandlers["t3_queue"] = McpToolAccess.either(
+  (input) => input.action === "list" || input.action === "read",
+  McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      const messages = yield* threads
+        .getMessagesById(
+          queued.thread.id,
+          queued.runs.map((run) => run.userMessageId),
+        )
+        .pipe(Effect.mapError(unavailable));
+      const projection = { runs: queued.runs, messages: [...messages.values()] };
+      if (input.action === "list") {
+        const runs = queuedRunsInDeliveryOrder(projection);
+        const cursor = input.cursor ?? 0;
+        const end = cursor + (input.limit ?? 20);
+        return {
+          items: runs.slice(cursor, end).flatMap((run) => {
+            const entry = queueEntry(projection, run.id, 1000);
+            return entry === undefined ? [] : [entry];
+          }),
+          nextCursor: end < runs.length ? end : null,
+        };
+      }
+      const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+      return (
+        queueEntry(projection, queuedRunId, 16000) ??
+        (yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "The queued message was not found.",
+        }))
+      );
+    }),
+  ),
+  writesThread((input) =>
+    Effect.gen(function* () {
+      const runId = yield* required(input.queuedRunId, "queuedRunId");
+      switch (input.action) {
+        case "edit": {
+          const text = yield* required(input.text, "text");
+          const { threads, projection } = yield* readThread(input.threadId);
+          // An agent must not turn a person's queued message into a provider sign-out.
+          const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
+            type: "queued-run.edit",
+            commandId: yield* newCommandId(),
+            threadId: projection.thread.id,
+            runId,
+            text,
+          }).pipe(
+            Effect.mapError((error) =>
+              error._tag === "EnvironmentAuthorizationError"
+                ? new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message: "A queued message cannot be edited into a provider sign-out.",
+                  })
+                : dispatchFailure(error),
+            ),
+          );
+          const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
+        case "reorder": {
+          const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
+          return yield* dispatch(input.threadId, (common) => ({
+            ...common,
+            type: "queued-run.reorder",
+            runId,
+            beforeRunId,
+          }));
+        }
+        case "promote_to_steer": {
+          const targetRunId = yield* required(input.targetRunId, "targetRunId");
+          return yield* dispatch(input.threadId, (common) => ({
+            ...common,
+            type: "queued-message.promote-to-steer",
+            queuedRunId: runId,
+            targetRunId,
+          }));
+        }
+        default:
+          return yield* dispatch(input.threadId, (common) => ({
+            ...common,
+            type: "queued-run.cancel",
+            runId,
+          }));
+      }
+    }),
+  ),
+);
+
 const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandlers => ({
   t3_thread_group: McpToolAccess.writesThreads(
     (input) =>
@@ -432,97 +524,7 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
       );
     }),
   ),
-  t3_queue: McpToolAccess.either(
-    (input) => input.action === "list" || input.action === "read",
-    McpToolAccess.reads((input) =>
-      Effect.gen(function* () {
-        const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
-          runStatuses: ["queued"],
-        });
-        const messages = yield* threads
-          .getMessagesById(
-            queued.thread.id,
-            queued.runs.map((run) => run.userMessageId),
-          )
-          .pipe(Effect.mapError(unavailable));
-        const projection = { runs: queued.runs, messages: [...messages.values()] };
-        if (input.action === "list") {
-          const runs = queuedRunsInDeliveryOrder(projection);
-          const cursor = input.cursor ?? 0;
-          const end = cursor + (input.limit ?? 20);
-          return {
-            items: runs.slice(cursor, end).flatMap((run) => {
-              const entry = queueEntry(projection, run.id, 1000);
-              return entry === undefined ? [] : [entry];
-            }),
-            nextCursor: end < runs.length ? end : null,
-          };
-        }
-        const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
-        return (
-          queueEntry(projection, queuedRunId, 16000) ??
-          (yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "The queued message was not found.",
-          }))
-        );
-      }),
-    ),
-    writesThread((input) =>
-      Effect.gen(function* () {
-        const runId = yield* required(input.queuedRunId, "queuedRunId");
-        switch (input.action) {
-          case "edit": {
-            const text = yield* required(input.text, "text");
-            const { threads, projection } = yield* readThread(input.threadId);
-            // An agent must not turn a person's queued message into a provider sign-out.
-            const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
-              type: "queued-run.edit",
-              commandId: yield* newCommandId(),
-              threadId: projection.thread.id,
-              runId,
-              text,
-            }).pipe(
-              Effect.mapError((error) =>
-                error._tag === "EnvironmentAuthorizationError"
-                  ? new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: "A queued message cannot be edited into a provider sign-out.",
-                    })
-                  : dispatchFailure(error),
-              ),
-            );
-            const result = yield* threads.dispatch(command).pipe(Effect.mapError(dispatchFailure));
-            return { sequence: result.sequence };
-          }
-          case "reorder": {
-            const beforeRunId = yield* required(input.beforeRunId, "beforeRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.reorder",
-              runId,
-              beforeRunId,
-            }));
-          }
-          case "promote_to_steer": {
-            const targetRunId = yield* required(input.targetRunId, "targetRunId");
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-message.promote-to-steer",
-              queuedRunId: runId,
-              targetRunId,
-            }));
-          }
-          default:
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.cancel",
-              runId,
-            }));
-        }
-      }),
-    ),
-  ),
+  t3_queue: manageQueue,
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
       const { threads, projection, caller, scope, observedArchiveCommandId } =
