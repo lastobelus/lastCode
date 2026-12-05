@@ -250,21 +250,26 @@ const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["
       typeof option.disabled === "boolean",
   );
 
+function hasPreviewStreamPoint(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & { readonly x: number; readonly y: number } {
+  return typeof message.x === "number" && typeof message.y === "number";
+}
+
 function decodePreviewStreamSelectMenu(
   message: Record<string, unknown>,
 ): PreviewStreamSelectMenu | null {
-  const { id, options, selectedIndex, x, y, width, height } = message;
+  const { id, options, selectedIndex } = message;
   if (
     typeof id !== "string" ||
     !isSelectMenuOptions(options) ||
     typeof selectedIndex !== "number" ||
-    typeof x !== "number" ||
-    typeof y !== "number" ||
-    typeof width !== "number" ||
-    typeof height !== "number"
+    !hasPreviewStreamPoint(message) ||
+    !isPreviewStreamViewport(message)
   ) {
     return null;
   }
+  const { x, y, width, height } = message;
   return { id, options, selectedIndex, x, y, width, height };
 }
 
@@ -277,8 +282,7 @@ export interface PreviewStreamProbe {
 function isPreviewStreamProbe(
   message: Record<string, unknown>,
 ): message is Record<string, unknown> & PreviewStreamProbe {
-  const { x, y, editable } = message;
-  return typeof x === "number" && typeof y === "number" && typeof editable === "boolean";
+  return hasPreviewStreamPoint(message) && typeof message.editable === "boolean";
 }
 
 export interface PreviewStreamPointer {
@@ -291,11 +295,10 @@ export interface PreviewStreamPointer {
 function isPreviewStreamPointer(
   message: Record<string, unknown>,
 ): message is Record<string, unknown> & PreviewStreamPointer {
-  const { phase, x, y, sequence } = message;
+  const { phase, sequence } = message;
   return (
     (phase === "move" || phase === "click") &&
-    typeof x === "number" &&
-    typeof y === "number" &&
+    hasPreviewStreamPoint(message) &&
     typeof sequence === "number"
   );
 }
