@@ -438,6 +438,31 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
+  const finishSocketClose = (
+    event: CloseEvent,
+    opened: boolean,
+    hostSetup: PreviewStreamHostSetup | null,
+  ) => {
+    const outcome = classifyPreviewStreamClose(event.code, opened);
+    if (outcome === "retry") {
+      retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
+      return;
+    }
+    stopped = true;
+    stopReporting?.();
+    switch (outcome) {
+      case "gone":
+        events.onGone?.();
+        break;
+      case "hostSetup":
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(parsePreviewStreamMessage(event.reason)));
+        break;
+      case "unauthorized":
+        events.onUnauthorized();
+        break;
+    }
+  };
+
   const connect = () => {
     if (stopped) return;
     lastAppearance = target.appearance?.current();
@@ -527,26 +552,7 @@ export function createPreviewStreamClient(
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
-      const outcome = classifyPreviewStreamClose(event.code, opened);
-      if (outcome === "retry") {
-        retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
-        return;
-      }
-      stopped = true;
-      stopReporting?.();
-      switch (outcome) {
-        case "gone":
-          events.onGone?.();
-          break;
-        case "hostSetup":
-          events.onHostSetup?.(
-            hostSetup ?? decodeHostSetup(parsePreviewStreamMessage(event.reason)),
-          );
-          break;
-        case "unauthorized":
-          events.onUnauthorized();
-          break;
-      }
+      finishSocketClose(event, opened, hostSetup);
     });
     ws.addEventListener("error", () => ws.close());
   };
