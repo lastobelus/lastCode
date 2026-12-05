@@ -488,14 +488,19 @@ export function createPreviewStreamClient(
     }
   };
 
-  const connect = () => {
-    if (stopped) return;
+  const openSocket = () => {
     lastAppearance = target.appearance?.current();
     if (lastAppearance !== undefined) query.set("appearance", lastAppearance);
     const url = withDeviceHubQuery(`${target.access.wsBase}/ws?${query}`, target.access);
     const ws = new WebSocket(url);
     ws.binaryType = "arraybuffer";
     socket = ws;
+    return ws;
+  };
+
+  const connect = () => {
+    if (stopped) return;
+    const ws = openSocket();
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
     ws.addEventListener("open", () => {
