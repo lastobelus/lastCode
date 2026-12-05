@@ -176,6 +176,49 @@ const organizeCommand = Effect.fnUntraced(function* (
   }
 });
 
+const organizeThread = (
+  archive: LinkedArchiveTools.LinkedArchiveTools,
+): ThreadHandlers["t3_thread_organize"] =>
+  writesThread((input) =>
+    Effect.gen(function* () {
+      const { threads, projection, caller, scope, observedArchiveCommandId } =
+        yield* input.action === "archive" ||
+        (input.action === "unarchive" && input.expectedArchiveCommandId !== undefined)
+          ? readArchiveThread(input.threadId)
+          : readThread(input.threadId).pipe(
+              Effect.map((context) => ({ ...context, observedArchiveCommandId: undefined })),
+            );
+      const expectedArchiveCommandId = input.expectedArchiveCommandId ?? observedArchiveCommandId;
+      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
+      if (input.action === "settle") {
+        return yield* threads
+          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
+          .pipe(Effect.mapError(dispatchFailure));
+      }
+      if (input.action === "promote" || input.action === "return_to_owner") {
+        const result = yield* threads
+          .dispatch({ ...common, type: "thread.ownership.change", action: input.action })
+          .pipe(Effect.mapError(dispatchFailure));
+        return {
+          sequence: result.sequence,
+          ...(input.action === "return_to_owner"
+            ? {
+                ownerStateChecked:
+                  getRecordedThreadOwner(projection.thread, scope.environmentId)?.environmentId ===
+                  scope.environmentId,
+              }
+            : {}),
+        };
+      }
+      const command = yield* organizeCommand(
+        { ...input, action: input.action, expectedArchiveCommandId },
+        common,
+        threads,
+      );
+      return yield* archive.dispatch(command, { caller, scope }, threads);
+    }),
+  );
+
 const transferThread: ThreadHandlers["t3_thread_transfer"] = McpToolAccess.either(
   (input) => input.action === "status",
   McpToolAccess.reads((input) =>
@@ -592,45 +635,7 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
     }),
   ),
   t3_queue: manageQueue,
-  t3_thread_organize: writesThread((input) =>
-    Effect.gen(function* () {
-      const { threads, projection, caller, scope, observedArchiveCommandId } =
-        yield* input.action === "archive" ||
-        (input.action === "unarchive" && input.expectedArchiveCommandId !== undefined)
-          ? readArchiveThread(input.threadId)
-          : readThread(input.threadId).pipe(
-              Effect.map((context) => ({ ...context, observedArchiveCommandId: undefined })),
-            );
-      const expectedArchiveCommandId = input.expectedArchiveCommandId ?? observedArchiveCommandId;
-      const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
-      if (input.action === "settle") {
-        return yield* threads
-          .settleThread({ ...common, byOwnAgent: caller?.id === projection.thread.id })
-          .pipe(Effect.mapError(dispatchFailure));
-      }
-      if (input.action === "promote" || input.action === "return_to_owner") {
-        const result = yield* threads
-          .dispatch({ ...common, type: "thread.ownership.change", action: input.action })
-          .pipe(Effect.mapError(dispatchFailure));
-        return {
-          sequence: result.sequence,
-          ...(input.action === "return_to_owner"
-            ? {
-                ownerStateChecked:
-                  getRecordedThreadOwner(projection.thread, scope.environmentId)?.environmentId ===
-                  scope.environmentId,
-              }
-            : {}),
-        };
-      }
-      const command = yield* organizeCommand(
-        { ...input, action: input.action, expectedArchiveCommandId },
-        common,
-        threads,
-      );
-      return yield* archive.dispatch(command, { caller, scope }, threads);
-    }),
-  ),
+  t3_thread_organize: organizeThread(archive),
 });
 
 export const layer = McpToolAccess.toLayer(
