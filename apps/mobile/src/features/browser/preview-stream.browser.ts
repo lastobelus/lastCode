@@ -493,12 +493,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     pendingMouse = mouseInput(event, point, "move", button, event.buttons, 0);
     mouseFrame ??= requestAnimationFrame(flushMouse);
   };
-  const onPointerMove = (event: PointerEvent) => {
-    if (control?.controller !== "you") return;
-    if (event.pointerType !== "touch") {
-      moveMouse(event);
-      return;
-    }
+  const moveTouch = (event: PointerEvent) => {
     if (!touch || touch.start.pointerId !== event.pointerId) return;
     if (
       !touch.panning &&
@@ -517,6 +512,11 @@ export function start(configuration: PreviewStreamConfiguration) {
       );
     }
     touch.last = event;
+  };
+  const onPointerMove = (event: PointerEvent) => {
+    if (control?.controller !== "you") return;
+    if (event.pointerType === "touch") moveTouch(event);
+    else moveMouse(event);
   };
   const releaseMouse = (event: PointerEvent, cancelled: boolean) => {
     let buttons = mouseButtons;
