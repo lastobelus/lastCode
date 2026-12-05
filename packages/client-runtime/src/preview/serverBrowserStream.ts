@@ -467,6 +467,17 @@ export function createPreviewStreamClient(
     }
   };
 
+  const forwardPointerMessage = (type: "pointer" | "probe", payload: Record<string, unknown>) => {
+    if (type === "pointer") {
+      if (!isPreviewStreamPointer(payload)) return;
+      const { phase, x, y, sequence } = payload;
+      events.onPointer?.({ phase, x, y, sequence });
+    } else if (isPreviewStreamProbe(payload)) {
+      const { x, y, editable } = payload;
+      events.onProbe?.({ x, y, editable });
+    }
+  };
+
   const receiveFrame = (ws: WebSocket, frame: ArrayBuffer) => {
     failures = 0;
     ws.send(ACK_MESSAGE);
@@ -549,9 +560,8 @@ export function createPreviewStreamClient(
         withdrawSelectMenu();
       } else if (type === "fileChooserClosed" && id === fileChooser) {
         withdrawFileChooser();
-      } else if (type === "pointer" && isPreviewStreamPointer(payload)) {
-        const { phase, x, y, sequence } = payload;
-        events.onPointer?.({ phase, x, y, sequence });
+      } else if (type === "pointer" || type === "probe") {
+        forwardPointerMessage(type, payload);
       } else if (type === "clipboard" && typeof text === "string") {
         events.onClipboard?.(text);
       } else if (type === "download" && isPreviewStreamDownloadOffer(payload)) {
@@ -560,9 +570,6 @@ export function createPreviewStreamClient(
         const { width, height } = payload;
         failures = 0;
         events.onViewport({ width, height });
-      } else if (type === "probe" && isPreviewStreamProbe(payload)) {
-        const { x, y, editable } = payload;
-        events.onProbe?.({ x, y, editable });
       } else if (type === "control" && isPreviewStreamControl(payload)) {
         const { canOperate, controller, generation, dialog } = payload;
         const nextControl = { canOperate, controller, generation, dialog };
