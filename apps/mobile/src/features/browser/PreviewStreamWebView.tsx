@@ -340,6 +340,33 @@ function acceptDialogInput(
   }
 }
 
+function usePreviewDialogDrafts() {
+  const dialogRef = useRef<PreviewStreamControl["dialog"]>(null);
+  const [promptText, setPromptText] = useState("");
+  const [password, setPassword] = useState("");
+  const updateDialogDrafts = (dialog: PreviewStreamControl["dialog"]) => {
+    const previousDialog = dialogRef.current;
+    dialogRef.current = dialog;
+    const updateText = (draft: string) => previewPromptText(previousDialog, dialog, draft);
+    setPromptText(updateText);
+    setPassword(updateText);
+  };
+  const forgetPreviousDialog = () => {
+    // Dialogs may have closed and reopened while this viewer was disconnected.
+    dialogRef.current = null;
+  };
+  return {
+    dialogFields: {
+      promptText,
+      password,
+      onPromptTextChange: setPromptText,
+      onPasswordChange: setPassword,
+    },
+    updateDialogDrafts,
+    forgetPreviousDialog,
+  };
+}
+
 function usePreviewSelectMenu(command: (input: PreviewStreamInput) => void) {
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const dismissSelectMenu = (id: string) =>
@@ -434,9 +461,7 @@ function PreviewStreamDocumentView({
   const [gone, setGone] = useState(false);
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
-  const dialogRef = useRef<PreviewStreamControl["dialog"]>(null);
-  const [promptText, setPromptText] = useState("");
-  const [password, setPassword] = useState("");
+  const { dialogFields, updateDialogDrafts, forgetPreviousDialog } = usePreviewDialogDrafts();
   const { fileChooser, setFileChooser, answerFileChooser } = usePreviewFileChooser();
   const command = (input: PreviewStreamInput) =>
     webView.current?.injectJavaScript(
@@ -504,10 +529,7 @@ function PreviewStreamDocumentView({
               case "control": {
                 setControl(message);
                 if (message.controller !== "you") setSelectMenu(null);
-                const previousDialog = dialogRef.current;
-                dialogRef.current = message.dialog;
-                setPromptText((draft) => previewPromptText(previousDialog, message.dialog, draft));
-                setPassword((draft) => previewPromptText(previousDialog, message.dialog, draft));
+                updateDialogDrafts(message.dialog);
                 reportControl(message);
                 return;
               }
@@ -559,8 +581,7 @@ function PreviewStreamDocumentView({
                 }
                 setStatus(message.status);
                 if (message.status === "connecting") {
-                  // Dialogs may have closed and reopened while this viewer was disconnected.
-                  dialogRef.current = null;
+                  forgetPreviousDialog();
                   setControl(null);
                   reportControl(null);
                 }
@@ -611,10 +632,7 @@ function PreviewStreamDocumentView({
         <PreviewStreamDialogOverlay
           dialog={dialog}
           canRespond={hasControl || takingControl}
-          promptText={promptText}
-          password={password}
-          onPromptTextChange={setPromptText}
-          onPasswordChange={setPassword}
+          {...dialogFields}
           onCommand={command}
         />
       ) : null}
