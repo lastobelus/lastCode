@@ -140,6 +140,68 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
 
 type ThreadHandlers = McpToolAccess.Handlers<typeof ThreadToolkit.tools>;
 
+type OrganizeInput = typeof ThreadToolkit.tools.t3_thread_organize.parametersSchema.Type;
+type OrganizeCommandInput = Omit<OrganizeInput, "action"> & {
+  readonly action: Exclude<OrganizeInput["action"], "settle" | "promote" | "return_to_owner">;
+};
+
+// Build the command in the tool's existing span.
+const organizeCommand = Effect.fnUntraced(function* (
+  input: OrganizeCommandInput,
+  common: { commandId: CommandId; threadId: ThreadId },
+  threads: Parameters<typeof topOfPinnedRunKey>[0],
+) {
+  switch (input.action) {
+    case "archive":
+      if (input.expectedTemporaryProjects?.length) yield* McpToolAccess.checkEnvironmentWrite();
+      return {
+        ...common,
+        type: "thread.archive",
+        ...definedFields({
+          childDisposition: input.childDisposition,
+          expectedChildThreadIds: input.expectedChildThreadIds,
+          expectedArchiveThreadIds: input.expectedArchiveThreadIds,
+          expectedTemporaryProjects: input.expectedTemporaryProjects,
+          linkedArchiveSelection: input.linkedArchiveSelection,
+          expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
+          includeTypedInThreadIds: input.includeTypedInThreadIds,
+          expectedArchiveCommandId: input.expectedArchiveCommandId,
+        }),
+      } as const;
+    case "unarchive":
+      return {
+        ...common,
+        type: "thread.unarchive",
+        ...definedFields({
+          expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
+          expectedArchiveCommandId: input.expectedArchiveCommandId,
+        }),
+      } as const;
+    case "snooze":
+      if (input.snoozedUntil === undefined) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "snooze requires snoozedUntil.",
+        });
+      }
+      return { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil } as const;
+    case "unsnooze":
+    case "unsettle":
+      return { ...common, type: `thread.${input.action}`, reason: "user" } as const;
+    case "mark_unread":
+      return { ...common, type: "thread.mark-unread" } as const;
+    case "pin": {
+      // Always send a key, as the client does: the reducer ignores it for a
+      // thread that is already pinned, and a projection read before this
+      // command can be stale if an unpin commits in between.
+      const orderKey = yield* topOfPinnedRunKey(threads);
+      return { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) } as const;
+    }
+    case "unpin":
+      return { ...common, type: "thread.unpin" } as const;
+  }
+});
+
 const transferThread: ThreadHandlers["t3_thread_transfer"] = McpToolAccess.either(
   (input) => input.action === "status",
   McpToolAccess.reads((input) =>
@@ -556,62 +618,11 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
             : {}),
         };
       }
-      let command: OrchestrationV2Command;
-      switch (input.action) {
-        case "archive":
-          if (input.expectedTemporaryProjects?.length) yield* McpToolAccess.checkEnvironmentWrite();
-          command = {
-            ...common,
-            type: "thread.archive",
-            ...definedFields({
-              childDisposition: input.childDisposition,
-              expectedChildThreadIds: input.expectedChildThreadIds,
-              expectedArchiveThreadIds: input.expectedArchiveThreadIds,
-              expectedTemporaryProjects: input.expectedTemporaryProjects,
-              linkedArchiveSelection: input.linkedArchiveSelection,
-              expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
-              includeTypedInThreadIds: input.includeTypedInThreadIds,
-              expectedArchiveCommandId,
-            }),
-          };
-          break;
-        case "unarchive":
-          command = {
-            ...common,
-            type: "thread.unarchive",
-            ...definedFields({
-              expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId,
-              expectedArchiveCommandId: input.expectedArchiveCommandId,
-            }),
-          };
-          break;
-        case "snooze":
-          if (input.snoozedUntil === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "invalid_request",
-              message: "snooze requires snoozedUntil.",
-            });
-          }
-          command = { ...common, type: "thread.snooze", snoozedUntil: input.snoozedUntil };
-          break;
-        case "unsnooze":
-        case "unsettle":
-          command = { ...common, type: `thread.${input.action}`, reason: "user" };
-          break;
-        case "mark_unread":
-          command = { ...common, type: "thread.mark-unread" };
-          break;
-        case "pin": {
-          // Always send a key, as the client does: the reducer ignores it for a
-          // thread that is already pinned, and a projection read before this
-          // command can be stale if an unpin commits in between.
-          const orderKey = yield* topOfPinnedRunKey(threads);
-          command = { ...common, type: "thread.pin", ...(orderKey ? { orderKey } : {}) };
-          break;
-        }
-        default:
-          command = { ...common, type: `thread.${input.action}` };
-      }
+      const command = yield* organizeCommand(
+        { ...input, action: input.action, expectedArchiveCommandId },
+        common,
+        threads,
+      );
       return yield* archive.dispatch(command, { caller, scope }, threads);
     }),
   ),
