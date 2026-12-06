@@ -16,6 +16,9 @@ const discoverClaudeSkills = (
     Effect.provideService(HostProcess.Platform, "win32"),
   );
 
+const discoverSkillNames = (...args: Parameters<typeof discoverClaudeSkills>) =>
+  Effect.map(discoverClaudeSkills(...args), (skills) => skills.map((skill) => skill.name));
+
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
   directoryName: string,
@@ -152,10 +155,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* writeSkill(path.join(synced, `${org}_${tokenAccount}`), "token-skill", "# Token");
       yield* fs.writeFileString(path.join(synced, `.bucket-${org}_${tokenAccount}`), "");
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+        yield* discoverSkillNames({ homePath: configDir }, undefined, {
           CLAUDE_CODE_OAUTH_TOKEN: "token",
           CLAUDE_CODE_ACCOUNT_UUID: tokenAccount,
-        })).map((skill) => skill.name),
+        }),
         ["anthropic-skills:token-skill"],
       );
     }),
@@ -314,11 +317,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{"enabledPlugins":{"collection-a@shared-root":true,"collection-b@shared-root":true}}',
       );
 
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
-      assert.deepEqual(
-        skills.map((skill) => skill.name),
-        ["collection-a:skill-one", "collection-b:skill-two"],
-      );
+      assert.deepEqual(yield* discoverSkillNames({ homePath: configDir }), [
+        "collection-a:skill-one",
+        "collection-b:skill-two",
+      ]);
     }),
   );
 
@@ -503,7 +505,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       });
 
       const probed: Array<string> = [];
-      const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace).pipe(
+      const names = yield* discoverSkillNames({ homePath: configDir }, workspace).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
           exists: (target) => {
@@ -516,10 +518,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         probed.filter((target) => target === path.join(otherProject, ".git")).length,
         1,
       );
-      assert.deepEqual(
-        skills.map((skill) => skill.name),
-        ["d:same-repo"],
-      );
+      assert.deepEqual(names, ["d:same-repo"]);
     }),
   );
 
@@ -569,24 +568,19 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "plugin@shop": [{ scope: "user", installPath: plugin }],
       });
       const environment = { CLAUDE_CODE_PLUGIN_CACHE_DIR: "plugin-cache" };
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, workspace, environment)).map(
-          (skill) => skill.name,
-        ),
-        ["plugin:root-alias"],
-      );
+      assert.deepEqual(yield* discoverSkillNames({ homePath: configDir }, workspace, environment), [
+        "plugin:root-alias",
+      ]);
 
       yield* writeSkill(path.join(plugin, "skills"), "plain", "# Plain");
       yield* writeSkill(plugin, "custom", "---\nname: custom.review\n---\n");
       yield* writeSkill(outside, "escaped", "# Outside");
       yield* fs.symlink(outside, path.join(plugin, "escape"));
       yield* writePluginManifest(plugin, { skills: ["./custom", "./escape", "../../outside"] });
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, workspace, environment)).map(
-          (skill) => skill.name,
-        ),
-        ["plugin:custom-review", "plugin:plain"],
-      );
+      assert.deepEqual(yield* discoverSkillNames({ homePath: configDir }, workspace, environment), [
+        "plugin:custom-review",
+        "plugin:plain",
+      ]);
     }),
   );
 
@@ -666,25 +660,22 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+        yield* discoverSkillNames({ homePath: configDir }, undefined, {
           CLAUDE_CODE_PLUGIN_CACHE_DIR: path.join(configDir, "relocated-cache"),
-        })).map((skill) => skill.name),
+        }),
         ["design:design-critique", "pstack:poteto-mode"],
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+        yield* discoverSkillNames({ homePath: configDir }, undefined, {
           CLAUDE_CODE_OAUTH_TOKEN: "token",
           CLAUDE_CODE_ACCOUNT_UUID: "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
-        })).map((skill) => skill.name),
+        }),
         ["design:design-critique-other-account", "pstack:poteto-mode-other-account"],
       );
       yield* writeSettings(configDir, '{"enabledPlugins":{"pstack@synced":false}}');
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {})).map(
-          (skill) => skill.name,
-        ),
-        ["design:design-critique"],
-      );
+      assert.deepEqual(yield* discoverSkillNames({ homePath: configDir }, undefined, {}), [
+        "design:design-critique",
+      ]);
       yield* writeSettings(configDir, '{"syncClaudeAiPlugins":false}');
       assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, undefined, {}), []);
     }),
@@ -736,11 +727,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           yield* writeSettings(configDir, {
             enabledPlugins: { "tools@shop": enabled, "pstack@shop": true },
           });
-          const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+          return yield* discoverSkillNames({ homePath: configDir }, undefined, {
             CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
             CLAUDE_CODE_ACCOUNT_UUID: "not-a-uuid",
           });
-          return skills.map((skill) => skill.name);
         });
 
       assert.deepEqual(yield* names(true), [
@@ -755,9 +745,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       ]);
       yield* writeSkill(path.join(bucket, "no-id", "skills"), "unlisted", "# Synced");
       assert.notInclude(
-        (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
+        yield* discoverSkillNames({ homePath: configDir }, undefined, {
           CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
-        })).map((skill) => skill.name),
+        }),
         "no-id:unlisted",
       );
     }),
@@ -784,10 +774,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
         CLAUDE_CODE_ACCOUNT_UUID: "66666666-7777-4888-9999-AAAAAAAAAAAA",
       };
-      const names = Effect.map(
-        discoverClaudeSkills({ homePath: configDir }, workspace, environment),
-        (skills) => skills.map((skill) => skill.name),
-      );
+      const names = discoverSkillNames({ homePath: configDir }, workspace, environment);
       assert.deepEqual(yield* names, ["pstack:poteto-mode"]);
       yield* fs.writeFileString(
         path.join(workspace, ".claude", "settings.local.json"),
@@ -854,17 +841,17 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{"enabledPlugins":{"acme@shop":true}}',
       );
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: path.join(workspace, "empty") }, workspace, {
+        yield* discoverSkillNames({ homePath: path.join(workspace, "empty") }, workspace, {
           CLAUDE_CODE_PLUGIN_DIRS: [named, unnamed].join(";"),
           ProgramFiles: programFiles,
-        })).map((skill) => skill.name),
+        }),
         ["unnamed:lint"],
       );
 
       assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: path.join(workspace, "empty") }, workspace, {
+        yield* discoverSkillNames({ homePath: path.join(workspace, "empty") }, workspace, {
           CLAUDE_CODE_PLUGIN_DIRS: inherited,
-        })).map((skill) => skill.name),
+        }),
         ["inherited:stale"],
       );
     }),
@@ -897,12 +884,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ],
       );
       // Without a cwd, a relative --plugin-dir has nothing to resolve against.
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir, launchArgs })).map(
-          (skill) => skill.name,
-        ),
-        ["acme:qa", "tools:fmt"],
-      );
+      assert.deepEqual(yield* discoverSkillNames({ homePath: configDir, launchArgs }), [
+        "acme:qa",
+        "tools:fmt",
+      ]);
     }),
   );
 
@@ -1196,14 +1181,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         ["---", "name: env-skill", "description: From env config dir.", "---"].join("\n"),
       );
 
-      const skills = yield* discoverClaudeSkills({ homePath: "" }, undefined, {
+      const names = yield* discoverSkillNames({ homePath: "" }, undefined, {
         CLAUDE_CONFIG_DIR: environmentConfigDir,
       });
 
-      assert.deepEqual(
-        skills.map((skill) => skill.name),
-        ["env-skill"],
-      );
+      assert.deepEqual(names, ["env-skill"]);
 
       const explicitHome = path.join(tempDir, "explicit-home");
       yield* writeSkill(
@@ -1211,13 +1193,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "explicit-skill",
         ["---", "name: explicit-skill", "---"].join("\n"),
       );
-      const explicitSkills = yield* discoverClaudeSkills({ homePath: explicitHome }, undefined, {
+      const explicitNames = yield* discoverSkillNames({ homePath: explicitHome }, undefined, {
         CLAUDE_CONFIG_DIR: environmentConfigDir,
       });
-      assert.deepEqual(
-        explicitSkills.map((skill) => skill.name),
-        ["explicit-skill"],
-      );
+      assert.deepEqual(explicitNames, ["explicit-skill"]);
     }),
   );
 
