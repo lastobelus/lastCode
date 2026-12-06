@@ -28,6 +28,7 @@ import {
   contextRecordFileName,
 } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
+import type { MessageResolver } from "../i18n/messages";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
@@ -141,6 +142,24 @@ function resolveNativeTextStyle(
   };
 }
 
+function nativeChipLabel(
+  token: ReturnType<typeof composerContextEditorTokens>[number],
+  hasRecord: boolean,
+  skillLabels: ReturnType<typeof composerSkillLabels>,
+  messages: MessageResolver,
+): string {
+  switch (token.type) {
+    case "skill":
+      return skillLabels.get(token.value) ?? token.value;
+    case "context":
+      return contextChipLabel(token.label, hasRecord, messages);
+    case "citation":
+      return token.value;
+    default:
+      return fileDisplayName(token.value);
+  }
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -219,16 +238,9 @@ export function ComposerEditor({
             theme,
             chipTextColor,
           ),
-          label:
-            token.type === "skill"
-              ? (skillLabels.get(token.value) ?? token.value)
-              : model
-                ? model.label
-                : token.type === "context"
-                  ? contextChipLabel(token.label, record !== undefined, messages)
-                  : token.type === "citation"
-                    ? token.value
-                    : fileDisplayName(token.value),
+          label: model
+            ? model.label
+            : nativeChipLabel(token, record !== undefined, skillLabels, messages),
           detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
           iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
           tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
