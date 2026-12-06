@@ -28,6 +28,25 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
+const discoverUserSkills = Effect.fn(function* (
+  frontmatterNameByDirectory: Record<string, string>,
+  settingsJson: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+  const configDir = path.join(tempDir, "claude-home");
+  for (const [directoryName, name] of Object.entries(frontmatterNameByDirectory)) {
+    yield* writeSkill(
+      path.join(configDir, "skills"),
+      directoryName,
+      ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
+    );
+  }
+  yield* fs.writeFileString(path.join(configDir, "settings.json"), settingsJson);
+  return yield* discoverClaudeSkills({ homePath: configDir });
+});
+
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
   it.effect("discovers the signed-in account's synced org skills under anthropic-skills", () =>
     Effect.gen(function* () {
@@ -1349,19 +1368,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("ignores unreadable settings when resolving skillOverrides", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "kept",
-        ["---", "name: kept", "---", "", "# Body"].join("\n"),
-      );
-      yield* fs.writeFileString(path.join(configDir, "settings.json"), "{ not json");
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
+      const skills = yield* discoverUserSkills({ kept: "kept" }, "{ not json");
 
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled]),
@@ -1372,22 +1379,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("treats a user-invocable-only override like disable-model-invocation", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "ask-matt",
-        ["---", "name: ask-matt", "---", "", "# Body"].join("\n"),
-      );
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
+      const skills = yield* discoverUserSkills(
+        { "ask-matt": "ask-matt" },
         '{ "skillOverrides": { "ask-matt": "user-invocable-only" } }',
       );
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
 
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled, skill.userInvocationOnly === true]),
@@ -1398,25 +1393,15 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("drops every override in a file when one value is invalid, as Claude Code does", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      for (const name of ["unknown-mode", "boolean-false", "sibling-off"]) {
-        yield* writeSkill(
-          path.join(configDir, "skills"),
-          name,
-          ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
-        );
-      }
       // Claude ignores the entire override map when any value is an unknown string or boolean.
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
+      const skills = yield* discoverUserSkills(
+        {
+          "unknown-mode": "unknown-mode",
+          "boolean-false": "boolean-false",
+          "sibling-off": "sibling-off",
+        },
         '{ "skillOverrides": { "unknown-mode": "some-future-mode", "boolean-false": false, "sibling-off": "off" } }',
       );
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
 
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled]),
@@ -1508,22 +1493,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("identifies a skill by its directory, as Claude Code does", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "probe-alias",
-        ["---", "name: probe-alias-frontmatter", "---", "", "# Body"].join("\n"),
-      );
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
+      const skills = yield* discoverUserSkills(
+        { "probe-alias": "probe-alias-frontmatter" },
         '{ "skillOverrides": { "probe-alias-frontmatter": "off" } }',
       );
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
 
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled]),
@@ -1535,22 +1508,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
   // regression: #9128 skills picked from the composer did not run
   it.effect("switches a skill off by its directory name", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
-
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "probe-alias",
-        ["---", "name: probe-alias-frontmatter", "---", "", "# Body"].join("\n"),
-      );
-      yield* fs.writeFileString(
-        path.join(configDir, "settings.json"),
+      const skills = yield* discoverUserSkills(
+        { "probe-alias": "probe-alias-frontmatter" },
         '{ "skillOverrides": { "probe-alias": "off" } }',
       );
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir });
 
       assert.deepEqual(
         skills.map((skill) => [skill.name, skill.enabled]),
