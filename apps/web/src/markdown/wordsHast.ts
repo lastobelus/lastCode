@@ -540,6 +540,52 @@ function stripPositions(node: ElementContent) {
   if (node.type === "element") node.children.forEach(stripPositions);
 }
 
+/** Indented code that starts on its list marker's line, tabs expanded; null for other code. */
+function codeOnMarkerLine(code: Element, item: Element, source: string): string | null {
+  const start = code.position?.start.offset;
+  const itemStart = item.position?.start.offset;
+  if (start === undefined || itemStart === undefined) return null;
+  const value = textOf(code);
+  if (!/^[\t ]/.test(value)) return null;
+  if (/[\r\n]/.test(source.slice(itemStart, start)) || /[`~]/.test(source[start]!)) return null;
+  return expandIndentedCodeTabs(value, source, itemStart);
+}
+
+/** The column `value`'s leading spaces and tabs reach, with a tab stop every four columns. */
+const leadingColumn = (value: string) =>
+  [.../^[\t ]*/.exec(value)![0]].reduce(
+    (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
+    0,
+  );
+
+/** The first block of `recovered` without INLINE_PREFIX, when it is a paragraph or heading. */
+function stripInlinePrefix(recovered: Root): Element | null {
+  const block = recovered.children.find((child) => child.type === "element");
+  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return null;
+  const first = block.children[0];
+  if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return null;
+  first.value = first.value.slice(INLINE_PREFIX.length);
+  if (first.value === "") block.children.shift();
+  return block;
+}
+
+const isBlankText = (node: Root["children"][number] | undefined): boolean =>
+  node?.type === "text" && node.value.trim() === "";
+
+/** A tight item shows its text bare, as remark-rehype unwraps its paragraphs. */
+const unwrapTightBlocks = (blocks: ElementContent[]): ElementContent[] =>
+  blocks.flatMap((block, index) => [
+    ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
+    ...(isElement(block, "p") ? block.children : [block]),
+  ]);
+
+/** Where bare paragraph text replaces the code in a tight item: with the blank text around it. */
+function bareParagraphRange(item: Element, at: number): [start: number, remove: number] {
+  let [start, remove] = at === 1 && isBlankText(item.children[0]) ? [0, 2] : [at, 1];
+  if (start + remove === item.children.length - 1 && isBlankText(item.children.at(-1))) remove++;
+  return [start, remove];
+}
+
 /**
  * remarkNormalizeListItemIndentation: four spaces after a list marker make indented code, but
  * agents mean wide indentation, so code starting on the marker's line is Markdown again. True
@@ -551,52 +597,26 @@ function recoverIndentedCode(
   list: Root | Element,
   walk: Walk,
 ): boolean {
-  const start = code.position?.start.offset;
-  const itemStart = item.position?.start.offset;
-  if (start === undefined || itemStart === undefined) return false;
-  let value = textOf(code);
-  if (!/^[\t ]/.test(value)) return false;
-  if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
-    return false;
-  }
-  value = expandIndentedCodeTabs(value, walk.source, itemStart);
-  // The trimmed first line sets where the item's content starts.
-  const indent = [.../^[\t ]*/.exec(value)![0]].reduce(
-    (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
-    0,
-  );
+  const value = codeOnMarkerLine(code, item, walk.source);
+  if (value === null) return false;
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
   const source = `${walk.definitions(value)}${INLINE_PREFIX}${value.trim()}`;
-  const recovered = walk.render(source, indent);
-  const block = recovered.children.find((child) => child.type === "element");
-  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
-  const first = block.children[0];
-  if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
-  first.value = first.value.slice(INLINE_PREFIX.length);
-  if (first.value === "") block.children.shift();
+  // The trimmed first line sets where the item's content starts.
+  const recovered = walk.render(source, leadingColumn(value));
+  const block = stripInlinePrefix(recovered);
+  if (!block) return false;
   transform(recovered, { ...walk, source });
   transform(item, walk);
-  let blocks = recovered.children.filter(
-    (child) => !(child.type === "text" && child.value.trim() === ""),
-  ) as ElementContent[];
+  const blocks = recovered.children.filter((child) => !isBlankText(child)) as ElementContent[];
   // Their positions point into `source`, not the message.
   blocks.forEach(stripPositions);
-  let at = item.children.indexOf(code);
-  let remove = 1;
-  if (!isLooseList(list, walk.source)) {
-    // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
-    blocks = blocks.flatMap((block, index) => [
-      ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
-      ...(isElement(block, "p") ? block.children : [block]),
-    ]);
-    if (block.tagName === "p") {
-      const isBlank = (node: ElementContent | undefined) =>
-        node?.type === "text" && node.value.trim() === "";
-      if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
-      if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
-    }
+  const at = item.children.indexOf(code);
+  if (isLooseList(list, walk.source)) {
+    item.children.splice(at, 1, ...blocks);
+  } else {
+    const [start, remove] = block.tagName === "p" ? bareParagraphRange(item, at) : [at, 1];
+    item.children.splice(start, remove, ...unwrapTightBlocks(blocks));
   }
-  item.children.splice(at, remove, ...blocks);
   return true;
 }
 
