@@ -91,6 +91,51 @@ const addGitWorktree = Effect.fn(function* (
   );
 });
 
+const syncedPlugins = [
+  {
+    pluginId: "plugin_01pstack",
+    name: "pstack",
+    directory: "pstack",
+    skill: "poteto-mode",
+  },
+  {
+    pluginId: "plugin_01design",
+    name: "0f6a7c9e-1111-4222-8333-444444444444",
+    generation: 2,
+    directory: "0f6a7c9e-1111-4222-8333-444444444444~g2",
+    prefix: "design",
+    skill: "design-critique",
+  },
+];
+
+const writeSyncedPluginBucket = Effect.fn(function* (
+  synced: string,
+  bucketName: string,
+  skillSuffix = "",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const bucket = path.join(synced, bucketName);
+  for (const plugin of syncedPlugins) {
+    const pluginDir = path.join(bucket, plugin.directory);
+    yield* writeSkill(path.join(pluginDir, "skills"), plugin.skill + skillSuffix, "# Synced");
+    yield* writePluginManifest(pluginDir, { name: plugin.prefix ?? plugin.name });
+  }
+  yield* fs.writeFileString(
+    path.join(bucket, "manifest.json"),
+    JSON.stringify({
+      lastUpdated: 1761990000000,
+      plugins: syncedPlugins.map(({ pluginId, name, generation }) => ({
+        pluginId,
+        name,
+        ...(generation ? { generation } : {}),
+      })),
+    }),
+  );
+  yield* fs.writeFileString(path.join(synced, `.bucket-${bucketName}`), "");
+  return bucket;
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -589,53 +634,13 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const synced = path.join(configDir, "plugins", "synced");
       const organization = "11111111-2222-4333-8444-555555555555";
-      const writeBucket = Effect.fn(function* (account: string, skillSuffix = "") {
-        const bucket = path.join(synced, `${organization}_${account}`);
-        const plugins = [
-          {
-            pluginId: "plugin_01pstack",
-            name: "pstack",
-            directory: "pstack",
-            skill: "poteto-mode",
-          },
-          {
-            pluginId: "plugin_01design",
-            name: "0f6a7c9e-1111-4222-8333-444444444444",
-            generation: 2,
-            directory: "0f6a7c9e-1111-4222-8333-444444444444~g2",
-            prefix: "design",
-            skill: "design-critique",
-          },
-        ];
-        for (const plugin of plugins) {
-          const pluginDir = path.join(bucket, plugin.directory);
-          yield* writeSkill(path.join(pluginDir, "skills"), plugin.skill + skillSuffix, "# Synced");
-          yield* writePluginManifest(pluginDir, { name: plugin.prefix ?? plugin.name });
-        }
-        yield* fs.writeFileString(
-          path.join(bucket, "manifest.json"),
-          JSON.stringify({
-            lastUpdated: 1761990000000,
-            plugins: plugins.map(({ pluginId, name, generation }) => ({
-              pluginId,
-              name,
-              ...(generation ? { generation } : {}),
-            })),
-          }),
-        );
-        yield* fs.writeFileString(path.join(synced, `.bucket-${organization}_${account}`), "");
-        return bucket;
-      });
-      const bucket = yield* writeBucket("66666666-7777-4888-9999-aaaaaaaaaaaa");
-      yield* writeBucket("77777777-8888-4999-aaaa-bbbbbbbbbbbb", "-other-account");
+      const account = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+      const otherAccount = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
+      const bucket = yield* writeSyncedPluginBucket(synced, `${organization}_${account}`);
+      yield* writeSyncedPluginBucket(synced, `${organization}_${otherAccount}`, "-other-account");
       yield* fs.writeFileString(
         path.join(configDir, ".claude.json"),
-        JSON.stringify({
-          oauthAccount: {
-            organizationUuid: organization,
-            accountUuid: "66666666-7777-4888-9999-aaaaaaaaaaaa",
-          },
-        }),
+        JSON.stringify({ oauthAccount: { organizationUuid: organization, accountUuid: account } }),
       );
 
       assert.deepEqual(
@@ -666,7 +671,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       assert.deepEqual(
         yield* discoverSkillNames({ homePath: configDir }, undefined, {
           CLAUDE_CODE_OAUTH_TOKEN: "token",
-          CLAUDE_CODE_ACCOUNT_UUID: "77777777-8888-4999-aaaa-bbbbbbbbbbbb",
+          CLAUDE_CODE_ACCOUNT_UUID: otherAccount,
         }),
         ["design:design-critique-other-account", "pstack:poteto-mode-other-account"],
       );
