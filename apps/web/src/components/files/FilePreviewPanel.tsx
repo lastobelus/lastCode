@@ -1,10 +1,8 @@
 import { useContext, useRef, useState } from "react";
 import { useGT, useMessages } from "gt-react";
-import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { toastManager } from "~/components/ui/toast";
 import { cn } from "~/lib/utils";
 import { resolveFilePreviewPath } from "./filePreviewMode";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
@@ -17,6 +15,7 @@ import {
   useFileBreadcrumbScroll,
   useFilePreviewExplorer,
 } from "./filePreview/useFilePreviewExplorer";
+import { useFileContentsCopy } from "./filePreview/useFileContentsCopy";
 import { useFileEditorFocus } from "./filePreview/useFileEditorFocus";
 import { useFileLineReveal } from "./filePreview/useFileLineReveal";
 import { useFilePreviewBrowser } from "./filePreview/useFilePreviewBrowser";
@@ -69,18 +68,7 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
   const rendered = useRenderedPreview(preview, attachmentOpen, revealLine, revealRequestId);
   const display = filePreviewDisplay(preview, rendered, attachmentOpen);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
-    target: namedClipboardTarget(previewPath ?? ""),
-    onCopy: setCopiedPath,
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy file`,
-        description: error.message,
-      }),
-  });
-  const isCopied = hasCopied && copiedPath === previewPath;
+  const contentsCopy = useFileContentsCopy(previewPath, display.copyableContents);
   const { contentFocusRef, handleEditorChange, onFocusContent } = useFileEditorFocus(revealLine);
   const downloadFile = useFileDownload(environmentId);
   const positionKey = useContext(PreviewPositionKey);
@@ -108,8 +96,6 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
     if (preview.refreshFileRead) file.refresh();
     setFileRefreshRevision((value) => value + 1);
   };
-  const { copyableContents } = display;
-
   const showsHeader = preview.breadcrumbPath !== null && preview.breadcrumbTrail !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -129,11 +115,8 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
           showWrapToggle: display.showsRawText,
           wordWrap,
           onToggleWrap: () => setWordWrapOverride(!wordWrap),
-          onCopy:
-            copyableContents === null || previewPath === null
-              ? null
-              : () => copyToClipboard(copyableContents, previewPath),
-          isCopied,
+          onCopy: contentsCopy.onCopy,
+          isCopied: contentsCopy.isCopied,
         }}
         fileActions={{
           onReload: canReloadBrowserFile ? reloadBrowserFile : null,
