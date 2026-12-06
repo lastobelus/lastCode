@@ -1443,10 +1443,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
-/** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
-export function wordsHast(text: string, options: WordsHastOptions): Root {
+function chatRenderOptions(options: WordsHastOptions): RenderOptions {
   const { extensions } = options;
-  const renderOptions: RenderOptions = {
+  return {
     math: options.math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
     texDelimiters: options.math,
@@ -1463,20 +1462,42 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       ? { skipHtml: true }
       : { escapeHtml: options.escapeHtml }),
   };
+}
+
+/** Walk["definitions"] for parts of `source`, which reads the document's definitions once. */
+function definitionsWithin(source: string): Walk["definitions"] {
+  let documentDefinitions: string[] | undefined;
+  return (markdown) =>
+    [
+      ...markdownReferenceDefinitions(markdown),
+      ...(documentDefinitions ??= markdownReferenceDefinitions(source)),
+    ]
+      .map((definition) => `${definition}\n\n`)
+      .join("");
+}
+
+/** Sanitized hast as a kind of message shows it. */
+function finishHast(hast: Root, extensions: MarkdownExtensions): Root {
+  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
+  if (extensions.inert) makeInert(hast);
+  if (extensions.preview) return flattenPreview(hast, extensions.preview);
+  addHeadingIds(hast);
+  addTextDirection(hast as never);
+  groupChipPunctuation(hast as never);
+  return hast;
+}
+
+/** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
+export function wordsHast(text: string, options: WordsHastOptions): Root {
+  const { extensions } = options;
+  const renderOptions = chatRenderOptions(options);
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
   const tree = insights?.tree ?? parse(source, renderOptions);
-  let documentDefinitions: string[] | undefined;
   const walk: Walk = {
     inCode: false,
     inLink: false,
-    definitions: (markdown) =>
-      [
-        ...markdownReferenceDefinitions(markdown),
-        ...(documentDefinitions ??= markdownReferenceDefinitions(source)),
-      ]
-        .map((definition) => `${definition}\n\n`)
-        .join(""),
+    definitions: definitionsWithin(source),
     render: (markdown, indent) =>
       parse(markdown, {
         ...renderOptions,
@@ -1494,13 +1515,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
   const hast = sanitizeChatHast(tree);
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (insights) restorePositions(hast, insights.toOriginal);
-  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
-  if (extensions.inert) makeInert(hast);
-  if (extensions.preview) return flattenPreview(hast, extensions.preview);
-  addHeadingIds(hast);
-  addTextDirection(hast as never);
-  groupChipPunctuation(hast as never);
-  return hast;
+  return finishHast(hast, extensions);
 }
 
 export interface CodexDirectiveSource {
