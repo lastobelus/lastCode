@@ -491,33 +491,36 @@ function directiveAttributes(node: Element): Record<string, string> {
   );
 }
 
-/** remarkCodexDirectives: what a directive Words parsed becomes, as the remark plugin builds it. */
-function codexDirective(node: Element, walk: Walk): ElementContent {
-  const name = node.properties.dataDirective;
-  const attributes = directiveAttributes(node);
-  const asText = (): ElementContent => {
-    const value: ElementContent = { type: "text", value: sourceOf(node, walk.source) };
-    return node.tagName === "div"
-      ? { type: "element", tagName: "p", properties: {}, children: [value] }
-      : value;
+type DirectiveAttributes = Record<string, string>;
+
+/** A directive shown as the text it was written as; a block one keeps its paragraph. */
+function directiveAsText(node: Element, source: string): ElementContent {
+  const value: ElementContent = { type: "text", value: sourceOf(node, source) };
+  return node.tagName === "div"
+    ? { type: "element", tagName: "p", properties: {}, children: [value] }
+    : value;
+}
+
+function fileCitationLink(node: Element, attributes: DirectiveAttributes): Element | null {
+  const citation = resolveCodexFileCitationLink(attributes);
+  if (!citation) return null;
+  return {
+    type: "element",
+    tagName: "a",
+    properties: { href: citation.href },
+    children: [{ type: "text", value: citation.label }],
+    ...(node.position ? { position: node.position } : {}),
   };
-  if (name === "codex-file-citation") {
-    const citation = resolveCodexFileCitationLink(attributes);
-    if (!citation || walk.inLink) return asText();
-    return {
-      type: "element",
-      tagName: "a",
-      properties: { href: citation.href },
-      children: [{ type: "text", value: citation.label }],
-      ...(node.position ? { position: node.position } : {}),
-    };
-  }
-  if (name === "codex-followup") {
-    if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return asText();
-    return { type: "element", tagName: "span", properties: {}, children: node.children };
-  }
+}
+
+function followupSpan(node: Element, attributes: DirectiveAttributes): Element | null {
+  if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return null;
+  return { type: "element", tagName: "span", properties: {}, children: node.children };
+}
+
+function artifactTemplateCard(attributes: DirectiveAttributes): Element | null {
   const template = resolveCodexArtifactTemplate(attributes);
-  if (!template) return asText();
+  if (!template) return null;
   return {
     type: "element",
     tagName: "div",
@@ -531,6 +534,24 @@ function codexDirective(node: Element, walk: Walk): ElementContent {
     },
     children: [],
   };
+}
+
+/** What a directive builds, or null when it stays text. A file citation inside a link stays text. */
+function buildDirective(node: Element, inLink: boolean): Element | null {
+  const attributes = directiveAttributes(node);
+  switch (node.properties.dataDirective) {
+    case "codex-file-citation":
+      return inLink ? null : fileCitationLink(node, attributes);
+    case "codex-followup":
+      return followupSpan(node, attributes);
+    default:
+      return artifactTemplateCard(attributes);
+  }
+}
+
+/** remarkCodexDirectives: what a directive Words parsed becomes, as the remark plugin builds it. */
+function codexDirective(node: Element, walk: Walk): ElementContent {
+  return buildDirective(node, walk.inLink) ?? directiveAsText(node, walk.source);
 }
 
 const INLINE_PREFIX = "t3-markdown-inline-prefix ";
