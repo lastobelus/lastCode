@@ -24,6 +24,10 @@ const discoverSkillLocations = (...args: Parameters<typeof discoverClaudeSkills>
     skills.map((skill) => [skill.name, skill.scope, skill.path]),
   );
 
+const skillEnablement = (
+  skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
+) => skills.map((skill) => [skill.name, skill.enabled]);
+
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
   directoryName: string,
@@ -1238,14 +1242,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [
-          ["kept", true],
-          ["off-by-project", false],
-          ["off-by-user", false],
-        ],
-      );
+      assert.deepEqual(skillEnablement(skills), [
+        ["kept", true],
+        ["off-by-project", false],
+        ["off-by-user", false],
+      ]);
     }),
   );
 
@@ -1253,10 +1254,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     Effect.gen(function* () {
       const skills = yield* discoverUserSkills({ kept: "kept" }, "{ not json");
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [["kept", true]],
-      );
+      assert.deepEqual(skillEnablement(skills), [["kept", true]]);
     }),
   );
 
@@ -1286,14 +1284,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{ "skillOverrides": { "unknown-mode": "some-future-mode", "boolean-false": false, "sibling-off": "off" } }',
       );
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [
-          ["boolean-false", true],
-          ["sibling-off", true],
-          ["unknown-mode", true],
-        ],
-      );
+      assert.deepEqual(skillEnablement(skills), [
+        ["boolean-false", true],
+        ["sibling-off", true],
+        ["unknown-mode", true],
+      ]);
     }),
   );
 
@@ -1327,14 +1322,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [
-          ["cwd-off-root-on", true],
-          ["root-off", false],
-          ["root-off-cwd-on", false],
-        ],
-      );
+      assert.deepEqual(skillEnablement(skills), [
+        ["cwd-off-root-on", true],
+        ["root-off", false],
+        ["root-off-cwd-on", false],
+      ]);
     }),
   );
 
@@ -1356,10 +1348,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [["kept", true]],
-      );
+      assert.deepEqual(skillEnablement(skills), [["kept", true]]);
     }),
   );
 
@@ -1370,10 +1359,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{ "skillOverrides": { "probe-alias-frontmatter": "off" } }',
       );
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [["probe-alias", true]],
-      );
+      assert.deepEqual(skillEnablement(skills), [["probe-alias", true]]);
     }),
   );
 
@@ -1385,10 +1371,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         '{ "skillOverrides": { "probe-alias": "off" } }',
       );
 
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.enabled]),
-        [["probe-alias", false]],
-      );
+      assert.deepEqual(skillEnablement(skills), [["probe-alias", false]]);
     }),
   );
 
