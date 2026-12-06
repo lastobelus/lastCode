@@ -17,7 +17,7 @@ import {
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
-import type { Code, Nodes } from "mdast";
+import type { Code, InlineCode, Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -80,17 +80,31 @@ export function parseComposerContextHref(
   return { kind, contextId: contextId as ComposerContextId };
 }
 
+const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
+const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
+
+function splitsSurrogatePair(text: string, end: number): boolean {
+  return isHighSurrogate(text.charCodeAt(end - 1)) && isLowSurrogate(text.charCodeAt(end));
+}
+
 export function sanitizeComposerContextLabel(label: string, kind: ComposerContextKind): string {
   const normalized = label
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  let end = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
-  const before = normalized.charCodeAt(end - 1);
-  const after = normalized.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  const cleaned = normalized.slice(0, end);
+  const max = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
+  const cleaned = normalized.slice(0, splitsSurrogatePair(normalized, max) ? max - 1 : max);
   return cleaned.length > 0 ? cleaned : kind;
+}
+
+function isThreadRecord(record: ComposerContextRecord): record is ThreadContextRecord {
+  return record.kind === "thread" && "threadId" in record;
+}
+
+function isAttachmentRecord(
+  record: ComposerContextRecord,
+): record is ImageContextRecord | FileContextRecord {
+  return (record.kind === "image" || record.kind === "file") && "attachmentId" in record;
 }
 
 /** One record per thread, so re-attaching a renamed thread reuses its chip. */
@@ -124,15 +138,14 @@ export function threadLinkContextReferences(
     if (link.environmentId === null) return undefined;
     const candidates = threadLinkCandidates(link, link.environmentId);
     const found =
-      copied.find(
-        (candidate): candidate is ThreadContextRecord =>
-          candidate.kind === "thread" &&
-          "threadId" in candidate &&
+      copied
+        .filter(isThreadRecord)
+        .find((candidate) =>
           candidates.some(
             (ref) =>
               ref.environmentId === candidate.environmentId && ref.threadId === candidate.threadId,
           ),
-      ) ??
+        ) ??
       candidates.flatMap((ref) => {
         const known = title(ref);
         return known === undefined ? [] : [threadContextRecord(ref, known)];
@@ -190,6 +203,10 @@ function lineCount(text: string): number {
   return text.length === 0 ? 0 : text.split(LINE_BREAK).length;
 }
 
+function isCodeNode(node: Nodes, inline: boolean): node is Code | InlineCode {
+  return node.type === "code" || (inline && node.type === "inlineCode");
+}
+
 function nodeRange(node: Nodes, sourceOffset: number): CodeRange | null {
   const start = node.position?.start.offset;
   const end = node.position?.end.offset;
@@ -230,7 +247,7 @@ function codeRanges(markdown: string, inline = false, unclosed = false) {
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
-    if (node.type === "code" || (inline && node.type === "inlineCode")) {
+    if (isCodeNode(node, inline)) {
       const range = nodeRange(node, sourceOffset);
       if (range === null) return;
       const kept =
@@ -642,8 +659,7 @@ export function threadContextsUnavailableForDestination(input: {
     collectComposerContextReferences(input.text).map((occurrence) => occurrence.contextId),
   );
   return input.records.flatMap((record) => {
-    if (record.kind !== "thread" || !("threadId" in record) || !referenced.has(record.contextId))
-      return [];
+    if (!isThreadRecord(record) || !referenced.has(record.contextId)) return [];
     const reason = threadReferenceUnavailableReason({
       record,
       destinationEnvironmentId: input.destinationEnvironmentId,
@@ -670,7 +686,7 @@ export function remapComposerContextAttachments(
   return {
     ...context,
     records: context.records.map((record) =>
-      (record.kind === "image" || record.kind === "file") && "attachmentId" in record
+      isAttachmentRecord(record)
         ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
         : record,
     ),
