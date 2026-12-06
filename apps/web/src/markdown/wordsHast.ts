@@ -863,6 +863,26 @@ function trailingImagesStart(items: ElementContent[]): number | undefined {
   return undefined;
 }
 
+/** A line already ends after `node`: it is a `<br>`, kept indentation, or text ending a line. */
+function endsLine(node: ElementContent): boolean {
+  if (node.type === "text") return /\n[ \t]*$/.test(node.value);
+  if (node.type !== "element") return false;
+  return (
+    node.tagName === "br" || (node.tagName === "span" && "dataLeadingWhitespace" in node.properties)
+  );
+}
+
+/** Trailing images start their own line; a line ending before them breaks in breakLines' loop. */
+function breakBeforeTrailingImages(items: ElementContent[], trailing: number) {
+  const before = items[trailing - 1];
+  if (!before || endsLine(before)) return;
+  items.splice(trailing, 0, BREAK, { type: "text", value: "\n" });
+  if (before.type === "text") {
+    before.value = before.value.replace(/[ \t]+$/, "");
+    if (!before.value) items.splice(trailing - 1, 1);
+  }
+}
+
 function breakLines(paragraph: Element, breaks: boolean) {
   const items = paragraph.children;
   // Inline elements recurse here under `breaks`; only a paragraph's own end is a caption's end.
@@ -871,24 +891,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
       ? trailingImagesStart(items)
       : undefined;
   const trailingImage = trailing === undefined ? undefined : items[trailing];
-  const beforeTrailing = trailing === undefined ? undefined : items[trailing - 1];
-  // A line ending before the images breaks below; kept indentation already starts a line.
-  if (
-    trailing !== undefined &&
-    beforeTrailing &&
-    !(
-      beforeTrailing.type === "element" &&
-      (beforeTrailing.tagName === "br" ||
-        (beforeTrailing.tagName === "span" && "dataLeadingWhitespace" in beforeTrailing.properties))
-    ) &&
-    !(beforeTrailing.type === "text" && /\n[ \t]*$/.test(beforeTrailing.value))
-  ) {
-    items.splice(trailing, 0, BREAK, { type: "text", value: "\n" });
-    if (beforeTrailing.type === "text") {
-      beforeTrailing.value = beforeTrailing.value.replace(/[ \t]+$/, "");
-      if (!beforeTrailing.value) items.splice(trailing - 1, 1);
-    }
-  }
+  if (trailing !== undefined) breakBeforeTrailingImages(items, trailing);
   for (let at = 0; at < items.length; at++) {
     const item = items[at]!;
     if (
