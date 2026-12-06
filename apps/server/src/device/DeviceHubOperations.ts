@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
@@ -122,23 +123,6 @@ const hubBootError = (
     cause: result,
   });
 };
-
-const emulatorExitedDuringBoot = (
-  hostId: DeviceHostId,
-  device: HostDevice,
-  serial: string,
-  stage: string,
-  cause: unknown,
-) =>
-  new DeviceBootError({
-    hostId,
-    deviceId: device.id,
-    reason: "launch_failed",
-    diagnostics: boundDiagnostics(
-      `The emulator process for "${device.name}" (${serial}) exited ${stage}.`,
-    ),
-    cause,
-  });
 
 const isStreamingHealth = (status: number, body: typeof ServeEmuHealth.Type | undefined): boolean =>
   status >= 200 &&
@@ -313,6 +297,168 @@ const defaultDisplayScreenshot = Effect.fn("DeviceHubOperations.defaultDisplaySc
   },
 );
 
+type ScopedHttpClient = HttpClient.HttpClient.With<HttpClientError.HttpClientError, Scope.Scope>;
+
+/** One emulator being settled after the hub booted it. */
+interface EmulatorSettle {
+  readonly hostId: DeviceHostId;
+  readonly run: HostRun;
+  readonly httpClient: ScopedHttpClient;
+  readonly origin: string;
+  readonly device: HostDevice;
+  readonly serial: string;
+}
+
+// Require two omissions separated by a poll interval so a brief adb transport blip is not misread
+// as a process exit (an external adb server restart can still briefly return empty lists).
+// Callers reserve ANDROID_EXIT_CONFIRM_RESERVE_MS inside deadlineMs so exit checks stay within budget.
+const confirmEmulatorExited = Effect.fn("DeviceHubOperations.confirmEmulatorExited")(function* (
+  run: HostRun,
+  serial: string,
+  deadlineMs: number,
+) {
+  const probeTimeoutMs = Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT);
+  const firstBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
+  if (!(yield* emulatorExited(run, serial, firstBudgetMs))) return false;
+  if (yield* pollWindowClosed(deadlineMs, ANDROID_BOOT_POLL_INTERVAL)) return false;
+  yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
+  const secondBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
+  return yield* emulatorExited(run, serial, secondBudgetMs);
+});
+
+const emulatorExitedDuringBoot = (settle: EmulatorSettle, stage: string, cause: unknown) =>
+  new DeviceBootError({
+    hostId: settle.hostId,
+    deviceId: settle.device.id,
+    reason: "launch_failed",
+    diagnostics: boundDiagnostics(
+      `The emulator process for "${settle.device.name}" (${settle.serial}) exited ${stage}.`,
+    ),
+    cause,
+  });
+
+const failIfEmulatorExited = (
+  settle: EmulatorSettle,
+  deadlineMs: number,
+  stage: string,
+  cause: unknown,
+) =>
+  confirmEmulatorExited(settle.run, settle.serial, deadlineMs).pipe(
+    Effect.flatMap((exited) =>
+      exited ? Effect.fail(emulatorExitedDuringBoot(settle, stage, cause)) : Effect.void,
+    ),
+  );
+
+// Returns true once sys.boot_completed=1, false if a slow boot outlasts the deadline (so boot
+// degrades to opening), and fails with DeviceBootError only when the emulator is confirmed gone.
+const waitForAndroidBootCompleted = Effect.fn("DeviceHubOperations.waitForAndroidBootCompleted")(
+  function* (settle: EmulatorSettle, deadlineMs: number) {
+    const { hostId, run, serial } = settle;
+    const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
+    while (true) {
+      const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
+      if (remainingMs <= 0) break;
+      const probe = yield* run("adb", ["-s", serial, "shell", "getprop", "sys.boot_completed"], {
+        timeoutMs: Math.min(Duration.toMillis(ADB_DEVICES_TIMEOUT), remainingMs),
+      });
+      if (probe.code === 0 && probe.stdout.trim() === "1") return true;
+      if (probe.code !== 0) {
+        yield* failIfEmulatorExited(settle, deadlineMs, "before finishing boot", probe);
+      }
+      if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_BOOT_POLL_INTERVAL)) break;
+      yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
+    }
+    yield* Effect.logWarning("Timed out waiting for Android boot completion", { hostId, serial });
+    return false;
+  },
+);
+
+const requestStreamHealth = (settle: EmulatorSettle, remainingMs: number) =>
+  settle.httpClient
+    .execute(
+      HttpClientRequest.get(
+        `${settle.origin}${vendorPrefix("android")}/health?device=${encodeURIComponent(settle.serial)}`,
+      ),
+    )
+    .pipe(
+      Effect.flatMap((res) =>
+        HttpClientResponse.schemaBodyJson(ServeEmuHealth)(res).pipe(
+          Effect.option,
+          Effect.map((body) => ({ status: res.status, body })),
+        ),
+      ),
+      Effect.scoped,
+      Effect.timeout(Duration.millis(remainingMs)),
+      Effect.result,
+    );
+
+// serve-emu starts its capture session lazily on /health and returns 200 once streaming.
+// Video/HTTP failures degrade so agent-only flows and Reconnect still work; a confirmed
+// emulator exit fails so boot does not return a gone serial.
+const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(function* (
+  settle: EmulatorSettle,
+  deadlineMs: number,
+) {
+  const { hostId, serial } = settle;
+  const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
+  let startupFailures = 0;
+  while (true) {
+    const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
+    if (remainingMs <= 0) break;
+    const attempt = yield* requestStreamHealth(settle, remainingMs);
+    if (attempt._tag === "Failure") {
+      yield* failIfEmulatorExited(settle, deadlineMs, "during stream warm-up", attempt.failure);
+      yield* Effect.logWarning("Android stream warm-up request failed", {
+        hostId,
+        serial,
+        reason: Cause.isTimeoutError(attempt.failure) ? "timeout" : "request_failed",
+      });
+      return;
+    }
+    const response = attempt.success;
+    const body = Option.getOrUndefined(response.body);
+    const outcome = streamHealthOutcome(response.status, body);
+    if (outcome === "ready") return;
+    if (outcome === "unexpected") {
+      yield* Effect.logWarning("Android stream warm-up returned an unexpected response", {
+        hostId,
+        serial,
+        status: response.status,
+      });
+      return;
+    }
+    yield* failIfEmulatorExited(
+      settle,
+      deadlineMs,
+      "during stream warm-up",
+      body ?? { status: response.status },
+    );
+    if (outcome === "starting" && ++startupFailures >= ANDROID_MAX_WARMUP_FAILURES) {
+      yield* Effect.logWarning("Android stream warm-up did not become ready", {
+        hostId,
+        serial,
+        status: response.status,
+      });
+      return;
+    }
+    if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_STREAM_POLL_INTERVAL)) break;
+    yield* Effect.sleep(ANDROID_STREAM_POLL_INTERVAL);
+  }
+  yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
+});
+
+// Waits for an emulator to finish booting, then warms its stream; each stage has its own deadline.
+const settleAndroidEmulator = Effect.fn("DeviceHubOperations.settleAndroidEmulator")(function* (
+  settle: EmulatorSettle,
+) {
+  const bootDeadlineMs =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
+  if (!(yield* waitForAndroidBootCompleted(settle, bootDeadlineMs))) return;
+  const warmupDeadlineMs =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
+  yield* warmAndroidStream(settle, warmupDeadlineMs);
+});
+
 /** Device operations for a host that runs expo-device-hub at `origin`. */
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
@@ -440,154 +586,6 @@ export const makeDeviceHubOperations = (options: {
   const list = listDevices(true);
   const listCurrent = listDevices(false);
 
-  // Require two omissions separated by a poll interval so a brief adb transport blip is not misread
-  // as a process exit (an external adb server restart can still briefly return empty lists).
-  // Callers reserve ANDROID_EXIT_CONFIRM_RESERVE_MS inside deadlineMs so exit checks stay within budget.
-  const confirmEmulatorExited = Effect.fn("DeviceHubOperations.confirmEmulatorExited")(function* (
-    serial: string,
-    deadlineMs: number,
-  ) {
-    const probeTimeoutMs = Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT);
-    const firstBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
-    if (!(yield* emulatorExited(run, serial, firstBudgetMs))) return false;
-    if (yield* pollWindowClosed(deadlineMs, ANDROID_BOOT_POLL_INTERVAL)) return false;
-    yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
-    const secondBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
-    return yield* emulatorExited(run, serial, secondBudgetMs);
-  });
-
-  const failIfEmulatorExited = (
-    device: HostDevice,
-    serial: string,
-    deadlineMs: number,
-    stage: string,
-    cause: unknown,
-  ) =>
-    confirmEmulatorExited(serial, deadlineMs).pipe(
-      Effect.flatMap((exited) =>
-        exited
-          ? Effect.fail(emulatorExitedDuringBoot(hostId, device, serial, stage, cause))
-          : Effect.void,
-      ),
-    );
-
-  // Returns true once sys.boot_completed=1, false if a slow boot outlasts the deadline (so boot
-  // degrades to opening), and fails with DeviceBootError only when the emulator is confirmed gone.
-  const waitForAndroidBootCompleted = Effect.fn("DeviceHubOperations.waitForAndroidBootCompleted")(
-    function* (device: HostDevice, serial: string, deadlineMs: number) {
-      const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
-      while (true) {
-        const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
-        if (remainingMs <= 0) break;
-        const probe = yield* run("adb", ["-s", serial, "shell", "getprop", "sys.boot_completed"], {
-          timeoutMs: Math.min(Duration.toMillis(ADB_DEVICES_TIMEOUT), remainingMs),
-        });
-        if (probe.code === 0 && probe.stdout.trim() === "1") return true;
-        if (probe.code !== 0) {
-          yield* failIfEmulatorExited(device, serial, deadlineMs, "before finishing boot", probe);
-        }
-        if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_BOOT_POLL_INTERVAL)) break;
-        yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
-      }
-      yield* Effect.logWarning("Timed out waiting for Android boot completion", { hostId, serial });
-      return false;
-    },
-  );
-
-  const requestStreamHealth = (serial: string, remainingMs: number) =>
-    httpClient
-      .execute(
-        HttpClientRequest.get(
-          `${origin}${vendorPrefix("android")}/health?device=${encodeURIComponent(serial)}`,
-        ),
-      )
-      .pipe(
-        Effect.flatMap((res) =>
-          HttpClientResponse.schemaBodyJson(ServeEmuHealth)(res).pipe(
-            Effect.option,
-            Effect.map((body) => ({ status: res.status, body })),
-          ),
-        ),
-        Effect.scoped,
-        Effect.timeout(Duration.millis(remainingMs)),
-        Effect.result,
-      );
-
-  // serve-emu starts its capture session lazily on /health and returns 200 once streaming.
-  // Video/HTTP failures degrade so agent-only flows and Reconnect still work; a confirmed
-  // emulator exit fails so boot does not return a gone serial.
-  const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(function* (
-    device: HostDevice,
-    serial: string,
-    deadlineMs: number,
-  ) {
-    const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
-    let startupFailures = 0;
-    while (true) {
-      const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
-      if (remainingMs <= 0) break;
-      const attempt = yield* requestStreamHealth(serial, remainingMs);
-      if (attempt._tag === "Failure") {
-        yield* failIfEmulatorExited(
-          device,
-          serial,
-          deadlineMs,
-          "during stream warm-up",
-          attempt.failure,
-        );
-        yield* Effect.logWarning("Android stream warm-up request failed", {
-          hostId,
-          serial,
-          reason: Cause.isTimeoutError(attempt.failure) ? "timeout" : "request_failed",
-        });
-        return;
-      }
-      const response = attempt.success;
-      const body = Option.getOrUndefined(response.body);
-      const outcome = streamHealthOutcome(response.status, body);
-      if (outcome === "ready") return;
-      if (outcome === "unexpected") {
-        yield* Effect.logWarning("Android stream warm-up returned an unexpected response", {
-          hostId,
-          serial,
-          status: response.status,
-        });
-        return;
-      }
-      yield* failIfEmulatorExited(
-        device,
-        serial,
-        deadlineMs,
-        "during stream warm-up",
-        body ?? { status: response.status },
-      );
-      if (outcome === "starting" && ++startupFailures >= ANDROID_MAX_WARMUP_FAILURES) {
-        yield* Effect.logWarning("Android stream warm-up did not become ready", {
-          hostId,
-          serial,
-          status: response.status,
-        });
-        return;
-      }
-      if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_STREAM_POLL_INTERVAL)) break;
-      yield* Effect.sleep(ANDROID_STREAM_POLL_INTERVAL);
-    }
-    yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
-  });
-
-  // Waits for an emulator to finish booting, then warms its stream; each stage has its own deadline.
-  const settleAndroidEmulator = Effect.fn("DeviceHubOperations.settleAndroidEmulator")(function* (
-    device: HostDevice,
-    serial: string,
-  ) {
-    const bootDeadlineMs =
-      (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
-    if (!(yield* waitForAndroidBootCompleted(device, serial, bootDeadlineMs))) return;
-    const warmupDeadlineMs =
-      (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
-    yield* warmAndroidStream(device, serial, warmupDeadlineMs);
-  });
-
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
     const result = yield* postJson(
       "/api/devices/boot",
@@ -603,7 +601,7 @@ export const makeDeviceHubOperations = (options: {
       !device.physical &&
       EMULATOR_SERIAL.test(bootedId)
     ) {
-      yield* settleAndroidEmulator(device, bootedId);
+      yield* settleAndroidEmulator({ hostId, run, httpClient, origin, device, serial: bootedId });
     }
     return bootedId;
   });
