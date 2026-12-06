@@ -17,6 +17,7 @@ import {
 } from "./filePreview/useFilePreviewExplorer";
 import { useFileContentsCopy } from "./filePreview/useFileContentsCopy";
 import { useFileEditorFocus } from "./filePreview/useFileEditorFocus";
+import { useFileRefresh } from "./filePreview/useFileRefresh";
 import { useFileLineReveal } from "./filePreview/useFileLineReveal";
 import { useFilePreviewBrowser } from "./filePreview/useFilePreviewBrowser";
 import { useFilePreviewFile, useFileQueryRevision } from "./filePreview/useFilePreviewFile";
@@ -61,12 +62,12 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const browser = useFilePreviewBrowser(panel, gt);
   const preview = useFilePreviewFile(panel, messages);
-  const { file, fileAccess, relativePath, previewPath, absolutePath } = preview;
-  const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  const { fileAccess, relativePath, previewPath, absolutePath } = preview;
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const explorer = useFilePreviewExplorer(preview, attachmentOpen, panel.onNavigateFolder);
   const rendered = useRenderedPreview(preview, attachmentOpen, revealLine, revealRequestId);
   const display = filePreviewDisplay(preview, rendered, attachmentOpen);
+  const fileRefresh = useFileRefresh(preview, rendered.renderBrowserFile);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
   const contentsCopy = useFileContentsCopy(previewPath, display.copyableContents);
   const { contentFocusRef, handleEditorChange, onFocusContent } = useFileEditorFocus(revealLine);
@@ -87,15 +88,6 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
   const canRead = fileAccess.canReadFiles || fileAccess.canReadThreadFiles;
   if (!attachmentOpen && !canRead) return <FileAccessNotice {...fileAccess} />;
 
-  const canReloadBrowserFile = previewPath && rendered.renderBrowserFile;
-  const reloadBrowserFile = () => {
-    setFileRefreshRevision((revision) => revision + 1);
-    file.refresh();
-  };
-  const refreshFromExplorer = () => {
-    if (preview.refreshFileRead) file.refresh();
-    setFileRefreshRevision((value) => value + 1);
-  };
   const showsHeader = preview.breadcrumbPath !== null && preview.breadcrumbTrail !== null;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
@@ -119,7 +111,7 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
           isCopied: contentsCopy.isCopied,
         }}
         fileActions={{
-          onReload: canReloadBrowserFile ? reloadBrowserFile : null,
+          onReload: fileRefresh.onReload,
           onOpenInBrowser: browser.browserAction(preview),
           onToggleExplorer: explorer.toggleExplorer,
           explorerOpen: explorer.explorerOpen,
@@ -155,7 +147,7 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
             copyLargeText={copyLargeText}
             resolvedTheme={resolvedTheme}
             wordWrap={wordWrap}
-            fileRefreshRevision={fileRefreshRevision}
+            fileRefreshRevision={fileRefresh.revision}
             documentActionsTarget={showsHeader ? documentActionsSlot : undefined}
             fileLineReveal={fileLineReveal}
             onEditorChange={handleEditorChange}
@@ -166,7 +158,7 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
             panel={panel}
             preview={preview}
             preferMarkdown={rendered.preferMarkdown}
-            onRefresh={refreshFromExplorer}
+            onRefresh={fileRefresh.onExplorerRefresh}
           />
         ) : null}
       </div>
