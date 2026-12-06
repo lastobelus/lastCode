@@ -404,6 +404,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
   it.effect("merges plugin enablement and selects installs in native registry order", () =>
     Effect.gen(function* () {
       const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
+      const settings = { homePath: configDir };
       const workspace = path.join(tempDir, "workspace");
       const nestedWorkspace = path.join(workspace, "packages", "app");
       const aliasedWorkspace = path.join(tempDir, "aliased-workspace");
@@ -437,27 +438,24 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(workspace, ".claude"),
         '{"enabledPlugins":{"plugin@shop":false,"local@shop":true,"other@shop":["^1.0.0"]}}',
       );
-      const projectSettings = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
+      const projectSettings = yield* discoverClaudeSkills(settings, workspace);
       assert.deepEqual(
         projectSettings.map((skill) => [skill.name, skill.scope, skill.path]),
         [["local:review", "project", path.join(localInstall, "skills", "review", "SKILL.md")]],
       );
-      assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, nestedWorkspace), [
+      assert.deepEqual(yield* discoverSkillLocations(settings, nestedWorkspace), [
         ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
       ]);
       yield* writeLocalSettings(
         path.join(workspace, ".claude"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":false},"skillOverrides":{"invalid":"bogus"}}',
       );
-      assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, workspace),
-        projectSettings,
-      );
+      assert.deepEqual(yield* discoverClaudeSkills(settings, workspace), projectSettings);
       yield* writeLocalSettings(
         path.join(workspace, ".claude"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}',
       );
-      const localSettings = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
+      const localSettings = yield* discoverClaudeSkills(settings, workspace);
       assert.deepEqual(
         localSettings.map((skill) => [skill.name, skill.scope, skill.path]),
         [
@@ -465,40 +463,28 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
         ],
       );
-      assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, nestedWorkspace),
-        localSettings,
-      );
-      assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, aliasedWorkspace),
-        localSettings,
-      );
+      assert.deepEqual(yield* discoverClaudeSkills(settings, nestedWorkspace), localSettings);
+      assert.deepEqual(yield* discoverClaudeSkills(settings, aliasedWorkspace), localSettings);
       yield* writeLocalSettings(
         path.join(workspace, ".claude"),
         '{"enabledPlugins":{"local@shop":["^1.0.0"]}}',
       );
-      assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, workspace), []);
+      assert.deepEqual(yield* discoverClaudeSkills(settings, workspace), []);
       yield* writeSettings(configDir, '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}');
       const separateRepository = path.join(workspace, "separate");
       yield* fs.makeDirectory(path.join(separateRepository, ".git"), { recursive: true });
       for (const cwd of [undefined, path.join(tempDir, "elsewhere"), separateRepository]) {
-        assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, cwd), [
+        assert.deepEqual(yield* discoverSkillLocations(settings, cwd), [
           ["local:review", "user", path.join(managedInstall, "skills", "review", "SKILL.md")],
           ["plugin:review", "user", path.join(userInstall, "skills", "review", "SKILL.md")],
         ]);
       }
       const worktree = path.join(tempDir, "worktree");
       yield* addGitWorktree(workspace, worktree, "fixture");
-      assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, worktree),
-        localSettings,
-      );
+      assert.deepEqual(yield* discoverClaudeSkills(settings, worktree), localSettings);
       const linkedWorktree = path.join(tempDir, "linked-worktree");
       yield* fs.symlink(worktree, linkedWorktree);
-      assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, linkedWorktree),
-        localSettings,
-      );
+      assert.deepEqual(yield* discoverClaudeSkills(settings, linkedWorktree), localSettings);
     }),
   );
 
