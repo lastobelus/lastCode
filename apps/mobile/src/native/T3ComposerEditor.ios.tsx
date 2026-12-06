@@ -30,6 +30,7 @@ import {
 } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import type { MessageResolver } from "../i18n/messages";
+import type { MobileThemeVariables } from "../lib/mobileTheme";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
@@ -202,6 +203,38 @@ function nativeChipIcon(
   };
 }
 
+interface NativeChipInputs {
+  readonly records: NonNullable<ComposerEditorProps["context"]>["records"] | undefined;
+  readonly modelsBySource: ReadonlyMap<string, NonNullable<ComposerEditorProps["models"]>[number]>;
+  readonly skillLabels: ReturnType<typeof composerSkillLabels>;
+  readonly theme: MobileThemeVariables;
+  readonly chipTextColor: string;
+  readonly messages: MessageResolver;
+  readonly locale: string;
+}
+
+function nativeChipToken(token: ComposerEditorToken, inputs: NativeChipInputs) {
+  const model = token.type === "model" ? inputs.modelsBySource.get(token.source) : undefined;
+  const { record, presentation, icon } = nativeChipPresentation(token, inputs.records);
+  const chipIcon = nativeChipIcon(model, presentation.accent, icon);
+  return {
+    type: token.type === "citation" ? "context" : token.type,
+    source: token.source,
+    start: token.start,
+    end: token.end,
+    accent: contextChipAccent(chipIcon.accent, inputs.theme, inputs.chipTextColor),
+    label: model
+      ? model.label
+      : nativeChipLabel(token, record !== undefined, inputs.skillLabels, inputs.messages),
+    detail:
+      token.type === "context"
+        ? composerChipSizeSuffix(record, inputs.messages, inputs.locale)
+        : "",
+    iconUri: chipIcon.iconUri,
+    tintsIcon: chipIcon.tintsIcon,
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -255,28 +288,19 @@ export function ComposerEditor({
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
+    const chipInputs: NativeChipInputs = {
+      records: props.context?.records,
+      modelsBySource,
+      skillLabels,
+      theme,
+      chipTextColor,
+      messages,
+      locale,
+    };
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
-        const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
-        const { record, presentation, icon } = nativeChipPresentation(
-          token,
-          props.context?.records,
-        );
-        const chipIcon = nativeChipIcon(model, presentation.accent, icon);
-        return {
-          type: token.type === "citation" ? "context" : token.type,
-          source: token.source,
-          start: token.start,
-          end: token.end,
-          accent: contextChipAccent(chipIcon.accent, theme, chipTextColor),
-          label: model
-            ? model.label
-            : nativeChipLabel(token, record !== undefined, skillLabels, messages),
-          detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
-          iconUri: chipIcon.iconUri,
-          tintsIcon: chipIcon.tintsIcon,
-        };
-      }),
+      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) =>
+        nativeChipToken(token, chipInputs),
+      ),
     );
   }, [
     props.value,
