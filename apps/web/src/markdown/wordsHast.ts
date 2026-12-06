@@ -859,26 +859,45 @@ function transformListItem(item: Element, list: Root | Element, walk: Walk): Wal
   return walk;
 }
 
+interface QuoteAlert {
+  readonly kind: string;
+  /** The length of the marker at the start of the quote's first paragraph. */
+  readonly markerLength: number;
+}
+
+/** The alert a quote's first paragraph opens with: an insight, or a GitHub alert on its own line. */
+function quoteAlert(paragraph: Element, insightMarker: RegExp | null): QuoteAlert | null {
+  const first = paragraph.children[0];
+  if (first?.type !== "text") return null;
+  const insight = insightMarker?.exec(first.value);
+  if (insight) return { kind: "insight", markerLength: insight[0].length };
+  const alert = GITHUB_ALERT_MARKER.exec(first.value);
+  if (!alert) return null;
+  // An alert marker followed by more inline content on its line is text.
+  if (!alert[0].endsWith("\n") && paragraph.children.length !== 1) return null;
+  return { kind: alert[1]!.toLowerCase(), markerLength: alert[0].length };
+}
+
+/** Drops the alert marker, and the paragraph when the marker was all it held. */
+function removeAlertMarker(quote: Element, paragraph: Element, markerLength: number) {
+  const first = paragraph.children[0] as Text;
+  first.value = first.value.slice(markerLength);
+  if (first.value === "") paragraph.children.shift();
+  if (paragraph.children.length > 0) return;
+  const at = quote.children.indexOf(paragraph);
+  const next = quote.children[at + 1];
+  // The line ending after it goes too, as remark leaves none for a removed paragraph.
+  const count = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
+  quote.children.splice(at, count);
+}
+
 function transformBlockquote(quote: Element, walk: Walk) {
   const paragraph = quote.children.find(isElementNode);
   if (!isElement(paragraph, "p")) return;
-  const first = paragraph.children[0];
-  if (first?.type !== "text") return;
-  const insight = walk.insightMarker?.exec(first.value);
-  const marker = insight ?? GITHUB_ALERT_MARKER.exec(first.value);
-  if (!marker) return;
-  // An alert marker followed by more inline content on its line is text.
-  if (!insight && !marker[0].endsWith("\n") && paragraph.children.length !== 1) return;
-  first.value = first.value.slice(marker[0].length);
-  if (first.value === "") paragraph.children.shift();
-  if (paragraph.children.length === 0) {
-    const at = quote.children.indexOf(paragraph);
-    const next = quote.children[at + 1];
-    // The line ending after it goes too, as remark leaves none for a removed paragraph.
-    const count = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
-    quote.children.splice(at, count);
-  }
-  quote.properties.dataAlert = insight ? "insight" : marker[1]!.toLowerCase();
+  const alert = quoteAlert(paragraph, walk.insightMarker);
+  if (!alert) return;
+  removeAlertMarker(quote, paragraph, alert.markerLength);
+  quote.properties.dataAlert = alert.kind;
 }
 
 /** Prepare the element and return the walk for its children, or null if already transformed. */
