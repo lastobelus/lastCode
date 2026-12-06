@@ -250,8 +250,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     }
     agentCursor.style.opacity = "0";
     input.disabled = !interactive;
-    if (interactive && size && previous?.controller !== "you")
-      stream.send({ type: "resize", ...size });
+    if (!interactive) return;
+    if (size && previous?.controller !== "you") stream.send({ type: "resize", ...size });
   };
 
   const resetControl = () => {
