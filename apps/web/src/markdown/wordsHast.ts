@@ -1716,6 +1716,18 @@ export function markdownFootnoteLabels(markdown: string): string[] {
   });
 }
 
+/** The footnote number an `<li id="fn-N">` defines, or undefined for any other element. */
+function footnoteItemNumber(node: Element): string | undefined {
+  const id = typeof node.properties.id === "string" ? node.properties.id : "";
+  return node.tagName === "li" && id.startsWith("fn-") ? id.slice(3) : undefined;
+}
+
+/** The label whose `[^label]: index` stub a footnote item holds. */
+function stubLabel(item: Element, labels: readonly string[]): string | undefined {
+  const text = item.children.find((child) => isElement(child, "p"))?.children[0];
+  return text?.type === "text" ? labels[Number(text.value.trim())] : undefined;
+}
+
 /** The labels `markdown` cites, in order and once per citation, when `labels` are defined. */
 export function markdownFootnoteCitations(markdown: string, labels: readonly string[]): string[] {
   if (labels.length === 0 || !markdown.includes("[^")) return [];
@@ -1726,13 +1738,12 @@ export function markdownFootnoteCitations(markdown: string, labels: readonly str
   const visit = (node: Root | Element) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const id = typeof child.properties.id === "string" ? child.properties.id : "";
+      const number = footnoteItemNumber(child);
       if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
         numbers.push(String(child.properties.href).replace(/^#fn-/, ""));
-      } else if (child.tagName === "li" && id.startsWith("fn-")) {
-        const text = child.children.find((item) => isElement(item, "p"))?.children[0];
-        const label = text?.type === "text" ? labels[Number(text.value.trim())] : undefined;
-        if (label !== undefined) labelByNumber.set(id.slice(3), label);
+      } else if (number !== undefined) {
+        const label = stubLabel(child, labels);
+        if (label !== undefined) labelByNumber.set(number, label);
       } else visit(child);
     }
   };
