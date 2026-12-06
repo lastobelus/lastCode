@@ -3,11 +3,11 @@ import { useGT, useMessages } from "gt-react";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { cn } from "~/lib/utils";
 import { resolveFilePreviewPath } from "./filePreviewMode";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { useFileDownload } from "./useFileDownload";
 import { FilePreviewBody } from "./filePreview/FilePreviewBody";
+import { FilePreviewContentColumn } from "./filePreview/FilePreviewContentColumn";
 import { FilePreviewExplorer } from "./filePreview/FilePreviewExplorer";
 import { FilePreviewHeader, fileToolbarPaths } from "./filePreview/FilePreviewHeader";
 import { FileAccessNotice, FilePreviewNotices } from "./filePreview/FilePreviewNotices";
@@ -124,21 +124,12 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
         sizeFormat={sizeFormat}
       />
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+        <FilePreviewContentColumn
+          visible={Boolean(previewPath)}
+          showFocusTarget={display.mayOpenEditor}
+          focusRef={contentFocusRef}
+          onFocusContent={onFocusContent}
         >
-          {display.mayOpenEditor ? (
-            // The 1px focus target passes focus to the editor after the workspace focus check.
-            <div
-              ref={contentFocusRef}
-              tabIndex={-1}
-              data-workspace-focus-default
-              data-file-content-focus
-              aria-label={gt`File contents`}
-              className="sr-only"
-              onFocus={onFocusContent}
-            />
-          ) : null}
           <FilePreviewBody
             panel={panel}
             preview={preview}
@@ -152,7 +143,7 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
             fileLineReveal={fileLineReveal}
             onEditorChange={handleEditorChange}
           />
-        </div>
+        </FilePreviewContentColumn>
         {explorer.showExplorer ? (
           <FilePreviewExplorer
             panel={panel}
