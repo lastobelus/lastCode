@@ -131,12 +131,6 @@ const isStreamingHealth = (status: number, body: typeof ServeEmuHealth.Type | un
   body.ok &&
   (body.status === undefined || body.status === "streaming");
 
-// True when the deadline leaves no room for another `interval` wait before the next attempt.
-const pollWindowClosed = (deadlineMs: number, interval: Duration.Duration) =>
-  Clock.currentTimeMillis.pipe(
-    Effect.map((now) => deadlineMs - now <= Duration.toMillis(interval)),
-  );
-
 // A 503 from serve-emu means the capture session is still starting, or cooling down after a failure.
 const streamHealthOutcome = (status: number, body: typeof ServeEmuHealth.Type | undefined) => {
   if (isStreamingHealth(status, body)) return "ready";
@@ -309,71 +303,110 @@ interface EmulatorSettle {
   readonly serial: string;
 }
 
+interface PollWindow {
+  readonly deadlineMs: number;
+  readonly interval: Duration.Duration;
+}
+
+// True when the deadline leaves no room for another `interval` wait before the next attempt.
+const pollWindowClosed = ({ deadlineMs, interval }: PollWindow) =>
+  Clock.currentTimeMillis.pipe(
+    Effect.map((now) => deadlineMs - now <= Duration.toMillis(interval)),
+  );
+
+interface AndroidBootPhase {
+  readonly probeWindow: PollWindow;
+  readonly exitWindow: PollWindow;
+  readonly exitStage: string;
+}
+
+const androidBootPhase = ({
+  timeout,
+  pollInterval,
+  exitStage,
+}: {
+  readonly timeout: Duration.Duration;
+  readonly pollInterval: Duration.Duration;
+  readonly exitStage: string;
+}) =>
+  Clock.currentTimeMillis.pipe(
+    Effect.map((now): AndroidBootPhase => {
+      const deadlineMs = now + Duration.toMillis(timeout);
+      return {
+        probeWindow: {
+          deadlineMs: deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS,
+          interval: pollInterval,
+        },
+        exitWindow: { deadlineMs, interval: ANDROID_BOOT_POLL_INTERVAL },
+        exitStage,
+      };
+    }),
+  );
+
 // Require two omissions separated by a poll interval so a brief adb transport blip is not misread
 // as a process exit (an external adb server restart can still briefly return empty lists).
-// Callers reserve ANDROID_EXIT_CONFIRM_RESERVE_MS inside deadlineMs so exit checks stay within budget.
 const confirmEmulatorExited = Effect.fn("DeviceHubOperations.confirmEmulatorExited")(function* (
-  run: HostRun,
-  serial: string,
-  deadlineMs: number,
+  { run, serial }: Pick<EmulatorSettle, "run" | "serial">,
+  window: PollWindow,
 ) {
+  const { deadlineMs, interval } = window;
   const probeTimeoutMs = Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT);
   const firstBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
   if (!(yield* emulatorExited(run, serial, firstBudgetMs))) return false;
-  if (yield* pollWindowClosed(deadlineMs, ANDROID_BOOT_POLL_INTERVAL)) return false;
-  yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
+  if (yield* pollWindowClosed(window)) return false;
+  yield* Effect.sleep(interval);
   const secondBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
   return yield* emulatorExited(run, serial, secondBudgetMs);
 });
 
-const emulatorExitedDuringBoot = (settle: EmulatorSettle, stage: string, cause: unknown) =>
-  new DeviceBootError({
-    hostId: settle.hostId,
-    deviceId: settle.device.id,
-    reason: "launch_failed",
-    diagnostics: boundDiagnostics(
-      `The emulator process for "${settle.device.name}" (${settle.serial}) exited ${stage}.`,
-    ),
-    cause,
-  });
-
 const failIfEmulatorExited = (
   settle: EmulatorSettle,
-  deadlineMs: number,
-  stage: string,
+  { exitWindow, exitStage }: AndroidBootPhase,
   cause: unknown,
 ) =>
-  confirmEmulatorExited(settle.run, settle.serial, deadlineMs).pipe(
+  confirmEmulatorExited(settle, exitWindow).pipe(
     Effect.flatMap((exited) =>
-      exited ? Effect.fail(emulatorExitedDuringBoot(settle, stage, cause)) : Effect.void,
+      exited
+        ? Effect.fail(
+            new DeviceBootError({
+              hostId: settle.hostId,
+              deviceId: settle.device.id,
+              reason: "launch_failed",
+              diagnostics: boundDiagnostics(
+                `The emulator process for "${settle.device.name}" (${settle.serial}) exited ${exitStage}.`,
+              ),
+              cause,
+            }),
+          )
+        : Effect.void,
     ),
   );
 
 // Returns true once sys.boot_completed=1, false if a slow boot outlasts the deadline (so boot
 // degrades to opening), and fails with DeviceBootError only when the emulator is confirmed gone.
 const waitForAndroidBootCompleted = Effect.fn("DeviceHubOperations.waitForAndroidBootCompleted")(
-  function* (settle: EmulatorSettle, deadlineMs: number) {
+  function* (settle: EmulatorSettle, phase: AndroidBootPhase) {
     const { hostId, run, serial } = settle;
-    const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
+    const { probeWindow } = phase;
     while (true) {
-      const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
+      const remainingMs = probeWindow.deadlineMs - (yield* Clock.currentTimeMillis);
       if (remainingMs <= 0) break;
       const probe = yield* run("adb", ["-s", serial, "shell", "getprop", "sys.boot_completed"], {
         timeoutMs: Math.min(Duration.toMillis(ADB_DEVICES_TIMEOUT), remainingMs),
       });
       if (probe.code === 0 && probe.stdout.trim() === "1") return true;
       if (probe.code !== 0) {
-        yield* failIfEmulatorExited(settle, deadlineMs, "before finishing boot", probe);
+        yield* failIfEmulatorExited(settle, phase, probe);
       }
-      if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_BOOT_POLL_INTERVAL)) break;
-      yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
+      if (yield* pollWindowClosed(probeWindow)) break;
+      yield* Effect.sleep(probeWindow.interval);
     }
     yield* Effect.logWarning("Timed out waiting for Android boot completion", { hostId, serial });
     return false;
   },
 );
 
-const requestStreamHealth = (settle: EmulatorSettle, remainingMs: number) =>
+const requestStreamHealth = (settle: EmulatorSettle, timeout: Duration.Duration) =>
   settle.httpClient
     .execute(
       HttpClientRequest.get(
@@ -388,7 +421,7 @@ const requestStreamHealth = (settle: EmulatorSettle, remainingMs: number) =>
         ),
       ),
       Effect.scoped,
-      Effect.timeout(Duration.millis(remainingMs)),
+      Effect.timeout(timeout),
       Effect.result,
     );
 
@@ -397,17 +430,17 @@ const requestStreamHealth = (settle: EmulatorSettle, remainingMs: number) =>
 // emulator exit fails so boot does not return a gone serial.
 const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(function* (
   settle: EmulatorSettle,
-  deadlineMs: number,
+  phase: AndroidBootPhase,
 ) {
   const { hostId, serial } = settle;
-  const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
+  const { probeWindow } = phase;
   let startupFailures = 0;
   while (true) {
-    const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
+    const remainingMs = probeWindow.deadlineMs - (yield* Clock.currentTimeMillis);
     if (remainingMs <= 0) break;
-    const attempt = yield* requestStreamHealth(settle, remainingMs);
+    const attempt = yield* requestStreamHealth(settle, Duration.millis(remainingMs));
     if (attempt._tag === "Failure") {
-      yield* failIfEmulatorExited(settle, deadlineMs, "during stream warm-up", attempt.failure);
+      yield* failIfEmulatorExited(settle, phase, attempt.failure);
       yield* Effect.logWarning("Android stream warm-up request failed", {
         hostId,
         serial,
@@ -427,12 +460,7 @@ const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(fun
       });
       return;
     }
-    yield* failIfEmulatorExited(
-      settle,
-      deadlineMs,
-      "during stream warm-up",
-      body ?? { status: response.status },
-    );
+    yield* failIfEmulatorExited(settle, phase, body ?? { status: response.status });
     if (outcome === "starting" && ++startupFailures >= ANDROID_MAX_WARMUP_FAILURES) {
       yield* Effect.logWarning("Android stream warm-up did not become ready", {
         hostId,
@@ -441,8 +469,8 @@ const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(fun
       });
       return;
     }
-    if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_STREAM_POLL_INTERVAL)) break;
-    yield* Effect.sleep(ANDROID_STREAM_POLL_INTERVAL);
+    if (yield* pollWindowClosed(probeWindow)) break;
+    yield* Effect.sleep(probeWindow.interval);
   }
   yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
 });
@@ -451,12 +479,18 @@ const warmAndroidStream = Effect.fn("DeviceHubOperations.warmAndroidStream")(fun
 const settleAndroidEmulator = Effect.fn("DeviceHubOperations.settleAndroidEmulator")(function* (
   settle: EmulatorSettle,
 ) {
-  const bootDeadlineMs =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
-  if (!(yield* waitForAndroidBootCompleted(settle, bootDeadlineMs))) return;
-  const warmupDeadlineMs =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_WARMUP_TIMEOUT);
-  yield* warmAndroidStream(settle, warmupDeadlineMs);
+  const boot = yield* androidBootPhase({
+    timeout: ANDROID_BOOT_COMPLETED_TIMEOUT,
+    pollInterval: ANDROID_BOOT_POLL_INTERVAL,
+    exitStage: "before finishing boot",
+  });
+  if (!(yield* waitForAndroidBootCompleted(settle, boot))) return;
+  const warmup = yield* androidBootPhase({
+    timeout: ANDROID_BOOT_WARMUP_TIMEOUT,
+    pollInterval: ANDROID_STREAM_POLL_INTERVAL,
+    exitStage: "during stream warm-up",
+  });
+  yield* warmAndroidStream(settle, warmup);
 });
 
 const fetchHubJson = Effect.fn("DeviceHubOperations.fetchJson")(function* <A, I>(
