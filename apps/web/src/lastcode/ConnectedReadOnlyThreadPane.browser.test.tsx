@@ -50,9 +50,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
-  await page.viewport(1480, 900);
-  const main = threadWithHistory("main-pane-host", 1);
+// A thread whose first work item hides a second one behind a deferred-work cursor.
+function deferredWorkThread() {
   const history = threadWithHistory("ordinary-pane-target", 1);
   const run = history.runs[0]!;
   const template = assistantItem(run, { id: "work-template", ordinal: 1, text: "" });
@@ -77,24 +76,17 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
       { ...history.items[1]!, ordinal: 3 },
     ],
   };
-  // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
-  const cached = {
-    ...threadWithHistory("disk-cached-pane-target", 1),
-    olderSettled: true as const,
-  };
-  const restored = {
-    ...threadWithHistory("restored-ordinary-pane", 1),
-    olderSettled: true as const,
-  };
-  const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
-  const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
-  using _environment = installFakeEnvironment([main, target, restored, cached]);
-  const workRequest = Promise.withResolvers<URL>();
+  return { target, run, work, restoredWork, cursor };
+}
+
+// Answers the deferred-work history read with `restoredWork` and reports the requested URL.
+function stubWorkHistory(target: { readonly id: string }, restoredWork: { readonly id: string }) {
+  const request = Promise.withResolvers<URL>();
   const fetchWithFixture = globalThis.fetch;
-  using _fetchWork = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+  const stub = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (!url.pathname.endsWith("/history")) return fetchWithFixture(input, init);
-    workRequest.resolve(url);
+    request.resolve(url);
     return Promise.resolve(
       Response.json({
         snapshotSequence: 0,
@@ -112,6 +104,42 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
       }),
     );
   });
+  return { request: request.promise, [Symbol.dispose]: () => stub[Symbol.dispose]() };
+}
+
+// Resolves with the thread's loaded state once `matches` accepts it.
+function waitForThreadState(
+  threadId: Parameters<typeof environmentThreadStateAtom>[1],
+  matches: (state: EnvironmentThreadState) => boolean,
+) {
+  const loaded = Promise.withResolvers<EnvironmentThreadState>();
+  const unsubscribe = appAtomRegistry.subscribe(
+    environmentThreadStateAtom(ENVIRONMENT_ID, threadId),
+    (state) => {
+      if (AsyncResult.isSuccess(state) && matches(state.value)) loaded.resolve(state.value);
+    },
+    { immediate: true },
+  );
+  return { loaded: loaded.promise, [Symbol.dispose]: unsubscribe };
+}
+
+it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
+  await page.viewport(1480, 900);
+  const main = threadWithHistory("main-pane-host", 1);
+  const { target, run, work, restoredWork, cursor } = deferredWorkThread();
+  // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
+  const cached = {
+    ...threadWithHistory("disk-cached-pane-target", 1),
+    olderSettled: true as const,
+  };
+  const restored = {
+    ...threadWithHistory("restored-ordinary-pane", 1),
+    olderSettled: true as const,
+  };
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
+  using _environment = installFakeEnvironment([main, target, restored, cached]);
+  using workHistory = stubWorkHistory(target, restoredWork);
   using _familyRead = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
     Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Family lookup failed" })),
   );
@@ -142,34 +170,22 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(mainEditor).toBeVisible();
   expect(router.state.location.pathname).toBe(mainUrl);
 
-  const restoredPage = Promise.withResolvers<void>();
-  using _workRead = {
-    [Symbol.dispose]: appAtomRegistry.subscribe(
-      environmentThreadStateAtom(ENVIRONMENT_ID, target.id),
-      (state) => {
-        if (
-          AsyncResult.isSuccess(state) &&
-          Option.exists(state.value.data, (projection) =>
-            projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
-          )
-        ) {
-          restoredPage.resolve();
-        }
-      },
-      { immediate: true },
+  using restoredPage = waitForThreadState(target.id, (state) =>
+    Option.exists(state.data, (projection) =>
+      projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
     ),
-  };
+  );
   const fold = pane.getByRole("button", { name: /^Worked for/ });
   await fold.click();
   await expect.element(fold).toHaveAttribute("aria-expanded", "true");
-  const historyUrl = await workRequest.promise;
+  const historyUrl = await workHistory.request;
   expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
   expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
     cursor,
     view: "work",
     throughEntryId: work.id,
   });
-  await restoredPage.promise;
+  await restoredPage.loaded;
   await expect.element(fold).toHaveAttribute("aria-busy", "false");
 
   const update = assistantItem(run, {
@@ -269,20 +285,9 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
     using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
       Stream.fromEffect(Deferred.await(reply)),
     );
-    const coldThreadState = environmentThreadStateAtom(ENVIRONMENT_ID, cached.id);
-    const readFromDisk = Promise.withResolvers<EnvironmentThreadState>();
-    using _watchRead = {
-      [Symbol.dispose]: appAtomRegistry.subscribe(
-        coldThreadState,
-        (state) => {
-          if (AsyncResult.isSuccess(state) && Option.isSome(state.value.data))
-            readFromDisk.resolve(state.value);
-        },
-        { immediate: true },
-      ),
-    };
+    using readFromDisk = waitForThreadState(cached.id, (state) => Option.isSome(state.data));
     await act(() => useRightPanelStore.getState().openThread(hostRef, cached.id));
-    expect((await readFromDisk.promise).authorization).toBeUndefined();
+    expect((await readFromDisk.loaded).authorization).toBeUndefined();
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
     ).toMatchObject({ kind: "thread", threadId: cached.id });
