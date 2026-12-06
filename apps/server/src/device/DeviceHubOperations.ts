@@ -459,6 +459,95 @@ const settleAndroidEmulator = Effect.fn("DeviceHubOperations.settleAndroidEmulat
   yield* warmAndroidStream(settle, warmupDeadlineMs);
 });
 
+const fetchHubJson = Effect.fn("DeviceHubOperations.fetchJson")(function* <A, I>(
+  httpClient: ScopedHttpClient,
+  request: HttpClientRequest.HttpClientRequest,
+  schema: Schema.Codec<A, I>,
+) {
+  return yield* httpClient
+    .execute(request)
+    .pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+      Effect.scoped,
+    );
+});
+
+interface HubListing {
+  readonly httpClient: ScopedHttpClient;
+  readonly origin: string;
+  readonly run: HostRun;
+  readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
+  /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
+  readonly avdsAvailable?: Effect.Effect<boolean> | undefined;
+}
+
+const listHubDevices = Effect.fn("DeviceHubOperations.list")(function* (
+  listing: HubListing,
+  includeAvailableAvds: boolean,
+) {
+  const { origin, run } = listing;
+  const listed = yield* fetchHubJson(
+    listing.httpClient,
+    HttpClientRequest.get(`${origin}/api/devices`),
+    HubDeviceList,
+  ).pipe(
+    Effect.mapError(
+      (cause) => new DeviceOperationError({ operation: "list", reason: "request_failed", cause }),
+    ),
+    Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
+  );
+  if (Option.isNone(listed)) {
+    return {
+      devices: [],
+      detail: `The device hub did not answer within ${LIST_TIMEOUT_SECONDS} seconds.`,
+      incompletePlatforms: yield* Effect.filter(["ios", "android"] as const, (platform) =>
+        listing.platformAvailable(platform),
+      ),
+    };
+  }
+  const hubList = listed.value;
+  const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
+  const androidAvailable = yield* listing.platformAvailable("android");
+  const avdsAvailable = androidAvailable && (yield* listing.avdsAvailable ?? Effect.succeed(true));
+  const details = (hubList.errors ?? [])
+    .filter((error) => !isExpectedHubError(error, { androidAvailable, avdsAvailable }))
+    .map(hubErrorDetail);
+  let androidDiscoveryIncomplete = false;
+  const avdmanagerFailed = (hubList.errors ?? []).some((error) =>
+    error.message.startsWith(AVDMANAGER_LIST_FAILED),
+  );
+  if (androidAvailable && avdmanagerFailed) {
+    const adbDevices = yield* listAdbDevices(run);
+    if (adbDevices === undefined) {
+      androidDiscoveryIncomplete = true;
+      details.push("Could not list Android devices (adb devices -l).");
+    } else {
+      devices.push(...adbDevices);
+    }
+  }
+  if (includeAvailableAvds && avdsAvailable) {
+    const avds = yield* run("emulator", ["-list-avds"]);
+    // Discovered devices stay listed; the AVDs that could not be listed are a warning.
+    if (avds.code !== 0) {
+      androidDiscoveryIncomplete = true;
+      details.push(
+        `Could not list Android virtual devices (emulator -list-avds, exit code ${avds.code}). Discovered devices remain available.`,
+      );
+    }
+    devices.push(...unlistedAvds(devices, nonEmptyLines(avds.code === 0 ? avds.stdout : "")));
+  }
+  const simulatorsUnlisted =
+    hubList.simulators.length === 0 &&
+    (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
+  return {
+    devices,
+    detail: details.join("\n") || undefined,
+    androidDiscoveryIncomplete,
+    ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
+  };
+});
+
 /** Device operations for a host that runs expo-device-hub at `origin`. */
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
@@ -478,26 +567,13 @@ export const makeDeviceHubOperations = (options: {
       : options.http.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token)))
   ).pipe(HttpClient.withScope);
 
-  const fetchJson = Effect.fn("DeviceHubOperations.fetchJson")(function* <A, I>(
-    request: HttpClientRequest.HttpClientRequest,
-    schema: Schema.Codec<A, I>,
-  ) {
-    return yield* httpClient
-      .execute(request)
-      .pipe(
-        Effect.flatMap(HttpClientResponse.filterStatusOk),
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-        Effect.scoped,
-      );
-  });
-
   const hubJson = <A, I>(
     request: HttpClientRequest.HttpClientRequest,
     schema: Schema.Codec<A, I>,
     operation: string,
     timeout: Duration.Input = Duration.seconds(15),
   ) =>
-    fetchJson(request, schema).pipe(
+    fetchHubJson(httpClient, request, schema).pipe(
       Effect.timeout(timeout),
       Effect.mapError(
         (cause) => new DeviceOperationError({ operation, reason: "request_failed", cause }),
@@ -519,72 +595,15 @@ export const makeDeviceHubOperations = (options: {
       Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
     );
 
-  const listDevices: (includeAvailableAvds: boolean) => DeviceOperations["list"] = Effect.fn(
-    "DeviceHubOperations.list",
-  )(function* (includeAvailableAvds: boolean) {
-    const listed = yield* fetchJson(
-      HttpClientRequest.get(`${origin}/api/devices`),
-      HubDeviceList,
-    ).pipe(
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation: "list", reason: "request_failed", cause }),
-      ),
-      Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
-    );
-    if (Option.isNone(listed)) {
-      return {
-        devices: [],
-        detail: `The device hub did not answer within ${LIST_TIMEOUT_SECONDS} seconds.`,
-        incompletePlatforms: yield* Effect.filter(["ios", "android"] as const, (platform) =>
-          options.platformAvailable(platform),
-        ),
-      };
-    }
-    const hubList = listed.value;
-    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
-    const androidAvailable = yield* options.platformAvailable("android");
-    const avdsAvailable =
-      androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
-    const details = (hubList.errors ?? [])
-      .filter((error) => !isExpectedHubError(error, { androidAvailable, avdsAvailable }))
-      .map(hubErrorDetail);
-    let androidDiscoveryIncomplete = false;
-    const avdmanagerFailed = (hubList.errors ?? []).some((error) =>
-      error.message.startsWith(AVDMANAGER_LIST_FAILED),
-    );
-    if (androidAvailable && avdmanagerFailed) {
-      const adbDevices = yield* listAdbDevices(run);
-      if (adbDevices === undefined) {
-        androidDiscoveryIncomplete = true;
-        details.push("Could not list Android devices (adb devices -l).");
-      } else {
-        devices.push(...adbDevices);
-      }
-    }
-    if (includeAvailableAvds && avdsAvailable) {
-      const avds = yield* run("emulator", ["-list-avds"]);
-      // Discovered devices stay listed; the AVDs that could not be listed are a warning.
-      if (avds.code !== 0) {
-        androidDiscoveryIncomplete = true;
-        details.push(
-          `Could not list Android virtual devices (emulator -list-avds, exit code ${avds.code}). Discovered devices remain available.`,
-        );
-      }
-      devices.push(...unlistedAvds(devices, nonEmptyLines(avds.code === 0 ? avds.stdout : "")));
-    }
-    const simulatorsUnlisted =
-      hubList.simulators.length === 0 &&
-      (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
-    return {
-      devices,
-      detail: details.join("\n") || undefined,
-      androidDiscoveryIncomplete,
-      ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
-    };
-  });
-
-  const list = listDevices(true);
-  const listCurrent = listDevices(false);
+  const listing = {
+    httpClient,
+    origin,
+    run,
+    platformAvailable: options.platformAvailable,
+    avdsAvailable: options.avdsAvailable,
+  };
+  const list: DeviceOperations["list"] = listHubDevices(listing, true);
+  const listCurrent: DeviceOperations["list"] = listHubDevices(listing, false);
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
     const result = yield* postJson(
