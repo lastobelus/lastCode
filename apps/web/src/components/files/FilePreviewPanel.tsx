@@ -1,15 +1,13 @@
 import { useContext, useRef, useState } from "react";
 import { useGT, useMessages } from "gt-react";
-import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { toastManager } from "~/components/ui/toast";
-import { cn } from "~/lib/utils";
 import { resolveFilePreviewPath } from "./filePreviewMode";
 import { PreviewPositionKey, previewPositionKey } from "./previewPosition";
 import { useFileDownload } from "./useFileDownload";
 import { FilePreviewBody } from "./filePreview/FilePreviewBody";
+import { FilePreviewContentColumn } from "./filePreview/FilePreviewContentColumn";
 import { FilePreviewExplorer } from "./filePreview/FilePreviewExplorer";
 import { FilePreviewHeader, fileToolbarPaths } from "./filePreview/FilePreviewHeader";
 import { FileAccessNotice, FilePreviewNotices } from "./filePreview/FilePreviewNotices";
@@ -17,7 +15,9 @@ import {
   useFileBreadcrumbScroll,
   useFilePreviewExplorer,
 } from "./filePreview/useFilePreviewExplorer";
+import { useFileContentsCopy } from "./filePreview/useFileContentsCopy";
 import { useFileEditorFocus } from "./filePreview/useFileEditorFocus";
+import { useFileRefresh } from "./filePreview/useFileRefresh";
 import { useFileLineReveal } from "./filePreview/useFileLineReveal";
 import { useFilePreviewBrowser } from "./filePreview/useFilePreviewBrowser";
 import { useFilePreviewFile, useFileQueryRevision } from "./filePreview/useFilePreviewFile";
@@ -62,25 +62,14 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
   const wordWrap = wordWrapOverride ?? defaultWordWrap;
   const browser = useFilePreviewBrowser(panel, gt);
   const preview = useFilePreviewFile(panel, messages);
-  const { file, fileAccess, relativePath, previewPath, absolutePath } = preview;
-  const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  const { fileAccess, relativePath, previewPath, absolutePath } = preview;
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const explorer = useFilePreviewExplorer(preview, attachmentOpen, panel.onNavigateFolder);
   const rendered = useRenderedPreview(preview, attachmentOpen, revealLine, revealRequestId);
   const display = filePreviewDisplay(preview, rendered, attachmentOpen);
+  const fileRefresh = useFileRefresh(preview, rendered.renderBrowserFile);
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
-  const [copiedPath, setCopiedPath] = useState<string | null>(null);
-  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
-    target: namedClipboardTarget(previewPath ?? ""),
-    onCopy: setCopiedPath,
-    onError: (error) =>
-      toastManager.add({
-        type: "error",
-        title: gt`Could not copy file`,
-        description: error.message,
-      }),
-  });
-  const isCopied = hasCopied && copiedPath === previewPath;
+  const contentsCopy = useFileContentsCopy(previewPath, display.copyableContents);
   const { contentFocusRef, handleEditorChange, onFocusContent } = useFileEditorFocus(revealLine);
   const downloadFile = useFileDownload(environmentId);
   const positionKey = useContext(PreviewPositionKey);
@@ -98,17 +87,6 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
 
   const canRead = fileAccess.canReadFiles || fileAccess.canReadThreadFiles;
   if (!attachmentOpen && !canRead) return <FileAccessNotice {...fileAccess} />;
-
-  const canReloadBrowserFile = previewPath && rendered.renderBrowserFile;
-  const reloadBrowserFile = () => {
-    setFileRefreshRevision((revision) => revision + 1);
-    file.refresh();
-  };
-  const refreshFromExplorer = () => {
-    if (preview.refreshFileRead) file.refresh();
-    setFileRefreshRevision((value) => value + 1);
-  };
-  const { copyableContents } = display;
 
   const showsHeader = preview.breadcrumbPath !== null && preview.breadcrumbTrail !== null;
   return (
@@ -129,14 +107,11 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
           showWrapToggle: display.showsRawText,
           wordWrap,
           onToggleWrap: () => setWordWrapOverride(!wordWrap),
-          onCopy:
-            copyableContents === null || previewPath === null
-              ? null
-              : () => copyToClipboard(copyableContents, previewPath),
-          isCopied,
+          onCopy: contentsCopy.onCopy,
+          isCopied: contentsCopy.isCopied,
         }}
         fileActions={{
-          onReload: canReloadBrowserFile ? reloadBrowserFile : null,
+          onReload: fileRefresh.onReload,
           onOpenInBrowser: browser.browserAction(preview),
           onToggleExplorer: explorer.toggleExplorer,
           explorerOpen: explorer.explorerOpen,
@@ -149,21 +124,12 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
         sizeFormat={sizeFormat}
       />
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+        <FilePreviewContentColumn
+          visible={Boolean(previewPath)}
+          showFocusTarget={display.mayOpenEditor}
+          focusRef={contentFocusRef}
+          onFocusContent={onFocusContent}
         >
-          {display.mayOpenEditor ? (
-            // The 1px focus target passes focus to the editor after the workspace focus check.
-            <div
-              ref={contentFocusRef}
-              tabIndex={-1}
-              data-workspace-focus-default
-              data-file-content-focus
-              aria-label={gt`File contents`}
-              className="sr-only"
-              onFocus={onFocusContent}
-            />
-          ) : null}
           <FilePreviewBody
             panel={panel}
             preview={preview}
@@ -172,18 +138,18 @@ function FilePreviewPanelContent(panel: FilePreviewPanelProps) {
             copyLargeText={copyLargeText}
             resolvedTheme={resolvedTheme}
             wordWrap={wordWrap}
-            fileRefreshRevision={fileRefreshRevision}
+            fileRefreshRevision={fileRefresh.revision}
             documentActionsTarget={showsHeader ? documentActionsSlot : undefined}
             fileLineReveal={fileLineReveal}
             onEditorChange={handleEditorChange}
           />
-        </div>
+        </FilePreviewContentColumn>
         {explorer.showExplorer ? (
           <FilePreviewExplorer
             panel={panel}
             preview={preview}
             preferMarkdown={rendered.preferMarkdown}
-            onRefresh={refreshFromExplorer}
+            onRefresh={fileRefresh.onExplorerRefresh}
           />
         ) : null}
       </div>
