@@ -235,6 +235,23 @@ function nativeChipToken(token: ComposerEditorToken, inputs: NativeChipInputs) {
   };
 }
 
+function nativeContentSizeHandler(
+  onContentSizeChange: ComposerEditorProps["onContentSizeChange"],
+): NativeComposerEditorProps["onComposerContentSizeChange"] {
+  if (onContentSizeChange === undefined) return undefined;
+  return (event) => onContentSizeChange(event.nativeEvent);
+}
+
+function nativeSubmitHandler(
+  onSubmit: ComposerEditorProps["onSubmit"],
+): NativeComposerEditorProps["onComposerSubmit"] {
+  if (onSubmit === undefined) return undefined;
+  return (event) => {
+    recordMobileOwnerInteraction();
+    onSubmit(event.nativeEvent.alternate === true);
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -482,19 +499,8 @@ export function ComposerEditor({
       }}
       onComposerFocus={onFocus}
       onComposerBlur={onBlur}
-      onComposerContentSizeChange={
-        onContentSizeChange === undefined
-          ? undefined
-          : (event) => onContentSizeChange(event.nativeEvent)
-      }
-      onComposerSubmit={
-        onSubmit === undefined
-          ? undefined
-          : (event) => {
-              recordMobileOwnerInteraction();
-              onSubmit(event.nativeEvent.alternate === true);
-            }
-      }
+      onComposerContentSizeChange={nativeContentSizeHandler(onContentSizeChange)}
+      onComposerSubmit={nativeSubmitHandler(onSubmit)}
     />
   );
 }
