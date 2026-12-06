@@ -95,6 +95,41 @@ const errorHead = (error: string) => {
 const vendorPrefix = (platform: DevicePlatform) =>
   platform === "ios" ? "/vendor/serve-sim" : "/vendor/serve-emu";
 
+// Keep the hub's launch command and nested failure available to agents for recovery.
+const hubBootDiagnostics = (result: typeof HubActionResult.Type) =>
+  [result.error, ...(result.errors ?? []).flatMap((error) => [error.message, error.error])]
+    .filter((text) => text?.trim())
+    .join("\n\n");
+
+const bootFailureReason = (diagnostics: string) => {
+  if (/insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(diagnostics)) {
+    return "disk_space";
+  }
+  return /timed? out|timeout/i.test(diagnostics) ? "timeout" : "launch_failed";
+};
+
+const hubBootError = (
+  hostId: DeviceHostId,
+  device: HostDevice,
+  result: typeof HubActionResult.Type,
+) => {
+  const diagnostics = hubBootDiagnostics(result);
+  return new DeviceBootError({
+    hostId,
+    deviceId: device.id,
+    reason: bootFailureReason(diagnostics),
+    ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
+    cause: result,
+  });
+};
+
+const isStreamingHealth = (status: number, body: typeof ServeEmuHealth.Type | undefined): boolean =>
+  status >= 200 &&
+  status < 300 &&
+  body !== undefined &&
+  body.ok &&
+  (body.status === undefined || body.status === "streaming");
+
 const nonEmptyLines = (text: string) =>
   text
     .split(/\r?\n/)
@@ -460,15 +495,7 @@ export const makeDeviceHubOperations = (options: {
       }
       const response = attempt.success;
       const body = Option.getOrUndefined(response.body);
-      if (
-        response.status >= 200 &&
-        response.status < 300 &&
-        body !== undefined &&
-        body.ok &&
-        (body.status === undefined || body.status === "streaming")
-      ) {
-        return;
-      }
+      if (isStreamingHealth(response.status, body)) return;
       if (response.status !== 503) {
         yield* Effect.logWarning("Android stream warm-up returned an unexpected response", {
           hostId,
@@ -511,28 +538,7 @@ export const makeDeviceHubOperations = (options: {
       { platform: device.platform, id: device.id, name: device.name },
       "boot",
     ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
-    if (!result.ok) {
-      // Keep the hub's launch command and nested failure available to agents for recovery.
-      const diagnostics = [
-        result.error,
-        ...(result.errors ?? []).flatMap((error) => [error.message, error.error]),
-      ]
-        .filter((text) => text?.trim())
-        .join("\n\n");
-      return yield* new DeviceBootError({
-        hostId,
-        deviceId: device.id,
-        reason: /insufficient.*(?:disk|space)|not enough.*(?:disk|space)|no space left/i.test(
-          diagnostics,
-        )
-          ? "disk_space"
-          : /timed? out|timeout/i.test(diagnostics)
-            ? "timeout"
-            : "launch_failed",
-        ...(diagnostics ? { diagnostics: boundDiagnostics(diagnostics) } : {}),
-        cause: result,
-      });
-    }
+    if (!result.ok) return yield* hubBootError(hostId, device, result);
     const bootedId = result.serial ?? result.id ?? device.id;
     if (device.platform === "ios") {
       yield* attachIosStream(device.id, "boot");
