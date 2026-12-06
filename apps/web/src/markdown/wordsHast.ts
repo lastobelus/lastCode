@@ -965,28 +965,38 @@ function transformElement(child: Element, parent: Root | Element, walk: Walk): W
   return transformTag ? transformTag(child, parent, walk) : walk;
 }
 
-function transform(node: Root | Element, walk: Walk) {
+/** Replaces the text at `index` with its linked parts; returns the index after them. */
+function transformTextChild(children: ElementContent[], index: number, walk: Walk): number {
+  const parts = transformText(children[index] as Text, walk);
+  if (!parts) return index + 1;
+  children.splice(index, 1, ...parts);
+  return index + parts.length;
+}
+
+/** Transforms the child at `index` and returns the index of the next child to transform. */
+function transformChild(node: Root | Element, index: number, walk: Walk): number {
   const children = node.children as ElementContent[];
-  for (let index = 0; index < children.length; index++) {
-    const child = children[index]!;
-    if (child.type === "text") {
-      const parts = transformText(child, walk);
-      if (!parts) continue;
-      children.splice(index, 1, ...parts);
-      index += parts.length - 1;
-      continue;
-    }
-    if (child.type !== "element") continue;
-    // Words gives what it generates a source position; raw HTML that copies its attributes has none.
-    if (child.properties.dataDirective !== undefined && child.position) {
-      children[index] = codexDirective(child, walk);
-      index--;
-    } else if (child.tagName === "svg") {
-      children[index] = mathPlaceholder(child, walk);
-    } else {
-      const childWalk = transformElement(child, node, walk);
-      if (childWalk) transform(child, childWalk);
-    }
+  const child = children[index]!;
+  if (child.type === "text") return transformTextChild(children, index, walk);
+  if (child.type !== "element") return index + 1;
+  // Words gives what it generates a source position; raw HTML that copies its attributes has none.
+  if (child.properties.dataDirective !== undefined && child.position) {
+    // What the directive became is transformed in turn.
+    children[index] = codexDirective(child, walk);
+    return index;
+  }
+  if (child.tagName === "svg") {
+    children[index] = mathPlaceholder(child, walk);
+  } else {
+    const childWalk = transformElement(child, node, walk);
+    if (childWalk) transform(child, childWalk);
+  }
+  return index + 1;
+}
+
+function transform(node: Root | Element, walk: Walk) {
+  for (let index = 0; index < node.children.length;) {
+    index = transformChild(node, index, walk);
   }
 }
 
