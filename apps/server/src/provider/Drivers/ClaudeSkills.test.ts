@@ -28,6 +28,13 @@ const skillEnablement = (
   skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
 ) => skills.map((skill) => [skill.name, skill.enabled]);
 
+const makeClaudeHome = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+  return { fs, path, tempDir, configDir: path.join(tempDir, "claude-home") };
+});
+
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
   directoryName: string,
@@ -169,10 +176,7 @@ const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
 ) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-  const configDir = path.join(tempDir, "claude-home");
+  const { path, configDir } = yield* makeClaudeHome;
   for (const [directoryName, name] of Object.entries(frontmatterNameByDirectory)) {
     yield* writeSkill(path.join(configDir, "skills"), directoryName, namedSkill(name));
   }
@@ -183,10 +187,7 @@ const discoverUserSkills = Effect.fn(function* (
 it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
   it.effect("discovers the signed-in account's synced org skills under anthropic-skills", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, configDir } = yield* makeClaudeHome;
       const org = "11111111-1111-4111-8111-111111111111";
       const account = "22222222-2222-4222-8222-222222222222";
       const synced = path.join(configDir, "skills", "synced");
@@ -238,10 +239,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("picks the session org's synced bucket and reserves its namespace", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, configDir } = yield* makeClaudeHome;
       const storedOrg = "11111111-1111-4111-8111-111111111111";
       const sessionOrg = "44444444-4444-4444-8444-444444444444";
       const account = "22222222-2222-4222-8222-222222222222";
@@ -292,10 +290,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers enabled plugin skills with manifest names and ignores skill overrides", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, configDir } = yield* makeClaudeHome;
       const plugin = path.join(configDir, "plugins", "cache", "shop", "plugin", "1.0.0");
       const disabled = path.join(configDir, "plugins", "disabled");
       yield* writeSkill(path.join(disabled, "skills"), "hidden", "# Hidden");
@@ -342,10 +337,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("loads only the skills a non-strict marketplace entry declares", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeClaudeHome;
       const marketplace = path.join(tempDir, "marketplace");
       const marketplaceJson = JSON.stringify({
         name: "shared-root",
@@ -776,10 +768,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("hides synced plugins from local settings but not shared project settings", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeClaudeHome;
       const workspace = path.join(tempDir, "workspace");
       const bucketName =
         "11111111-2222-4333-8444-555555555555_66666666-7777-4888-9999-aaaaaaaaaaaa";
@@ -907,10 +896,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers user and project skills with frontmatter metadata", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, tempDir, configDir } = yield* makeClaudeHome;
       const workspace = path.join(tempDir, "workspace");
 
       yield* writeSkill(
@@ -954,10 +940,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers skills from the instance's --add-dir launch args", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeClaudeHome;
       const workspace = path.join(tempDir, "workspace");
       const extraDir = path.join(workspace, "extra skills");
       yield* fs.makeDirectory(workspace, { recursive: true });
@@ -1017,10 +1000,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("prefers managed then user skills on collisions, even with a stray .agents copy", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, tempDir, configDir } = yield* makeClaudeHome;
       const workspace = path.join(tempDir, "workspace");
 
       yield* writeDeploySkill(path.join(configDir, "skills"), "User deploy.");
@@ -1089,10 +1069,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("recovers colon-bearing descriptions with invocation metadata intact", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, configDir } = yield* makeClaudeHome;
 
       for (const [description, comment] of [
         ["Browser automation + AI test authoring via kane-cli: run browser objectives, ...", ""],
@@ -1131,10 +1108,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("falls back to the directory name and skips malformed frontmatter", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, configDir } = yield* makeClaudeHome;
       const skillsDir = path.join(configDir, "skills");
 
       yield* writeSkill(skillsDir, "no-frontmatter", "# Just a heading\n");
@@ -1224,10 +1198,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("disables skills switched off by skillOverrides", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, tempDir, configDir } = yield* makeClaudeHome;
       const workspace = path.join(tempDir, "workspace");
 
       for (const name of ["kept", "off-by-user", "off-by-project"]) {
@@ -1297,10 +1268,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("reads repository root settings from a nested workspace", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeClaudeHome;
       const repo = path.join(tempDir, "repo");
       const workspace = path.join(repo, "packages", "app");
 
@@ -1335,10 +1303,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("ignores ancestor settings outside a repository", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeClaudeHome;
       const parent = path.join(tempDir, "not-a-repo");
       const workspace = path.join(parent, "workspace");
 
@@ -1380,10 +1345,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("accepts the YAML 1.1 boolean spellings Claude Code allows", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-      const configDir = path.join(tempDir, "claude-home");
+      const { path, configDir } = yield* makeClaudeHome;
       const skillsDir = path.join(configDir, "skills");
 
       yield* writeSkill(skillsDir, "user-only-yes", skillWithBody("disable-model-invocation: yes"));
