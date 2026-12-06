@@ -39,6 +39,20 @@ const writePluginManifest = Effect.fn(function* (
   yield* fs.writeFileString(path.join(manifestDir, "plugin.json"), JSON.stringify(manifest));
 });
 
+const writeInstalledPlugins = Effect.fn(function* (
+  pluginsDir: string,
+  plugins: Record<string, unknown>,
+  registryFields: Record<string, unknown> = {},
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.makeDirectory(pluginsDir, { recursive: true });
+  yield* fs.writeFileString(
+    path.join(pluginsDir, "installed_plugins.json"),
+    JSON.stringify({ ...registryFields, plugins }),
+  );
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -144,12 +158,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
       yield* writeSkill(path.join(plugin, "skills"), "zip", "# Zip");
       yield* writePluginManifest(plugin, { name: "anthropic-skills" });
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: { "anthropic-skills@shop": [{ scope: "user", installPath: plugin }] },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "anthropic-skills@shop": [{ scope: "user", installPath: plugin }],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         JSON.stringify({
@@ -196,16 +207,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         name: "manifest-plugin",
         skills: ["./engineering/review"],
       });
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: {
-            "plugin@shop": [{ scope: "user", installPath: plugin }],
-            "disabled@shop": [{ scope: "user", installPath: disabled }],
-            "unconfigured@shop": [{ scope: "user", installPath: disabled }],
-          },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "plugin@shop": [{ scope: "user", installPath: plugin }],
+        "disabled@shop": [{ scope: "user", installPath: disabled }],
+        "unconfigured@shop": [{ scope: "user", installPath: disabled }],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         '{"enabledPlugins":{"plugin@shop":true,"disabled@shop":false,"uninstalled@shop":true,"other@shop":["^1.0.0"]},"skillOverrides":{"manifest-plugin:plain":"off"}}',
@@ -268,15 +274,13 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           },
         }),
       );
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          version: 2,
-          plugins: {
-            "collection-a@shared-root": [{ scope: "user", installPath: installs[0] }],
-            "collection-b@shared-root": [{ scope: "user", installPath: installs[1] }],
-          },
-        }),
+      yield* writeInstalledPlugins(
+        path.join(configDir, "plugins"),
+        {
+          "collection-a@shared-root": [{ scope: "user", installPath: installs[0] }],
+          "collection-b@shared-root": [{ scope: "user", installPath: installs[1] }],
+        },
+        { version: 2 },
       );
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
@@ -313,26 +317,21 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       for (const install of [userInstall, projectInstall, localInstall, managedInstall]) {
         yield* writeSkill(path.join(install, "skills"), "review", "# Review");
       }
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: {
-            "plugin@shop": [
-              { scope: "project", projectPath: aliasedWorkspace, installPath: localInstall },
-              { scope: "project", projectPath: workspace, installPath: projectInstall },
-              { scope: "user", installPath: userInstall },
-              { scope: "managed", installPath: managedInstall },
-            ],
-            "local@shop": [
-              { scope: "local", projectPath: workspace, installPath: localInstall },
-              { scope: "project", projectPath: workspace, installPath: projectInstall },
-              { scope: "managed", installPath: path.join(configDir, "plugins", "missing") },
-              { scope: "managed", installPath: managedInstall },
-              { scope: "user", installPath: userInstall },
-            ],
-          },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "plugin@shop": [
+          { scope: "project", projectPath: aliasedWorkspace, installPath: localInstall },
+          { scope: "project", projectPath: workspace, installPath: projectInstall },
+          { scope: "user", installPath: userInstall },
+          { scope: "managed", installPath: managedInstall },
+        ],
+        "local@shop": [
+          { scope: "local", projectPath: workspace, installPath: localInstall },
+          { scope: "project", projectPath: workspace, installPath: projectInstall },
+          { scope: "managed", installPath: path.join(configDir, "plugins", "missing") },
+          { scope: "managed", installPath: managedInstall },
+          { scope: "user", installPath: userInstall },
+        ],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":false}}',
@@ -439,16 +438,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const projectInstall = path.join(configDir, "plugins", "project");
       yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
       yield* writeSkill(path.join(projectInstall, "skills"), "review", "# Review");
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: {
-            "plugin@shop": [
-              { scope: "project", projectPath: workspace, installPath: projectInstall },
-            ],
-          },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "plugin@shop": [{ scope: "project", projectPath: workspace, installPath: projectInstall }],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         '{"enabledPlugins":{"plugin@shop":true}}',
@@ -499,17 +491,12 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         installPath: elsewhereInstall,
       }));
       const plugins = ["a@shop", "b@shop", "c@shop"];
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: {
-            ...Object.fromEntries(plugins.map((key) => [key, records])),
-            "d@shop": [
-              { scope: "project", projectPath: sameRepoProject, installPath: sameRepoInstall },
-            ],
-          },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        ...Object.fromEntries(plugins.map((key) => [key, records])),
+        "d@shop": [
+          { scope: "project", projectPath: sameRepoProject, installPath: sameRepoInstall },
+        ],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         JSON.stringify({
@@ -546,10 +533,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const plugin = path.join(configDir, "plugins", "installed");
       yield* writeSkill(path.join(plugin, "skills"), "review", "---\nname: review-alias\n---\n");
       yield* writeSkill(path.join(plugin, "skills"), "alias", "---\nname: dot.alias\n---\n");
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({ plugins: { "plugin@shop": [{ scope: "user", installPath: plugin }] } }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "plugin@shop": [{ scope: "user", installPath: plugin }],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         '{"enabledPlugins":{"plugin@shop":true}}',
@@ -588,10 +574,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         path.join(configDir, "settings.json"),
         '{"enabledPlugins":{"plugin@shop":true}}',
       );
-      yield* fs.writeFileString(
-        path.join(pluginsDir, "installed_plugins.json"),
-        JSON.stringify({ plugins: { "plugin@shop": [{ scope: "user", installPath: plugin }] } }),
-      );
+      yield* writeInstalledPlugins(pluginsDir, {
+        "plugin@shop": [{ scope: "user", installPath: plugin }],
+      });
       const environment = { CLAUDE_CODE_PLUGIN_CACHE_DIR: "plugin-cache" };
       assert.deepEqual(
         (yield* discoverClaudeSkills({ homePath: configDir }, workspace, environment)).map(
@@ -757,15 +742,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* fs.writeFileString(path.join(synced, `.bucket-${bucketName}`), "");
       const installed = path.join(configDir, "plugins", "cache", "shop", "tools");
       yield* writeSkill(path.join(installed, "skills"), "installed-tool", "# Installed");
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({
-          plugins: {
-            "tools@shop": [{ scope: "user", installPath: installed }],
-            "pstack@shop": [{ scope: "user", installPath: path.join(configDir, "missing") }],
-          },
-        }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "tools@shop": [{ scope: "user", installPath: installed }],
+        "pstack@shop": [{ scope: "user", installPath: path.join(configDir, "missing") }],
+      });
       const names = (enabled: boolean) =>
         Effect.gen(function* () {
           yield* fs.writeFileString(
@@ -862,11 +842,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* writeSkill(path.join(bundle, "loose", "skills"), "ignored", "# Ignored");
       yield* writeSkill(path.join(inherited, "skills"), "stale", "# Stale");
       yield* writeSkill(path.join(workspace, "relative", "skills"), "skipped", "# Skipped");
-      yield* fs.makeDirectory(path.join(configDir, "plugins"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(configDir, "plugins", "installed_plugins.json"),
-        JSON.stringify({ plugins: { "acme@shop": [{ scope: "user", installPath: installed }] } }),
-      );
+      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+        "acme@shop": [{ scope: "user", installPath: installed }],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "settings.json"),
         JSON.stringify({
