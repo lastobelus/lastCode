@@ -28,6 +28,17 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
+const writePluginManifest = Effect.fn(function* (
+  pluginDir: string,
+  manifest: Record<string, unknown>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const manifestDir = path.join(pluginDir, ".claude-plugin");
+  yield* fs.makeDirectory(manifestDir, { recursive: true });
+  yield* fs.writeFileString(path.join(manifestDir, "plugin.json"), JSON.stringify(manifest));
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -132,11 +143,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "---\ndescription: Plugin PDFs.\n---\n",
       );
       yield* writeSkill(path.join(plugin, "skills"), "zip", "# Zip");
-      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(plugin, ".claude-plugin", "plugin.json"),
-        '{"name":"anthropic-skills"}',
-      );
+      yield* writePluginManifest(plugin, { name: "anthropic-skills" });
       yield* fs.writeFileString(
         path.join(configDir, "plugins", "installed_plugins.json"),
         JSON.stringify({
@@ -185,11 +192,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "review",
         "---\nname: review-alias\ndescription: Review changes.\ndisable-model-invocation: true\nuser-invocable: false\n---\n",
       );
-      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(plugin, ".claude-plugin", "plugin.json"),
-        '{"name":"manifest-plugin","skills":["./engineering/review"]}',
-      );
+      yield* writePluginManifest(plugin, {
+        name: "manifest-plugin",
+        skills: ["./engineering/review"],
+      });
       yield* fs.writeFileString(
         path.join(configDir, "plugins", "installed_plugins.json"),
         JSON.stringify({
@@ -598,11 +604,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* writeSkill(plugin, "custom", "---\nname: custom.review\n---\n");
       yield* writeSkill(outside, "escaped", "# Outside");
       yield* fs.symlink(outside, path.join(plugin, "escape"));
-      yield* fs.makeDirectory(path.join(plugin, ".claude-plugin"));
-      yield* fs.writeFileString(
-        path.join(plugin, ".claude-plugin", "plugin.json"),
-        '{"skills":["./custom","./escape","../../outside"]}',
-      );
+      yield* writePluginManifest(plugin, { skills: ["./custom", "./escape", "../../outside"] });
       assert.deepEqual(
         (yield* discoverClaudeSkills({ homePath: configDir }, workspace, environment)).map(
           (skill) => skill.name,
@@ -640,11 +642,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         for (const plugin of plugins) {
           const pluginDir = path.join(bucket, plugin.directory);
           yield* writeSkill(path.join(pluginDir, "skills"), plugin.skill + skillSuffix, "# Synced");
-          yield* fs.makeDirectory(path.join(pluginDir, ".claude-plugin"));
-          yield* fs.writeFileString(
-            path.join(pluginDir, ".claude-plugin", "plugin.json"),
-            JSON.stringify({ name: plugin.prefix ?? plugin.name }),
-          );
+          yield* writePluginManifest(pluginDir, { name: plugin.prefix ?? plugin.name });
         }
         yield* fs.writeFileString(
           path.join(bucket, "manifest.json"),
@@ -739,11 +737,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       ] as const) {
         yield* writeSkill(path.join(bucket, directory, "skills"), skill, "# Synced");
         if (prefix === undefined) continue;
-        yield* fs.makeDirectory(path.join(bucket, directory, ".claude-plugin"));
-        yield* fs.writeFileString(
-          path.join(bucket, directory, ".claude-plugin", "plugin.json"),
-          JSON.stringify({ name: prefix }),
-        );
+        yield* writePluginManifest(path.join(bucket, directory), { name: prefix });
       }
       yield* fs.writeFileString(
         path.join(bucket, "manifest.json"),
@@ -854,28 +848,16 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const inherited = path.join(workspace, "inherited");
       const muted = path.join(workspace, "muted");
       const installed = path.join(workspace, "installed-acme");
-      yield* fs.makeDirectory(path.join(named, ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(named, ".claude-plugin", "plugin.json"),
-        '{"name":"acme"}',
-      );
+      yield* writePluginManifest(named, { name: "acme" });
       yield* writeSkill(path.join(named, "skills"), "qa", "---\ndescription: QA a ticket\n---\n");
       yield* writeSkill(path.join(installed, "skills"), "old", "# Old");
       yield* writeSkill(path.join(unnamed, "skills"), "lint", "# Lint");
       yield* writeSkill(path.join(muted, "skills"), "hidden", "# Hidden");
       const quiet = path.join(workspace, "quiet");
-      yield* fs.makeDirectory(path.join(quiet, ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(quiet, ".claude-plugin", "plugin.json"),
-        '{"name":"quiet","defaultEnabled":false}',
-      );
+      yield* writePluginManifest(quiet, { name: "quiet", defaultEnabled: false });
       yield* writeSkill(path.join(quiet, "skills"), "hush", "# Hush");
       const bundle = path.join(workspace, "bundle");
-      yield* fs.makeDirectory(path.join(bundle, "tools", ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(bundle, "tools", ".claude-plugin", "plugin.json"),
-        '{"name":"tools"}',
-      );
+      yield* writePluginManifest(path.join(bundle, "tools"), { name: "tools" });
       yield* writeSkill(path.join(bundle, "tools", "skills"), "fmt", "# Fmt");
       yield* writeSkill(path.join(bundle, "loose", "skills"), "ignored", "# Ignored");
       yield* writeSkill(path.join(inherited, "skills"), "stale", "# Stale");
@@ -940,19 +922,11 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
       const configDir = path.join(workspace, "config");
       const named = path.join(workspace, "named");
-      yield* fs.makeDirectory(path.join(named, ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(named, ".claude-plugin", "plugin.json"),
-        '{"name":"acme"}',
-      );
+      yield* writePluginManifest(named, { name: "acme" });
       yield* writeSkill(path.join(named, "skills"), "qa", "---\ndescription: QA a ticket\n---\n");
       yield* writeSkill(path.join(workspace, "local", "skills"), "lint", "# Lint");
       const bundle = path.join(workspace, "bundle");
-      yield* fs.makeDirectory(path.join(bundle, "tools", ".claude-plugin"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(bundle, "tools", ".claude-plugin", "plugin.json"),
-        '{"name":"tools"}',
-      );
+      yield* writePluginManifest(path.join(bundle, "tools"), { name: "tools" });
       yield* writeSkill(path.join(bundle, "tools", "skills"), "fmt", "# Fmt");
       yield* writeSkill(path.join(workspace, "muted", "skills"), "hidden", "# Hidden");
       yield* fs.makeDirectory(configDir, { recursive: true });
