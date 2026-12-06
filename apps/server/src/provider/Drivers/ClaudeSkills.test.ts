@@ -19,6 +19,11 @@ const discoverClaudeSkills = (
 const discoverSkillNames = (...args: Parameters<typeof discoverClaudeSkills>) =>
   Effect.map(discoverClaudeSkills(...args), (skills) => skills.map((skill) => skill.name));
 
+const discoverSkillLocations = (...args: Parameters<typeof discoverClaudeSkills>) =>
+  Effect.map(discoverClaudeSkills(...args), (skills) =>
+    skills.map((skill) => [skill.name, skill.scope, skill.path]),
+  );
+
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
   directoryName: string,
@@ -430,14 +435,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         projectSettings.map((skill) => [skill.name, skill.scope, skill.path]),
         [["local:review", "project", path.join(localInstall, "skills", "review", "SKILL.md")]],
       );
-      assert.deepEqual(
-        (yield* discoverClaudeSkills({ homePath: configDir }, nestedWorkspace)).map((skill) => [
-          skill.name,
-          skill.scope,
-          skill.path,
-        ]),
-        [["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")]],
-      );
+      assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, nestedWorkspace), [
+        ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
+      ]);
       yield* fs.writeFileString(
         path.join(workspace, ".claude", "settings.local.json"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":false},"skillOverrides":{"invalid":"bogus"}}',
@@ -475,14 +475,10 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const separateRepository = path.join(workspace, "separate");
       yield* fs.makeDirectory(path.join(separateRepository, ".git"), { recursive: true });
       for (const cwd of [undefined, path.join(tempDir, "elsewhere"), separateRepository]) {
-        const elsewhere = yield* discoverClaudeSkills({ homePath: configDir }, cwd);
-        assert.deepEqual(
-          elsewhere.map((skill) => [skill.name, skill.scope, skill.path]),
-          [
-            ["local:review", "user", path.join(managedInstall, "skills", "review", "SKILL.md")],
-            ["plugin:review", "user", path.join(userInstall, "skills", "review", "SKILL.md")],
-          ],
-        );
+        assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, cwd), [
+          ["local:review", "user", path.join(managedInstall, "skills", "review", "SKILL.md")],
+          ["plugin:review", "user", path.join(userInstall, "skills", "review", "SKILL.md")],
+        ]);
       }
       const worktree = path.join(tempDir, "worktree");
       yield* addGitWorktree(workspace, worktree, "fixture");
@@ -519,11 +515,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const worktree = path.join(tempDir, "feature\u3000");
       yield* addGitWorktree(workspace, worktree, "feature\u3000", "\n");
 
-      const skills = yield* discoverClaudeSkills({ homePath: configDir }, worktree);
-      assert.deepEqual(
-        skills.map((skill) => [skill.name, skill.scope, skill.path]),
-        [["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")]],
-      );
+      assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, worktree), [
+        ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
+      ]);
     }),
   );
 
