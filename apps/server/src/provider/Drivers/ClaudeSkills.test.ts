@@ -198,6 +198,48 @@ const writeSyncedPluginBucket = Effect.fn(function* (
   return bucket;
 });
 
+// One `review` skill per install scope, registered for two plugins whose install
+// records span project, local, user and managed scopes.
+const makePluginScopes = Effect.gen(function* () {
+  const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
+  const workspace = path.join(tempDir, "workspace");
+  const install = (scope: string) => path.join(configDir, "plugins", scope);
+  const review = (scope: string) => path.join(install(scope), "skills", "review", "SKILL.md");
+  yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
+  yield* fs.makeDirectory(path.join(workspace, "packages", "app"), { recursive: true });
+  const aliased = path.join(tempDir, "aliased");
+  yield* fs.symlink(workspace, aliased);
+  for (const scope of ["user", "project", "local", "managed"]) {
+    yield* writeSkill(path.join(install(scope), "skills"), "review", "# Review");
+  }
+  yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
+    "plugin@shop": [
+      { scope: "project", projectPath: aliased, installPath: install("local") },
+      { scope: "project", projectPath: workspace, installPath: install("project") },
+      { scope: "user", installPath: install("user") },
+      { scope: "managed", installPath: install("managed") },
+    ],
+    "local@shop": [
+      { scope: "local", projectPath: workspace, installPath: install("local") },
+      { scope: "project", projectPath: workspace, installPath: install("project") },
+      { scope: "managed", installPath: install("missing") },
+      { scope: "managed", installPath: install("managed") },
+      { scope: "user", installPath: install("user") },
+    ],
+  });
+  yield* writeSettings(configDir, '{"enabledPlugins":{"plugin@shop":true,"local@shop":false}}');
+  yield* writeSettings(
+    path.join(workspace, ".claude"),
+    '{"enabledPlugins":{"plugin@shop":false,"local@shop":true,"other@shop":["^1.0.0"]}}',
+  );
+  const projectLocations = [
+    ["local:review", "project", review("local")],
+    ["plugin:review", "project", review("project")],
+  ];
+  const settings = { homePath: configDir };
+  return { fs, path, tempDir, settings, workspace, aliased, review, projectLocations };
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -406,90 +448,57 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
-  it.effect("merges plugin enablement and selects installs in native registry order", () =>
+  it.effect("merges project and local plugin enablement in native registry order", () =>
     Effect.gen(function* () {
-      const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
-      const settings = { homePath: configDir };
-      const workspace = path.join(tempDir, "workspace");
+      const { path, settings, workspace, aliased, review, projectLocations } =
+        yield* makePluginScopes;
       const nestedWorkspace = path.join(workspace, "packages", "app");
-      const aliasedWorkspace = path.join(tempDir, "aliased-workspace");
-      const userInstall = path.join(configDir, "plugins", "user");
-      const projectInstall = path.join(configDir, "plugins", "project");
-      const localInstall = path.join(configDir, "plugins", "local");
-      const managedInstall = path.join(configDir, "plugins", "managed");
-      yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
-      yield* fs.makeDirectory(nestedWorkspace, { recursive: true });
-      yield* fs.symlink(workspace, aliasedWorkspace);
-      for (const install of [userInstall, projectInstall, localInstall, managedInstall]) {
-        yield* writeSkill(path.join(install, "skills"), "review", "# Review");
-      }
-      yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
-        "plugin@shop": [
-          { scope: "project", projectPath: aliasedWorkspace, installPath: localInstall },
-          { scope: "project", projectPath: workspace, installPath: projectInstall },
-          { scope: "user", installPath: userInstall },
-          { scope: "managed", installPath: managedInstall },
-        ],
-        "local@shop": [
-          { scope: "local", projectPath: workspace, installPath: localInstall },
-          { scope: "project", projectPath: workspace, installPath: projectInstall },
-          { scope: "managed", installPath: path.join(configDir, "plugins", "missing") },
-          { scope: "managed", installPath: managedInstall },
-          { scope: "user", installPath: userInstall },
-        ],
-      });
-      yield* writeSettings(configDir, '{"enabledPlugins":{"plugin@shop":true,"local@shop":false}}');
-      yield* writeSettings(
-        path.join(workspace, ".claude"),
-        '{"enabledPlugins":{"plugin@shop":false,"local@shop":true,"other@shop":["^1.0.0"]}}',
-      );
-      const projectSettings = yield* discoverClaudeSkills(settings, workspace);
-      assert.deepEqual(
-        projectSettings.map((skill) => [skill.name, skill.scope, skill.path]),
-        [["local:review", "project", path.join(localInstall, "skills", "review", "SKILL.md")]],
-      );
+      const localLocation = [["local:review", "project", review("local")]];
+      assert.deepEqual(yield* discoverSkillLocations(settings, workspace), localLocation);
       assert.deepEqual(yield* discoverSkillLocations(settings, nestedWorkspace), [
-        ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
+        ["plugin:review", "project", review("project")],
       ]);
+      const projectClaude = path.join(workspace, ".claude");
       yield* writeLocalSettings(
-        path.join(workspace, ".claude"),
+        projectClaude,
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":false},"skillOverrides":{"invalid":"bogus"}}',
       );
-      assert.deepEqual(yield* discoverClaudeSkills(settings, workspace), projectSettings);
+      assert.deepEqual(yield* discoverSkillLocations(settings, workspace), localLocation);
       yield* writeLocalSettings(
-        path.join(workspace, ".claude"),
+        projectClaude,
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}',
       );
-      const localSettings = yield* discoverClaudeSkills(settings, workspace);
-      assert.deepEqual(
-        localSettings.map((skill) => [skill.name, skill.scope, skill.path]),
-        [
-          ["local:review", "project", path.join(localInstall, "skills", "review", "SKILL.md")],
-          ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
-        ],
+      for (const cwd of [workspace, nestedWorkspace, aliased]) {
+        assert.deepEqual(yield* discoverSkillLocations(settings, cwd), projectLocations);
+      }
+      yield* writeLocalSettings(projectClaude, '{"enabledPlugins":{"local@shop":["^1.0.0"]}}');
+      assert.deepEqual(yield* discoverSkillLocations(settings, workspace), []);
+    }),
+  );
+
+  it.effect("selects user installs outside the project and project installs in its worktrees", () =>
+    Effect.gen(function* () {
+      const { fs, path, tempDir, settings, workspace, review, projectLocations } =
+        yield* makePluginScopes;
+      yield* writeSettings(
+        settings.homePath,
+        '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}',
       );
-      assert.deepEqual(yield* discoverClaudeSkills(settings, nestedWorkspace), localSettings);
-      assert.deepEqual(yield* discoverClaudeSkills(settings, aliasedWorkspace), localSettings);
-      yield* writeLocalSettings(
-        path.join(workspace, ".claude"),
-        '{"enabledPlugins":{"local@shop":["^1.0.0"]}}',
-      );
-      assert.deepEqual(yield* discoverClaudeSkills(settings, workspace), []);
-      yield* writeSettings(configDir, '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}');
       const separateRepository = path.join(workspace, "separate");
       yield* fs.makeDirectory(path.join(separateRepository, ".git"), { recursive: true });
       for (const cwd of [undefined, path.join(tempDir, "elsewhere"), separateRepository]) {
         assert.deepEqual(yield* discoverSkillLocations(settings, cwd), [
-          ["local:review", "user", path.join(managedInstall, "skills", "review", "SKILL.md")],
-          ["plugin:review", "user", path.join(userInstall, "skills", "review", "SKILL.md")],
+          ["local:review", "user", review("managed")],
+          ["plugin:review", "user", review("user")],
         ]);
       }
       const worktree = path.join(tempDir, "worktree");
       yield* addGitWorktree(workspace, worktree, "fixture");
-      assert.deepEqual(yield* discoverClaudeSkills(settings, worktree), localSettings);
       const linkedWorktree = path.join(tempDir, "linked-worktree");
       yield* fs.symlink(worktree, linkedWorktree);
-      assert.deepEqual(yield* discoverClaudeSkills(settings, linkedWorktree), localSettings);
+      for (const cwd of [worktree, linkedWorktree]) {
+        assert.deepEqual(yield* discoverSkillLocations(settings, cwd), projectLocations);
+      }
     }),
   );
 
