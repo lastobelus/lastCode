@@ -1,15 +1,14 @@
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { useComposerInlineTokens } from "./useComposerInlineTokens";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
 import { TextInputWrapper } from "expo-paste-input";
-import { useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useMemo, useRef, type Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { Platform, StyleSheet } from "react-native";
 
@@ -136,20 +135,7 @@ export function ComposerEditor({
   const messages = useMessages();
   const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
-  // Tokens advance from the previous committed value; render-phase state keeps
-  // an abandoned render from leaking a trailing token into the next one.
-  const [confirmedTokens, setConfirmedTokens] = useState(() => ({
-    value: props.value,
-    tokens: collectComposerInlineTokens(props.value, { findMath: markdownMathRanges }),
-  }));
-  let tokens = confirmedTokens.tokens;
-  if (confirmedTokens.value !== props.value) {
-    tokens = collectComposerInlineTokens(props.value, {
-      findMath: markdownMathRanges,
-      preserveTrailingFrom: confirmedTokens.tokens,
-    });
-    setConfirmedTokens({ value: props.value, tokens });
-  }
+  const tokens = useComposerInlineTokens(props.value);
   const theme = useUniwindTheme();
   const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
