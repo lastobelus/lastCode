@@ -124,7 +124,7 @@ function waitForThreadState(
 }
 
 type ThreadStateAtom = ReturnType<typeof environmentThreadStateAtom>;
-type HostRef = Parameters<typeof selectActiveRightPanelSurface>[1];
+type HostRef = ReturnType<typeof scopeThreadRef>;
 
 const UNAVAILABLE_MESSAGE = "This thread is no longer available.";
 
@@ -164,10 +164,73 @@ function loadedProjection(threadState: ThreadStateAtom) {
   return detail.value.data.value;
 }
 
+type PaneView = { readonly screen: LocatorSelectors; readonly pane: Locator };
+
+// Unfolds the deferred work and waits for the page it fetches to reach the thread state.
+async function expectDeferredWorkLoads(
+  pane: Locator,
+  { target, work, restoredWork, cursor }: ReturnType<typeof deferredWorkThread>,
+  workRequest: Promise<URL>,
+) {
+  using restoredPage = waitForThreadState(target.id, (state) =>
+    Option.exists(state.data, (projection) =>
+      projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
+    ),
+  );
+  const fold = pane.getByRole("button", { name: /^Worked for/ });
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
+  const historyUrl = await workRequest;
+  expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
+  expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
+    cursor,
+    view: "work",
+    throughEntryId: work.id,
+  });
+  await restoredPage.loaded;
+  await expect.element(fold).toHaveAttribute("aria-busy", "false");
+}
+
+// Refreshes `atom` while `deny` is in place, expects the pane to hide, then refreshes it again.
+async function expectHiddenWhileDenied(
+  { screen, pane }: PaneView,
+  atom: Parameters<typeof appAtomRegistry.refresh>[0],
+  deny: () => Disposable,
+) {
+  {
+    using _deny = deny();
+    await act(() => appAtomRegistry.refresh(atom));
+    await expectUnavailable(screen, pane);
+  }
+  await act(() => appAtomRegistry.refresh(atom));
+}
+
+// Opens a disk-cached thread whose subscription stays pending, then denies it.
+async function expectDiskCacheWaitsForAuthorization(
+  { screen, pane }: PaneView,
+  hostRef: HostRef,
+  cachedId: Parameters<typeof environmentThreadStateAtom>[1],
+  denial: EnvironmentAuthorizationError,
+) {
+  const reply = Deferred.makeUnsafe<never, EnvironmentAuthorizationError>();
+  using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
+    Stream.fromEffect(Deferred.await(reply)),
+  );
+  using readFromDisk = waitForThreadState(cachedId, (state) => Option.isSome(state.data));
+  await act(() => useRightPanelStore.getState().openThread(hostRef, cachedId));
+  expect((await readFromDisk.loaded).authorization).toBeUndefined();
+  expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: cachedId });
+  await expect.element(pane).not.toBeInTheDocument();
+  await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).not.toBeInTheDocument();
+  await act(() => Deferred.doneUnsafe(reply, Effect.fail(denial)));
+  await expectUnavailable(screen, pane);
+}
+
 it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
   await page.viewport(1480, 900);
   const main = threadWithHistory("main-pane-host", 1);
-  const { target, run, work, restoredWork, cursor } = deferredWorkThread();
+  const deferredWork = deferredWorkThread();
+  const { target, run, restoredWork } = deferredWork;
   // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
   const cached = {
     ...threadWithHistory("disk-cached-pane-target", 1),
@@ -210,23 +273,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(mainEditor).toBeVisible();
   expect(router.state.location.pathname).toBe(mainUrl);
 
-  using restoredPage = waitForThreadState(target.id, (state) =>
-    Option.exists(state.data, (projection) =>
-      projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
-    ),
-  );
-  const fold = pane.getByRole("button", { name: /^Worked for/ });
-  await fold.click();
-  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
-  const historyUrl = await workHistory.request;
-  expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
-  expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
-    cursor,
-    view: "work",
-    throughEntryId: work.id,
-  });
-  await restoredPage.loaded;
-  await expect.element(fold).toHaveAttribute("aria-busy", "false");
+  await expectDeferredWorkLoads(pane, deferredWork, workHistory.request);
 
   const update = assistantItem(run, {
     id: `${target.id}-assistant-0`,
@@ -274,22 +321,13 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
     requiredScope: AuthOrchestrationReadScope,
     message: "Thread subscription denied",
   });
-  {
-    using _denySubscription = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
-      Stream.fail(subscriptionDenied),
-    );
-    await act(() => appAtomRegistry.refresh(threadState));
-    await expectUnavailable(screen, pane);
-  }
-  await act(() => appAtomRegistry.refresh(threadState));
+  const view = { screen, pane };
+  await expectHiddenWhileDenied(view, threadState, () =>
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.fail(subscriptionDenied)),
+  );
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
-  {
-    using _denyRead = revokeReadScope();
-    await act(() => appAtomRegistry.refresh(session));
-    await expectUnavailable(screen, pane);
-  }
-  await act(() => appAtomRegistry.refresh(session));
+  await expectHiddenWhileDenied(view, session, revokeReadScope);
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
   const projection = loadedProjection(threadState);
@@ -302,20 +340,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expectUnavailable(screen, pane);
 
   await cacheThreadFixture(cached);
-  {
-    const reply = Deferred.makeUnsafe<never, EnvironmentAuthorizationError>();
-    using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
-      Stream.fromEffect(Deferred.await(reply)),
-    );
-    using readFromDisk = waitForThreadState(cached.id, (state) => Option.isSome(state.data));
-    await act(() => useRightPanelStore.getState().openThread(hostRef, cached.id));
-    expect((await readFromDisk.loaded).authorization).toBeUndefined();
-    expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: cached.id });
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).not.toBeInTheDocument();
-    await act(() => Deferred.doneUnsafe(reply, Effect.fail(subscriptionDenied)));
-    await expectUnavailable(screen, pane);
-  }
+  await expectDiskCacheWaitsForAuthorization(view, hostRef, cached.id, subscriptionDenied);
 
   const targetTab = screen.getByRole("button", { name: target.title, exact: true });
   await targetTab.click();
