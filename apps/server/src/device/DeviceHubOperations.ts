@@ -512,6 +512,45 @@ const postHubAction = (
     ),
   );
 
+// Booting alone does not attach a serve-sim helper; the grid start does both
+// and is idempotent for a booted simulator.
+const attachIosStream = (hub: HubConnection, udid: string, operation: "boot" | "open") =>
+  postHubAction(
+    hub,
+    `${vendorPrefix("ios")}/grid/api/start`,
+    { udid },
+    {
+      operation,
+      timeout: BOOT_TIMEOUT,
+      responseOperation: "attach stream",
+    },
+  );
+
+const shouldSettleAndroidEmulator = (device: HostDevice, bootedId: string) =>
+  device.platform === "android" && !device.physical && EMULATOR_SERIAL.test(bootedId);
+
+const bootHubDevice = Effect.fn("DeviceHubOperations.boot")(function* (
+  hub: HubConnection,
+  hostId: DeviceHostId,
+  run: HostRun,
+  device: HostDevice,
+) {
+  const result = yield* postHubAction(
+    hub,
+    "/api/devices/boot",
+    { platform: device.platform, id: device.id, name: device.name },
+    { operation: "boot", timeout: BOOT_TIMEOUT },
+  );
+  if (!result.ok) return yield* hubBootError(hostId, device, result);
+  const bootedId = result.serial ?? result.id ?? device.id;
+  if (device.platform === "ios") {
+    yield* attachIosStream(hub, device.id, "boot");
+  } else if (shouldSettleAndroidEmulator(device, bootedId)) {
+    yield* settleAndroidEmulator({ ...hub, hostId, run, device, serial: bootedId });
+  }
+  return bootedId;
+});
+
 interface HubListing extends HubConnection {
   readonly run: HostRun;
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
@@ -661,20 +700,6 @@ export const makeDeviceHubOperations = (options: {
   ).pipe(HttpClient.withScope);
   const hub = { httpClient, origin };
 
-  // Booting alone does not attach a serve-sim helper; the grid start does both
-  // and is idempotent for a booted simulator.
-  const attachIosStream = (udid: string, operation: string) =>
-    postHubAction(
-      hub,
-      `${vendorPrefix("ios")}/grid/api/start`,
-      { udid },
-      {
-        operation,
-        timeout: BOOT_TIMEOUT,
-        responseOperation: "attach stream",
-      },
-    );
-
   const listing = {
     httpClient,
     origin,
@@ -685,30 +710,11 @@ export const makeDeviceHubOperations = (options: {
   const list: DeviceOperations["list"] = listHubDevices(listing, true);
   const listCurrent: DeviceOperations["list"] = listHubDevices(listing, false);
 
-  const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
-    const result = yield* postHubAction(
-      hub,
-      "/api/devices/boot",
-      { platform: device.platform, id: device.id, name: device.name },
-      { operation: "boot", timeout: BOOT_TIMEOUT },
-    );
-    if (!result.ok) return yield* hubBootError(hostId, device, result);
-    const bootedId = result.serial ?? result.id ?? device.id;
-    if (device.platform === "ios") {
-      yield* attachIosStream(device.id, "boot");
-    } else if (
-      device.platform === "android" &&
-      !device.physical &&
-      EMULATOR_SERIAL.test(bootedId)
-    ) {
-      yield* settleAndroidEmulator({ hostId, run, httpClient, origin, device, serial: bootedId });
-    }
-    return bootedId;
-  });
+  const boot: DeviceOperations["boot"] = (device) => bootHubDevice(hub, hostId, run, device);
 
   const attach: DeviceOperations["attach"] = (device) =>
     device.platform === "ios"
-      ? attachIosStream(device.id, "open").pipe(Effect.asVoid)
+      ? attachIosStream(hub, device.id, "open").pipe(Effect.asVoid)
       : Effect.void;
 
   const shutdown: DeviceOperations["shutdown"] = (device) =>
