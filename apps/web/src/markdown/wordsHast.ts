@@ -900,37 +900,69 @@ function transformBlockquote(quote: Element, walk: Walk) {
   quote.properties.dataAlert = alert.kind;
 }
 
+type ElementTransform = (element: Element, parent: Root | Element, walk: Walk) => Walk | null;
+
+/** How each element is prepared: each returns the walk for its children, or null if done. */
+const ELEMENT_TRANSFORMS = new Map<string, ElementTransform>([
+  [
+    "a",
+    (anchor, _parent, walk) => {
+      transformAnchor(anchor);
+      return { ...walk, inLink: true };
+    },
+  ],
+  [
+    "code",
+    (code, parent, walk) => {
+      transformCode(code, parent, walk);
+      return { ...walk, inCode: true };
+    },
+  ],
+  ["pre", (_pre, _parent, walk) => ({ ...walk, inCode: true })],
+  ["li", transformListItem],
+  [
+    "ol",
+    (list, _parent, walk) => {
+      if (walk.options.extensions.userMessage) keepListNumbers(list, walk.source);
+      return walk;
+    },
+  ],
+  [
+    "p",
+    (paragraph, _parent, walk) => {
+      // Words writes a Markdown paragraph bare; raw HTML with attributes keeps its line endings.
+      if (Object.keys(paragraph.properties).length === 0)
+        breakLines(paragraph, walk.options.breaks);
+      return walk;
+    },
+  ],
+  [
+    "section",
+    (section, _parent, walk) => {
+      transformFootnotesSection(section);
+      return walk;
+    },
+  ],
+  [
+    "img",
+    (image, _parent, walk) => {
+      transformImage(image, walk);
+      return walk;
+    },
+  ],
+  [
+    "blockquote",
+    (quote, _parent, walk) => {
+      transformBlockquote(quote, walk);
+      return walk;
+    },
+  ],
+]);
+
 /** Prepare the element and return the walk for its children, or null if already transformed. */
 function transformElement(child: Element, parent: Root | Element, walk: Walk): Walk | null {
-  switch (child.tagName) {
-    case "a":
-      transformAnchor(child);
-      return { ...walk, inLink: true };
-    case "code":
-      transformCode(child, parent, walk);
-      return { ...walk, inCode: true };
-    case "pre":
-      return { ...walk, inCode: true };
-    case "li":
-      return transformListItem(child, parent, walk);
-    case "ol":
-      if (walk.options.extensions.userMessage) keepListNumbers(child, walk.source);
-      break;
-    case "p":
-      // Words writes a Markdown paragraph bare; raw HTML with attributes keeps its line endings.
-      if (Object.keys(child.properties).length === 0) breakLines(child, walk.options.breaks);
-      break;
-    case "section":
-      transformFootnotesSection(child);
-      break;
-    case "img":
-      transformImage(child, walk);
-      break;
-    case "blockquote":
-      transformBlockquote(child, walk);
-      break;
-  }
-  return walk;
+  const transformTag = ELEMENT_TRANSFORMS.get(child.tagName);
+  return transformTag ? transformTag(child, parent, walk) : walk;
 }
 
 function transform(node: Root | Element, walk: Walk) {
@@ -1463,6 +1495,24 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
+/** The text an inert message shows for an image or inline code, or null for other elements. */
+function inertText(element: Element): Text | null {
+  if (element.tagName === "img") {
+    return { type: "text", value: String(element.properties.alt ?? "") };
+  }
+  if (element.tagName === "code" && element.properties.dataInlineCode !== undefined) {
+    return { type: "text", value: textOf(element) };
+  }
+  return null;
+}
+
+function showMermaidAsText(element: Element) {
+  if (element.tagName !== "code") return;
+  if (String(element.properties.className ?? "").includes("language-mermaid")) {
+    element.properties.className = ["language-text"];
+  }
+}
+
 /** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
@@ -1474,20 +1524,12 @@ function makeInert(node: Root | Element) {
       index--;
       continue;
     }
-    if (child.tagName === "img") {
-      children[index] = { type: "text", value: String(child.properties.alt ?? "") };
+    const text = inertText(child);
+    if (text) {
+      children[index] = text;
       continue;
     }
-    if (child.tagName === "code" && child.properties.dataInlineCode !== undefined) {
-      children[index] = { type: "text", value: textOf(child) };
-      continue;
-    }
-    if (
-      child.tagName === "code" &&
-      String(child.properties.className ?? "").includes("language-mermaid")
-    ) {
-      child.properties.className = ["language-text"];
-    }
+    showMermaidAsText(child);
     makeInert(child);
   }
 }
