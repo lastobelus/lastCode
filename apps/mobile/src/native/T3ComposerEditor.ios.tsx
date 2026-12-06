@@ -26,6 +26,7 @@ import {
   contextChipLabel,
   contextChipPresentation,
   contextRecordFileName,
+  type ContextChipIconRef,
 } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import type { MessageResolver } from "../i18n/messages";
@@ -160,6 +161,26 @@ function nativeChipLabel(
   }
 }
 
+function nativeChipIcon(
+  model: NonNullable<ComposerEditorProps["models"]>[number] | undefined,
+  presentationAccent: string | undefined,
+  icon: ContextChipIconRef,
+) {
+  if (model) {
+    const modelIcon = modelChipIcon(model);
+    return {
+      accent: modelIcon.accent,
+      iconUri: modelChipIconUri(model),
+      tintsIcon: modelIcon.tintsIcon,
+    };
+  }
+  return {
+    accent: presentationAccent,
+    iconUri: contextChipIconUri(icon),
+    tintsIcon: icon.kind === "chip",
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -228,22 +249,19 @@ export function ComposerEditor({
           presentation,
           token.type === "mention" ? token.value : contextRecordFileName(record),
         );
+        const chipIcon = nativeChipIcon(model, presentation.accent, icon);
         return {
           type: token.type === "citation" ? "context" : token.type,
           source: token.source,
           start: token.start,
           end: token.end,
-          accent: contextChipAccent(
-            model ? modelChipIcon(model).accent : presentation.accent,
-            theme,
-            chipTextColor,
-          ),
+          accent: contextChipAccent(chipIcon.accent, theme, chipTextColor),
           label: model
             ? model.label
             : nativeChipLabel(token, record !== undefined, skillLabels, messages),
           detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
-          iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
-          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
+          iconUri: chipIcon.iconUri,
+          tintsIcon: chipIcon.tintsIcon,
         };
       }),
     );
