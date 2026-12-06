@@ -509,20 +509,48 @@ function formatEnvelopeEntry(
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
+type RecordsById = ReadonlyMap<ComposerContextId, ComposerContextRecord | undefined>;
+
+// An id two records share binds to neither, so its reference reads as unavailable.
+function indexRecordsById(records: ReadonlyArray<ComposerContextRecord>): RecordsById {
+  const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
+  for (const record of records) {
+    recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
+  }
+  return recordsById;
+}
+
+// Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
+function exampleReferenceTest(text: string, recordsById: RecordsById) {
+  const inline = codeRanges(text, true);
+  return ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
+    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+}
+
+function formatEnvelope(
+  occurrences: ReadonlyArray<ComposerContextReferenceOccurrence>,
+  recordsById: RecordsById,
+): string | null {
+  const firstById = new Map<ComposerContextId, ComposerContextReferenceOccurrence>();
+  for (const occurrence of occurrences) {
+    if (!firstById.has(occurrence.contextId)) firstById.set(occurrence.contextId, occurrence);
+  }
+  if (firstById.size === 0) return null;
+  const entries = [...firstById.values()].map((occurrence) => {
+    const record = recordsById.get(occurrence.contextId);
+    return formatEnvelopeEntry(record?.kind ?? occurrence.kind, occurrence.contextId, record);
+  });
+  return `<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+}
+
 export function projectComposerContextForProvider(input: {
   text: string;
   records: ReadonlyArray<ComposerContextRecord>;
 }): string {
   const occurrences = collectComposerContextReferences(input.text);
   if (occurrences.length === 0) return expandAssistantCitationsForProvider(input.text);
-  const recordsById = new Map<ComposerContextId, ComposerContextRecord | undefined>();
-  for (const record of input.records) {
-    recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
-  }
-  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
-  const inline = codeRanges(input.text, true);
-  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
-    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
+  const recordsById = indexRecordsById(input.records);
+  const isExample = exampleReferenceTest(input.text, recordsById);
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
       isExample(occurrence)
@@ -534,21 +562,11 @@ export function projectComposerContextForProvider(input: {
           ),
     ),
   );
-  const seen = new Set<ComposerContextId>();
-  const entries: string[] = [];
-  for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
-    seen.add(occurrence.contextId);
-    const record = recordsById.get(occurrence.contextId);
-    const entry = formatEnvelopeEntry(
-      record?.kind ?? occurrence.kind,
-      occurrence.contextId,
-      record,
-    );
-    entries.push(entry);
-  }
-  if (entries.length === 0) return body;
-  return `${body}\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n${entries.join("\n")}\n</${CONTEXT_ENVELOPE_TAG}>`;
+  const envelope = formatEnvelope(
+    occurrences.filter((occurrence) => !isExample(occurrence)),
+    recordsById,
+  );
+  return envelope === null ? body : `${body}\n\n${envelope}`;
 }
 
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
