@@ -17,7 +17,7 @@ import {
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
-import type { Nodes } from "mdast";
+import type { Code, Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
@@ -179,44 +179,63 @@ const markdownParser = unified().use(remarkParse);
 const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
 const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
 
+interface CodeRange {
+  start: number;
+  end: number;
+}
+
+const LINE_BREAK = /\r\n|\r|\n/;
+
+function lineCount(text: string): number {
+  return text.length === 0 ? 0 : text.split(LINE_BREAK).length;
+}
+
+function nodeRange(node: Nodes, sourceOffset: number): CodeRange | null {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  if (start === undefined || end === undefined) return null;
+  return { start: start + sourceOffset, end: end + sourceOffset };
+}
+
+// Remark ends a fence with its container, so only a matching closer line below the value closes it.
+function isClosedFence(source: string, opener: string, node: Code): boolean {
+  const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
+  if (lastLineStart === 0) return false;
+  const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
+  if (closer === undefined || closer[0] !== opener[0]) return false;
+  return closer.length >= opener.length && lineCount(node.value) + 2 <= lineCount(source);
+}
+
+function fencedCodeRange(
+  markdown: string,
+  node: Code,
+  range: CodeRange,
+  unclosed: boolean,
+): CodeRange | null {
+  const source = markdown.slice(range.start, range.end);
+  const opener = FENCE_OPENER.exec(source)?.[0];
+  if (opener === undefined) return null;
+  if (isClosedFence(source, opener, node)) return range;
+  // Include the end offset: the caret sits there while typing in the fence.
+  return unclosed ? { start: range.start, end: range.end + 1 } : null;
+}
+
 // Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
 // indent is not one. Context extraction counts only closed fences: chips are appended at the end
 // of the prompt, and an unclosed fence above them would run to the end and silently drop their
 // context. Completion (`unclosed`) also treats a fence still being typed as code.
 function codeRanges(markdown: string, inline = false, unclosed = false) {
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: CodeRange[] = [];
   if (!markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~")) return ranges;
   // Remark omits the leading BOM from its offsets.
   const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
   const visit = (node: Nodes) => {
     if (node.type === "code" || (inline && node.type === "inlineCode")) {
-      const position = node.position;
-      if (position?.start.offset === undefined || position.end.offset === undefined) return;
-      const start = position.start.offset + sourceOffset;
-      const end = position.end.offset + sourceOffset;
-      if (node.type === "inlineCode") {
-        ranges.push({ start, end });
-        return;
-      }
-      const source = markdown.slice(start, end);
-      const opener = FENCE_OPENER.exec(source)?.[0];
-      const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
-      const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
-      const sourceLines = position.end.line - position.start.line + 1;
-      const valueLines = node.value.length === 0 ? 0 : node.value.split(/\r\n|\r|\n/).length;
-      if (
-        opener !== undefined &&
-        lastLineStart > 0 &&
-        closer !== undefined &&
-        closer[0] === opener[0] &&
-        closer.length >= opener.length &&
-        valueLines + 2 <= sourceLines
-      ) {
-        ranges.push({ start, end });
-      } else if (unclosed && opener !== undefined) {
-        // Include the end offset: the caret sits there while typing in the fence.
-        ranges.push({ start, end: end + 1 });
-      }
+      const range = nodeRange(node, sourceOffset);
+      if (range === null) return;
+      const kept =
+        node.type === "inlineCode" ? range : fencedCodeRange(markdown, node, range, unclosed);
+      if (kept !== null) ranges.push(kept);
     } else if ("children" in node) {
       for (const child of node.children) visit(child);
     }
