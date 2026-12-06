@@ -522,30 +522,32 @@ const runScheduledTaskNow: ThreadHandlers["run_scheduled_task_now"] =
     }),
   );
 
+const groupThreads: ThreadHandlers["t3_thread_group"] = McpToolAccess.writesThreads(
+  (input) =>
+    input.items.flatMap((item) => [
+      item.threadId,
+      ...(item.groupedUnderThreadId === null ? [] : [item.groupedUnderThreadId]),
+    ]),
+  (input) =>
+    Effect.gen(function* () {
+      const caller = yield* readCaller();
+      const projectId = yield* resolveProjectId(caller, input.projectId);
+      const namespace = caller.scope.requestNamespace;
+      const items = input.items.map((item) => ({
+        ...item,
+        commandId: CommandId.make(
+          `mcp:group:${encodeURIComponent(namespace)}:${encodeURIComponent(input.clientRequestId)}:${encodeURIComponent(item.threadId)}`,
+        ),
+      }));
+      return {
+        items: yield* caller.threads.setThreadParents({ projectId, items }),
+        atomic: false as const,
+      };
+    }),
+);
+
 const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandlers => ({
-  t3_thread_group: McpToolAccess.writesThreads(
-    (input) =>
-      input.items.flatMap((item) => [
-        item.threadId,
-        ...(item.groupedUnderThreadId === null ? [] : [item.groupedUnderThreadId]),
-      ]),
-    (input) =>
-      Effect.gen(function* () {
-        const caller = yield* readCaller();
-        const projectId = yield* resolveProjectId(caller, input.projectId);
-        const namespace = caller.scope.requestNamespace;
-        const items = input.items.map((item) => ({
-          ...item,
-          commandId: CommandId.make(
-            `mcp:group:${encodeURIComponent(namespace)}:${encodeURIComponent(input.clientRequestId)}:${encodeURIComponent(item.threadId)}`,
-          ),
-        }));
-        return {
-          items: yield* caller.threads.setThreadParents({ projectId, items }),
-          atomic: false as const,
-        };
-      }),
-  ),
+  t3_thread_group: groupThreads,
   t3_thread_recover: writesThread((input) =>
     Effect.gen(function* () {
       yield* readThread(input.threadId);
