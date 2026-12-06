@@ -709,27 +709,19 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "tools@shop": [{ scope: "user", installPath: installed }],
         "pstack@shop": [{ scope: "user", installPath: path.join(configDir, "missing") }],
       });
-      const names = (enabled: boolean) =>
-        Effect.gen(function* () {
-          yield* writeSettings(configDir, {
-            enabledPlugins: { "tools@shop": enabled, "pstack@shop": true },
-          });
-          return yield* discoverSkillNames({ homePath: configDir }, undefined, {
-            CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
-            CLAUDE_CODE_ACCOUNT_UUID: "not-a-uuid",
-          });
-        });
+      const names = discoverSkillNames({ homePath: configDir }, undefined, {
+        CLAUDE_CODE_ORGANIZATION_UUID: "11111111-2222-4333-8444-555555555555",
+        CLAUDE_CODE_ACCOUNT_UUID: "not-a-uuid",
+      });
 
-      assert.deepEqual(yield* names(true), [
-        "a_b:renamed",
-        "pstack:poteto-mode",
-        "tools:installed-tool",
-      ]);
-      assert.deepEqual(yield* names(false), [
-        "a_b:renamed",
-        "pstack:poteto-mode",
-        "tools:synced-tool",
-      ]);
+      yield* writeSettings(configDir, {
+        enabledPlugins: { "tools@shop": true, "pstack@shop": true },
+      });
+      assert.deepEqual(yield* names, ["a_b:renamed", "pstack:poteto-mode", "tools:installed-tool"]);
+      yield* writeSettings(configDir, {
+        enabledPlugins: { "tools@shop": false, "pstack@shop": true },
+      });
+      assert.deepEqual(yield* names, ["a_b:renamed", "pstack:poteto-mode", "tools:synced-tool"]);
       yield* writeSkill(path.join(bucket, "no-id", "skills"), "unlisted", "# Synced");
       assert.notInclude(
         yield* discoverSkillNames({ homePath: configDir }, undefined, {
