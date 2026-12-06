@@ -78,6 +78,15 @@ const writeSettings = Effect.fn(function* (
   );
 });
 
+// `programDir` stands in for the Windows Program Files or ProgramData folder.
+const writeManagedSettings = Effect.fn(function* (programDir: string, settingsJson: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const managedDir = path.join(programDir, "ClaudeCode");
+  yield* fs.makeDirectory(managedDir, { recursive: true });
+  yield* fs.writeFileString(path.join(managedDir, "managed-settings.json"), settingsJson);
+});
+
 // `backlinkEnding` follows the worktree path in the repository's `gitdir` back-pointer file.
 const addGitWorktree = Effect.fn(function* (
   repository: string,
@@ -845,11 +854,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
       // Managed enabledPlugins entries lock their plugin name against inline copies.
       const programFiles = path.join(workspace, "program-files");
-      yield* fs.makeDirectory(path.join(programFiles, "ClaudeCode"), { recursive: true });
-      yield* fs.writeFileString(
-        path.join(programFiles, "ClaudeCode", "managed-settings.json"),
-        '{"enabledPlugins":{"acme@shop":true}}',
-      );
+      yield* writeManagedSettings(programFiles, '{"enabledPlugins":{"acme@shop":true}}');
       assert.deepEqual(
         yield* discoverSkillNames({ homePath: path.join(workspace, "empty") }, workspace, {
           CLAUDE_CODE_PLUGIN_DIRS: [named, unnamed].join(";"),
@@ -1042,10 +1047,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "legacy-only",
         "# Legacy skills must not be discovered",
       );
-      yield* fs.writeFileString(
-        path.join(programData, "ClaudeCode", "managed-settings.json"),
-        '{"skillOverrides":{"deploy":"off"}}',
-      );
+      yield* writeManagedSettings(programData, '{"skillOverrides":{"deploy":"off"}}');
       for (const ProgramFiles of [undefined, "", programFiles]) {
         const legacySkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
           PROGRAMDATA: programData,
@@ -1061,10 +1063,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "Managed deploy.",
       );
       yield* writeSettings(configDir, '{"skillOverrides":{"deploy":"off"}}');
-      yield* fs.writeFileString(
-        path.join(programFiles, "ClaudeCode", "managed-settings.json"),
-        '{"skillOverrides":{"deploy":"on"}}',
-      );
+      yield* writeManagedSettings(programFiles, '{"skillOverrides":{"deploy":"on"}}');
       const managedSkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
         ProgramFiles: programFiles,
         PROGRAMDATA: programData,
