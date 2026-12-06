@@ -1049,15 +1049,21 @@ function endsLine(node: ElementContent): boolean {
   );
 }
 
-/** Trailing images start their own line; a line ending before them breaks in breakLines' loop. */
-function breakBeforeTrailingImages(items: ElementContent[], trailing: number) {
+/** Trailing images start their own line in paragraphs and list items. */
+function startTrailingImageLine(paragraph: Element): ElementContent | undefined {
+  if (paragraph.tagName !== "p" && paragraph.tagName !== "li") return;
+  const items = paragraph.children;
+  const trailing = trailingImagesStart(items);
+  if (trailing === undefined) return;
+  const image = items[trailing];
   const before = items[trailing - 1];
-  if (!before || endsLine(before)) return;
+  if (!before || endsLine(before)) return image;
   items.splice(trailing, 0, BREAK, { type: "text", value: "\n" });
   if (before.type === "text") {
     before.value = before.value.replace(/[ \t]+$/, "");
     if (!before.value) items.splice(trailing - 1, 1);
   }
+  return image;
 }
 
 /** What surrounds a text node's line endings, which decides where they break. */
@@ -1090,39 +1096,46 @@ function lineEdges(
   };
 }
 
-/** Whether the line ending before `lines[index]` (index > 0) gets a `<br>`. */
-function lineEndingBreaks(lines: readonly string[], index: number, edges: LineEdges): boolean {
-  const first = index === 1;
-  const last = index === lines.length - 1;
-  // A hard break's own line ending follows its <br>, and adds no second one.
-  if (first && edges.afterHardBreak) return false;
-  // Structural line endings around a list item's block children stay breaks between blocks.
-  if (first && lines[0] === "" && edges.afterBlock) return false;
-  if (last && lines[index] === "" && edges.beforeBlock) return false;
-  if (first && edges.afterImage) return true;
-  if (last && edges.beforeImage) return true;
-  return edges.breaks;
+function* lineEndingsWithin(value: string, start: number, end: number) {
+  for (
+    let at = value.indexOf("\n", start);
+    at !== -1 && at < end;
+    at = value.indexOf("\n", at + 1)
+  ) {
+    yield at;
+  }
+}
+
+/** Which line endings get a `<br>` in a text node that contains at least one newline. */
+function lineBreakOffsets(value: string, edges: LineEdges): Iterable<number> {
+  const first = value.indexOf("\n");
+  const last = value.lastIndexOf("\n");
+  // Hard breaks and structural line endings stay as they are, even next to an image.
+  const startsAtBlock = first === 0 && edges.afterBlock;
+  const endsAtBlock = last === value.length - 1 && edges.beforeBlock;
+  const start = edges.afterHardBreak || startsAtBlock ? first + 1 : first;
+  const end = endsAtBlock ? last : last + 1;
+  if (edges.breaks) return lineEndingsWithin(value, start, end);
+
+  const imageEndings = new Set<number>();
+  if (edges.afterImage) imageEndings.add(first);
+  if (edges.beforeImage) imageEndings.add(last);
+  return [...imageEndings].filter((at) => at >= start && at < end);
 }
 
 /** Text with a `<br>` before each line ending that breaks, joined as remark's text nodes are. */
 function splitLineEndings(value: string, edges: LineEdges): ElementContent[] {
-  const lines = value.split("\n");
-  const parts: ElementContent[] = lines[0] ? [{ type: "text", value: lines[0] }] : [];
-  for (let index = 1; index < lines.length; index++) {
-    if (lineEndingBreaks(lines, index, edges)) {
-      const previous = parts.at(-1);
-      if (previous?.type === "text") previous.value = previous.value.replace(/[ \t]+$/, "");
-      parts.push(BREAK);
+  const parts: ElementContent[] = [];
+  let from = 0;
+  for (const at of lineBreakOffsets(value, edges)) {
+    if (at > from) {
+      parts.push({ type: "text", value: value.slice(from, at).replace(/[ \t]+$/, "") });
     }
-    parts.push({ type: "text", value: `\n${lines[index]}` });
+    parts.push(BREAK);
+    from = at;
   }
-  const merged: ElementContent[] = [];
-  for (const part of parts) {
-    const previous = merged.at(-1);
-    if (part.type === "text" && previous?.type === "text") previous.value += part.value;
-    else merged.push(part);
-  }
-  return merged;
+  parts.push({ type: "text", value: value.slice(from) });
+  return parts;
 }
 
 /** An inline element whose own line endings break under `breaks`; code keeps its line endings. */
@@ -1137,20 +1150,14 @@ function breaksWithin(item: ElementContent): item is Element {
  */
 function breakLines(paragraph: Element, breaks: boolean) {
   const items = paragraph.children;
-  // Inline elements recurse here under `breaks`; only a paragraph's own end is a caption's end.
-  const trailing =
-    paragraph.tagName === "p" || paragraph.tagName === "li"
-      ? trailingImagesStart(items)
-      : undefined;
-  const trailingImage = trailing === undefined ? undefined : items[trailing];
-  if (trailing !== undefined) breakBeforeTrailingImages(items, trailing);
+  const trailingImage = startTrailingImageLine(paragraph);
   for (let at = 0; at < items.length; at++) {
     const item = items[at]!;
     if (breaks && breaksWithin(item)) breakLines(item, breaks);
     if (item.type !== "text" || !item.value.includes("\n")) continue;
-    const merged = splitLineEndings(item.value, lineEdges(paragraph, at, trailingImage, breaks));
-    items.splice(at, 1, ...merged);
-    at += merged.length - 1;
+    const parts = splitLineEndings(item.value, lineEdges(paragraph, at, trailingImage, breaks));
+    items.splice(at, 1, ...parts);
+    at += parts.length - 1;
   }
 }
 
