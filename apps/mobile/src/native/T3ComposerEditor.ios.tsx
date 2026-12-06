@@ -143,8 +143,29 @@ function resolveNativeTextStyle(
   };
 }
 
+type ComposerEditorToken = ReturnType<typeof composerContextEditorTokens>[number];
+
+function nativeChipPresentation(
+  token: ComposerEditorToken,
+  records: NonNullable<ComposerEditorProps["context"]>["records"] | undefined,
+) {
+  const record =
+    token.type === "context"
+      ? records?.find((candidate) => candidate.contextId === token.contextId)
+      : undefined;
+  const presentation = contextChipPresentation(
+    token.type === "context" ? token.kind : token.type,
+    record,
+  );
+  const icon = contextChipIcon(
+    presentation,
+    token.type === "mention" ? token.value : contextRecordFileName(record),
+  );
+  return { record, presentation, icon };
+}
+
 function nativeChipLabel(
-  token: ReturnType<typeof composerContextEditorTokens>[number],
+  token: ComposerEditorToken,
   hasRecord: boolean,
   skillLabels: ReturnType<typeof composerSkillLabels>,
   messages: MessageResolver,
@@ -237,17 +258,9 @@ export function ComposerEditor({
     return JSON.stringify(
       composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
-        const record =
-          token.type === "context"
-            ? props.context?.records.find((record) => record.contextId === token.contextId)
-            : undefined;
-        const presentation = contextChipPresentation(
-          token.type === "context" ? token.kind : token.type,
-          record,
-        );
-        const icon = contextChipIcon(
-          presentation,
-          token.type === "mention" ? token.value : contextRecordFileName(record),
+        const { record, presentation, icon } = nativeChipPresentation(
+          token,
+          props.context?.records,
         );
         const chipIcon = nativeChipIcon(model, presentation.accent, icon);
         return {
