@@ -137,9 +137,10 @@ async function chooseFromContextMenu(target: Locator, item: string) {
   await page.getByRole("menuitem", { name: item, exact: true }).click();
 }
 
+// Waits for the message first so the pane check runs against the unavailable state.
 async function expectUnavailable(screen: LocatorSelectors, pane: Locator) {
-  await expect.element(pane).not.toBeInTheDocument();
   await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
+  await expect.element(pane).not.toBeInTheDocument();
 }
 
 // Serves the auth session without the orchestration read scope.
