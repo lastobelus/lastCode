@@ -1208,6 +1208,29 @@ const PREVIEW_SEPARATED = new Set([
   "tr",
 ]);
 
+const isFootnoteMarkup = (node: Element) =>
+  node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined;
+
+/** One line has no room for display math, which a preview shows inline. */
+function inlinePreviewMath(wrapper: Element): Element {
+  const svg = wrapper.children[0];
+  if (wrapper.properties.dataMarkdownMath !== "display" || svg?.type !== "element") return wrapper;
+  return mathWrapper({
+    ...svg,
+    properties: {
+      ...svg.properties,
+      style: "display:inline;vertical-align:middle;overflow:visible",
+    },
+  });
+}
+
+/** A preview shows an image as its alt text and a `<br>` as a space. */
+function previewLeafText(node: Element): string | undefined {
+  if (node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.tagName === "br") return " ";
+  return undefined;
+}
+
 /** remarkThoughtPreview: the message as one line of text, keeping math, cut at `maxLength`. */
 function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["preview"]>): Root {
   const children: ElementContent[] = [];
@@ -1230,41 +1253,23 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
       fragments.push(take(node.value));
       return;
     }
-    if (
-      node.type === "element" &&
-      (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
-    ) {
+    if (node.type === "root") {
+      visitChildren(node.children as ElementContent[], true);
       return;
     }
-    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
+    if (node.type !== "element" || isFootnoteMarkup(node)) return;
+    if (node.properties.dataMarkdownMath !== undefined) {
       flush();
-      // One line has no room for display math, which a preview shows inline.
-      const svg = node.children[0];
-      children.push(
-        node.properties.dataMarkdownMath === "display" && svg?.type === "element"
-          ? mathWrapper({
-              ...svg,
-              properties: {
-                ...svg.properties,
-                style: "display:inline;vertical-align:middle;overflow:visible",
-              },
-            })
-          : node,
-      );
+      children.push(inlinePreviewMath(node));
       return;
     }
-    if (node.type === "element" && node.tagName === "img") {
-      fragments.push(take(String(node.properties.alt ?? "")));
-      return;
-    }
-    if (node.type === "element" && node.tagName === "br") {
-      fragments.push(take(" "));
-      return;
-    }
-    if (node.type !== "root" && node.type !== "element") return;
-    const separates = node.type === "root" || PREVIEW_SEPARATED.has(node.tagName);
+    const leaf = previewLeafText(node);
+    if (leaf !== undefined) fragments.push(take(leaf));
+    else visitChildren(node.children, PREVIEW_SEPARATED.has(node.tagName));
+  };
+  const visitChildren = (nodes: ElementContent[], separates: boolean) => {
     let first = true;
-    for (const child of node.children as ElementContent[]) {
+    for (const child of nodes) {
       if (remaining === 0) break;
       if (child.type === "text" && child.value.trim() === "" && separates) continue;
       if (!first && separates) fragments.push(take(" "));
