@@ -154,54 +154,71 @@ interface Tokenized {
  * Hast for Words' HTML. Its own markup is well formed; raw HTML closes where its end tags say,
  * and is sanitized afterwards, so a misnested tag can only change structure, never safety.
  */
-function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
-  const root: Root = { type: "root", children: [] };
-  const positioned: Element[] = [];
-  const stack: Array<Root | Element> = [root];
-  let svgDepth = 0;
-  let last = 0;
+/** The open elements while tokenize builds a tree, and what it records along the way. */
+class TreeBuilder {
+  readonly root: Root = { type: "root", children: [] };
+  readonly positioned: Element[] = [];
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
-  const anchors: Array<BareAnchor | null> = [];
-  const text = (end: number) => {
-    if (end <= last) return;
-    const parent = stack.at(-1)!;
-    const value = decode(html.slice(last, end));
+  readonly anchors: Array<BareAnchor | null> = [];
+  readonly #stack: Array<Root | Element> = [this.root];
+  readonly #offsetOf: (byte: number) => number;
+  #svgDepth = 0;
+
+  constructor(offsetOf: (byte: number) => number) {
+    this.#offsetOf = offsetOf;
+  }
+
+  text(value: string) {
+    const parent = this.#stack.at(-1)!;
     const previous = parent.children.at(-1);
     if (previous?.type === "text") previous.value += value;
     else parent.children.push({ type: "text", value } as Text);
-  };
-  for (const match of html.matchAll(TAG)) {
-    text(match.index);
-    last = match.index + match[0].length;
-    const tagName = match[2]?.toLowerCase();
-    if (!tagName) continue;
-    if (match[1]) {
-      if (tagName === "a") anchors.pop();
-      svgDepth -= closeElement(stack, tagName);
-      continue;
-    }
-    const inSvg = svgDepth > 0 || tagName === "svg";
-    if (!inSvg) closeImpliedElements(stack, tagName);
+  }
+
+  endTag(tagName: string) {
+    if (tagName === "a") this.anchors.pop();
+    this.#svgDepth -= closeElement(this.#stack, tagName);
+  }
+
+  startTag(match: RegExpMatchArray, tagName: string) {
+    const inSvg = this.#svgDepth > 0 || tagName === "svg";
+    if (!inSvg) closeImpliedElements(this.#stack, tagName);
     const element: Element = {
       type: "element",
       tagName: inSvg ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };
-    if (takeSourcePosition(element, offsetOf)) positioned.push(element);
-    const parent = stack.at(-1)!;
+    if (takeSourcePosition(element, this.#offsetOf)) this.positioned.push(element);
+    const parent = this.#stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
-      anchors.push(match[3]?.trim() ? null : { element, parent, tag: match[0] });
+      this.anchors.push(match[3]?.trim() ? null : { element, parent, tag: match[0] });
     }
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
-    if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
-      stack.push(element);
-      if (tagName === "svg") svgDepth++;
-    }
+    if (VOID.has(tagName) || (match[4] && inSvg)) return;
+    this.#stack.push(element);
+    if (tagName === "svg") this.#svgDepth++;
+  }
+}
+
+function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
+  const builder = new TreeBuilder(offsetOf);
+  let last = 0;
+  const text = (end: number) => {
+    if (end > last) builder.text(decode(html.slice(last, end)));
+  };
+  for (const match of html.matchAll(TAG)) {
+    text(match.index);
+    last = match.index + match[0].length;
+    const tagName = match[2]?.toLowerCase();
+    if (!tagName) continue;
+    if (match[1]) builder.endTag(tagName);
+    else builder.startTag(match, tagName);
   }
   text(html.length);
-  unwrapUnclosedAnchors(anchors);
+  const { root, positioned } = builder;
+  unwrapUnclosedAnchors(builder.anchors);
   normalizeRawTables(root);
   trimFinalLineEnding(root);
   return { root, positioned };
