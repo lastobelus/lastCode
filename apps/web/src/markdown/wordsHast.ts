@@ -393,6 +393,13 @@ const isElement = (node: unknown, tagName?: string): node is Element =>
 
 const isElementNode = (node: ElementContent): node is Element => node.type === "element";
 
+/** Visits each element under `node` depth first, descending into those `visit` returns true for. */
+function walkElements(node: Root | Element, visit: (element: Element) => boolean) {
+  for (const child of node.children) {
+    if (child.type === "element" && visit(child)) walkElements(child, visit);
+  }
+}
+
 const isMarkdownImage = (node: unknown): boolean =>
   (isElement(node, "img") && node.position !== undefined) ||
   (isElement(node, "a") &&
@@ -1220,15 +1227,11 @@ type SourceRange = readonly [start: number, end: number];
 /** The source ranges of the code blocks in `tree`. */
 function codeRanges(tree: Root): SourceRange[] {
   const ranges: SourceRange[] = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "pre" && child.position) {
-        ranges.push([child.position.start.offset!, child.position.end.offset!]);
-      } else visit(child);
-    }
-  };
-  visit(tree);
+  walkElements(tree, (element) => {
+    if (element.tagName !== "pre" || !element.position) return true;
+    ranges.push([element.position.start.offset!, element.position.end.offset!]);
+    return false;
+  });
   return ranges;
 }
 
@@ -1398,18 +1401,16 @@ function insightSource(text: string, options: RenderOptions): InsightSource | nu
 
 /** Positions that point into an insight's rewritten source, moved back into the message. */
 function restorePositions(node: Root | Element, toOriginal: (offset: number) => number) {
-  for (const child of node.children) {
-    if (child.type !== "element") continue;
-    if (child.position) {
-      const start = toOriginal(child.position.start.offset!);
-      const end = toOriginal(child.position.end.offset!);
-      child.position = {
-        start: { line: 1, column: start + 1, offset: start },
-        end: { line: 1, column: end + 1, offset: end },
-      };
-    }
-    restorePositions(child, toOriginal);
-  }
+  walkElements(node, (element) => {
+    if (!element.position) return true;
+    const start = toOriginal(element.position.start.offset!);
+    const end = toOriginal(element.position.end.offset!);
+    element.position = {
+      start: { line: 1, column: start + 1, offset: start },
+      end: { line: 1, column: end + 1, offset: end },
+    };
+    return true;
+  });
 }
 
 const PREVIEW_SEPARATED = new Set([
@@ -1739,14 +1740,11 @@ function isTextFollowup(source: CodexDirectiveSource, node: Element): boolean {
 function descendantRanges(directive: Element): Map<number, number> {
   const ranges = new Map<number, number>();
   const offset = directive.position!.start.offset!;
-  const collect = (node: Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (!child.position) collect(child);
-      else ranges.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
-    }
-  };
-  collect(directive);
+  walkElements(directive, (element) => {
+    if (!element.position) return true;
+    ranges.set(element.position.start.offset! - offset, element.position.end.offset! - offset);
+    return false;
+  });
   return ranges;
 }
 
@@ -1797,19 +1795,13 @@ export function markdownTree(
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
   const ranges: Array<{ start: number; end: number }> = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "svg") {
-        if (child.position) {
-          ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
-        }
-        continue;
-      }
-      visit(child);
+  walkElements(parse(text, { math: true, texDelimiters: true }), (element) => {
+    if (element.tagName !== "svg") return true;
+    if (element.position) {
+      ranges.push({ start: element.position.start.offset!, end: element.position.end.offset! });
     }
-  };
-  visit(parse(text, { math: true, texDelimiters: true }));
+    return false;
+  });
   return ranges;
 }
 
@@ -1879,19 +1871,17 @@ export function markdownFootnoteCitations(markdown: string, labels: readonly str
   const tree = parse(`${stubs}\n\n<!-- -->\n\n${markdown}`, { windowsPaths: true });
   const numbers: string[] = [];
   const labelByNumber = new Map<string, string>();
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const number = footnoteItemNumber(child);
-      if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
-        numbers.push(String(child.properties.href).replace(/^#fn-/, ""));
-      } else if (number !== undefined) {
-        const label = stubLabel(child, labels);
-        if (label !== undefined) labelByNumber.set(number, label);
-      } else visit(child);
+  walkElements(tree, (element) => {
+    const number = footnoteItemNumber(element);
+    if (element.tagName === "a" && element.properties.dataFootnoteRef !== undefined) {
+      numbers.push(String(element.properties.href).replace(/^#fn-/, ""));
+      return false;
     }
-  };
-  visit(tree);
+    if (number === undefined) return true;
+    const label = stubLabel(element, labels);
+    if (label !== undefined) labelByNumber.set(number, label);
+    return false;
+  });
   return numbers.flatMap((number) => labelByNumber.get(number) ?? []);
 }
 
@@ -1919,25 +1909,23 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   }
   probe += markdown.replace(/^\uFEFF/, "");
   const definitions: string[] = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const label = lookups.get(child.position?.start.offset ?? -1);
-      if (
-        child.tagName === "a" &&
-        label !== undefined &&
-        child.properties.dataFootnoteRef === undefined
-      ) {
-        const href = String(child.properties.href ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/[<>\\\n]/g, encodeURIComponent);
-        const title = child.properties.title;
-        definitions.push(
-          `[${label}]: <${href}>${typeof title === "string" ? ` "${title.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replace(/&/g, "&amp;")}"` : ""}`,
-        );
-      } else visit(child);
+  walkElements(parse(probe, { windowsPaths: true }), (element) => {
+    const label = lookups.get(element.position?.start.offset ?? -1);
+    if (
+      element.tagName !== "a" ||
+      label === undefined ||
+      element.properties.dataFootnoteRef !== undefined
+    ) {
+      return true;
     }
-  };
-  visit(parse(probe, { windowsPaths: true }));
+    const href = String(element.properties.href ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/[<>\\\n]/g, encodeURIComponent);
+    const title = element.properties.title;
+    definitions.push(
+      `[${label}]: <${href}>${typeof title === "string" ? ` "${title.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replace(/&/g, "&amp;")}"` : ""}`,
+    );
+    return false;
+  });
   return definitions;
 }
