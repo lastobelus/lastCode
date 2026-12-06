@@ -570,6 +570,24 @@ const submitOutput: ThreadHandlers["t3_submit_output"] = McpToolAccess.actsAsCal
   }),
 );
 
+const searchThreads: ThreadHandlers["t3_thread_search"] = McpToolAccess.reads((input) =>
+  Effect.gen(function* () {
+    const { caller } = yield* readCaller();
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    const threadSearch = yield* ThreadSearch.ThreadSearch;
+    const { matches } = yield* threadSearch
+      .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
+      .pipe(Effect.mapError(unavailable));
+    return {
+      currentThreadId: scope.thread?.threadId ?? null,
+      matches: matches.map((match) => ({
+        ...match,
+        link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
+      })),
+    };
+  }),
+);
+
 const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandlers => ({
   t3_thread_group: groupThreads,
   t3_thread_recover: writesThread((input) =>
@@ -610,23 +628,7 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
     }),
   ),
   run_scheduled_task_now: runScheduledTaskNow,
-  t3_thread_search: McpToolAccess.reads((input) =>
-    Effect.gen(function* () {
-      const { caller } = yield* readCaller();
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const threadSearch = yield* ThreadSearch.ThreadSearch;
-      const { matches } = yield* threadSearch
-        .searchThreads({ ...input, projectId: input.projectId ?? caller?.projectId })
-        .pipe(Effect.mapError(unavailable));
-      return {
-        currentThreadId: scope.thread?.threadId ?? null,
-        matches: matches.map((match) => ({
-          ...match,
-          link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
-        })),
-      };
-    }),
-  ),
+  t3_thread_search: searchThreads,
   t3_thread_transfer: transferThread,
   t3_thread_configure: configureThread,
   t3_pending_request: pendingRequest,
