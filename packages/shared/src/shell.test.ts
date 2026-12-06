@@ -73,6 +73,22 @@ const withWindowsEnvironmentMocks = <A, E, R>(
     Effect.provideService(CommandAvailability, commandAvailable),
   );
 
+const resolvingOn =
+  (platform: NodeJS.Platform) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(CommandResolutionCache, new Map()),
+    );
+
+// Runs a module script in a fresh node process with an empty environment; argv[1] is shell.ts.
+const runShellScript = (script: string, cwd: string, args: ReadonlyArray<string>) =>
+  NodeChildProcess.execFileSync(
+    process.execPath,
+    ["--input-type=module", "-e", script, NodePath.join(import.meta.dirname, "shell.ts"), ...args],
+    { cwd, encoding: "utf8", env: {} },
+  );
+
 describe("buildEnvironmentCaptureCommand", () => {
   it("escapes backslashes and quotes in the inherited PATH for fish", () => {
     vi.stubEnv("PATH", "/opt/a\\b'c\\");
@@ -620,6 +636,101 @@ describe("mergePathValues", () => {
   });
 });
 
+interface EmptyPathDirectories {
+  readonly cwd: string;
+  readonly empty: string;
+  readonly listed: string;
+  readonly inCwd: string;
+  readonly inListed: string;
+  readonly xcodeGit: string;
+}
+
+const emptyPathSearches = ({ cwd, empty, listed, inCwd, inListed }: EmptyPathDirectories) => {
+  const missing = NodePath.join(cwd, "missing");
+
+  const searches = {
+    dot: { PATH: ".", expected: inCwd },
+    leading: { PATH: `:${missing}`, expected: inCwd },
+    trailing: { PATH: `${missing}:`, expected: inCwd },
+    interior: { PATH: `${missing}::${missing}-2`, expected: inCwd },
+    leadingBeforeListed: { PATH: `:${listed}`, expected: inCwd },
+    listedBeforeTrailing: { PATH: `${listed}:`, expected: inListed },
+    dotBeforeEmpty: { PATH: `.:${missing}:`, expected: inCwd },
+    emptyBeforeDot: { PATH: `:.:${missing}`, expected: inCwd },
+    entirelyEmpty: { PATH: "", expected: null },
+    whitespaceOnly: { PATH: `${missing}: `, expected: null },
+  };
+
+  const cachedSearches = {
+    cachedMiss: { PATH: `:${missing}`, cwd: empty, cacheGroup: "miss", expected: null },
+    afterMiss: { PATH: `:${missing}`, cwd, cacheGroup: "miss", expected: inCwd },
+    cachedHit: { PATH: `:${missing}`, cwd, cacheGroup: "hit", expected: inCwd },
+    afterHit: { PATH: `:${missing}`, cwd: empty, cacheGroup: "hit", expected: null },
+    cachedListed: {
+      PATH: `:${listed}`,
+      cwd: empty,
+      cacheGroup: "listed",
+      expected: inListed,
+    },
+    beforeListed: { PATH: `:${listed}`, cwd, cacheGroup: "listed", expected: inCwd },
+    cachedLocal: { PATH: `:${listed}`, cwd, cacheGroup: "local", expected: inCwd },
+    afterLocal: { PATH: `:${listed}`, cwd: empty, cacheGroup: "local", expected: inListed },
+  };
+  return [
+    ...Object.entries(cachedSearches),
+    ...Object.entries(searches).map(
+      ([label, row]) => [label, { ...row, cwd, cacheGroup: label }] as const,
+    ),
+  ];
+};
+
+const emptyPathGitSearches = ({ cwd, empty, listed, xcodeGit }: EmptyPathDirectories) => {
+  const searches = ["", "."].flatMap((entry) => {
+    const PATH = `${entry}:${listed}`;
+    // An empty entry launches the local git it found; "." keeps its relative spelling.
+    const localGit = entry === "" ? NodePath.join(cwd, "git") : "git";
+    return [
+      { PATH, cwd: empty, cacheGroup: `xcode-first-${entry}`, expected: xcodeGit },
+      { PATH, cwd, cacheGroup: `xcode-first-${entry}`, expected: localGit },
+      { PATH, cwd, cacheGroup: `local-first-${entry}`, expected: localGit },
+      { PATH, cwd: empty, cacheGroup: `local-first-${entry}`, expected: xcodeGit },
+    ];
+  });
+  // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
+  searches.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
+  return searches;
+};
+
+type EmptyPathSearch = ReturnType<typeof emptyPathSearches>[number];
+type ResolvedSearches = Record<string, { effect: string | null; spawn: string | null }>;
+
+const childSearches = (entries: ReadonlyArray<EmptyPathSearch>) =>
+  Object.fromEntries(
+    entries.map(([label, { PATH, cwd, cacheGroup }]) => [label, { PATH, cwd, cacheGroup }]),
+  );
+
+// A relative result is relative to the child's cwd.
+const anchorResolved = (resolved: ResolvedSearches, entries: ReadonlyArray<EmptyPathSearch>) => {
+  const directories = new Map(entries.map(([label, row]) => [label, row.cwd]));
+  const anchored = (found: string | null, directory: string) =>
+    found === null ? null : NodePath.resolve(directory, found);
+  return Object.fromEntries(
+    Object.entries(resolved).map(([label, found]) => {
+      const directory = directories.get(label);
+      if (directory === undefined) throw new Error(`Unexpected resolver case: ${label}`);
+      return [
+        label,
+        { effect: anchored(found.effect, directory), spawn: anchored(found.spawn, directory) },
+      ];
+    }),
+  );
+};
+
+const expectedResolved = (entries: ReadonlyArray<EmptyPathSearch>) =>
+  Object.fromEntries(
+    entries.map(([label, row]) => [label, { effect: row.expected, spawn: row.expected }]),
+  );
+
 effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
   // Windows rejects `"` in file names.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
@@ -636,12 +747,9 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         yield* fs.chmod(executable, 0o755);
         const env = { PATH: directory };
 
-        expect(
-          yield* resolveCommandPath("audit-command", { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
-        ).toBe(path.join(directory, "audit-command"));
+        expect(yield* resolveCommandPath("audit-command", { env }).pipe(resolvingOn("linux"))).toBe(
+          path.join(directory, "audit-command"),
+        );
         const resolveExecutable = yield* SpawnExecutableResolution;
         expect(
           yield* Effect.promise(async () => resolveExecutable("audit-command", "linux", env)),
@@ -663,12 +771,9 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         yield* fs.chmod(executable, 0o755);
         const env = { PATH: directory };
 
-        expect(
-          yield* resolveCommandPath(command, { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
-        ).toBe(executable);
+        expect(yield* resolveCommandPath(command, { env }).pipe(resolvingOn("linux"))).toBe(
+          executable,
+        );
         const resolveExecutable = yield* SpawnExecutableResolution;
         expect(yield* Effect.promise(async () => resolveExecutable(command, "linux", env))).toBe(
           executable,
@@ -681,10 +786,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         yield* fs.writeFileString(nestedExecutable, "#!/bin/sh\n");
         yield* fs.chmod(nestedExecutable, 0o755);
         expect(
-          yield* resolveCommandPath(nestedCommand, { env }).pipe(
-            Effect.provideService(HostProcess.Platform, "linux"),
-            Effect.provideService(CommandResolutionCache, new Map()),
-          ),
+          yield* resolveCommandPath(nestedCommand, { env }).pipe(resolvingOn("linux")),
         ).toBeNull();
         expect(
           yield* Effect.promise(async () => resolveExecutable(nestedCommand, "linux", env)),
@@ -698,8 +800,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       const result = yield* resolveCommandPath("sub\\tool", {
         env: { PATH: "C:\\bin", PATHEXT: ".EXE" },
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provide(
           FileSystem.layerNoop({
             stat: (filePath) =>
@@ -720,8 +821,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     Effect.gen(function* () {
       const probed: Array<string> = [];
       const result = yield* resolveCommandPath("definitely-not-installed", { env }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provide(
           FileSystem.layerNoop({
             stat: (filePath) =>
@@ -766,8 +866,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
           const resolved = yield* resolveCommandPath(command, {
             env: { PATH: cwd, [key]: ".CMD" },
           }).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(CommandResolutionCache, new Map()),
+            resolvingOn("win32"),
             Effect.provideService(FileSystem.FileSystem, {
               ...fs,
               stat: (filePath) =>
@@ -794,8 +893,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       const resolved = yield* resolveCommandPath("audit-command", {
         env: { PATH: cwd, PATHEXT: ".CMD" },
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
       );
       expect(resolved).toBe(executable);
@@ -854,8 +952,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         path.join(second, "late.EXE"),
       ]);
     }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
+      resolvingOn("win32"),
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
   );
@@ -882,8 +979,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       );
       expect(listings).toBe(2);
     }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
+      resolvingOn("win32"),
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
   );
@@ -986,112 +1082,25 @@ console.log(JSON.stringify({ resolved, resolvedGit }));
         yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
         yield* fs.utimes(cwd, 4_102_444_800, 4_102_444_800);
         yield* fs.utimes(empty, 4_102_444_800, 4_102_444_800);
-        const missing = path.join(cwd, "missing");
-
-        const searches = {
-          dot: { PATH: ".", expected: inCwd },
-          leading: { PATH: `:${missing}`, expected: inCwd },
-          trailing: { PATH: `${missing}:`, expected: inCwd },
-          interior: { PATH: `${missing}::${missing}-2`, expected: inCwd },
-          leadingBeforeListed: { PATH: `:${listed}`, expected: inCwd },
-          listedBeforeTrailing: { PATH: `${listed}:`, expected: inListed },
-          dotBeforeEmpty: { PATH: `.:${missing}:`, expected: inCwd },
-          emptyBeforeDot: { PATH: `:.:${missing}`, expected: inCwd },
-          entirelyEmpty: { PATH: "", expected: null },
-          whitespaceOnly: { PATH: `${missing}: `, expected: null },
-        };
-
-        const cachedSearches = {
-          cachedMiss: { PATH: `:${missing}`, cwd: empty, cacheGroup: "miss", expected: null },
-          afterMiss: { PATH: `:${missing}`, cwd, cacheGroup: "miss", expected: inCwd },
-          cachedHit: { PATH: `:${missing}`, cwd, cacheGroup: "hit", expected: inCwd },
-          afterHit: { PATH: `:${missing}`, cwd: empty, cacheGroup: "hit", expected: null },
-          cachedListed: {
-            PATH: `:${listed}`,
-            cwd: empty,
-            cacheGroup: "listed",
-            expected: inListed,
-          },
-          beforeListed: { PATH: `:${listed}`, cwd, cacheGroup: "listed", expected: inCwd },
-          cachedLocal: { PATH: `:${listed}`, cwd, cacheGroup: "local", expected: inCwd },
-          afterLocal: { PATH: `:${listed}`, cwd: empty, cacheGroup: "local", expected: inListed },
-        };
-        const entries = [
-          ...Object.entries(cachedSearches),
-          ...Object.entries(searches).map(
-            ([label, row]) => [label, { ...row, cwd, cacheGroup: label }] as const,
-          ),
-        ];
-        const gitEntries = ["", "."].flatMap((entry) => {
-          const PATH = `${entry}:${listed}`;
-          // An empty entry launches the local git it found; "." keeps its relative spelling.
-          const localGit = entry === "" ? path.join(cwd, "git") : "git";
-          return [
-            { PATH, cwd: empty, cacheGroup: `xcode-first-${entry}`, expected: xcodeGit },
-            { PATH, cwd, cacheGroup: `xcode-first-${entry}`, expected: localGit },
-            { PATH, cwd, cacheGroup: `local-first-${entry}`, expected: localGit },
-            { PATH, cwd: empty, cacheGroup: `local-first-${entry}`, expected: xcodeGit },
-          ];
-        });
-        // A match from an absolute entry stays bare `git`, even when PATH also has a relative entry.
-        gitEntries.push({ PATH: `.:${cwd}`, cwd: empty, cacheGroup: "absolute", expected: "git" });
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveInChild,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            JSON.stringify(
-              Object.fromEntries(
-                entries.map(([label, row]) => [
-                  label,
-                  {
-                    PATH: row.PATH,
-                    cwd: row.cwd,
-                    cacheGroup: row.cacheGroup,
-                  },
-                ]),
-              ),
-            ),
-            JSON.stringify(gitEntries),
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd, encoding: "utf8", env: {} },
-        );
+        const fixture = { cwd, empty, listed, inCwd, inListed, xcodeGit };
+        const entries = emptyPathSearches(fixture);
+        const gitEntries = emptyPathGitSearches(fixture);
+        const stdout = runShellScript(resolveInChild, cwd, [
+          command,
+          JSON.stringify(childSearches(entries)),
+          JSON.stringify(gitEntries),
+          gitShim,
+          xcodeGit,
+        ]);
         const {
           resolved,
           resolvedGit,
         }: {
-          resolved: Record<string, { effect: string | null; spawn: string | null }>;
+          resolved: ResolvedSearches;
           resolvedGit: Record<string, { command: string; args: string[]; shell: boolean }>;
         } = JSON.parse(stdout);
 
-        // A relative result is relative to the child's cwd.
-        const anchored = (found: string | null, directory: string) =>
-          found === null ? null : path.resolve(directory, found);
-        const directories = Object.fromEntries(entries.map(([label, row]) => [label, row.cwd]));
-        expect(
-          Object.fromEntries(
-            Object.entries(resolved).map(([label, found]) => {
-              const directory = directories[label];
-              if (directory === undefined) throw new Error(`Unexpected resolver case: ${label}`);
-              return [
-                label,
-                {
-                  effect: anchored(found.effect, directory),
-                  spawn: anchored(found.spawn, directory),
-                },
-              ];
-            }),
-          ),
-        ).toEqual(
-          Object.fromEntries(
-            entries.map(([label, row]) => [label, { effect: row.expected, spawn: row.expected }]),
-          ),
-        );
+        expect(anchorResolved(resolved, entries)).toEqual(expectedResolved(entries));
         // A match through an empty component comes back absolute, so callers can launch it from
         // another cwd or through a wrapper; a literal "." keeps main's relative spelling.
         for (const label of [
@@ -1174,21 +1183,13 @@ console.log(JSON.stringify({ ...result, cached: cache.size }));
         yield* fs.writeFileString(gitShim, "#!/bin/sh\n", { mode: 0o755 });
         yield* fs.writeFileString(xcodeGit, "#!/bin/sh\n", { mode: 0o755 });
 
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveWithoutCwd,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            `:${listed}`,
-            removed,
-            gitShim,
-            xcodeGit,
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
+        const stdout = runShellScript(resolveWithoutCwd, parent, [
+          command,
+          `:${listed}`,
+          removed,
+          gitShim,
+          xcodeGit,
+        ]);
 
         expect(JSON.parse(stdout)).toEqual({ effect: inListed, git: xcodeGit, cached: 0 });
       }),
@@ -1229,19 +1230,11 @@ console.log(JSON.stringify(resolved));
         yield* fs.makeDirectory(path.join(cwd, "bin"), { recursive: true });
         yield* fs.writeFileString(path.join(cwd, "bin", command), "#!/bin/sh\n", { mode: 0o755 });
 
-        const stdout = NodeChildProcess.execFileSync(
-          process.execPath,
-          [
-            "--input-type=module",
-            "-e",
-            resolveAfterRename,
-            path.join(import.meta.dirname, "shell.ts"),
-            command,
-            cwd,
-            path.join(parent, "after"),
-          ],
-          { cwd: parent, encoding: "utf8", env: {} },
-        );
+        const stdout = runShellScript(resolveAfterRename, parent, [
+          command,
+          cwd,
+          path.join(parent, "after"),
+        ]);
 
         expect(JSON.parse(stdout)).toBe(path.join("bin", command));
       }),
@@ -1528,10 +1521,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
             }),
           ),
         ).toBe("C:\\first\\tool.CMD");
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      ),
+      }).pipe(resolvingOn("win32")),
     ),
   );
 
@@ -1539,10 +1529,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand("node.exe", ["script.js", "hello & goodbye"], {
         env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      );
+      }).pipe(resolvingOn("win32"));
 
       expect(command).toEqual({
         command: "node.exe",
@@ -1569,8 +1556,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
             env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
             bypassNpmShim,
           }).pipe(
-            Effect.provideService(HostProcess.Platform, "win32"),
-            Effect.provideService(CommandResolutionCache, new Map()),
+            resolvingOn("win32"),
             Effect.provideService(SpawnExecutableResolution, () => shim),
           );
 
@@ -1598,8 +1584,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         ],
         { env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" } },
       ).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideService(
           SpawnExecutableResolution,
           () => "C:\\Program Files\\npm & tools\\vp.cmd",
@@ -1631,8 +1616,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         env: { CODEX_HOME: "C:\\Users\\tester\\.codex" },
         extendEnv: true,
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideService(HostProcess.Environment, {
           PATH: "C:\\Users\\tester\\AppData\\Roaming\\npm",
           PATHEXT: ".COM;.EXE;.BAT;.CMD",
@@ -1726,10 +1710,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand("missing & calc", ["unsafe & value"], {
         env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      );
+      }).pipe(resolvingOn("win32"));
 
       expect(command).toEqual({
         command: "missing & calc",
