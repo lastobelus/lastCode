@@ -235,6 +235,37 @@ function nativeChipToken(token: ComposerEditorToken, inputs: NativeChipInputs) {
   };
 }
 
+function nativeInputBehavior(
+  props: Pick<
+    ComposerEditorProps,
+    | "editable"
+    | "readOnly"
+    | "enterBehavior"
+    | "scrollEnabled"
+    | "autoFocus"
+    | "autoCorrect"
+    | "spellCheck"
+  >,
+) {
+  return {
+    editable: props.editable ?? true,
+    readOnly: props.readOnly ?? false,
+    enterBehavior: props.enterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR,
+    scrollEnabled: props.scrollEnabled ?? true,
+    autoFocus: props.autoFocus ?? false,
+    autoCorrect: props.autoCorrect ?? true,
+    spellCheck: props.spellCheck ?? true,
+  };
+}
+
+function nativeSubmitTitles(
+  props: Pick<ComposerEditorProps, "submitTitle" | "alternateSubmitTitle">,
+  defaultTitle: string,
+) {
+  const submitTitle = props.submitTitle ?? defaultTitle;
+  return { submitTitle, alternateSubmitTitle: props.alternateSubmitTitle ?? submitTitle };
+}
+
 function nativeContentSizeHandler(
   onContentSizeChange: ComposerEditorProps["onContentSizeChange"],
 ): NativeComposerEditorProps["onComposerContentSizeChange"] {
@@ -477,15 +508,8 @@ export function ComposerEditor({
       fontSize={nativeTextStyle.fontSize}
       lineHeight={nativeTextStyle.lineHeight}
       contentInsetVertical={contentInsetVertical}
-      editable={props.editable ?? true}
-      readOnly={props.readOnly ?? false}
-      enterBehavior={props.enterBehavior ?? DEFAULT_COMPOSER_ENTER_BEHAVIOR}
-      submitTitle={props.submitTitle ?? gt`Send Message`}
-      alternateSubmitTitle={props.alternateSubmitTitle ?? props.submitTitle ?? gt`Send Message`}
-      scrollEnabled={props.scrollEnabled ?? true}
-      autoFocus={props.autoFocus ?? false}
-      autoCorrect={props.autoCorrect ?? true}
-      spellCheck={props.spellCheck ?? true}
+      {...nativeInputBehavior(props)}
+      {...nativeSubmitTitles(props, gt`Send Message`)}
       textPasteThresholdBytes={onPasteText ? PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES : 0}
       maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
       style={style as StyleProp<ViewStyle>}
