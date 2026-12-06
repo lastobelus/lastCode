@@ -879,21 +879,23 @@ function transform(node: Root | Element, walk: Walk) {
   }
 }
 
-/**
- * remark-breaks puts a `<br>` before every soft line ending, and remarkBreakAroundImageLines
- * before those next to a Markdown image. Both keep the line ending after it.
- */
+/** A line starts after `before`: the paragraph's start, a line ending or a `<br>`. */
+function lineStartsAfter(before: ElementContent | undefined): boolean {
+  if (before === undefined) return true;
+  if (before.type === "text") return /\n[ \t]*$/.test(before.value);
+  return isElement(before, "br");
+}
+
+/** A line ends before `after`: the paragraph's end or a line ending. */
+function lineEndsBefore(after: ElementContent | undefined): boolean {
+  if (after === undefined) return true;
+  return after.type === "text" && /^[ \t]*\n/.test(after.value);
+}
+
 /** A Markdown image alone on its line: nothing but a line ending (or the paragraph's edge) around it. */
 function imageOwnsLine(items: ElementContent[], at: number): boolean {
   if (!isMarkdownImage(items[at])) return false;
-  const before = items[at - 1];
-  const after = items[at + 1];
-  const startsLine =
-    before === undefined ||
-    (before.type === "text" && /\n[ \t]*$/.test(before.value)) ||
-    isElement(before, "br");
-  const endsLine = after === undefined || (after.type === "text" && /^[ \t]*\n/.test(after.value));
-  return startsLine && endsLine;
+  return lineStartsAfter(items[at - 1]) && lineEndsBefore(items[at + 1]);
 }
 
 const isBlockElement = (node: ElementContent | undefined) =>
@@ -995,6 +997,16 @@ function splitLineEndings(value: string, edges: LineEdges): ElementContent[] {
   return merged;
 }
 
+/** An inline element whose own line endings break under `breaks`; code keeps its line endings. */
+function breaksWithin(item: ElementContent): item is Element {
+  if (item.type !== "element") return false;
+  return item.tagName !== "code" && !CLOSES_PARAGRAPH.has(item.tagName);
+}
+
+/**
+ * remark-breaks puts a `<br>` before every soft line ending, and remarkBreakAroundImageLines
+ * before those next to a Markdown image. Both keep the line ending after it.
+ */
 function breakLines(paragraph: Element, breaks: boolean) {
   const items = paragraph.children;
   // Inline elements recurse here under `breaks`; only a paragraph's own end is a caption's end.
@@ -1006,14 +1018,7 @@ function breakLines(paragraph: Element, breaks: boolean) {
   if (trailing !== undefined) breakBeforeTrailingImages(items, trailing);
   for (let at = 0; at < items.length; at++) {
     const item = items[at]!;
-    if (
-      item.type === "element" &&
-      breaks &&
-      item.tagName !== "code" &&
-      !CLOSES_PARAGRAPH.has(item.tagName)
-    ) {
-      breakLines(item, breaks);
-    }
+    if (breaks && breaksWithin(item)) breakLines(item, breaks);
     if (item.type !== "text" || !item.value.includes("\n")) continue;
     const merged = splitLineEndings(item.value, lineEdges(paragraph, at, trailingImage, breaks));
     items.splice(at, 1, ...merged);
