@@ -7,15 +7,7 @@ import { composerContextEditorTokens, composerSkillLabels } from "../lib/compose
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
-import {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useMemo,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import type { NativeSyntheticEvent, StyleProp, ViewProps, ViewStyle } from "react-native";
 import { StyleSheet } from "react-native";
 
@@ -328,6 +320,57 @@ function useComposerInlineTokens(value: string) {
   return tokens;
 }
 
+interface NativeChipTokensJsonInput {
+  readonly value: string;
+  readonly context: ComposerEditorProps["context"];
+  readonly skills: NonNullable<ComposerEditorProps["skills"]>;
+  readonly models: NonNullable<ComposerEditorProps["models"]>;
+  readonly theme: MobileThemeVariables;
+}
+
+function useNativeChipTokensJson({
+  value,
+  context,
+  skills,
+  models,
+  theme,
+}: NativeChipTokensJsonInput) {
+  const messages = useMessages();
+  const locale = useFormattingLocale();
+  const tokens = useComposerInlineTokens(value);
+  const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
+  const { modelsBySource, modelTokens } = useComposerModelTokens(value, models);
+  const chipTextColor = createNativeComposerTheme(theme).text;
+  const tokensJson = useMemo(() => {
+    const chipInputs: NativeChipInputs = {
+      records: context?.records,
+      modelsBySource,
+      skillLabels,
+      theme,
+      chipTextColor,
+      messages,
+      locale,
+    };
+    return JSON.stringify(
+      composerContextEditorTokens(value, tokens, skillLabels, modelTokens).map((token) =>
+        nativeChipToken(token, chipInputs),
+      ),
+    );
+  }, [
+    value,
+    tokens,
+    context,
+    skillLabels,
+    modelsBySource,
+    modelTokens,
+    theme,
+    chipTextColor,
+    messages,
+    locale,
+  ]);
+  return tokensJson;
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -349,8 +392,6 @@ export function ComposerEditor({
   ...props
 }: ComposerEditorProps) {
   const gt = useGT();
-  const messages = useMessages();
-  const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
   const mostRecentEventCountRef = useRef(0);
   const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
@@ -359,41 +400,17 @@ export function ComposerEditor({
   const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
-  const tokens = useComposerInlineTokens(props.value);
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();
   const fontFamily = useAppearancePreferences().fontFamilies.regular;
 
-  const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
-  const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
-  const chipTextColor = createNativeComposerTheme(theme).text;
-  const tokensJson = useMemo(() => {
-    const chipInputs: NativeChipInputs = {
-      records: props.context?.records,
-      modelsBySource,
-      skillLabels,
-      theme,
-      chipTextColor,
-      messages,
-      locale,
-    };
-    return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) =>
-        nativeChipToken(token, chipInputs),
-      ),
-    );
-  }, [
-    props.value,
-    tokens,
-    props.context,
-    skillLabels,
-    modelsBySource,
-    modelTokens,
+  const tokensJson = useNativeChipTokensJson({
+    value: props.value,
+    context: props.context,
+    skills,
+    models,
     theme,
-    chipTextColor,
-    messages,
-    locale,
-  ]);
+  });
   // Every render resolves against the snapshot history, so a render whose
   // (value, selection) lags the acknowledged native state is stamped behind
   // the native revision and rejected by the editor instead of re-applying a
@@ -444,29 +461,26 @@ export function ComposerEditor({
     controlledDocumentJson,
     nativeEventSnapshotsRef,
   ]);
-  const acceptNativeEvent = useCallback(
-    (event: NativeEditorState) => {
-      // Read at delivery: a send can clear the draft in the same batch, before this view re-renders.
-      const acknowledgedEventCount = acknowledgeComposerNativeEvent(
-        mostRecentEventCountRef.current,
-        event.eventCount,
-        readResetGeneration(),
-        event.resetGeneration,
-      );
-      if (acknowledgedEventCount === null) {
-        return false;
-      }
-      mostRecentEventCountRef.current = acknowledgedEventCount;
-      nativeResetGenerationRef.current = event.resetGeneration;
-      nativeEventSnapshotsRef.current.push({
-        eventCount: acknowledgedEventCount,
-        value: event.value,
-        selection: event.selection,
-      });
-      return acknowledgedEventCount;
-    },
-    [nativeEventSnapshotsRef, readResetGeneration],
-  );
+  const acceptNativeEvent = (event: NativeEditorState) => {
+    // Read at delivery: a send can clear the draft in the same batch, before this view re-renders.
+    const acknowledgedEventCount = acknowledgeComposerNativeEvent(
+      mostRecentEventCountRef.current,
+      event.eventCount,
+      readResetGeneration(),
+      event.resetGeneration,
+    );
+    if (acknowledgedEventCount === null) {
+      return false;
+    }
+    mostRecentEventCountRef.current = acknowledgedEventCount;
+    nativeResetGenerationRef.current = event.resetGeneration;
+    nativeEventSnapshotsRef.current.push({
+      eventCount: acknowledgedEventCount,
+      value: event.value,
+      selection: event.selection,
+    });
+    return acknowledgedEventCount;
+  };
   const commitNativeEvent = (acknowledgedEventCount: number) => {
     setMostRecentEventCount(acknowledgedEventCount);
     forceNativeEventRender((sequence) => sequence + 1);
