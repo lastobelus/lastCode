@@ -111,6 +111,19 @@ const settingsWriter = (fileName: string) =>
 const writeSettings = settingsWriter("settings.json");
 const writeLocalSettings = settingsWriter("settings.local.json");
 
+const writeOauthAccount = Effect.fn(function* (
+  configDir: string,
+  organizationUuid: string,
+  accountUuid: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  yield* fs.writeFileString(
+    path.join(configDir, ".claude.json"),
+    JSON.stringify({ oauthAccount: { organizationUuid, accountUuid } }),
+  );
+});
+
 // `programDir` stands in for the Windows Program Files or ProgramData folder.
 const writeManagedSettings = Effect.fn(function* (programDir: string, settingsJson: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -214,12 +227,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         "other-org",
         "# Other org",
       );
-      yield* fs.writeFileString(
-        path.join(configDir, ".claude.json"),
-        JSON.stringify({
-          oauthAccount: { organizationUuid: org.toUpperCase(), accountUuid: account },
-        }),
-      );
+      yield* writeOauthAccount(configDir, org.toUpperCase(), account);
 
       assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }), []);
       yield* fs.writeFileString(path.join(synced, `.bucket-${org}_${account}`), "");
@@ -281,10 +289,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         enabledPlugins: { "anthropic-skills@shop": true },
         skillOverrides: { "anthropic-skills:docs": "off", xlsx: "off", zip: "off" },
       });
-      yield* fs.writeFileString(
-        path.join(configDir, ".claude.json"),
-        JSON.stringify({ oauthAccount: { organizationUuid: storedOrg, accountUuid: account } }),
-      );
+      yield* writeOauthAccount(configDir, storedOrg, account);
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {
         CLAUDE_CODE_ORGANIZATION_UUID: sessionOrg,
@@ -617,17 +622,14 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers skills from the current account's claude.ai synced plugins", () =>
     Effect.gen(function* () {
-      const { fs, path, tempDir: configDir } = yield* makeTempDir;
+      const { path, tempDir: configDir } = yield* makeTempDir;
       const synced = path.join(configDir, "plugins", "synced");
       const organization = "11111111-2222-4333-8444-555555555555";
       const account = "66666666-7777-4888-9999-aaaaaaaaaaaa";
       const otherAccount = "77777777-8888-4999-aaaa-bbbbbbbbbbbb";
       const bucket = yield* writeSyncedPluginBucket(synced, `${organization}_${account}`);
       yield* writeSyncedPluginBucket(synced, `${organization}_${otherAccount}`, "-other-account");
-      yield* fs.writeFileString(
-        path.join(configDir, ".claude.json"),
-        JSON.stringify({ oauthAccount: { organizationUuid: organization, accountUuid: account } }),
-      );
+      yield* writeOauthAccount(configDir, organization, account);
 
       assert.deepEqual(
         (yield* discoverClaudeSkills({ homePath: configDir }, undefined, {})).map((skill) => [
