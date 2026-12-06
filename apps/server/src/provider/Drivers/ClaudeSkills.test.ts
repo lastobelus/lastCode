@@ -40,6 +40,14 @@ const makeClaudeHome = Effect.map(makeTempDir, (fixture) => ({
   configDir: fixture.path.join(fixture.tempDir, "claude-home"),
 }));
 
+// Registry paths use the native cwd spelling, and macOS temp folders sit behind a
+// /var -> /private/var symlink, so tests that compare registry paths resolve it first.
+const makeRealClaudeHome = Effect.gen(function* () {
+  const { fs, path, tempDir: tempAlias } = yield* makeTempDir;
+  const tempDir = yield* fs.realPath(tempAlias);
+  return { fs, path, tempDir, configDir: path.join(tempDir, "claude-home") };
+});
+
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
   directoryName: string,
@@ -395,13 +403,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("merges plugin enablement and selects installs in native registry order", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // Registry paths use the native cwd spelling, including through system temp aliases.
-      const tempDir = yield* fs
-        .makeTempDirectoryScoped({ prefix: "t3-claude-skills-" })
-        .pipe(Effect.flatMap(fs.realPath));
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
       const workspace = path.join(tempDir, "workspace");
       const nestedWorkspace = path.join(workspace, "packages", "app");
       const aliasedWorkspace = path.join(tempDir, "aliased-workspace");
@@ -502,12 +504,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("finds a project plugin from a worktree whose name ends in Unicode whitespace", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
-      );
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
       const workspace = path.join(tempDir, "workspace");
       const projectInstall = path.join(configDir, "plugins", "project");
       yield* fs.makeDirectory(path.join(workspace, ".git"), { recursive: true });
@@ -528,13 +525,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("resolves each install record's project repository once per discovery", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      // Real path: macOS temp dirs sit behind a /var -> /private/var symlink.
-      const tempDir = yield* fs.realPath(
-        yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" }),
-      );
-      const configDir = path.join(tempDir, "claude-home");
+      const { fs, path, tempDir, configDir } = yield* makeRealClaudeHome;
       const workspace = path.join(tempDir, "workspace");
       const otherProject = path.join(tempDir, "other", "packages", "app");
       const sameRepoProject = path.join(workspace, "packages", "app");
