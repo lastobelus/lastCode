@@ -120,6 +120,18 @@ export function resolveBatchLaunchOwnership(
   creator: ThreadOwner,
   caller: LaunchCaller,
 ) {
+  const invalidProjectIndex = requests.findIndex(({ target }) => {
+    const projectId = target?.projectId;
+    return projectId !== undefined && projectId !== caller.projectId;
+  });
+  if (invalidProjectIndex !== -1) {
+    return {
+      failure: new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: `Row ${invalidProjectIndex + 1}: target.projectId must match the caller's project. Use t3_thread_launch with projectId to launch in another project.`,
+      }),
+    } as const;
+  }
   if (requests.some((request) => request.topLevel === true && request.groupedUnderThreadId != null))
     return { failure: topLevelPlacementFailure() } as const;
 

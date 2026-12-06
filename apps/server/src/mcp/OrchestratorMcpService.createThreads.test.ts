@@ -224,6 +224,31 @@ it.effect("names invalid grouping inputs without creating a thread", () =>
   }).pipe(Effect.provide(layer)),
 );
 
+it.effect("rejects a batch targeting another project before creating any threads", () =>
+  Effect.gen(function* () {
+    const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+    yield* createParent;
+
+    const error = yield* service
+      .createThreads(scope, {
+        threads: [
+          { title: "Same project", target: { projectId }, prompt: "Inspect this project" },
+          { title: "Other project", target: { projectId: ProjectId.make("project:other") } },
+        ],
+      })
+      .pipe(Effect.flip);
+
+    assert.equal(error.code, "invalid_request");
+    assert.match(error.message, /^Row 2:/);
+    assert.include(error.message, "t3_thread_launch with projectId");
+    const records = yield* service.listThreads(scope, { allProjects: true });
+    assert.deepEqual(
+      records.threads.map((thread) => thread.threadId),
+      [parentThreadId],
+    );
+  }).pipe(Effect.provide(layer)),
+);
+
 it.effect("identifies which rows need retry after partial batch creation", () =>
   Effect.gen(function* () {
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -629,7 +654,10 @@ it.effect("creates and replays an idle MCP thread without a prompt", () =>
     const service = yield* OrchestratorMcpService.OrchestratorMcpService;
     const threads = yield* ThreadManagement.ThreadManagementService;
     yield* createParent;
-    const input = { clientRequestId: "idle-create", threads: [{ title: "Later" }] };
+    const input = {
+      clientRequestId: "idle-create",
+      threads: [{ title: "Later", target: { projectId } }],
+    };
     const created = yield* service.createThreads(scope, input);
     const replayed = yield* service.createThreads(scope, input);
     assert.deepEqual(replayed, created);
