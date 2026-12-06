@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -123,6 +123,47 @@ function waitForThreadState(
   return { loaded: loaded.promise, [Symbol.dispose]: unsubscribe };
 }
 
+type ThreadStateAtom = ReturnType<typeof environmentThreadStateAtom>;
+type HostRef = Parameters<typeof selectActiveRightPanelSurface>[1];
+
+const UNAVAILABLE_MESSAGE = "This thread is no longer available.";
+
+function activeSurface(hostRef: HostRef) {
+  return selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef);
+}
+
+async function chooseFromContextMenu(target: Locator, item: string) {
+  await userEvent.click(target, { button: "right" });
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+async function expectUnavailable(screen: LocatorSelectors, pane: Locator) {
+  await expect.element(pane).not.toBeInTheDocument();
+  await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
+}
+
+// Serves the auth session without the orchestration read scope.
+function revokeReadScope() {
+  const fetchEnvironment = globalThis.fetch;
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetchEnvironment(input, init);
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname !== "/api/auth/session") return response;
+    return Response.json({
+      ...(await response.json()),
+      scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+    });
+  });
+}
+
+function loadedProjection(threadState: ThreadStateAtom) {
+  const detail = appAtomRegistry.get(threadState);
+  if (!AsyncResult.isSuccess(detail) || Option.isNone(detail.value.data)) {
+    throw new Error("Thread detail did not load");
+  }
+  return detail.value.data.value;
+}
+
 it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
   await page.viewport(1480, 900);
   const main = threadWithHistory("main-pane-host", 1);
@@ -160,8 +201,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(pane.getByRole("textbox")).not.toBeInTheDocument();
 
   const row = screen.getByTestId(`thread-row-${target.id}`);
-  await userEvent.click(row, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
+  await chooseFromContextMenu(row, "Open in side panel");
 
   await expect.element(pane.getByText(`Answer 0 for ${target.id}.`, { exact: true })).toBeVisible();
   await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
@@ -207,9 +247,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
     .toBeVisible();
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-  ).toMatchObject({ kind: "thread", threadId: target.id });
+  expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: target.id });
 
   const fullChatUpdate = assistantItem(run, {
     id: update.id,
@@ -241,43 +279,27 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
       Stream.fail(subscriptionDenied),
     );
     await act(() => appAtomRegistry.refresh(threadState));
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+    await expectUnavailable(screen, pane);
   }
   await act(() => appAtomRegistry.refresh(threadState));
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
-  const fetchEnvironment = globalThis.fetch;
   {
-    using _denyRead = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const response = await fetchEnvironment(input, init);
-      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      if (url.pathname !== "/api/auth/session") return response;
-      return Response.json({
-        ...(await response.json()),
-        scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
-      });
-    });
+    using _denyRead = revokeReadScope();
     await act(() => appAtomRegistry.refresh(session));
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+    await expectUnavailable(screen, pane);
   }
   await act(() => appAtomRegistry.refresh(session));
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
-  const detail = appAtomRegistry.get(threadState);
-  if (!AsyncResult.isSuccess(detail) || Option.isNone(detail.value.data)) {
-    throw new Error("Restored thread detail did not load");
-  }
-  const projection = detail.value.data.value;
+  const projection = loadedProjection(threadState);
   await act(() =>
     emitThreadEvent(restored.id, {
       type: "thread.deleted",
       payload: { ...projection.thread, deletedAt: DateTime.nowUnsafe() },
     }),
   );
-  await expect.element(pane).not.toBeInTheDocument();
-  await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+  await expectUnavailable(screen, pane);
 
   await cacheThreadFixture(cached);
   {
@@ -288,16 +310,11 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
     using readFromDisk = waitForThreadState(cached.id, (state) => Option.isSome(state.data));
     await act(() => useRightPanelStore.getState().openThread(hostRef, cached.id));
     expect((await readFromDisk.loaded).authorization).toBeUndefined();
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-    ).toMatchObject({ kind: "thread", threadId: cached.id });
+    expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: cached.id });
     await expect.element(pane).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByText("This thread is no longer available."))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).not.toBeInTheDocument();
     await act(() => Deferred.doneUnsafe(reply, Effect.fail(subscriptionDenied)));
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
-    await expect.element(pane).not.toBeInTheDocument();
+    await expectUnavailable(screen, pane);
   }
 
   const targetTab = screen.getByRole("button", { name: target.title, exact: true });
@@ -305,15 +322,11 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
   await screen.getByRole("button", { name: `Close ${target.title}`, exact: true }).click();
   await expect.element(row).not.toHaveAttribute("data-in-side-panel");
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-  ).not.toMatchObject({ kind: "thread", threadId: target.id });
+  expect(activeSurface(hostRef)).not.toMatchObject({ kind: "thread", threadId: target.id });
   expect(dispatchedCommands().some((command) => command.type === "thread.delete")).toBe(false);
 
-  await userEvent.click(row, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
-  await userEvent.click(targetTab, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in main view", exact: true }).click();
+  await chooseFromContextMenu(row, "Open in side panel");
+  await chooseFromContextMenu(targetTab, "Open in main view");
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
     .toBeVisible();
