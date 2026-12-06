@@ -266,6 +266,23 @@ const inlinePluginSkills = [
   { name: "unnamed:lint", scope: "user", description: undefined },
 ];
 
+// The same `deploy` skill in the user folder and in the workspace's .agents and .claude folders.
+const makeDeployCollision = Effect.gen(function* () {
+  const { path, tempDir, configDir } = yield* makeClaudeHome;
+  const workspace = path.join(tempDir, "workspace");
+  yield* writeDeploySkill(path.join(configDir, "skills"), "User deploy.");
+  yield* writeDeploySkill(path.join(workspace, ".agents", "skills"), "Agents deploy.");
+  yield* writeDeploySkill(path.join(workspace, ".claude", "skills"), "Claude deploy.");
+  const userDeploy = {
+    name: "deploy",
+    path: path.join(configDir, "skills", "deploy", "SKILL.md"),
+    enabled: true,
+    scope: "user",
+    description: "User deploy.",
+  };
+  return { path, tempDir, configDir, workspace, userDeploy };
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -964,27 +981,21 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
     }),
   );
 
-  it.effect("prefers managed then user skills on collisions, even with a stray .agents copy", () =>
+  it.effect(
+    "prefers user skills over project ones on collisions, even with a stray .agents copy",
+    () =>
+      Effect.gen(function* () {
+        const { configDir, workspace, userDeploy } = yield* makeDeployCollision;
+        assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, workspace), [
+          userDeploy,
+        ]);
+      }),
+  );
+
+  it.effect("prefers managed skills and settings over user ones on collisions", () =>
     Effect.gen(function* () {
-      const { path, tempDir, configDir } = yield* makeClaudeHome;
-      const workspace = path.join(tempDir, "workspace");
-
-      yield* writeDeploySkill(path.join(configDir, "skills"), "User deploy.");
-      yield* writeDeploySkill(path.join(workspace, ".agents", "skills"), "Agents deploy.");
-      yield* writeDeploySkill(path.join(workspace, ".claude", "skills"), "Claude deploy.");
-
-      const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
-
-      assert.deepEqual(skills, [
-        {
-          name: "deploy",
-          path: path.join(configDir, "skills", "deploy", "SKILL.md"),
-          enabled: true,
-          scope: "user",
-          description: "User deploy.",
-        },
-      ]);
-
+      const { path, tempDir, configDir, workspace, userDeploy } = yield* makeDeployCollision;
+      const settings = { homePath: configDir };
       const programFiles = path.join(tempDir, "Program Files");
       const programData = path.join(tempDir, "ProgramData");
       yield* writeSkill(
@@ -994,37 +1005,30 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       );
       yield* writeManagedSettings(programData, '{"skillOverrides":{"deploy":"off"}}');
       for (const ProgramFiles of [undefined, "", programFiles]) {
-        const legacySkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
+        const legacySkills = yield* discoverClaudeSkills(settings, workspace, {
           PROGRAMDATA: programData,
           ...(ProgramFiles !== undefined ? { ProgramFiles } : {}),
         });
-        assert.deepEqual(
-          legacySkills,
-          skills.map((skill) => ({ ...skill, enabled: false })),
-        );
+        assert.deepEqual(legacySkills, [{ ...userDeploy, enabled: false }]);
       }
-      yield* writeDeploySkill(
-        path.join(programFiles, "ClaudeCode", ".claude", "skills"),
-        "Managed deploy.",
-      );
+      const managedSkillsDir = path.join(programFiles, "ClaudeCode", ".claude", "skills");
+      yield* writeDeploySkill(managedSkillsDir, "Managed deploy.");
       yield* writeSettings(configDir, '{"skillOverrides":{"deploy":"off"}}');
       yield* writeManagedSettings(programFiles, '{"skillOverrides":{"deploy":"on"}}');
-      const managedSkills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
+      const managedSkills = yield* discoverClaudeSkills(settings, workspace, {
         ProgramFiles: programFiles,
         PROGRAMDATA: programData,
       });
 
       assert.deepEqual(managedSkills, [
         {
-          name: "deploy",
-          path: path.join(programFiles, "ClaudeCode", ".claude", "skills", "deploy", "SKILL.md"),
-          enabled: true,
-          scope: "user",
+          ...userDeploy,
+          path: path.join(managedSkillsDir, "deploy", "SKILL.md"),
           description: "Managed deploy.",
         },
       ]);
       assert.deepEqual(
-        yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
+        yield* discoverClaudeSkills(settings, workspace, {
           PROGRAMFILES: ` ${programFiles} `,
           PROGRAMDATA: programData,
         }),
