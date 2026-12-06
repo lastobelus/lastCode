@@ -310,6 +310,24 @@ function resolveNativeControlledRevision(input: NativeControlledRevisionInput) {
   };
 }
 
+// Tokens advance from the previous committed value; render-phase state keeps
+// an abandoned render from leaking a trailing token into the next one.
+function useComposerInlineTokens(value: string) {
+  const [confirmedTokens, setConfirmedTokens] = useState(() => ({
+    value,
+    tokens: collectComposerInlineTokens(value, { findMath: markdownMathRanges }),
+  }));
+  let tokens = confirmedTokens.tokens;
+  if (confirmedTokens.value !== value) {
+    tokens = collectComposerInlineTokens(value, {
+      findMath: markdownMathRanges,
+      preserveTrailingFrom: confirmedTokens.tokens,
+    });
+    setConfirmedTokens({ value, tokens });
+  }
+  return tokens;
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -341,20 +359,7 @@ export function ComposerEditor({
   const nativeResetGenerationRef = useRef(0);
   // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
   const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
-  // Tokens advance from the previous committed value; render-phase state keeps
-  // an abandoned render from leaking a trailing token into the next one.
-  const [confirmedTokens, setConfirmedTokens] = useState(() => ({
-    value: props.value,
-    tokens: collectComposerInlineTokens(props.value, { findMath: markdownMathRanges }),
-  }));
-  let tokens = confirmedTokens.tokens;
-  if (confirmedTokens.value !== props.value) {
-    tokens = collectComposerInlineTokens(props.value, {
-      findMath: markdownMathRanges,
-      preserveTrailingFrom: confirmedTokens.tokens,
-    });
-    setConfirmedTokens({ value: props.value, tokens });
-  }
+  const tokens = useComposerInlineTokens(props.value);
   const bodyText = useComposerTextRole();
   const theme = useUniwindTheme();
   const fontFamily = useAppearancePreferences().fontFamilies.regular;
