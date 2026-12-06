@@ -40,7 +40,10 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
-const namedSkill = (name: string) => ["---", `name: ${name}`, "---", "", "# Body"].join("\n");
+const skillWithBody = (frontmatterField: string) =>
+  ["---", frontmatterField, "---", "", "# Body"].join("\n");
+
+const namedSkill = (name: string) => skillWithBody(`name: ${name}`);
 
 const writeDeploySkill = (skillsDir: string, description: string) =>
   writeSkill(
@@ -1383,21 +1386,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const configDir = path.join(tempDir, "claude-home");
       const skillsDir = path.join(configDir, "skills");
 
-      yield* writeSkill(
-        skillsDir,
-        "user-only-yes",
-        ["---", "disable-model-invocation: yes", "---", "", "# Body"].join("\n"),
-      );
-      yield* writeSkill(
-        skillsDir,
-        "agent-only-no",
-        ["---", "user-invocable: no", "---", "", "# Body"].join("\n"),
-      );
-      yield* writeSkill(
-        skillsDir,
-        "plain-off",
-        ["---", "disable-model-invocation: off", "---", "", "# Body"].join("\n"),
-      );
+      yield* writeSkill(skillsDir, "user-only-yes", skillWithBody("disable-model-invocation: yes"));
+      yield* writeSkill(skillsDir, "agent-only-no", skillWithBody("user-invocable: no"));
+      yield* writeSkill(skillsDir, "plain-off", skillWithBody("disable-model-invocation: off"));
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir });
 
