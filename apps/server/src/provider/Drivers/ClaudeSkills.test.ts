@@ -66,6 +66,26 @@ const writeSettings = Effect.fn(function* (
   );
 });
 
+// `backlinkEnding` follows the worktree path in the repository's `gitdir` back-pointer file.
+const addGitWorktree = Effect.fn(function* (
+  repository: string,
+  worktree: string,
+  name: string,
+  backlinkEnding = "",
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const worktreeGitDirectory = path.join(repository, ".git", "worktrees", name);
+  yield* fs.makeDirectory(worktree);
+  yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
+  yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
+  yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
+  yield* fs.writeFileString(
+    path.join(worktreeGitDirectory, "gitdir"),
+    `${path.join(worktree, ".git")}${backlinkEnding}`,
+  );
+});
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -404,15 +424,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         );
       }
       const worktree = path.join(tempDir, "worktree");
-      const worktreeGitDirectory = path.join(workspace, ".git", "worktrees", "fixture");
-      yield* fs.makeDirectory(worktree);
-      yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
-      yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
-      yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
-      yield* fs.writeFileString(
-        path.join(worktreeGitDirectory, "gitdir"),
-        path.join(worktree, ".git"),
-      );
+      yield* addGitWorktree(workspace, worktree, "fixture");
       assert.deepEqual(
         yield* discoverClaudeSkills({ homePath: configDir }, worktree),
         localSettings,
@@ -444,15 +456,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       yield* writeSettings(configDir, '{"enabledPlugins":{"plugin@shop":true}}');
       // Git keeps Unicode whitespace such as U+3000 at the end of a worktree's name.
       const worktree = path.join(tempDir, "feature\u3000");
-      const worktreeGitDirectory = path.join(workspace, ".git", "worktrees", "feature\u3000");
-      yield* fs.makeDirectory(worktree);
-      yield* fs.makeDirectory(worktreeGitDirectory, { recursive: true });
-      yield* fs.writeFileString(path.join(worktree, ".git"), `gitdir: ${worktreeGitDirectory}\n`);
-      yield* fs.writeFileString(path.join(worktreeGitDirectory, "commondir"), "../..\n");
-      yield* fs.writeFileString(
-        path.join(worktreeGitDirectory, "gitdir"),
-        `${path.join(worktree, ".git")}\n`,
-      );
+      yield* addGitWorktree(workspace, worktree, "feature\u3000", "\n");
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, worktree);
       assert.deepEqual(
