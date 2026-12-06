@@ -1572,21 +1572,9 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
   const visit = (node: Root | Element, inLink: boolean) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const name = child.properties.dataDirective;
-      if (typeof name === "string" && child.position) {
-        const { start, end } = child.position;
-        const attributes = directiveAttributes(child);
-        const hasLabel = textOf(child).trim().length > 0;
-        found.push({
-          name,
-          attributes,
-          start: start.offset!,
-          end: end.offset!,
-          label: hasLabel ? directiveLabel(markdown, child) : "",
-          inLink,
-        });
-        if (name === "codex-followup" && (!hasLabel || !attributes.prompt?.trim())) continue;
-      }
+      const source = directiveSource(markdown, child, inLink);
+      if (source) found.push(source);
+      if (source && isTextFollowup(source, child)) continue;
       visit(child, inLink || child.tagName === "a");
     }
   };
@@ -1601,32 +1589,67 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
   return found;
 }
 
+/** The directive `node` is, as written in `markdown`, or null when Words did not parse one. */
+function directiveSource(
+  markdown: string,
+  node: Element,
+  inLink: boolean,
+): CodexDirectiveSource | null {
+  const name = node.properties.dataDirective;
+  if (typeof name !== "string" || !node.position) return null;
+  const { start, end } = node.position;
+  return {
+    name,
+    attributes: directiveAttributes(node),
+    start: start.offset!,
+    end: end.offset!,
+    label: textOf(node).trim() ? directiveLabel(markdown, node) : "",
+    inLink,
+  };
+}
+
+/** A follow-up with no label or prompt stays text, so nothing in it is a directive. */
+function isTextFollowup(source: CodexDirectiveSource, node: Element): boolean {
+  if (source.name !== "codex-followup") return false;
+  return !textOf(node).trim() || !source.attributes.prompt?.trim();
+}
+
+/** Where each positioned descendant of `directive` starts and ends, relative to the directive. */
+function descendantRanges(directive: Element): Map<number, number> {
+  const ranges = new Map<number, number>();
+  const offset = directive.position!.start.offset!;
+  const collect = (node: Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (!child.position) collect(child);
+      else ranges.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
+    }
+  };
+  collect(directive);
+  return ranges;
+}
+
+/** The index of the `]` closing the `[` at `open`, skipping `skip`'s ranges whole; -1 if none. */
+function closingBracket(written: string, open: number, skip: ReadonlyMap<number, number>): number {
+  let depth = 0;
+  for (let index = open; index < written.length; index++) {
+    const character = written[index];
+    if (index > open && skip.has(index)) index = skip.get(index)! - 1;
+    else if (character === "\\") index++;
+    else if (character === "[") depth++;
+    else if (character === "]" && --depth === 0) return index;
+  }
+  return -1;
+}
+
 /** The label of a directive as written, `:name[label]{…}`: brackets nest in it, and `\` escapes. */
 function directiveLabel(markdown: string, directive: Element): string {
   const written = markdown.slice(directive.position!.start.offset, directive.position!.end.offset);
   const open = written.indexOf("[");
   if (open < 0) return "";
   // A nested link's destination can hold `]`, so skip each positioned descendant whole.
-  const childEnds = new Map<number, number>();
-  const offset = directive.position!.start.offset!;
-  const collect = (node: Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (!child.position) collect(child);
-      else
-        childEnds.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
-    }
-  };
-  collect(directive);
-  let depth = 0;
-  for (let index = open; index < written.length; index++) {
-    const character = written[index];
-    if (index > open && childEnds.has(index)) index = childEnds.get(index)! - 1;
-    else if (character === "\\") index++;
-    else if (character === "[") depth++;
-    else if (character === "]" && --depth === 0) return written.slice(open + 1, index);
-  }
-  return "";
+  const close = closingBracket(written, open, descendantRanges(directive));
+  return close < 0 ? "" : written.slice(open + 1, close);
 }
 
 /**
