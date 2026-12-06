@@ -161,7 +161,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
   let svgDepth = 0;
   let last = 0;
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
-  const anchors: Array<{ element: Element; parent: Root | Element; tag: string } | null> = [];
+  const anchors: Array<BareAnchor | null> = [];
   const text = (end: number) => {
     if (end <= last) return;
     const parent = stack.at(-1)!;
@@ -177,23 +177,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (!tagName) continue;
     if (match[1]) {
       if (tagName === "a") anchors.pop();
-      if (tagName === "p" && openParagraph(stack) < 0) {
-        // A stray `</p>` is an empty paragraph to an HTML parser.
-        (stack.at(-1)!.children as ElementContent[]).push({
-          type: "element",
-          tagName: "p",
-          properties: {},
-          children: [],
-        });
-        continue;
-      }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
-      if (at > 0) {
-        for (let index = at; index < stack.length; index++) {
-          if ((stack[index] as Element).tagName === "svg") svgDepth--;
-        }
-        stack.length = at;
-      }
+      svgDepth -= closeElement(stack, tagName);
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
@@ -217,6 +201,40 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
   }
   text(html.length);
+  unwrapUnclosedAnchors(anchors);
+  normalizeRawTables(root);
+  trimFinalLineEnding(root);
+  return { root, positioned };
+}
+
+/**
+ * Pops the open element an end tag closes and all it encloses, and returns how many `<svg>`s
+ * that closed. A stray `</p>` is an empty paragraph to an HTML parser.
+ */
+function closeElement(stack: Array<Root | Element>, tagName: string): number {
+  if (tagName === "p" && openParagraph(stack) < 0) {
+    (stack.at(-1)!.children as ElementContent[]).push({
+      type: "element",
+      tagName: "p",
+      properties: {},
+      children: [],
+    });
+    return 0;
+  }
+  const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+  if (at <= 0) return 0;
+  const closed = stack.splice(at);
+  return closed.filter((node) => (node as Element).tagName === "svg").length;
+}
+
+interface BareAnchor {
+  readonly element: Element;
+  readonly parent: Root | Element;
+  readonly tag: string;
+}
+
+/** An `<a>` with no attributes that never closed becomes its tag as text, then its children. */
+function unwrapUnclosedAnchors(anchors: ReadonlyArray<BareAnchor | null>) {
   for (const anchor of anchors) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
@@ -224,14 +242,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     if (at >= 0)
       siblings.splice(at, 1, { type: "text", value: anchor.tag }, ...anchor.element.children);
   }
-  normalizeRawTables(root);
-  // Words ends each block with a newline; hast from remark has none after the last.
+}
+
+/** Words ends each block with a newline; hast from remark has none after the last. */
+function trimFinalLineEnding(root: Root) {
   const end = root.children.at(-1);
-  if (end?.type === "text") {
-    end.value = end.value.replace(/\n$/, "");
-    if (end.value.trim() === "") root.children.pop();
-  }
-  return { root, positioned };
+  if (end?.type !== "text") return;
+  end.value = end.value.replace(/\n$/, "");
+  if (end.value.trim() === "") root.children.pop();
 }
 
 const positionKey = (node: Element) =>
