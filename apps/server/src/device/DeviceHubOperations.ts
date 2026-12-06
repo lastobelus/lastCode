@@ -253,6 +253,66 @@ const adbHostDevice = (
   };
 };
 
+type HostRun = DeviceHostReady["run"];
+
+// Mirrors the hub's own adb discovery for when it skips it.
+const listAdbDevices = Effect.fn("DeviceHubOperations.listAdbDevices")(function* (run: HostRun) {
+  const listed = yield* run("adb", ["devices", "-l"]);
+  if (listed.code !== 0) return undefined;
+  const serials = listed.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim().split(/\s+/))
+    .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
+  return yield* Effect.forEach(serials, (serial) =>
+    Effect.gen(function* () {
+      const props = parseGetprop((yield* run("adb", ["-s", serial, "shell", "getprop"])).stdout);
+      const avdName = isEmulatorProps(props)
+        ? nonEmptyLines((yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout).find(
+            (line) => line !== "OK" && !line.startsWith("KO"),
+          )
+        : undefined;
+      return adbHostDevice(serial, props, avdName);
+    }),
+  );
+});
+
+// The hub rejects a shutdown once `adb emu kill` has no serial left, as on a retry after an
+// exit that outlasted the request. Like the hub, count an emulator as off once adb no longer
+// lists its serial in any state.
+const emulatorExited = (
+  run: HostRun,
+  serial: string,
+  timeoutMs = Duration.toMillis(ADB_DEVICES_TIMEOUT),
+) =>
+  EMULATOR_SERIAL.test(serial) && timeoutMs > 0
+    ? run("adb", ["devices"], { timeoutMs }).pipe(
+        Effect.map(
+          ({ code, stdout }) =>
+            code === 0 &&
+            !stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === serial),
+        ),
+        Effect.orElseSucceed(() => false),
+      )
+    : Effect.succeed(false);
+
+const defaultDisplayScreenshot = Effect.fn("DeviceHubOperations.defaultDisplayScreenshot")(
+  function* (run: HostRun, udid: string) {
+    const capture = yield* run("sh", ["-c", DEFAULT_DISPLAY_SCREENSHOT, "sh", udid], {
+      timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
+      maxOutputBytes: 64 * 1024 * 1024,
+    });
+    if (capture.code !== 0) {
+      return yield* new DeviceOperationError({
+        operation: "screenshot",
+        reason: "command_failed",
+        exitCode: capture.code,
+        cause: capture.stderr.trim(),
+      });
+    }
+    return new Uint8Array(Buffer.from(capture.stdout, "base64"));
+  },
+);
+
 /** Device operations for a host that runs expo-device-hub at `origin`. */
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
@@ -313,27 +373,6 @@ export const makeDeviceHubOperations = (options: {
       Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
     );
 
-  // Mirrors the hub's own adb discovery for when it skips it.
-  const listAdbDevices = Effect.gen(function* () {
-    const listed = yield* run("adb", ["devices", "-l"]);
-    if (listed.code !== 0) return undefined;
-    const serials = listed.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim().split(/\s+/))
-      .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
-    return yield* Effect.forEach(serials, (serial) =>
-      Effect.gen(function* () {
-        const props = parseGetprop((yield* run("adb", ["-s", serial, "shell", "getprop"])).stdout);
-        const avdName = isEmulatorProps(props)
-          ? nonEmptyLines((yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout).find(
-              (line) => line !== "OK" && !line.startsWith("KO"),
-            )
-          : undefined;
-        return adbHostDevice(serial, props, avdName);
-      }),
-    );
-  });
-
   const listDevices: (includeAvailableAvds: boolean) => DeviceOperations["list"] = Effect.fn(
     "DeviceHubOperations.list",
   )(function* (includeAvailableAvds: boolean) {
@@ -368,7 +407,7 @@ export const makeDeviceHubOperations = (options: {
       error.message.startsWith(AVDMANAGER_LIST_FAILED),
     );
     if (androidAvailable && avdmanagerFailed) {
-      const adbDevices = yield* listAdbDevices;
+      const adbDevices = yield* listAdbDevices(run);
       if (adbDevices === undefined) {
         androidDiscoveryIncomplete = true;
         details.push("Could not list Android devices (adb devices -l).");
@@ -401,21 +440,6 @@ export const makeDeviceHubOperations = (options: {
   const list = listDevices(true);
   const listCurrent = listDevices(false);
 
-  // The hub rejects a shutdown once `adb emu kill` has no serial left, as on a retry after an
-  // exit that outlasted the request. Like the hub, count an emulator as off once adb no longer
-  // lists its serial in any state.
-  const emulatorExited = (serial: string, timeoutMs = Duration.toMillis(ADB_DEVICES_TIMEOUT)) =>
-    EMULATOR_SERIAL.test(serial) && timeoutMs > 0
-      ? run("adb", ["devices"], { timeoutMs }).pipe(
-          Effect.map(
-            ({ code, stdout }) =>
-              code === 0 &&
-              !stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === serial),
-          ),
-          Effect.orElseSucceed(() => false),
-        )
-      : Effect.succeed(false);
-
   // Require two omissions separated by a poll interval so a brief adb transport blip is not misread
   // as a process exit (an external adb server restart can still briefly return empty lists).
   // Callers reserve ANDROID_EXIT_CONFIRM_RESERVE_MS inside deadlineMs so exit checks stay within budget.
@@ -425,11 +449,11 @@ export const makeDeviceHubOperations = (options: {
   ) {
     const probeTimeoutMs = Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT);
     const firstBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
-    if (!(yield* emulatorExited(serial, firstBudgetMs))) return false;
+    if (!(yield* emulatorExited(run, serial, firstBudgetMs))) return false;
     if (yield* pollWindowClosed(deadlineMs, ANDROID_BOOT_POLL_INTERVAL)) return false;
     yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
     const secondBudgetMs = Math.min(probeTimeoutMs, deadlineMs - (yield* Clock.currentTimeMillis));
-    return yield* emulatorExited(serial, secondBudgetMs);
+    return yield* emulatorExited(run, serial, secondBudgetMs);
   });
 
   const failIfEmulatorExited = (
@@ -628,7 +652,7 @@ export const makeDeviceHubOperations = (options: {
             ANDROID_SHUTDOWN_TIMEOUT,
           ).pipe(
             Effect.catch((cause) =>
-              emulatorExited(device.id).pipe(
+              emulatorExited(run, device.id).pipe(
                 Effect.flatMap((exited) =>
                   exited
                     ? Effect.logInfo("Android emulator has exited", {
@@ -639,24 +663,6 @@ export const makeDeviceHubOperations = (options: {
               ),
             ),
           );
-    },
-  );
-
-  const defaultDisplayScreenshot = Effect.fn("DeviceHubOperations.defaultDisplayScreenshot")(
-    function* (udid: string) {
-      const capture = yield* run("sh", ["-c", DEFAULT_DISPLAY_SCREENSHOT, "sh", udid], {
-        timeoutMs: Duration.toMillis(SCREENSHOT_TIMEOUT),
-        maxOutputBytes: 64 * 1024 * 1024,
-      });
-      if (capture.code !== 0) {
-        return yield* new DeviceOperationError({
-          operation: "screenshot",
-          reason: "command_failed",
-          exitCode: capture.code,
-          cause: capture.stderr.trim(),
-        });
-      }
-      return new Uint8Array(Buffer.from(capture.stdout, "base64"));
     },
   );
 
@@ -676,7 +682,7 @@ export const makeDeviceHubOperations = (options: {
         Effect.mapError(screenshotRequestError),
         Effect.catchIf(
           (error) => needsDefaultDisplayScreenshot(device, error),
-          () => defaultDisplayScreenshot(device.id),
+          () => defaultDisplayScreenshot(run, device.id),
         ),
         Effect.withSpan("DeviceHubOperations.screenshot"),
       );
