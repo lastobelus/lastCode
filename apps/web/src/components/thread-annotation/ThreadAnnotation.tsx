@@ -1,5 +1,6 @@
 import {
   THREAD_ANNOTATION_MAX_BODY_CHARS,
+  type AnnotationHideTrigger,
   type ScopedThreadRef,
   type ThreadAnnotation as ThreadAnnotationModel,
 } from "@t3tools/contracts";
@@ -20,8 +21,10 @@ import {
   useState,
   useSyncExternalStore,
   type ComponentProps,
-  type FormEvent,
+  type FocusEvent,
+  type KeyboardEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { formatRelativeTimeLabel } from "../../timestampFormat";
@@ -55,6 +58,7 @@ import {
   canSaveAnnotationEdit,
   storedHideUntilDraft,
   type AnnotationEdit,
+  type HideUntilDraft,
 } from "./threadAnnotationHideUntil.logic";
 
 const pendingBodyChanges = new Set<string>();
@@ -100,24 +104,31 @@ export async function runThreadAnnotationBodySave(
   }
 }
 
-export function ThreadAnnotationEditorDialog(props: {
+type AnnotationEditorHideUntil = { threadRef: ScopedThreadRef; serverVersion: string | undefined };
+
+type AnnotationEditorProps = {
   annotation: ThreadAnnotationModel | null;
-  hideUntil?: { threadRef: ScopedThreadRef; serverVersion: string | undefined } | undefined;
+  hideUntil?: AnnotationEditorHideUntil | undefined;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSave: (edit: AnnotationEdit) => Promise<boolean>;
-}) {
-  const gt = useGT();
-  // The textarea owns its draft so typing does not rerender the dialog on every keystroke.
+};
+
+function annotationHideUntilDraft(annotation: ThreadAnnotationModel | null) {
+  return storedHideUntilDraft(annotation?.hideUntil);
+}
+
+/** Snapshots the annotation each time the dialog opens; the textarea owns its own draft text. */
+function useAnnotationEditorSnapshot(
+  props: AnnotationEditorProps,
+  textareaRef: RefObject<HTMLTextAreaElement | null>,
+) {
   const [original, setOriginal] = useState(props.annotation);
-  const [draft, setDraft] = useState(() => storedHideUntilDraft(props.annotation?.hideUntil));
+  const [draft, setDraft] = useState(() => annotationHideUntilDraft(props.annotation));
   const [hasBody, setHasBody] = useState(false);
   const [now, setNow] = useState(Date.now);
   const [saving, setSaving] = useState(false);
-  const formId = useId();
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const wasOpenRef = useRef(false);
-  const originalBody = threadAnnotationAuthoredBody(original);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- snapshots the annotation and initializes the uncontrolled textarea when the dialog opens
   useEffect(() => {
@@ -128,91 +139,244 @@ export function ThreadAnnotationEditorDialog(props: {
     if (textareaRef.current) textareaRef.current.value = body;
     setHasBody(body.trim().length > 0);
     setOriginal(props.annotation);
-    setDraft(storedHideUntilDraft(props.annotation?.hideUntil));
+    setDraft(annotationHideUntilDraft(props.annotation));
     setNow(Date.now());
     setSaving(false);
-  }, [props.annotation, props.open]);
+  }, [props.annotation, props.open, textareaRef]);
 
-  const triggerEdit = props.hideUntil
-    ? annotationTriggerEdit(original?.hideUntil, draft, props.hideUntil.serverVersion, now)
-    : null;
-  const canSave = props.hideUntil ? canSaveAnnotationEdit(hasBody, original, triggerEdit) : hasBody;
-  const willHide =
-    draft.kind !== "none" && (triggerEdit === null || Boolean(triggerEdit.hideUntil));
-  const hideUntilField = original?.resolvedAt == null ? props.hideUntil : undefined;
+  return { original, draft, setDraft, hasBody, setHasBody, now, saving, setSaving };
+}
 
-  const submit = async (event?: FormEvent) => {
-    event?.preventDefault();
+function annotationEditorDraftEdit(input: {
+  original: ThreadAnnotationModel | null;
+  body: string;
+  draft: HideUntilDraft;
+  hideUntil: AnnotationEditorHideUntil | undefined;
+}) {
+  return annotationEditorEdit({
+    annotation: input.original,
+    body: input.body,
+    originalBody: threadAnnotationAuthoredBody(input.original),
+    draft: input.draft,
+    serverVersion: input.hideUntil?.serverVersion,
+    supportsHideUntil: input.hideUntil !== undefined,
+    now: Date.now(),
+  });
+}
+
+/** An empty edit has nothing to send and counts as saved. */
+async function saveAnnotationEditorEdit(
+  edit: AnnotationEdit,
+  onSave: AnnotationEditorProps["onSave"],
+) {
+  return Object.keys(edit).length === 0 || (await onSave(edit));
+}
+
+function useAnnotationEditorSession(props: AnnotationEditorProps) {
+  // The textarea owns its draft so typing does not rerender the dialog on every keystroke.
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const snapshot = useAnnotationEditorSnapshot(props, textareaRef);
+  const { original, draft, saving, setSaving } = snapshot;
+
+  const submit = async () => {
     if (saving) return;
-    const edit = annotationEditorEdit({
-      annotation: original,
-      body: textareaRef.current?.value ?? "",
-      originalBody,
-      draft,
-      serverVersion: props.hideUntil?.serverVersion,
-      supportsHideUntil: props.hideUntil !== undefined,
-      now: Date.now(),
-    });
+    const body = textareaRef.current?.value ?? "";
+    const edit = annotationEditorDraftEdit({ original, body, draft, hideUntil: props.hideUntil });
     if (edit === undefined) return;
     setSaving(true);
-    const saved = Object.keys(edit).length === 0 || (await props.onSave(edit));
+    const saved = await saveAnnotationEditorEdit(edit, props.onSave);
     setSaving(false);
     if (saved) props.onOpenChange(false);
   };
 
+  return { ...snapshot, textareaRef, submit };
+}
+
+/** What the editor offers to save for its snapshot and current drafts. */
+function annotationEditorSaveState(input: {
+  original: ThreadAnnotationModel | null;
+  draft: HideUntilDraft;
+  hasBody: boolean;
+  hideUntil: AnnotationEditorHideUntil | undefined;
+  now: number;
+}) {
+  const { original, draft, hasBody, hideUntil, now } = input;
+  const triggerEdit = hideUntil
+    ? annotationTriggerEdit(original?.hideUntil, draft, hideUntil.serverVersion, now)
+    : null;
+  return {
+    triggerInvalid: triggerEdit === null,
+    canSave: hideUntil ? canSaveAnnotationEdit(hasBody, original, triggerEdit) : hasBody,
+    willHide: draft.kind !== "none" && (triggerEdit === null || Boolean(triggerEdit.hideUntil)),
+    hideUntilField: original?.resolvedAt == null ? hideUntil : undefined,
+  };
+}
+
+function AnnotationEditorDescription(props: {
+  annotation: ThreadAnnotationModel | null;
+  /** Present only when the destination supports hiding, so its reveal can be summarized. */
+  threadRef: ScopedThreadRef | undefined;
+}) {
+  if (props.annotation?.hideUntil) {
+    return <ThreadAnnotationHiddenSince at={props.annotation.hideUntil.hiddenAt} />;
+  }
+  if (props.annotation?.reveal && props.threadRef) {
+    return (
+      <ThreadAnnotationRevealSummary reveal={props.annotation.reveal} threadRef={props.threadRef} />
+    );
+  }
+  return (
+    <T>
+      <Var>{"Markdown"}</Var> supports headings, lists, task lists, links, and tags.
+    </T>
+  );
+}
+
+function AnnotationEditorHeader(props: {
+  editing: boolean;
+  annotation: ThreadAnnotationModel | null;
+  threadRef: ScopedThreadRef | undefined;
+}) {
+  const gt = useGT();
+  return (
+    <DialogHeader>
+      <DialogTitle>{props.editing ? gt`Edit annotation` : gt`Annotate thread`}</DialogTitle>
+      <DialogDescription>
+        <AnnotationEditorDescription annotation={props.annotation} threadRef={props.threadRef} />
+      </DialogDescription>
+    </DialogHeader>
+  );
+}
+
+function isSubmitShortcut(event: KeyboardEvent) {
+  if (event.key !== "Enter") return false;
+  return event.metaKey || event.ctrlKey;
+}
+
+function AnnotationEditorTextarea({
+  textareaRef,
+  ...props
+}: {
+  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  defaultValue: string;
+  disabled: boolean;
+  /** The hide-until field shares the dialog, so the textarea is shorter. */
+  hideUntilAvailable: boolean;
+  hiding: boolean;
+  onHasBodyChange: (hasBody: boolean) => void;
+  onSubmit: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Textarea
+      ref={textareaRef}
+      defaultValue={props.defaultValue}
+      aria-label={gt`Thread annotation`}
+      autoFocus
+      className={
+        props.hideUntilAvailable
+          ? "[&_[data-slot=textarea]]:h-32 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
+          : "[&_[data-slot=textarea]]:h-52 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
+      }
+      disabled={props.disabled}
+      maxLength={THREAD_ANNOTATION_MAX_BODY_CHARS}
+      placeholder={
+        props.hideUntilAvailable && props.hiding
+          ? gt`Optional when hiding: why come back to it?`
+          : "# Follow up\n\n- [ ] Next step\n- #tag"
+      }
+      variant="code"
+      onChange={(event) => props.onHasBodyChange(event.target.value.trim().length > 0)}
+      onKeyDown={(event) => {
+        if (!isSubmitShortcut(event)) return;
+        event.preventDefault();
+        props.onSubmit();
+      }}
+    />
+  );
+}
+
+function AnnotationEditorSubmitLabel(props: {
+  editing: boolean;
+  saving: boolean;
+  willHide: boolean;
+}) {
+  const gt = useGT();
+  if (props.saving) return gt`Saving…`;
+  if (props.willHide) {
+    return (
+      <>
+        <EyeOffIcon aria-hidden className="size-4" />
+        <T>Hide thread</T>
+      </>
+    );
+  }
+  return props.editing ? gt({ context: "save the annotation" })`Save` : gt`Add annotation`;
+}
+
+function AnnotationEditorFooter(props: {
+  formId: string;
+  editing: boolean;
+  canSave: boolean;
+  saving: boolean;
+  willHide: boolean;
+  onCancel: () => void;
+}) {
+  return (
+    <DialogFooter>
+      <Button type="button" variant="ghost" onClick={props.onCancel}>
+        <T>Cancel</T>
+      </Button>
+      <Button disabled={!props.canSave || props.saving} form={props.formId} type="submit">
+        <AnnotationEditorSubmitLabel
+          editing={props.editing}
+          saving={props.saving}
+          willHide={props.willHide}
+        />
+      </Button>
+    </DialogFooter>
+  );
+}
+
+export function ThreadAnnotationEditorDialog(props: AnnotationEditorProps) {
+  const formId = useId();
+  const { original, draft, setDraft, hasBody, setHasBody, now, saving, textareaRef, submit } =
+    useAnnotationEditorSession(props);
+  const { hideUntil } = props;
+  const saveState = annotationEditorSaveState({ original, draft, hasBody, hideUntil, now });
+  const { hideUntilField } = saveState;
+  const editing = props.annotation !== null;
+
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
       <DialogPopup className="max-w-xl">
-        <DialogHeader>
-          <DialogTitle>{props.annotation ? gt`Edit annotation` : gt`Annotate thread`}</DialogTitle>
-          <DialogDescription>
-            {original?.hideUntil ? (
-              <ThreadAnnotationHiddenSince at={original.hideUntil.hiddenAt} />
-            ) : original?.reveal && props.hideUntil ? (
-              <ThreadAnnotationRevealSummary
-                reveal={original.reveal}
-                threadRef={props.hideUntil.threadRef}
-              />
-            ) : (
-              <T>
-                <Var>{"Markdown"}</Var> supports headings, lists, task lists, links, and tags.
-              </T>
-            )}
-          </DialogDescription>
-        </DialogHeader>
+        <AnnotationEditorHeader
+          annotation={original}
+          editing={editing}
+          threadRef={hideUntil?.threadRef}
+        />
         <DialogPanel scrollFade={false}>
-          <form id={formId} onSubmit={(event) => void submit(event)}>
-            <Textarea
-              ref={textareaRef}
-              defaultValue={originalBody}
-              aria-label={gt`Thread annotation`}
-              autoFocus
-              className={
-                hideUntilField
-                  ? "[&_[data-slot=textarea]]:h-32 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
-                  : "[&_[data-slot=textarea]]:h-52 [&_[data-slot=textarea]]:field-sizing-fixed [&_[data-slot=textarea]]:resize-none"
-              }
+          <form
+            id={formId}
+            onSubmit={(event) => {
+              event.preventDefault();
+              void submit();
+            }}
+          >
+            <AnnotationEditorTextarea
+              defaultValue={threadAnnotationAuthoredBody(original)}
               disabled={saving}
-              maxLength={THREAD_ANNOTATION_MAX_BODY_CHARS}
-              placeholder={
-                hideUntilField && draft.kind !== "none"
-                  ? gt`Optional when hiding: why come back to it?`
-                  : "# Follow up\n\n- [ ] Next step\n- #tag"
-              }
-              variant="code"
-              onChange={(event) => setHasBody(event.target.value.trim().length > 0)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                  event.preventDefault();
-                  void submit();
-                }
-              }}
+              hideUntilAvailable={hideUntilField !== undefined}
+              hiding={draft.kind !== "none"}
+              textareaRef={textareaRef}
+              onHasBodyChange={setHasBody}
+              onSubmit={() => void submit()}
             />
             {hideUntilField ? (
               <ThreadAnnotationHideUntilField
                 disabled={saving}
                 draft={draft}
-                invalid={triggerEdit === null}
+                invalid={saveState.triggerInvalid}
                 now={now}
                 serverVersion={hideUntilField.serverVersion}
                 threadRef={hideUntilField.threadRef}
@@ -221,25 +385,14 @@ export function ThreadAnnotationEditorDialog(props: {
             ) : null}
           </form>
         </DialogPanel>
-        <DialogFooter>
-          <Button type="button" variant="ghost" onClick={() => props.onOpenChange(false)}>
-            <T>Cancel</T>
-          </Button>
-          <Button disabled={!canSave || saving} form={formId} type="submit">
-            {saving ? (
-              gt`Saving…`
-            ) : willHide ? (
-              <>
-                <EyeOffIcon aria-hidden className="size-4" />
-                <T>Hide thread</T>
-              </>
-            ) : props.annotation ? (
-              gt({ context: "save the annotation" })`Save`
-            ) : (
-              gt`Add annotation`
-            )}
-          </Button>
-        </DialogFooter>
+        <AnnotationEditorFooter
+          canSave={saveState.canSave}
+          editing={editing}
+          formId={formId}
+          saving={saving}
+          willHide={saveState.willHide}
+          onCancel={() => props.onOpenChange(false)}
+        />
       </DialogPopup>
     </Dialog>
   );
@@ -258,6 +411,52 @@ function ThreadAnnotationTimestamp({ annotation }: { annotation: ThreadAnnotatio
   );
 }
 
+function visibleHideTrigger(annotation: ThreadAnnotationModel) {
+  return isThreadAnnotationHidden(annotation) ? annotation.hideUntil : undefined;
+}
+
+function AnnotationMarkdownBody(props: {
+  annotation: ThreadAnnotationModel;
+  body: string;
+  threadRef: ScopedThreadRef;
+  cwd: string | undefined;
+  compact: boolean | undefined;
+  /** A hide or reveal line sits above the body. */
+  belowStatusLine: boolean;
+  showTimestamp: boolean | undefined;
+  onBodyChange: ((body: string) => Promise<boolean>) | undefined;
+}) {
+  const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
+  const { body, onBodyChange } = props;
+  const onTaskListChange = onBodyChange
+    ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
+        const nextBody = setMarkdownTaskChecked(body, markerOffset, checked);
+        if (nextBody === body) return;
+        void onBodyChange(nextBody);
+      }
+    : undefined;
+
+  return (
+    <>
+      <ChatMarkdown
+        className={cn(
+          props.compact ? "thread-annotation-compact" : "text-sm text-warning-foreground",
+          props.belowStatusLine && "mt-2",
+        )}
+        cwd={props.cwd}
+        onTaskListChange={onTaskListChange}
+        parseRawHtml={false}
+        taskListDisabled={bodyChangePending}
+        text={body}
+        threadRef={props.threadRef}
+      />
+      {props.showTimestamp !== false ? (
+        <ThreadAnnotationTimestamp annotation={props.annotation} />
+      ) : null}
+    </>
+  );
+}
+
 export function ThreadAnnotationBody(props: {
   annotation: ThreadAnnotationModel;
   threadRef: ScopedThreadRef;
@@ -267,20 +466,9 @@ export function ThreadAnnotationBody(props: {
   showTimestamp?: boolean;
   onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
 }) {
-  const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
   const body = threadAnnotationAuthoredBody(props.annotation);
-  const trigger = isThreadAnnotationHidden(props.annotation)
-    ? props.annotation.hideUntil
-    : undefined;
+  const trigger = visibleHideTrigger(props.annotation);
   const reveal = props.annotation.resolvedAt === null ? props.annotation.reveal : undefined;
-
-  const onTaskListChange = props.onBodyChange
-    ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
-        const nextBody = setMarkdownTaskChecked(body, markerOffset, checked);
-        if (nextBody === body) return;
-        void props.onBodyChange!(nextBody);
-      }
-    : undefined;
 
   return (
     <div className={props.className}>
@@ -289,83 +477,112 @@ export function ThreadAnnotationBody(props: {
       ) : null}
       {reveal ? <ThreadAnnotationRevealLine reveal={reveal} threadRef={props.threadRef} /> : null}
       {body !== "" ? (
-        <ChatMarkdown
-          className={cn(
-            props.compact ? "thread-annotation-compact" : "text-sm text-warning-foreground",
-            (trigger || reveal) && "mt-2",
-          )}
+        <AnnotationMarkdownBody
+          annotation={props.annotation}
+          belowStatusLine={Boolean(trigger || reveal)}
+          body={body}
+          compact={props.compact}
           cwd={props.cwd}
-          onTaskListChange={onTaskListChange}
-          parseRawHtml={false}
-          taskListDisabled={bodyChangePending}
-          text={body}
+          onBodyChange={props.onBodyChange}
+          showTimestamp={props.showTimestamp}
           threadRef={props.threadRef}
         />
-      ) : null}
-      {body !== "" && props.showTimestamp !== false ? (
-        <ThreadAnnotationTimestamp annotation={props.annotation} />
       ) : null}
     </div>
   );
 }
 
-export function threadAnnotationBannerPresentation(
-  props: {
-    annotation: ThreadAnnotationModel;
-    threadRef: ScopedThreadRef;
-    cwd?: string | undefined;
-    expanded: boolean;
-    onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
-  },
-  resolve: MessageResolver = m,
-): Pick<ComposerBannerStackItem, "title" | "description" | "children"> {
-  const trigger = isThreadAnnotationHidden(props.annotation)
-    ? props.annotation.hideUntil
-    : undefined;
-  const reveal = props.annotation.reveal;
-  const bodySummary = threadAnnotationAuthoredBody(props.annotation)
+type ThreadAnnotationBannerProps = {
+  annotation: ThreadAnnotationModel;
+  threadRef: ScopedThreadRef;
+  cwd?: string | undefined;
+  expanded: boolean;
+  onBodyChange?: ((body: string) => Promise<boolean>) | undefined;
+};
+
+function annotationBodySummary(annotation: ThreadAnnotationModel) {
+  return threadAnnotationAuthoredBody(annotation)
     .split(/\r?\n/)
     .map((line) => line.trim())
     .find(Boolean)
     ?.replace(/^#{1,6}\s+/, "");
-  const collapsedWithAutoValidation =
-    !props.expanded && trigger?.kind === "checkpoints" && trigger.validateOnReveal === true;
-  return {
-    title: collapsedWithAutoValidation
-      ? resolve(msg("HIDDEN (AUTO-VALIDATION ON):"))
-      : trigger
-        ? resolve(msg("HIDDEN:"))
-        : resolve(msg("NOTE:")),
-    description:
-      props.expanded && (trigger || reveal) ? undefined : trigger ? (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate text-foreground/80">
-            <ThreadAnnotationHideSummary trigger={trigger} threadRef={props.threadRef} />
-          </span>
-          {bodySummary ? (
-            <>
-              <ComposerBanner.Separator />
-              <span className="min-w-0 truncate text-foreground/60">{bodySummary}</span>
-            </>
-          ) : null}
-        </span>
-      ) : reveal ? (
-        <span className="min-w-0 truncate text-foreground/80">
-          <ThreadAnnotationRevealSummary reveal={reveal} threadRef={props.threadRef} />
-        </span>
-      ) : props.expanded ? (
-        <ThreadAnnotationTimestamp annotation={props.annotation} />
-      ) : (
-        <span className="flex min-w-0 items-center gap-1">
-          <span className="min-w-0 truncate text-foreground/80">
-            {bodySummary ?? resolve(msg("Annotation"))}
-          </span>
+}
+
+function bannerTitle(
+  trigger: AnnotationHideTrigger | undefined,
+  expanded: boolean,
+  resolve: MessageResolver,
+) {
+  if (!trigger) return resolve(msg("NOTE:"));
+  const autoValidates = trigger.kind === "checkpoints" && trigger.validateOnReveal === true;
+  return !expanded && autoValidates
+    ? resolve(msg("HIDDEN (AUTO-VALIDATION ON):"))
+    : resolve(msg("HIDDEN:"));
+}
+
+function hiddenBannerDescription(
+  props: ThreadAnnotationBannerProps,
+  trigger: AnnotationHideTrigger,
+) {
+  const bodySummary = annotationBodySummary(props.annotation);
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 truncate text-foreground/80">
+        <ThreadAnnotationHideSummary trigger={trigger} threadRef={props.threadRef} />
+      </span>
+      {bodySummary ? (
+        <>
           <ComposerBanner.Separator />
-          <span className="shrink-0">
-            <ThreadAnnotationTimestamp annotation={props.annotation} />
-          </span>
-        </span>
-      ),
+          <span className="min-w-0 truncate text-foreground/60">{bodySummary}</span>
+        </>
+      ) : null}
+    </span>
+  );
+}
+
+function noteBannerDescription(props: ThreadAnnotationBannerProps, resolve: MessageResolver) {
+  if (props.expanded) return <ThreadAnnotationTimestamp annotation={props.annotation} />;
+  return (
+    <span className="flex min-w-0 items-center gap-1">
+      <span className="min-w-0 truncate text-foreground/80">
+        {annotationBodySummary(props.annotation) ?? resolve(msg("Annotation"))}
+      </span>
+      <ComposerBanner.Separator />
+      <span className="shrink-0">
+        <ThreadAnnotationTimestamp annotation={props.annotation} />
+      </span>
+    </span>
+  );
+}
+
+function bannerDescription(
+  props: ThreadAnnotationBannerProps,
+  trigger: AnnotationHideTrigger | undefined,
+  resolve: MessageResolver,
+) {
+  const reveal = props.annotation.reveal;
+  const hasStatusLine = Boolean(trigger || reveal);
+  // The expanded body already carries the hide or reveal line.
+  if (props.expanded && hasStatusLine) return undefined;
+  if (trigger) return hiddenBannerDescription(props, trigger);
+  if (reveal) {
+    return (
+      <span className="min-w-0 truncate text-foreground/80">
+        <ThreadAnnotationRevealSummary reveal={reveal} threadRef={props.threadRef} />
+      </span>
+    );
+  }
+  return noteBannerDescription(props, resolve);
+}
+
+export function threadAnnotationBannerPresentation(
+  props: ThreadAnnotationBannerProps,
+  resolve: MessageResolver = m,
+): Pick<ComposerBannerStackItem, "title" | "description" | "children"> {
+  const trigger = visibleHideTrigger(props.annotation);
+  return {
+    title: bannerTitle(trigger, props.expanded, resolve),
+    description: bannerDescription(props, trigger, resolve),
     children: props.expanded ? (
       <ComposerBanner.Body className="pe-1 pb-1">
         <ComposerBanner.Scroll className="max-h-48">
@@ -382,6 +599,55 @@ export function threadAnnotationBannerPresentation(
   };
 }
 
+const ANNOTATION_ACTION_LINK_CLASS =
+  "font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50";
+
+function AnnotationResolveToggle(props: {
+  annotation: ThreadAnnotationModel;
+  pending: boolean | undefined;
+  reopenBlocked: boolean;
+  reopenBlockedReasonId: string;
+  onResolve: () => void;
+  onReopen: () => void;
+}) {
+  const gt = useGT();
+  const resolved = Boolean(props.annotation.resolvedAt);
+  return (
+    <button
+      aria-describedby={props.reopenBlocked ? props.reopenBlockedReasonId : undefined}
+      className={`${ANNOTATION_ACTION_LINK_CLASS} disabled:hover:no-underline`}
+      disabled={props.pending || props.reopenBlocked}
+      type="button"
+      onClick={resolved ? props.onReopen : props.onResolve}
+    >
+      {resolved
+        ? gt({ context: "reopen the annotation" })`Reopen`
+        : gt({ context: "resolve the annotation" })`Resolve`}
+    </button>
+  );
+}
+
+function AnnotationExpandToggle(props: {
+  expanded: boolean | undefined;
+  pending: boolean | undefined;
+  onToggle: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <Button
+      aria-expanded={props.expanded === true}
+      aria-label={props.expanded ? gt`Collapse annotation` : gt`Expand annotation`}
+      disabled={props.pending}
+      size="icon-xs"
+      type="button"
+      variant="ghost-warning"
+      onClick={props.onToggle}
+    >
+      <ChevronDownIcon className={props.expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
+    </Button>
+  );
+}
+
 export function ThreadAnnotationActions(props: {
   annotation: ThreadAnnotationModel;
   onEdit: () => void;
@@ -395,14 +661,13 @@ export function ThreadAnnotationActions(props: {
   onToggleExpanded?: (() => void) | undefined;
   trailing?: ReactNode;
 }) {
-  const gt = useGT();
   const reopenBlockedReasonId = useId();
   const reopenBlocked = props.reopenBlocked === true && Boolean(props.annotation.resolvedAt);
   return (
     <>
       <div className="flex items-center gap-3 text-xs">
         <button
-          className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50"
+          className={ANNOTATION_ACTION_LINK_CLASS}
           disabled={props.pending}
           type="button"
           onClick={props.onEdit}
@@ -411,7 +676,7 @@ export function ThreadAnnotationActions(props: {
         </button>
         {props.onShowNow && isThreadAnnotationHidden(props.annotation) ? (
           <button
-            className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50"
+            className={ANNOTATION_ACTION_LINK_CLASS}
             disabled={props.pending}
             type="button"
             onClick={props.onShowNow}
@@ -419,29 +684,20 @@ export function ThreadAnnotationActions(props: {
             <T>Show now</T>
           </button>
         ) : null}
-        <button
-          aria-describedby={reopenBlocked ? reopenBlockedReasonId : undefined}
-          className="font-medium text-warning-foreground underline-offset-2 hover:underline disabled:opacity-50 disabled:hover:no-underline"
-          disabled={props.pending || reopenBlocked}
-          type="button"
-          onClick={props.annotation.resolvedAt ? props.onReopen : props.onResolve}
-        >
-          {props.annotation.resolvedAt
-            ? gt({ context: "reopen the annotation" })`Reopen`
-            : gt({ context: "resolve the annotation" })`Resolve`}
-        </button>
+        <AnnotationResolveToggle
+          annotation={props.annotation}
+          pending={props.pending}
+          reopenBlocked={reopenBlocked}
+          reopenBlockedReasonId={reopenBlockedReasonId}
+          onReopen={props.onReopen}
+          onResolve={props.onResolve}
+        />
         {props.onToggleExpanded ? (
-          <Button
-            aria-expanded={props.expanded === true}
-            aria-label={props.expanded ? gt`Collapse annotation` : gt`Expand annotation`}
-            disabled={props.pending}
-            size="icon-xs"
-            type="button"
-            variant="ghost-warning"
-            onClick={props.onToggleExpanded}
-          >
-            <ChevronDownIcon className={props.expanded ? "size-3.5" : "size-3.5 -rotate-90"} />
-          </Button>
+          <AnnotationExpandToggle
+            expanded={props.expanded}
+            pending={props.pending}
+            onToggle={props.onToggleExpanded}
+          />
         ) : null}
         {props.trailing}
       </div>
@@ -454,11 +710,21 @@ export function ThreadAnnotationActions(props: {
   );
 }
 
+function isActivationKey(key: string) {
+  return key === "Enter" || key === " ";
+}
+
+function keyboardFocusOnElementItself(event: FocusEvent<HTMLElement>) {
+  if (event.target !== event.currentTarget) return false;
+  return event.target.matches(":focus-visible");
+}
+
 /** Adds native hover handling to a navigation row that already owns keyboard activation. */
 export function ThreadAnnotationNavigationTrigger({
   annotationActive = true,
   ...props
 }: ComponentProps<typeof PopoverTrigger> & { annotationActive?: boolean }) {
+  const cardId = annotationActive ? props.id : undefined;
   return (
     <PopoverTrigger
       {...props}
@@ -471,25 +737,97 @@ export function ThreadAnnotationNavigationTrigger({
       onFocusCapture={(event) => {
         props.onFocusCapture?.(event);
         // Only keyboard focus on the row opens its card; nested controls retain their trigger.
-        if (
-          annotationActive &&
-          props.id &&
-          event.target === event.currentTarget &&
-          event.target.matches(":focus-visible")
-        ) {
-          props.handle?.open(props.id);
-        }
+        if (cardId && keyboardFocusOnElementItself(event)) props.handle?.open(cardId);
       }}
       onKeyDown={(event) => {
         props.onKeyDown?.(event);
-        if (event.key === "Enter" || event.key === " ") event.preventBaseUIHandler();
+        if (isActivationKey(event.key)) event.preventBaseUIHandler();
       }}
       onKeyUp={(event) => {
         props.onKeyUp?.(event);
-        if (event.key === "Enter" || event.key === " ") event.preventBaseUIHandler();
+        if (isActivationKey(event.key)) event.preventBaseUIHandler();
       }}
     />
   );
+}
+
+type HoverCardOpenChangeDetails = PopoverPrimitive.Root.ChangeEventDetails;
+
+function keyboardFocusWithinHoverCard(popup: HTMLElement | null, navigationTriggerId: string) {
+  const activeElement = document.activeElement;
+  if (!activeElement || activeElement === popup) return false;
+  if (!activeElement.matches(":focus-visible")) return false;
+  const navigationTrigger = document.getElementById(navigationTriggerId);
+  return Boolean(popup?.contains(activeElement) || navigationTrigger?.contains(activeElement));
+}
+
+function cancelsHoverCardOpenChange(
+  open: boolean,
+  details: HoverCardOpenChangeDetails,
+  popup: HTMLElement | null,
+  navigationTriggerId: string,
+) {
+  // The detached trigger is the navigation row. Clicking it must not pin the hover card.
+  if (details.reason === "trigger-press") return details.trigger?.id === navigationTriggerId;
+  if (open || details.reason !== "trigger-hover") return false;
+  return keyboardFocusWithinHoverCard(popup, navigationTriggerId);
+}
+
+function keyboardFocusEnteredDescendant(event: FocusEvent<HTMLElement>) {
+  if (event.currentTarget.contains(event.relatedTarget as Node | null)) return false;
+  if (event.target === event.currentTarget) return false;
+  return event.target.matches(":focus-visible");
+}
+
+function focusLeftHoverCard(event: FocusEvent<HTMLElement>, navigationTriggerId: string) {
+  const nextFocus = event.relatedTarget as Node | null;
+  const navigationTrigger = document.getElementById(navigationTriggerId);
+  // Base UI's hidden focus guards finish tab navigation and dismissal themselves.
+  if (nextFocus instanceof Element && nextFocus.getAttribute("aria-hidden") === "true") {
+    return false;
+  }
+  if (event.currentTarget.contains(nextFocus) || navigationTrigger?.contains(nextFocus)) {
+    return false;
+  }
+  // A focused card remains visible only while its row or popup is still hovered.
+  return !(event.currentTarget.matches(":hover") || navigationTrigger?.matches(":hover"));
+}
+
+function useAnnotationHoverCard(
+  handle: ReturnType<typeof PopoverCreateHandle>,
+  navigationTriggerId: string,
+) {
+  const popupRef = useRef<HTMLDivElement | null>(null);
+  const actionsRef = useRef<PopoverPrimitive.Root.Actions | null>(null);
+  const openedByHover = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the detached popover handle and its imperative mounted content when the annotation row unmounts
+  useEffect(() => {
+    // The detached row outlives annotations removed or resolved by another client.
+    const actions = actionsRef.current;
+    return () => {
+      handle.close();
+      actions?.unmount();
+    };
+  }, [handle]);
+  return {
+    popupRef,
+    actionsRef,
+    onOpenChange: (open: boolean, details: HoverCardOpenChangeDetails) => {
+      if (cancelsHoverCardOpenChange(open, details, popupRef.current, navigationTriggerId)) {
+        details.cancel();
+      }
+      if (!details.isCanceled) openedByHover.current = open && details.reason === "trigger-hover";
+    },
+    onFocusCapture: (event: FocusEvent<HTMLDivElement>) => {
+      // Keyboard interaction needs the popover's focus-out/Escape handling, unlike hover.
+      if (openedByHover.current && keyboardFocusEnteredDescendant(event)) {
+        handle.open(navigationTriggerId);
+      }
+    },
+    onBlurCapture: (event: FocusEvent<HTMLDivElement>) => {
+      if (focusLeftHoverCard(event, navigationTriggerId)) handle.close();
+    },
+  };
 }
 
 export function ThreadAnnotationHoverPopover(props: {
@@ -507,44 +845,10 @@ export function ThreadAnnotationHoverPopover(props: {
   onBodyChange: (body: string) => Promise<boolean>;
 }) {
   const bodyChangePending = useThreadAnnotationBodyPending(props.threadRef);
-  const popupRef = useRef<HTMLDivElement | null>(null);
-  const actionsRef = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const openedByHover = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- releases the detached popover handle and its imperative mounted content when the annotation row unmounts
-  useEffect(() => {
-    // The detached row outlives annotations removed or resolved by another client.
-    const actions = actionsRef.current;
-    return () => {
-      props.handle.close();
-      actions?.unmount();
-    };
-  }, [props.handle]);
+  const { popupRef, actionsRef, onOpenChange, onFocusCapture, onBlurCapture } =
+    useAnnotationHoverCard(props.handle, props.navigationTriggerId);
   return (
-    <Popover
-      actionsRef={actionsRef}
-      handle={props.handle}
-      onOpenChange={(open, details) => {
-        // The detached trigger is the navigation row. Clicking it must not pin the hover card.
-        if (
-          details.reason === "trigger-press" &&
-          details.trigger?.id === props.navigationTriggerId
-        ) {
-          details.cancel();
-        }
-        const navigationTrigger = document.getElementById(props.navigationTriggerId);
-        const activeElement = document.activeElement;
-        if (
-          !open &&
-          details.reason === "trigger-hover" &&
-          activeElement !== popupRef.current &&
-          activeElement?.matches(":focus-visible") &&
-          (popupRef.current?.contains(activeElement) || navigationTrigger?.contains(activeElement))
-        ) {
-          details.cancel();
-        }
-        if (!details.isCanceled) openedByHover.current = open && details.reason === "trigger-hover";
-      }}
-    >
+    <Popover actionsRef={actionsRef} handle={props.handle} onOpenChange={onOpenChange}>
       <PopoverPopup
         ref={popupRef}
         align="start"
@@ -556,31 +860,8 @@ export function ThreadAnnotationHoverPopover(props: {
         side="right"
         tooltipStyle
         padding="none"
-        onFocusCapture={(event) => {
-          if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
-          // Keyboard interaction needs the popover's focus-out/Escape handling, unlike hover.
-          if (
-            openedByHover.current &&
-            event.target !== event.currentTarget &&
-            event.target.matches(":focus-visible")
-          ) {
-            props.handle.open(props.navigationTriggerId);
-          }
-        }}
-        onBlurCapture={(event) => {
-          const nextFocus = event.relatedTarget as Node | null;
-          const navigationTrigger = document.getElementById(props.navigationTriggerId);
-          // Base UI's hidden focus guards finish tab navigation and dismissal themselves.
-          if (nextFocus instanceof Element && nextFocus.getAttribute("aria-hidden") === "true") {
-            return;
-          }
-          if (event.currentTarget.contains(nextFocus) || navigationTrigger?.contains(nextFocus)) {
-            return;
-          }
-          // A focused card remains visible only while its row or popup is still hovered.
-          if (event.currentTarget.matches(":hover") || navigationTrigger?.matches(":hover")) return;
-          props.handle.close();
-        }}
+        onFocusCapture={onFocusCapture}
+        onBlurCapture={onBlurCapture}
       >
         <div className="flex min-h-0 min-w-0 w-80 max-h-(--available-height) max-w-80 flex-col">
           <div className="flex min-h-0 flex-col">{props.threadDetails}</div>
