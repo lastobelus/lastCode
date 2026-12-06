@@ -179,8 +179,26 @@ function normalizeRouteLine(value: string | null): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-function defaultViewMode(kinds: WorkspaceFileKinds): FileViewMode {
+function resolveFileViewMode(input: {
+  readonly kinds: WorkspaceFileKinds;
+  readonly relativePath: string | null;
+  readonly override: { readonly path: string; readonly mode: FileViewMode } | null;
+  readonly targetLine: number | null;
+}): FileViewMode {
+  const { kinds } = input;
+  if (kinds.isPreviewOnly) return "preview";
+  if (!kinds.canPreview) return "source";
+  if (input.relativePath !== null && input.override?.path === input.relativePath) {
+    return input.override.mode;
+  }
+  // A link to a line of a table opens its source so the line is visible.
+  if (input.targetLine !== null && kinds.delimiter !== null) return "source";
   return kinds.isAssetPreview || kinds.delimiter !== null ? "preview" : "source";
+}
+
+function selectedFileSegments(cwd: string | null, directoryPath: string | null, path: string) {
+  const targetPath = directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
+  return fileRoutePathSegments(resolveWorkspaceRelativeFilePath(cwd, targetPath) ?? targetPath);
 }
 
 // Android numbered rows are separate text views, so a long-press opens the whole file as one
@@ -457,6 +475,131 @@ function FilesToolbarBottomFade() {
   );
 }
 
+type GT = ReturnType<typeof useGT>;
+
+/** The loading or unavailable screen shown until files can be read from a workspace. */
+function fileAccessBlocker(
+  gt: GT,
+  input: {
+    readonly canRead: boolean;
+    readonly isPending: boolean;
+    readonly error: string | null;
+    readonly cwd: string | null;
+    readonly onBack: () => void;
+  },
+): ReactNode | null {
+  if (!input.canRead) {
+    if (input.isPending) {
+      return (
+        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />
+      );
+    }
+    return (
+      <FilesUnavailable
+        detail={input.error ?? gt`This connection cannot read host files.`}
+        onBack={input.onBack}
+      />
+    );
+  }
+  return input.cwd === null ? <FilesUnavailable onBack={input.onBack} /> : null;
+}
+
+type FileScreenGate =
+  | { readonly ready: false; readonly screen: ReactNode }
+  | {
+      readonly ready: true;
+      readonly environmentId: EnvironmentId;
+      readonly cwd: string;
+      readonly relativePath: string;
+    };
+
+function fileScreenGate(
+  gt: GT,
+  input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly threadPending: boolean;
+    readonly canRead: boolean;
+    readonly isPending: boolean;
+    readonly error: string | null;
+    readonly cwd: string | null;
+    readonly relativePath: string | null;
+    readonly metadataPending: boolean;
+    readonly onBack: () => void;
+  },
+): FileScreenGate {
+  const opening = () => (
+    <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />
+  );
+  const { environmentId, cwd, relativePath } = input;
+  if (environmentId === null || input.threadPending) return { ready: false, screen: opening() };
+  const blocker = fileAccessBlocker(gt, input);
+  if (blocker !== null || cwd === null) return { ready: false, screen: blocker };
+  if (relativePath === null) {
+    return {
+      ready: false,
+      screen: (
+        <FilesUnavailable
+          title={gt`File unavailable`}
+          detail={gt`This file path is invalid.`}
+          onBack={input.onBack}
+        />
+      ),
+    };
+  }
+  if (input.metadataPending) return { ready: false, screen: opening() };
+  return { ready: true, environmentId, cwd, relativePath };
+}
+
+function WorkspaceTreeView(props: {
+  readonly className: string;
+  readonly title: string;
+  readonly treeKey: string;
+  readonly searchQuery: string;
+  readonly onSearchQueryChange: (query: string) => void;
+  readonly entriesQuery: ReturnType<typeof useFileTreeEntries>;
+  readonly onBack: () => void;
+  readonly onSelectFile: (path: string) => void;
+  readonly onPreviewFile?: (path: string) => void;
+}) {
+  const { entriesQuery } = props;
+  return (
+    <View className={props.className}>
+      <FilesBrowserHeader
+        projectName={props.title}
+        searchQuery={props.searchQuery}
+        onSearchQueryChange={props.onSearchQueryChange}
+        onRefresh={entriesQuery.refresh}
+        onBack={props.onBack}
+      />
+      <ScreenContent>
+        <FileTreeBrowser
+          key={props.treeKey}
+          revealSelection={entriesQuery.revealSelection}
+          expandedPaths={entriesQuery.expandedPaths}
+          setExpandedPaths={entriesQuery.setExpandedPaths}
+          entries={entriesQuery.entries}
+          loadingDirectories={entriesQuery.loadingDirectories}
+          onLoadDirectory={entriesQuery.loadDirectory}
+          error={entriesQuery.error}
+          isPending={entriesQuery.isPending}
+          isRefreshing={entriesQuery.isRefreshing}
+          searchQuery={props.searchQuery}
+          searchResultPaths={entriesQuery.searchResultPaths}
+          searchTruncated={entriesQuery.searchTruncated}
+          selectedPath={entriesQuery.selectedPath}
+          {...(props.onPreviewFile === undefined ? {} : { onPreviewFile: props.onPreviewFile })}
+          onRefresh={entriesQuery.refresh}
+          onSelectFile={(path) => {
+            entriesQuery.selectPath(path);
+            props.onSelectFile(path);
+          }}
+        />
+        <FilesToolbarBottomFade />
+      </ScreenContent>
+    </View>
+  );
+}
+
 export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
@@ -542,37 +685,17 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       theme: highlightTheme,
     });
   };
-  if (environmentId === null || (threadId !== null && selectedThread === null)) {
-    if (hasFileInspector) {
-      return (
-        <ThreadRouteScreen
-          onReturnToThread={handleReturnToThread}
-          renderInspector={renderInspector}
-          route={props.route}
-        />
-      );
-    }
-    return <LoadingScreen message={gt`Opening files...`} messagePlacement="above-spinner" />;
-  }
-
-  if (!canReadFiles) {
-    if (fileAccess.isPending) {
-      return (
-        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />
-      );
-    }
-    return (
-      <FilesUnavailable
-        detail={fileAccess.error ?? gt`This connection cannot read host files.`}
-        onBack={handleReturnToThread}
-      />
-    );
-  }
-  if (cwd === null) {
-    return <FilesUnavailable onBack={handleReturnToThread} />;
-  }
-
-  if (hasFileInspector) {
+  const opening = environmentId === null || (threadId !== null && selectedThread === null);
+  const blocker = opening
+    ? null
+    : fileAccessBlocker(gt, {
+        canRead: canReadFiles,
+        isPending: fileAccess.isPending,
+        error: fileAccess.error,
+        cwd,
+        onBack: handleReturnToThread,
+      });
+  if (hasFileInspector && blocker === null) {
     return (
       <ThreadRouteScreen
         onReturnToThread={handleReturnToThread}
@@ -581,42 +704,23 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       />
     );
   }
+  if (opening) {
+    return <LoadingScreen message={gt`Opening files...`} messagePlacement="above-spinner" />;
+  }
+  if (blocker !== null) return blocker;
 
   return (
-    <View className="flex-1">
-      <FilesBrowserHeader
-        projectName={projectName}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        onRefresh={entriesQuery.refresh}
-        onBack={handleReturnToThread}
-      />
-      <ScreenContent>
-        <FileTreeBrowser
-          key={JSON.stringify([environmentId, cwd])}
-          revealSelection={entriesQuery.revealSelection}
-          expandedPaths={entriesQuery.expandedPaths}
-          setExpandedPaths={entriesQuery.setExpandedPaths}
-          entries={entriesQuery.entries}
-          loadingDirectories={entriesQuery.loadingDirectories}
-          onLoadDirectory={entriesQuery.loadDirectory}
-          error={entriesQuery.error}
-          isPending={entriesQuery.isPending}
-          isRefreshing={entriesQuery.isRefreshing}
-          searchQuery={searchQuery}
-          searchResultPaths={entriesQuery.searchResultPaths}
-          searchTruncated={entriesQuery.searchTruncated}
-          selectedPath={entriesQuery.selectedPath}
-          onPreviewFile={handlePreviewFile}
-          onRefresh={entriesQuery.refresh}
-          onSelectFile={(path) => {
-            entriesQuery.selectPath(path);
-            handleSelectFile(path);
-          }}
-        />
-        <FilesToolbarBottomFade />
-      </ScreenContent>
-    </View>
+    <WorkspaceTreeView
+      className="flex-1"
+      title={projectName}
+      treeKey={JSON.stringify([environmentId, cwd])}
+      searchQuery={searchQuery}
+      onSearchQueryChange={setSearchQuery}
+      entriesQuery={entriesQuery}
+      onBack={handleReturnToThread}
+      onSelectFile={handleSelectFile}
+      onPreviewFile={handlePreviewFile}
+    />
   );
 }
 
@@ -654,17 +758,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
   const kinds = workspaceFileKinds(relativePath);
-  const activeMode =
-    relativePath !== null && modeOverride?.path === relativePath
-      ? modeOverride.mode
-      : targetLine !== null && kinds.delimiter !== null
-        ? "source"
-        : defaultViewMode(kinds);
-  const resolvedActiveMode = kinds.isPreviewOnly
-    ? "preview"
-    : kinds.canPreview
-      ? activeMode
-      : "source";
+  const resolvedActiveMode = resolveFileViewMode({
+    kinds,
+    relativePath,
+    override: modeOverride,
+    targetLine,
+  });
   // Metadata is needed only to distinguish directories; file contents can load concurrently.
   const needsFileContents = needsWorkspaceFileContents({
     relativePath,
@@ -702,11 +801,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const selectingText = canSelectText && textSelectionPath === relativePath;
 
   const handleSelectFile = (path: string) => {
-    const targetPath =
-      directoryPath === null ? path : resolveWorkspaceFilePath(directoryPath, path);
-    const segments = fileRoutePathSegments(
-      resolveWorkspaceRelativeFilePath(cwd, targetPath) ?? targetPath,
-    );
+    const segments = selectedFileSegments(cwd, directoryPath, path);
     // A draft has no thread. `ThreadFile` would stringify null and then wait forever for a
     // thread to resolve, so a draft stays on its own route and carries its workspace along.
     if (threadId === null) {
@@ -798,83 +893,34 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     handleReturnToThread();
   };
 
-  if (environmentId === null || (threadId !== null && selectedThread === null)) {
-    return withInspector(
-      <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />,
-    );
-  }
-
-  if (!canReadFiles && !canReadLinkedFile) {
-    if (fileAccess.isPending) {
-      return withInspector(
-        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />,
-      );
-    }
-    return withInspector(
-      <FilesUnavailable
-        detail={fileAccess.error ?? gt`This connection cannot read host files.`}
-        onBack={handleBack}
-      />,
-    );
-  }
-  if (cwd === null) {
-    return withInspector(<FilesUnavailable onBack={handleBack} />);
-  }
-
-  if (relativePath === null) {
-    return withInspector(
-      <FilesUnavailable
-        title={gt`File unavailable`}
-        detail={gt`This file path is invalid.`}
-        onBack={handleBack}
-      />,
-    );
-  }
-
-  if (metadataPending) {
-    return withInspector(
-      <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />,
-    );
-  }
+  const gate = fileScreenGate(gt, {
+    environmentId,
+    threadPending: threadId !== null && selectedThread === null,
+    canRead: canReadFiles || canReadLinkedFile,
+    isPending: fileAccess.isPending,
+    error: fileAccess.error,
+    cwd,
+    relativePath,
+    metadataPending,
+    onBack: handleBack,
+  });
+  if (!gate.ready) return withInspector(gate.screen);
   if (directoryPath !== null) {
     return withInspector(
-      <View className="flex-1 bg-sheet">
-        <FilesBrowserHeader
-          projectName={directoryPath}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onRefresh={entriesQuery.refresh}
-          onBack={handleBack}
-        />
-        <ScreenContent>
-          <FileTreeBrowser
-            key={JSON.stringify([environmentId, directoryPath])}
-            revealSelection={entriesQuery.revealSelection}
-            expandedPaths={entriesQuery.expandedPaths}
-            setExpandedPaths={entriesQuery.setExpandedPaths}
-            entries={entriesQuery.entries}
-            loadingDirectories={entriesQuery.loadingDirectories}
-            onLoadDirectory={entriesQuery.loadDirectory}
-            error={entriesQuery.error}
-            isPending={entriesQuery.isPending}
-            isRefreshing={entriesQuery.isRefreshing}
-            searchQuery={searchQuery}
-            searchResultPaths={entriesQuery.searchResultPaths}
-            searchTruncated={entriesQuery.searchTruncated}
-            selectedPath={entriesQuery.selectedPath}
-            onRefresh={entriesQuery.refresh}
-            onSelectFile={(path) => {
-              entriesQuery.selectPath(path);
-              handleSelectFile(path);
-            }}
-          />
-          <FilesToolbarBottomFade />
-        </ScreenContent>
-      </View>,
+      <WorkspaceTreeView
+        className="flex-1 bg-sheet"
+        title={directoryPath}
+        treeKey={JSON.stringify([environmentId, directoryPath])}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        entriesQuery={entriesQuery}
+        onBack={handleBack}
+        onSelectFile={handleSelectFile}
+      />,
     );
   }
 
-  const displayedPath = fileText.resolvedPath ?? relativePath;
+  const displayedPath = fileText.resolvedPath ?? gate.relativePath;
   const headerSubtitle = fileHeaderSubtitle(projectName, displayedPath);
 
   return withInspector(
@@ -892,8 +938,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         <FileContent
           key={JSON.stringify([environmentId, cwd, relativePath, preview.revision])}
           activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
+          cwd={gate.cwd}
+          environmentId={gate.environmentId}
           preview={preview}
           fileContents={fileContents}
           fileError={fileText.error}

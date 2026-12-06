@@ -4,7 +4,13 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 
 const { harness, stub } = vi.hoisted(() => ({
-  harness: { appBars: [] as Array<{ menus?: Array<{ items: Array<{ id: string }> }> }> },
+  harness: {
+    appBars: [] as Array<{
+      menus?: Array<{
+        items: Array<{ id: string; items?: Array<{ id: string; selected?: boolean }> }>;
+      }>;
+    }>,
+  },
   stub: () => null,
 }));
 
@@ -116,20 +122,36 @@ vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: stub }));
 
 import { ThreadFileScreen } from "./ThreadFilesRouteScreen";
 
-function fileMenuIds(path: readonly string[]) {
+function renderFileMenu(path: readonly string[], line?: string) {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   harness.appBars.length = 0;
   try {
-    const route = { params: { environmentId: "env", threadId: "thread", path: [...path] } };
+    const route = {
+      params: {
+        environmentId: "env",
+        threadId: "thread",
+        path: [...path],
+        ...(line === undefined ? {} : { line }),
+      },
+    };
     const props = { route } as unknown as Parameters<typeof ThreadFileScreen>[0];
     act(() => root.render(<ThreadFileScreen {...props} />));
-    return harness.appBars.at(-1)?.menus?.[0]?.items.map((item) => item.id) ?? [];
+    return harness.appBars.at(-1)?.menus?.[0]?.items ?? [];
   } finally {
     act(() => root.unmount());
     container.remove();
   }
+}
+
+function fileMenuIds(path: readonly string[]) {
+  return renderFileMenu(path).map((item) => item.id);
+}
+
+function selectedMode(path: readonly string[], line?: string) {
+  const modes = renderFileMenu(path, line).find((item) => item.id === "modes");
+  return modes?.items?.find((item) => item.selected)?.id ?? null;
 }
 
 it("offers Open PDF for a workspace PDF with # in its name", () => {
@@ -150,4 +172,13 @@ it.each([
   [["song.mp3"], ["copy-path", "refresh"]],
 ])("lists the file menu for %j in order", (path, expected) => {
   expect(fileMenuIds(path)).toEqual(expected);
+});
+
+it.each([
+  [["README.md"], undefined, "source"],
+  [["data.csv"], undefined, "preview"],
+  [["data.csv"], "3", "source"],
+  [["page.html"], "3", "preview"],
+])("opens %j at line %s in %s mode", (path, line, expected) => {
+  expect(selectedMode(path, line)).toBe(expected);
 });
