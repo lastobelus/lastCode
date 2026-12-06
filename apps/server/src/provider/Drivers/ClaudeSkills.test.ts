@@ -31,6 +31,8 @@ const writeSkill = Effect.fn(function* (
   yield* fs.writeFileString(path.join(skillDir, "SKILL.md"), contents);
 });
 
+const namedSkill = (name: string) => ["---", `name: ${name}`, "---", "", "# Body"].join("\n");
+
 const writePluginManifest = Effect.fn(function* (
   pluginDir: string,
   manifest: Record<string, unknown>,
@@ -98,11 +100,7 @@ const discoverUserSkills = Effect.fn(function* (
   const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
   const configDir = path.join(tempDir, "claude-home");
   for (const [directoryName, name] of Object.entries(frontmatterNameByDirectory)) {
-    yield* writeSkill(
-      path.join(configDir, "skills"),
-      directoryName,
-      ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
-    );
+    yield* writeSkill(path.join(configDir, "skills"), directoryName, namedSkill(name));
   }
   yield* writeSettings(configDir, settingsJson);
   return yield* discoverClaudeSkills({ homePath: configDir });
@@ -1236,11 +1234,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const workspace = path.join(tempDir, "workspace");
 
       for (const name of ["kept", "off-by-user", "off-by-project"]) {
-        yield* writeSkill(
-          path.join(configDir, "skills"),
-          name,
-          ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
-        );
+        yield* writeSkill(path.join(configDir, "skills"), name, namedSkill(name));
       }
 
       yield* writeSettings(
@@ -1323,11 +1317,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const workspace = path.join(repo, "packages", "app");
 
       for (const name of ["root-off", "root-off-cwd-on", "cwd-off-root-on"]) {
-        yield* writeSkill(
-          path.join(configDir, "skills"),
-          name,
-          ["---", `name: ${name}`, "---", "", "# Body"].join("\n"),
-        );
+        yield* writeSkill(path.join(configDir, "skills"), name, namedSkill(name));
       }
       yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
       yield* fs.makeDirectory(path.join(repo, ".claude"), { recursive: true });
@@ -1369,11 +1359,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const parent = path.join(tempDir, "not-a-repo");
       const workspace = path.join(parent, "workspace");
 
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "kept",
-        ["---", "name: kept", "---", "", "# Body"].join("\n"),
-      );
+      yield* writeSkill(path.join(configDir, "skills"), "kept", namedSkill("kept"));
       yield* fs.makeDirectory(path.join(parent, ".claude"), { recursive: true });
       yield* fs.makeDirectory(workspace, { recursive: true });
       yield* fs.writeFileString(
