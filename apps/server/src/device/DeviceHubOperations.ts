@@ -95,6 +95,84 @@ const errorHead = (error: string) => {
 const vendorPrefix = (platform: DevicePlatform) =>
   platform === "ios" ? "/vendor/serve-sim" : "/vendor/serve-emu";
 
+const nonEmptyLines = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+type HubError = { readonly message: string; readonly error?: string | undefined };
+
+// CoreSimulator can retain deleted devices; their optional usage timestamps are absent.
+const isDeletedSimulatorPlistError = (error: HubError) =>
+  error.message.startsWith("[apple-utils] Failed to read CoreSimulator plist at ") &&
+  /\/CoreSimulator\/Devices\/[^/]+\/device\.plist:$/.test(error.message) &&
+  /(?:^Error:\s*ENOENT:|\bcode:\s*['"]ENOENT['"])/.test(error.error ?? "");
+
+const isExpectedHubError = (
+  error: HubError,
+  tooling: { readonly androidAvailable: boolean; readonly avdsAvailable: boolean },
+) =>
+  // The host summary already explains a missing Android SDK; the hub's failed probes are noise.
+  (!tooling.androidAvailable && error.message.startsWith("[android-utils] ")) ||
+  // Without emulator tooling, avdmanager is expected to be missing.
+  (!tooling.avdsAvailable && error.message.startsWith(AVDMANAGER_LIST_FAILED)) ||
+  isDeletedSimulatorPlistError(error);
+
+const hubErrorDetail = (error: HubError) => {
+  const head = errorHead(error.error ?? "");
+  return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
+};
+
+const unlistedAvds = (devices: ReadonlyArray<HostDevice>, avdNames: ReadonlyArray<string>) =>
+  [...new Set(avdNames)]
+    .filter(
+      (name) => !devices.some((device) => device.platform === "android" && device.name === name),
+    )
+    .map((name): HostDevice => ({
+      id: name,
+      name,
+      platform: "android",
+      version: "Android",
+      booted: false,
+      physical: false,
+    }));
+
+const parseGetprop = (stdout: string) =>
+  new Map(
+    stdout.split(/\r?\n/).flatMap((line) => {
+      const match = GETPROP_LINE.exec(line.trim());
+      return match ? [[match[1]!, match[2]!] as const] : [];
+    }),
+  );
+
+const isEmulatorProps = (props: ReadonlyMap<string, string>) =>
+  props.get("ro.kernel.qemu") === "1" || props.get("ro.boot.qemu") === "1";
+
+const physicalAndroidName = (serial: string, props: ReadonlyMap<string, string>) => {
+  const model = props.get("ro.product.model");
+  return model ? [props.get("ro.product.manufacturer"), model].filter(Boolean).join(" ") : serial;
+};
+
+const androidVersion = (release: string | undefined) =>
+  release ? `Android ${/^\d+$/.test(release) ? `${release}.0` : release}` : "Android";
+
+const adbHostDevice = (
+  serial: string,
+  props: ReadonlyMap<string, string>,
+  avdName: string | undefined,
+): HostDevice => {
+  const emulator = isEmulatorProps(props);
+  return {
+    id: serial,
+    name: emulator ? (avdName ?? serial) : physicalAndroidName(serial, props),
+    platform: "android",
+    version: androidVersion(props.get("ro.build.version.release")),
+    booted: true,
+    physical: !emulator,
+  };
+};
+
 /** Device operations for a host that runs expo-device-hub at `origin`. */
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
@@ -165,37 +243,13 @@ export const makeDeviceHubOperations = (options: {
       .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
     return yield* Effect.forEach(serials, (serial) =>
       Effect.gen(function* () {
-        const getprop = yield* run("adb", ["-s", serial, "shell", "getprop"]);
-        const props = new Map(
-          getprop.stdout.split(/\r?\n/).flatMap((line) => {
-            const match = GETPROP_LINE.exec(line.trim());
-            return match ? [[match[1]!, match[2]!] as const] : [];
-          }),
-        );
-        const emulator = props.get("ro.kernel.qemu") === "1" || props.get("ro.boot.qemu") === "1";
-        const avdName = emulator
-          ? (yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout
-              .split(/\r?\n/)
-              .map((line) => line.trim())
-              .find((line) => line && line !== "OK" && !line.startsWith("KO"))
+        const props = parseGetprop((yield* run("adb", ["-s", serial, "shell", "getprop"])).stdout);
+        const avdName = isEmulatorProps(props)
+          ? nonEmptyLines((yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout).find(
+              (line) => line !== "OK" && !line.startsWith("KO"),
+            )
           : undefined;
-        const model = props.get("ro.product.model");
-        const manufacturer = props.get("ro.product.manufacturer");
-        const release = props.get("ro.build.version.release");
-        return {
-          id: serial,
-          name: emulator
-            ? (avdName ?? serial)
-            : model
-              ? [manufacturer, model].filter(Boolean).join(" ")
-              : serial,
-          platform: "android",
-          version: release
-            ? `Android ${/^\d+$/.test(release) ? `${release}.0` : release}`
-            : "Android",
-          booted: true,
-          physical: !emulator,
-        } satisfies HostDevice;
+        return adbHostDevice(serial, props, avdName);
       }),
     );
   });
@@ -226,34 +280,20 @@ export const makeDeviceHubOperations = (options: {
     const androidAvailable = yield* options.platformAvailable("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
-    const warnings = hubList.errors?.filter(
-      (error) =>
-        // The host summary already explains a missing Android SDK; the hub's failed probes are noise.
-        !(!androidAvailable && error.message.startsWith("[android-utils] ")) &&
-        // Without emulator tooling, avdmanager is expected to be missing.
-        !(!avdsAvailable && error.message.startsWith(AVDMANAGER_LIST_FAILED)) &&
-        // CoreSimulator can retain deleted devices; their optional usage timestamps are absent.
-        !(
-          error.message.startsWith("[apple-utils] Failed to read CoreSimulator plist at ") &&
-          /\/CoreSimulator\/Devices\/[^/]+\/device\.plist:$/.test(error.message) &&
-          /(?:^Error:\s*ENOENT:|\bcode:\s*['"]ENOENT['"])/.test(error.error ?? "")
-        ),
-    );
-    const details =
-      warnings?.map((error) => {
-        const head = errorHead(error.error ?? "");
-        return boundDiagnostics(head ? `${error.message} ${head}` : error.message);
-      }) ?? [];
+    const details = (hubList.errors ?? [])
+      .filter((error) => !isExpectedHubError(error, { androidAvailable, avdsAvailable }))
+      .map(hubErrorDetail);
     let androidDiscoveryIncomplete = false;
-    if (androidAvailable) {
-      if (hubList.errors?.some((error) => error.message.startsWith(AVDMANAGER_LIST_FAILED))) {
-        const adbDevices = yield* listAdbDevices;
-        if (adbDevices === undefined) {
-          androidDiscoveryIncomplete = true;
-          details.push("Could not list Android devices (adb devices -l).");
-        } else {
-          devices.push(...adbDevices);
-        }
+    const avdmanagerFailed = (hubList.errors ?? []).some((error) =>
+      error.message.startsWith(AVDMANAGER_LIST_FAILED),
+    );
+    if (androidAvailable && avdmanagerFailed) {
+      const adbDevices = yield* listAdbDevices;
+      if (adbDevices === undefined) {
+        androidDiscoveryIncomplete = true;
+        details.push("Could not list Android devices (adb devices -l).");
+      } else {
+        devices.push(...adbDevices);
       }
     }
     if (includeAvailableAvds && avdsAvailable) {
@@ -265,21 +305,7 @@ export const makeDeviceHubOperations = (options: {
           `Could not list Android virtual devices (emulator -list-avds, exit code ${avds.code}). Discovered devices remain available.`,
         );
       }
-      for (const name of (avds.code === 0 ? avds.stdout : "")
-        .split(/\r?\n/)
-        .map((line) => line.trim())
-        .filter(Boolean)) {
-        if (!devices.some((device) => device.platform === "android" && device.name === name)) {
-          devices.push({
-            id: name,
-            name,
-            platform: "android",
-            version: "Android",
-            booted: false,
-            physical: false,
-          });
-        }
-      }
+      devices.push(...unlistedAvds(devices, nonEmptyLines(avds.code === 0 ? avds.stdout : "")));
     }
     const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
