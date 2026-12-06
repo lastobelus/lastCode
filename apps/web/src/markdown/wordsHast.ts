@@ -197,36 +197,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       continue;
     }
     const inSvg = svgDepth > 0 || tagName === "svg";
-    if (!inSvg && tagName === "li") {
-      for (let index = stack.length - 1; index > 0; index--) {
-        const openTag = (stack[index] as Element).tagName;
-        if (openTag === "li") {
-          stack.length = index;
-          break;
-        }
-        if (LIST_ITEM_SCOPE.has(openTag)) break;
-      }
-    }
-    if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
-      const paragraph = openParagraph(stack);
-      if (paragraph > 0) stack.length = paragraph;
-    }
+    if (!inSvg) closeImpliedElements(stack, tagName);
     const element: Element = {
       type: "element",
       tagName: inSvg ? match[2]! : tagName,
       properties: properties(match[3], inSvg),
       children: [],
     };
-    const sourcepos = element.properties.dataSourcepos;
-    if (typeof sourcepos === "string") {
-      delete element.properties.dataSourcepos;
-      const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
-      element.position = {
-        start: { line: 1, column: start! + 1, offset: start! },
-        end: { line: 1, column: end! + 1, offset: end! },
-      };
-      positioned.push(element);
-    }
+    if (takeSourcePosition(element, offsetOf)) positioned.push(element);
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
@@ -294,6 +272,37 @@ function parse(markdown: string, options: RenderOptions): Root {
     if (claimed.get(key)! > (generated.get(key) ?? 0)) delete node.position;
   }
   return root;
+}
+
+/** Pops what an HTML parser closes before an HTML start tag: an open `<li>` for `<li>`, and `<p>`. */
+function closeImpliedElements(stack: Array<Root | Element>, tagName: string) {
+  if (tagName === "li") {
+    for (let index = stack.length - 1; index > 0; index--) {
+      const openTag = (stack[index] as Element).tagName;
+      if (openTag === "li") {
+        stack.length = index;
+        break;
+      }
+      if (LIST_ITEM_SCOPE.has(openTag)) break;
+    }
+  }
+  if (CLOSES_PARAGRAPH.has(tagName)) {
+    const paragraph = openParagraph(stack);
+    if (paragraph > 0) stack.length = paragraph;
+  }
+}
+
+/** Moves Words' `data-sourcepos` byte range into the element's position; true when it had one. */
+function takeSourcePosition(element: Element, offsetOf: (byte: number) => number): boolean {
+  const sourcepos = element.properties.dataSourcepos;
+  if (typeof sourcepos !== "string") return false;
+  delete element.properties.dataSourcepos;
+  const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
+  element.position = {
+    start: { line: 1, column: start! + 1, offset: start! },
+    end: { line: 1, column: end! + 1, offset: end! },
+  };
+  return true;
 }
 
 /** The stack index of the `<p>` an HTML parser would close, or -1 when none is in scope. */
