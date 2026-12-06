@@ -70,18 +70,19 @@ const writeInstalledPlugins = Effect.fn(function* (
   );
 });
 
-const writeSettings = Effect.fn(function* (
-  claudeDir: string,
-  settings: string | Record<string, unknown>,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  yield* fs.makeDirectory(claudeDir, { recursive: true });
-  yield* fs.writeFileString(
-    path.join(claudeDir, "settings.json"),
-    typeof settings === "string" ? settings : JSON.stringify(settings),
-  );
-});
+const settingsWriter = (fileName: string) =>
+  Effect.fn(function* (claudeDir: string, settings: string | Record<string, unknown>) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    yield* fs.makeDirectory(claudeDir, { recursive: true });
+    yield* fs.writeFileString(
+      path.join(claudeDir, fileName),
+      typeof settings === "string" ? settings : JSON.stringify(settings),
+    );
+  });
+
+const writeSettings = settingsWriter("settings.json");
+const writeLocalSettings = settingsWriter("settings.local.json");
 
 // `programDir` stands in for the Windows Program Files or ProgramData folder.
 const writeManagedSettings = Effect.fn(function* (programDir: string, settingsJson: string) {
@@ -438,16 +439,16 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       assert.deepEqual(yield* discoverSkillLocations({ homePath: configDir }, nestedWorkspace), [
         ["plugin:review", "project", path.join(projectInstall, "skills", "review", "SKILL.md")],
       ]);
-      yield* fs.writeFileString(
-        path.join(workspace, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(workspace, ".claude"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":false},"skillOverrides":{"invalid":"bogus"}}',
       );
       assert.deepEqual(
         yield* discoverClaudeSkills({ homePath: configDir }, workspace),
         projectSettings,
       );
-      yield* fs.writeFileString(
-        path.join(workspace, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(workspace, ".claude"),
         '{"enabledPlugins":{"plugin@shop":true,"local@shop":true}}',
       );
       const localSettings = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
@@ -466,8 +467,8 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         yield* discoverClaudeSkills({ homePath: configDir }, aliasedWorkspace),
         localSettings,
       );
-      yield* fs.writeFileString(
-        path.join(workspace, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(workspace, ".claude"),
         '{"enabledPlugins":{"local@shop":["^1.0.0"]}}',
       );
       assert.deepEqual(yield* discoverClaudeSkills({ homePath: configDir }, workspace), []);
@@ -789,10 +790,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       };
       const names = discoverSkillNames({ homePath: configDir }, workspace, environment);
       assert.deepEqual(yield* names, ["pstack:poteto-mode"]);
-      yield* fs.writeFileString(
-        path.join(workspace, ".claude", "settings.local.json"),
-        '{"syncClaudeAiPlugins":false}',
-      );
+      yield* writeLocalSettings(path.join(workspace, ".claude"), '{"syncClaudeAiPlugins":false}');
       assert.deepEqual(yield* names, []);
     }),
   );
@@ -1312,20 +1310,18 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
         yield* writeSkill(path.join(configDir, "skills"), name, namedSkill(name));
       }
       yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
-      yield* fs.makeDirectory(path.join(repo, ".claude"), { recursive: true });
-      yield* fs.makeDirectory(path.join(workspace, ".claude"), { recursive: true });
       // The CLI ignores the root's plain settings.json from a nested cwd.
       yield* writeSettings(
         path.join(repo, ".claude"),
         '{ "skillOverrides": { "cwd-off-root-on": "off" } }',
       );
       // The root local file outranks the workspace local file, as in the CLI.
-      yield* fs.writeFileString(
-        path.join(repo, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(repo, ".claude"),
         '{ "skillOverrides": { "root-off": "off", "root-off-cwd-on": "off", "cwd-off-root-on": "on" } }',
       );
-      yield* fs.writeFileString(
-        path.join(workspace, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(workspace, ".claude"),
         '{ "skillOverrides": { "root-off-cwd-on": "on", "cwd-off-root-on": "off" } }',
       );
 
@@ -1352,10 +1348,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const workspace = path.join(parent, "workspace");
 
       yield* writeSkill(path.join(configDir, "skills"), "kept", namedSkill("kept"));
-      yield* fs.makeDirectory(path.join(parent, ".claude"), { recursive: true });
       yield* fs.makeDirectory(workspace, { recursive: true });
-      yield* fs.writeFileString(
-        path.join(parent, ".claude", "settings.local.json"),
+      yield* writeLocalSettings(
+        path.join(parent, ".claude"),
         '{ "skillOverrides": { "kept": "off" } }',
       );
 
