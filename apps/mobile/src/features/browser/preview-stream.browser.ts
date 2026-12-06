@@ -701,7 +701,8 @@ export function start(configuration: PreviewStreamConfiguration) {
     });
   // Called after each paint. A frame drawn before the player attached is lost, so retry.
   const sendPictureInPictureFrame = () => {
-    if (video && (video.readyState === HTMLMediaElement.HAVE_NOTHING || pictureInPictureActive())) {
+    if (!video) return;
+    if (video.readyState === HTMLMediaElement.HAVE_NOTHING || pictureInPictureActive()) {
       track?.requestFrame();
     }
   };
