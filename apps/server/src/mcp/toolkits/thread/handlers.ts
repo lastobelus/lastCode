@@ -546,6 +546,30 @@ const groupThreads: ThreadHandlers["t3_thread_group"] = McpToolAccess.writesThre
     }),
 );
 
+const submitOutput: ThreadHandlers["t3_submit_output"] = McpToolAccess.actsAsCaller((input) =>
+  Effect.gen(function* () {
+    const { scope, threads } = yield* readCaller();
+    if (scope.thread === undefined) return yield* unavailable();
+    return yield* threads
+      .submitRunOutput({
+        threadId: scope.thread.threadId,
+        commandId: yield* newCommandId(),
+        json: input.json,
+      })
+      .pipe(
+        Effect.mapError((error) =>
+          error._tag === "ThreadManagementRunOutputRejectedError"
+            ? new OrchestratorMcpFailure({
+                code: "invalid_request",
+                // The agent wrote the value, so it is told what in it did not fit.
+                message: rejectionText(error),
+              })
+            : unavailable(),
+        ),
+      );
+  }),
+);
+
 const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandlers => ({
   t3_thread_group: groupThreads,
   t3_thread_recover: writesThread((input) =>
@@ -606,29 +630,7 @@ const handlers = (archive: LinkedArchiveTools.LinkedArchiveTools): ThreadHandler
   t3_thread_transfer: transferThread,
   t3_thread_configure: configureThread,
   t3_pending_request: pendingRequest,
-  t3_submit_output: McpToolAccess.actsAsCaller((input) =>
-    Effect.gen(function* () {
-      const { scope, threads } = yield* readCaller();
-      if (scope.thread === undefined) return yield* unavailable();
-      return yield* threads
-        .submitRunOutput({
-          threadId: scope.thread.threadId,
-          commandId: yield* newCommandId(),
-          json: input.json,
-        })
-        .pipe(
-          Effect.mapError((error) =>
-            error._tag === "ThreadManagementRunOutputRejectedError"
-              ? new OrchestratorMcpFailure({
-                  code: "invalid_request",
-                  // The agent wrote the value, so it is told what in it did not fit.
-                  message: rejectionText(error),
-                })
-              : unavailable(),
-          ),
-        );
-    }),
-  ),
+  t3_submit_output: submitOutput,
   t3_thread_archive_family: writesThread((input) =>
     Effect.gen(function* () {
       const context = yield* readArchiveThread(input.threadId);
