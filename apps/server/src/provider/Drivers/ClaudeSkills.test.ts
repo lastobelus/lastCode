@@ -28,12 +28,17 @@ const skillEnablement = (
   skills: ReadonlyArray<{ readonly name: string; readonly enabled: boolean }>,
 ) => skills.map((skill) => [skill.name, skill.enabled]);
 
-const makeClaudeHome = Effect.gen(function* () {
+const makeTempDir = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
-  return { fs, path, tempDir, configDir: path.join(tempDir, "claude-home") };
+  return { fs, path, tempDir };
 });
+
+const makeClaudeHome = Effect.map(makeTempDir, (fixture) => ({
+  ...fixture,
+  configDir: fixture.path.join(fixture.tempDir, "claude-home"),
+}));
 
 const writeSkill = Effect.fn(function* (
   skillsDir: string,
@@ -577,9 +582,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("publishes and dispatches canonical plugin folder names regardless of aliases", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { path, tempDir: configDir } = yield* makeTempDir;
       const plugin = path.join(configDir, "plugins", "installed");
       yield* writeSkill(path.join(plugin, "skills"), "review", "---\nname: review-alias\n---\n");
       yield* writeSkill(path.join(plugin, "skills"), "alias", "---\nname: dot.alias\n---\n");
@@ -608,9 +611,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("uses the native cache root, root-skill fallback and manifest path boundaries", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { fs, path, tempDir: workspace } = yield* makeTempDir;
       const configDir = path.join(workspace, "config");
       const pluginsDir = path.join(workspace, "plugin-cache");
       const plugin = path.join(pluginsDir, "installed");
@@ -639,9 +640,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers skills from the current account's claude.ai synced plugins", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { fs, path, tempDir: configDir } = yield* makeTempDir;
       const synced = path.join(configDir, "plugins", "synced");
       const organization = "11111111-2222-4333-8444-555555555555";
       const account = "66666666-7777-4888-9999-aaaaaaaaaaaa";
@@ -696,9 +695,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("gives a synced namespace to an installed plugin, then the first synced row", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const configDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { fs, path, tempDir: configDir } = yield* makeTempDir;
       const bucketName = "11111111-2222-4333-8444-555555555555_unbound";
       const synced = path.join(configDir, "plugins", "synced");
       const bucket = path.join(synced, bucketName);
@@ -793,9 +790,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers inline plugins from CLAUDE_CODE_PLUGIN_DIRS over installed namesakes", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { path, tempDir: workspace } = yield* makeTempDir;
       const configDir = path.join(workspace, "config");
       const named = path.join(workspace, "named");
       const unnamed = path.join(workspace, "unnamed");
@@ -862,9 +857,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers inline plugins from --plugin-dir launch args", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { path, tempDir: workspace } = yield* makeTempDir;
       const configDir = path.join(workspace, "config");
       const named = path.join(workspace, "named");
       yield* writePluginManifest(named, { name: "acme" });
@@ -1139,9 +1132,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("honors CLAUDE_CONFIG_DIR from the environment when homePath is unset", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { path, tempDir } = yield* makeTempDir;
       const environmentConfigDir = path.join(tempDir, "env-config");
 
       yield* writeSkill(
@@ -1171,9 +1162,7 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("resolves a relative CLAUDE_CONFIG_DIR against the workspace cwd", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-" });
+      const { fs, path, tempDir } = yield* makeTempDir;
       const workspace = path.join(tempDir, "workspace");
       yield* fs.makeDirectory(workspace, { recursive: true });
 
