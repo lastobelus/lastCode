@@ -121,6 +121,18 @@ function settleViewCommand(command: Promise<void> | undefined): void {
   command?.catch(() => undefined);
 }
 
+function resolveNativeTextMetrics(
+  textStyle: ComposerEditorProps["textStyle"],
+  regularFontFamily: string,
+) {
+  const { fontFamily, fontSize, lineHeight } = StyleSheet.flatten(textStyle) ?? {};
+  return {
+    fontFamily: typeof fontFamily === "string" ? fontFamily : regularFontFamily,
+    fontSize: typeof fontSize === "number" ? fontSize : MOBILE_TYPOGRAPHY.body.fontSize,
+    lineHeight: typeof lineHeight === "number" ? lineHeight : MOBILE_TYPOGRAPHY.body.lineHeight,
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -319,8 +331,7 @@ export function ComposerEditor({
     ...createNativeComposerTheme(theme),
     selection: Platform.OS === "android" || systemColorsActive ? theme["--color-focus"] : null,
   });
-  const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
-  const regularFontFamily = fontFamilies.regular;
+  const textMetrics = resolveNativeTextMetrics(textStyle, fontFamilies.regular);
   return (
     <TextInputWrapper onPaste={handlePaste} style={[{ minHeight: 0 }, style]}>
       <NativeView
@@ -329,21 +340,9 @@ export function ComposerEditor({
         clipboardFragment={props.clipboardFragment ?? ""}
         themeJson={themeJson}
         placeholder={props.placeholder ?? ""}
-        fontFamily={
-          typeof resolvedTextStyle.fontFamily === "string"
-            ? resolvedTextStyle.fontFamily
-            : regularFontFamily
-        }
-        fontSize={
-          typeof resolvedTextStyle.fontSize === "number"
-            ? resolvedTextStyle.fontSize
-            : MOBILE_TYPOGRAPHY.body.fontSize
-        }
-        lineHeight={
-          typeof resolvedTextStyle.lineHeight === "number"
-            ? resolvedTextStyle.lineHeight
-            : MOBILE_TYPOGRAPHY.body.lineHeight
-        }
+        fontFamily={textMetrics.fontFamily}
+        fontSize={textMetrics.fontSize}
+        lineHeight={textMetrics.lineHeight}
         contentInsetVertical={contentInsetVertical}
         singleLineCentered={props.singleLineCentered ?? false}
         editable={props.editable ?? true}
