@@ -252,6 +252,33 @@ function nativeSubmitHandler(
   };
 }
 
+interface NativeControlledRevisionInput {
+  readonly value: string;
+  readonly selection: ComposerEditorSelection | null;
+  readonly mostRecentEventCount: number;
+  readonly snapshots: ReadonlyArray<ComposerNativeEventSnapshot>;
+  readonly resetPending: boolean;
+}
+
+function resolveNativeControlledRevision(input: NativeControlledRevisionInput) {
+  const { value, selection, mostRecentEventCount, snapshots } = input;
+  // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
+  const controlledEventCount = input.resetPending
+    ? mostRecentEventCount
+    : resolveComposerControlledEventCount(value, selection, mostRecentEventCount, snapshots);
+  const acknowledgesLatestNativeEvent = isComposerNativeEcho(
+    value,
+    selection,
+    mostRecentEventCount,
+    snapshots,
+  );
+  return {
+    controlledEventCount,
+    acknowledgesLatestNativeEvent,
+    isNativeEcho: controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent,
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -337,28 +364,19 @@ export function ComposerEditor({
   // stale caret or stale text mid-typing.
   /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
   const resetGeneration = readResetGeneration();
-  // Native restarts its revision at a reset's stamp, so stamp it at the latest acknowledged event.
-  const controlledEventCount =
-    resetGeneration > nativeResetGenerationRef.current
-      ? mostRecentEventCount
-      : resolveComposerControlledEventCount(
-          props.value,
-          selection ?? null,
-          mostRecentEventCount,
-          nativeEventSnapshotsRef.current,
-        );
-  const acknowledgesLatestNativeEvent = isComposerNativeEcho(
-    props.value,
-    selection ?? null,
-    mostRecentEventCount,
-    nativeEventSnapshotsRef.current,
-  );
+  const controlledSelection = selection ?? null;
+  const { controlledEventCount, acknowledgesLatestNativeEvent, isNativeEcho } =
+    resolveNativeControlledRevision({
+      value: props.value,
+      selection: controlledSelection,
+      mostRecentEventCount,
+      snapshots: nativeEventSnapshotsRef.current,
+      resetPending: resetGeneration > nativeResetGenerationRef.current,
+    });
   /* oxlint-enable react/refs */
-  const isNativeEcho =
-    controlledEventCount === mostRecentEventCount && acknowledgesLatestNativeEvent;
   const controlledDocumentJson = JSON.stringify({
     value: props.value,
-    selection: isNativeEcho ? null : (selection ?? null),
+    selection: isNativeEcho ? null : controlledSelection,
     tokensJson,
     mostRecentEventCount: controlledEventCount,
     isNativeEcho,
