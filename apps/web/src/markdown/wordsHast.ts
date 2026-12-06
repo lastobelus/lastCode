@@ -751,36 +751,41 @@ function mathPlaceholder(svg: Element, walk: Walk): Element {
   return { type: "element", tagName: "span", properties: { id: key }, children: [] };
 }
 
-function transformAnchor(anchor: Element) {
+const footnoteHref = (href: unknown) => `#user-content-${String(href).slice(1)}`;
+
+/** remark-rehype's footnote markup, before rehype-sanitize prefixes ids again; false for other links. */
+function transformFootnoteAnchor(anchor: Element): boolean {
   const props = anchor.properties;
-  // remark-rehype's footnote markup, before rehype-sanitize prefixes ids again.
   if (props.dataFootnoteRef !== undefined) {
-    props.href = `#user-content-${String(props.href).slice(1)}`;
+    props.href = footnoteHref(props.href);
     props.id = `user-content-${String(props.id)}`;
     props.ariaDescribedBy = ["footnote-label"];
-    return;
+    return true;
   }
-  if (props.dataFootnoteBackref !== undefined) {
-    anchor.properties = {
-      href: `#user-content-${String(props.href).slice(1)}`,
-      dataFootnoteBackref: "",
-      ariaLabel: props.ariaLabel,
-      className: ["data-footnote-backref"],
-    };
-    return;
-  }
-  const href = props.href;
-  if (typeof href !== "string") return;
+  if (props.dataFootnoteBackref === undefined) return false;
+  anchor.properties = {
+    href: footnoteHref(props.href),
+    dataFootnoteBackref: "",
+    ariaLabel: props.ariaLabel,
+    className: ["data-footnote-backref"],
+  };
+  return true;
+}
+
+/** A link destination as the chat's remark pipeline wrote it; `markdown` when Words parsed it. */
+function chatHref(href: string, markdown: boolean): string {
   const path = windowsPath(href);
-  if (path) {
-    props.href = `file:///${path.replaceAll("\\", "/")}`;
-    return;
-  }
+  if (path) return `file:///${path.replaceAll("\\", "/")}`;
   // The sanitizer treats the first colon in a filename position as a URL scheme.
-  const target = anchor.position && /^[^/\\?#]*:/.test(href) ? parseMarkdownFileLink(href) : null;
-  props.href = normalizeUri(
-    target && !/[\\/]/.test(target.path) ? href.replaceAll(":", "%3A") : href,
-  );
+  const target = markdown && /^[^/\\?#]*:/.test(href) ? parseMarkdownFileLink(href) : null;
+  return normalizeUri(target && !/[\\/]/.test(target.path) ? href.replaceAll(":", "%3A") : href);
+}
+
+function transformAnchor(anchor: Element) {
+  if (transformFootnoteAnchor(anchor)) return;
+  const { href } = anchor.properties;
+  if (typeof href === "string")
+    anchor.properties.href = chatHref(href, anchor.position !== undefined);
 }
 
 function transformFootnotesSection(section: Element) {
