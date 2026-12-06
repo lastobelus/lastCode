@@ -1173,6 +1173,155 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
+type SourceRange = readonly [start: number, end: number];
+
+/** The source ranges of the code blocks in `tree`. */
+function codeRanges(tree: Root): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  const visit = (node: Root | Element) => {
+    for (const child of node.children) {
+      if (child.type !== "element") continue;
+      if (child.tagName === "pre" && child.position) {
+        ranges.push([child.position.start.offset!, child.position.end.offset!]);
+      } else visit(child);
+    }
+  };
+  visit(tree);
+  return ranges;
+}
+
+/** A line's offset in the message and in the rewritten source, and how much longer it got. */
+interface LineOffset {
+  readonly original: number;
+  readonly source: number;
+  readonly length: number;
+  readonly delta: number;
+}
+
+/** What every pass of insightSource shares. */
+interface InsightPass {
+  readonly code: readonly SourceRange[];
+  readonly nonce: string;
+  readonly anywhere: RegExp;
+  /** Openings an earlier pass found opened no quote, which later passes leave as text. */
+  readonly skipped: Set<number>;
+}
+
+const lineText = (line: string) => line.replace(/[\r\n]+$/u, "");
+
+/** The text of the blockquote's first paragraph, when it starts with text. */
+function quoteFirstText(node: Element): Text | undefined {
+  const paragraph = node.tagName === "blockquote" ? node.children.find(isElementNode) : undefined;
+  const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
+  return first?.type === "text" ? first : undefined;
+}
+
+/** Each insight marker in `tree`'s text, and whether it starts a quote's first paragraph. */
+function insightMarkers(
+  tree: Root,
+  anywhere: RegExp,
+): Array<{ line: number; opensQuote: boolean }> {
+  const markers: Array<{ line: number; opensQuote: boolean }> = [];
+  const visit = (node: Root | Element, quoteStart: Text | undefined) => {
+    for (const child of node.children) {
+      if (child.type === "text") {
+        for (const found of child.value.matchAll(anywhere)) {
+          markers.push({
+            line: Number(found[1]),
+            opensQuote: child === quoteStart && found.index === 0,
+          });
+        }
+      } else if (child.type === "element") visit(child, quoteFirstText(child) ?? quoteStart);
+    }
+  };
+  visit(tree, undefined);
+  return markers;
+}
+
+/** One pass that rewrites each insight block as a quote opening with its line's numbered marker. */
+class InsightQuoting {
+  readonly offsets: LineOffset[] = [];
+  /** The lines that opened an insight. */
+  readonly opened = new Set<number>();
+  readonly #pass: InsightPass;
+  #original = 0;
+  #rewritten = 0;
+  #indent: string | undefined;
+
+  constructor(pass: InsightPass) {
+    this.#pass = pass;
+  }
+
+  quote(lines: readonly string[]): string {
+    return lines.map((line, lineIndex) => this.#line(line, lineIndex)).join("");
+  }
+
+  /** Skips each opening that started no quote in `tree`; true when one is newly skipped. */
+  skipUnopened(tree: Root): boolean {
+    const unopened = new Set(this.opened);
+    let stranded = false;
+    for (const { line, opensQuote } of insightMarkers(tree, this.#pass.anywhere)) {
+      if (opensQuote) unopened.delete(line);
+      else {
+        this.#pass.skipped.add(line);
+        stranded = true;
+      }
+    }
+    // A marker the parser dropped, as in an HTML comment, opened no quote.
+    for (const line of unopened) this.#pass.skipped.add(line);
+    return stranded || unopened.size > 0;
+  }
+
+  #line(line: string, lineIndex: number): string {
+    const inCode = this.#pass.code.some(
+      ([start, end]) => this.#original >= start && this.#original < end,
+    );
+    const output =
+      this.#indent === undefined
+        ? this.#opening(line, lineIndex, inCode)
+        : this.#inside(line, inCode);
+    this.offsets.push({
+      original: this.#original,
+      source: this.#rewritten,
+      length: line.length,
+      delta: output.length - line.length,
+    });
+    this.#original += line.length;
+    this.#rewritten += output.length;
+    return output;
+  }
+
+  #opening(line: string, lineIndex: number, inCode: boolean): string {
+    if (inCode || this.#pass.skipped.has(lineIndex)) return line;
+    const value = lineText(line);
+    const opening = INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^﻿/u, "") : value);
+    if (!opening) return line;
+    this.#indent = opening[1] ?? "";
+    this.opened.add(lineIndex);
+    return `> [!T3-INSIGHT-${this.#pass.nonce}-${lineIndex}]${line.slice(value.length)}`;
+  }
+
+  #inside(line: string, inCode: boolean): string {
+    const value = lineText(line);
+    if (inCode || INSIGHT_CLOSING.exec(value)?.[1] !== this.#indent) return `> ${line}`;
+    this.#indent = undefined;
+    return line.slice(value.length);
+  }
+}
+
+/** The offset in the message for `offset` in the rewritten source. */
+function originalOffset(offsets: readonly LineOffset[], offset: number): number {
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >>> 1;
+    if (offsets[mid]!.source <= offset) low = mid;
+    else high = mid - 1;
+  }
+  const line = offsets[low]!;
+  return line.original + Math.min(Math.max(offset - line.source - line.delta, 0), line.length);
+}
+
 /**
  * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
  * at the same indentation closes; the end of the text closes one that never does. Lines in code
@@ -1181,106 +1330,26 @@ interface InsightSource {
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const code: Array<readonly [number, number]> = [];
-  const findCode = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "pre" && child.position) {
-        code.push([child.position.start.offset!, child.position.end.offset!]);
-      } else findCode(child);
-    }
-  };
-  findCode(parse(text, options));
   const nonce = Math.random().toString(36).slice(2);
+  const pass: InsightPass = {
+    code: codeRanges(parse(text, options)),
+    nonce,
+    anywhere: new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g"),
+    skipped: new Set(),
+  };
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
-  const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
   const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
-  const skipped = new Set<number>();
   for (;;) {
-    const unopened = new Set<number>();
-    // Each line's offset in the message and in the source, and how much longer it got.
-    const offsets: Array<{ original: number; source: number; length: number; delta: number }> = [];
-    let original = 0;
-    let rewritten = 0;
-    let opened = 0;
-    let indent: string | undefined;
-    const source = lines
-      .map((line, lineIndex) => {
-        const value = line.replace(/[\r\n]+$/u, "");
-        const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
-        let output = line;
-        if (indent === undefined) {
-          const opening = inCode
-            ? null
-            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
-          if (opening && !skipped.has(lineIndex)) {
-            indent = opening[1] ?? "";
-            opened++;
-            unopened.add(lineIndex);
-            output = `> [!T3-INSIGHT-${nonce}-${lineIndex}]${ending}`;
-          }
-        } else {
-          const closing = inCode ? null : INSIGHT_CLOSING.exec(value);
-          if (closing && closing[1] === indent) {
-            indent = undefined;
-            output = ending;
-          } else output = `> ${line}`;
-        }
-        offsets.push({
-          original,
-          source: rewritten,
-          length: line.length,
-          delta: output.length - line.length,
-        });
-        original += line.length;
-        rewritten += output.length;
-        return output;
-      })
-      .join("");
-    if (opened === 0) return null;
+    const quoting = new InsightQuoting(pass);
+    const source = quoting.quote(lines);
+    if (quoting.opened.size === 0) return null;
     const tree = parse(source, options);
-    let stranded = false;
-    const visit = (node: Root | Element, quoteStart: Text | undefined) => {
-      for (const child of node.children) {
-        if (child.type === "text") {
-          for (const found of child.value.matchAll(anywhere)) {
-            if (child === quoteStart && found.index === 0) {
-              unopened.delete(Number(found[1]));
-              continue;
-            }
-            skipped.add(Number(found[1]));
-            stranded = true;
-          }
-        } else if (child.type === "element") {
-          const paragraph =
-            child.tagName === "blockquote" ? child.children.find(isElementNode) : undefined;
-          const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
-          visit(child, first?.type === "text" ? first : quoteStart);
-        }
-      }
-    };
-    visit(tree, undefined);
-    // A marker the parser dropped, as in an HTML comment, opened no quote.
-    for (const lineIndex of unopened) skipped.add(lineIndex);
-    if (stranded || unopened.size > 0) continue;
+    if (quoting.skipUnopened(tree)) continue;
     return {
       source,
       tree,
       marker,
-      toOriginal: (offset) => {
-        let low = 0;
-        let high = offsets.length - 1;
-        while (low < high) {
-          const mid = (low + high + 1) >>> 1;
-          if (offsets[mid]!.source <= offset) low = mid;
-          else high = mid - 1;
-        }
-        const line = offsets[low]!;
-        return (
-          line.original + Math.min(Math.max(offset - line.source - line.delta, 0), line.length)
-        );
-      },
+      toOriginal: (offset) => originalOffset(quoting.offsets, offset),
     };
   }
 }
