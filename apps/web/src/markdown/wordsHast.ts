@@ -661,37 +661,54 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
-function linkText(value: string, walk: Walk): ElementContent[] | null {
-  let parts: ElementContent[] = [];
+/** A link to put in place of `length` characters of text at `index`. */
+interface TextLink {
+  readonly index: number;
+  readonly length: number;
+  readonly link: Element;
+}
+
+/** `value` with each of `links`, which come in order without overlapping, in place of its text. */
+function spliceLinks(value: string, links: readonly TextLink[]): ElementContent[] {
+  const parts: ElementContent[] = [];
   let offset = 0;
-  for (const { index, path } of absoluteFilePathMatches(value)) {
+  for (const { index, length, link } of links) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    parts.push(link(path, path));
-    offset = index + path.length;
+    parts.push(link);
+    offset = index + length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
+  return parts;
+}
+
+/** A change request's references in a text part, linked. */
+function autolinkPart(
+  part: ElementContent,
+  autolinks: (text: string) => ReadonlyArray<ReferenceAutolink>,
+): ElementContent[] {
+  if (part.type !== "text") return [part];
+  const found = autolinks(part.value);
+  if (found.length === 0) return [part];
+  return spliceLinks(
+    part.value,
+    found.map((reference) => ({
+      index: reference.index,
+      length: reference.text.length,
+      link: link(reference.url, reference.label, { dataPullRequestAutolink: reference.kind }),
+    })),
+  );
+}
+
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+function linkText(value: string, walk: Walk): ElementContent[] | null {
+  const paths = absoluteFilePathMatches(value).map(({ index, path }) => ({
+    index,
+    length: path.length,
+    link: link(path, path),
+  }));
+  let parts = spliceLinks(value, paths);
   const autolinks = walk.options.extensions.changeRequest?.autolinks;
-  if (autolinks) {
-    parts = parts.flatMap((part) => {
-      if (part.type !== "text") return [part];
-      const found = autolinks(part.value);
-      if (found.length === 0) return [part];
-      const linked: ElementContent[] = [];
-      let start = 0;
-      for (const reference of found) {
-        if (start < reference.index) {
-          linked.push({ type: "text", value: part.value.slice(start, reference.index) });
-        }
-        linked.push(
-          link(reference.url, reference.label, { dataPullRequestAutolink: reference.kind }),
-        );
-        start = reference.index + reference.text.length;
-      }
-      if (start < part.value.length) linked.push({ type: "text", value: part.value.slice(start) });
-      return linked;
-    });
-  }
+  if (autolinks) parts = parts.flatMap((part) => autolinkPart(part, autolinks));
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 
