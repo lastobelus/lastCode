@@ -210,7 +210,7 @@ function FileSourceSurface(props: ComponentProps<typeof SourceFileSurface>) {
   );
 }
 
-function FileContent(props: {
+interface FileContentProps {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
@@ -224,31 +224,41 @@ function FileContent(props: {
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
   readonly onRefresh?: () => Promise<void> | void;
+}
+
+function FileContent(props: FileContentProps) {
+  const kinds = workspaceFileKinds(props.relativePath);
+  const showsAsset =
+    kinds.isPreviewOnly || (props.activeMode === "preview" && (kinds.isImage || kinds.isBrowser));
+  if (!showsAsset) return <FileTextContent {...props} kinds={kinds} />;
+  if (props.preview.failure !== null) {
+    return (
+      <WorkspaceFilePreviewError
+        environmentId={props.environmentId}
+        reason={props.preview.failure}
+        onRetry={props.preview.retry}
+      />
+    );
+  }
+  return (
+    <FileAssetPreview kinds={kinds} relativePath={props.relativePath} preview={props.preview} />
+  );
+}
+
+function FileAssetPreview(props: {
+  readonly kinds: WorkspaceFileKinds;
+  readonly relativePath: string;
+  readonly preview: WorkspaceFilePreview;
 }) {
   const gt = useGT();
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
   const thumbnailInstanceId = useId();
-  const barOverlap = useContentTopInset();
-  const reservedHeaderInset = props.truncated ? barOverlap : 0;
-  const kinds = workspaceFileKinds(props.relativePath);
-  const needsAssetUrl =
-    kinds.isPreviewOnly || (props.activeMode === "preview" && (kinds.isImage || kinds.isBrowser));
-
-  const { preview } = props;
-  if (needsAssetUrl && preview.failure !== null) {
-    return (
-      <WorkspaceFilePreviewError
-        environmentId={props.environmentId}
-        reason={preview.failure}
-        onRetry={preview.retry}
-      />
-    );
-  }
-
+  const { kinds, preview } = props;
+  const name = basename(props.relativePath);
   if (kinds.isVideo) {
     return (
       <WorkspaceFileVideoPreview
-        name={basename(props.relativePath)}
+        name={name}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
         uri={preview.uri}
         source={preview.videoSource}
@@ -256,7 +266,6 @@ function FileContent(props: {
       />
     );
   }
-
   if (kinds.isAudio) {
     return preview.uri === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
@@ -264,27 +273,22 @@ function FileContent(props: {
       <AudioFilePreview uri={preview.uri} onRetry={preview.retry} />
     );
   }
-
-  if (kinds.isEpub)
-    return <EpubFilePreview uri={preview.uri} name={basename(props.relativePath)} />;
-
-  if (props.activeMode === "preview" && kinds.isImage) {
-    if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={preview.uri} />;
-    }
+  if (kinds.isEpub) return <EpubFilePreview uri={preview.uri} name={name} />;
+  if (kinds.isImage && !isSvgImagePreviewFile(props.relativePath)) {
     return (
       <WorkspaceFileImagePreview
-        accessibilityLabel={basename(props.relativePath)}
+        accessibilityLabel={name}
         uri={preview.uri}
         actionsSource={preview.mediaSource}
       />
     );
   }
+  return <WorkspaceFileWebPreview uri={preview.uri} />;
+}
 
-  if (props.activeMode === "preview" && kinds.isBrowser) {
-    return <WorkspaceFileWebPreview uri={preview.uri} />;
-  }
-
+function FileTextContent(props: FileContentProps & { readonly kinds: WorkspaceFileKinds }) {
+  const gt = useGT();
+  const barOverlap = useContentTopInset();
   if (props.fileError && props.fileContents === null) {
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
@@ -292,45 +296,57 @@ function FileContent(props: {
       </View>
     );
   }
-
   if (props.fileContents === null) {
     return <FilePreviewLoading message={gt`Loading file...`} />;
   }
-
   return (
-    <View className="flex-1 bg-sheet" style={{ paddingTop: reservedHeaderInset }}>
+    <View className="flex-1 bg-sheet" style={{ paddingTop: props.truncated ? barOverlap : 0 }}>
       {props.truncated ? (
         <FilePreviewNotice title={gt`Partial file`}>
           {gt`Preview limited to the first 1 MB of a truncated file.`}
         </FilePreviewNotice>
       ) : null}
-      {props.activeMode === "preview" && kinds.delimiter ? (
-        <DelimitedFilePreview
-          table={parseDelimitedPreview(props.fileContents, kinds.delimiter, {
-            inputComplete: !props.truncated,
-          })}
-        />
-      ) : props.activeMode === "preview" && kinds.isMarkdown ? (
-        <FileMarkdownPreview
-          cwd={props.cwd}
-          environmentId={props.environmentId}
-          markdown={props.fileContents}
-          relativePath={props.relativePath}
-          threadId={props.threadId}
-          onRefresh={props.onRefresh}
-        />
-      ) : (
-        <FileSourceSurface
-          key={props.initialLine}
-          contents={props.fileContents}
-          path={props.relativePath}
-          initialLine={props.initialLine}
-          headerInsetTop={props.truncated ? 0 : undefined}
-          selectable={props.selectable}
-          onRefresh={props.onRefresh}
-        />
-      )}
+      <FileTextBody {...props} contents={props.fileContents} />
     </View>
+  );
+}
+
+function FileTextBody(
+  props: FileContentProps & { readonly kinds: WorkspaceFileKinds; readonly contents: string },
+) {
+  const { kinds } = props;
+  const showsPreview = props.activeMode === "preview";
+  if (showsPreview && kinds.delimiter) {
+    return (
+      <DelimitedFilePreview
+        table={parseDelimitedPreview(props.contents, kinds.delimiter, {
+          inputComplete: !props.truncated,
+        })}
+      />
+    );
+  }
+  if (showsPreview && kinds.isMarkdown) {
+    return (
+      <FileMarkdownPreview
+        cwd={props.cwd}
+        environmentId={props.environmentId}
+        markdown={props.contents}
+        relativePath={props.relativePath}
+        threadId={props.threadId}
+        onRefresh={props.onRefresh}
+      />
+    );
+  }
+  return (
+    <FileSourceSurface
+      key={props.initialLine}
+      contents={props.contents}
+      path={props.relativePath}
+      initialLine={props.initialLine}
+      headerInsetTop={props.truncated ? 0 : undefined}
+      selectable={props.selectable}
+      onRefresh={props.onRefresh}
+    />
   );
 }
 
