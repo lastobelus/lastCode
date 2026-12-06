@@ -240,6 +240,32 @@ const makePluginScopes = Effect.gen(function* () {
   return { fs, path, tempDir, settings, workspace, aliased, review, projectLocations };
 });
 
+// Plugin folders for CLAUDE_CODE_PLUGIN_DIRS and --plugin-dir: a manifest-named plugin,
+// an unnamed one, one the settings mute, and a bundle holding one manifest plugin.
+const makeInlinePluginDirs = Effect.gen(function* () {
+  const { path, tempDir: workspace } = yield* makeTempDir;
+  const dir = (name: string) => path.join(workspace, name);
+  yield* writePluginManifest(dir("named"), { name: "acme" });
+  yield* writeSkill(
+    path.join(dir("named"), "skills"),
+    "qa",
+    "---\ndescription: QA a ticket\n---\n",
+  );
+  yield* writeSkill(path.join(dir("unnamed"), "skills"), "lint", "# Lint");
+  yield* writeSkill(path.join(dir("muted"), "skills"), "hidden", "# Hidden");
+  yield* writePluginManifest(path.join(dir("bundle"), "tools"), { name: "tools" });
+  yield* writeSkill(path.join(dir("bundle"), "tools", "skills"), "fmt", "# Fmt");
+  yield* writeSkill(path.join(dir("bundle"), "loose", "skills"), "ignored", "# Ignored");
+  yield* writeSkill(path.join(dir("inherited"), "skills"), "stale", "# Stale");
+  return { path, workspace, configDir: dir("config"), dir };
+});
+
+const inlinePluginSkills = [
+  { name: "acme:qa", scope: "user", description: "QA a ticket" },
+  { name: "tools:fmt", scope: "user", description: undefined },
+  { name: "unnamed:lint", scope: "user", description: undefined },
+];
+
 const discoverUserSkills = Effect.fn(function* (
   frontmatterNameByDirectory: Record<string, string>,
   settingsJson: string,
@@ -770,65 +796,45 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers inline plugins from CLAUDE_CODE_PLUGIN_DIRS over installed namesakes", () =>
     Effect.gen(function* () {
-      const { path, tempDir: workspace } = yield* makeTempDir;
-      const configDir = path.join(workspace, "config");
-      const named = path.join(workspace, "named");
-      const unnamed = path.join(workspace, "unnamed");
-      const inherited = path.join(workspace, "inherited");
-      const muted = path.join(workspace, "muted");
-      const installed = path.join(workspace, "installed-acme");
-      yield* writePluginManifest(named, { name: "acme" });
-      yield* writeSkill(path.join(named, "skills"), "qa", "---\ndescription: QA a ticket\n---\n");
-      yield* writeSkill(path.join(installed, "skills"), "old", "# Old");
-      yield* writeSkill(path.join(unnamed, "skills"), "lint", "# Lint");
-      yield* writeSkill(path.join(muted, "skills"), "hidden", "# Hidden");
-      const quiet = path.join(workspace, "quiet");
-      yield* writePluginManifest(quiet, { name: "quiet", defaultEnabled: false });
-      yield* writeSkill(path.join(quiet, "skills"), "hush", "# Hush");
-      const bundle = path.join(workspace, "bundle");
-      yield* writePluginManifest(path.join(bundle, "tools"), { name: "tools" });
-      yield* writeSkill(path.join(bundle, "tools", "skills"), "fmt", "# Fmt");
-      yield* writeSkill(path.join(bundle, "loose", "skills"), "ignored", "# Ignored");
-      yield* writeSkill(path.join(inherited, "skills"), "stale", "# Stale");
+      const { path, workspace, configDir, dir } = yield* makeInlinePluginDirs;
+      yield* writeSkill(path.join(dir("installed-acme"), "skills"), "old", "# Old");
+      yield* writePluginManifest(dir("quiet"), { name: "quiet", defaultEnabled: false });
+      yield* writeSkill(path.join(dir("quiet"), "skills"), "hush", "# Hush");
       yield* writeSkill(path.join(workspace, "relative", "skills"), "skipped", "# Skipped");
       yield* writeInstalledPlugins(path.join(configDir, "plugins"), {
-        "acme@shop": [{ scope: "user", installPath: installed }],
+        "acme@shop": [{ scope: "user", installPath: dir("installed-acme") }],
       });
+      const pluginDirs = [dir("named"), "relative", ` ${dir("unnamed")} `, dir("muted")];
       yield* writeSettings(configDir, {
         enabledPlugins: { "acme@shop": true, "muted@inline": false },
-        env: {
-          CLAUDE_CODE_PLUGIN_DIRS: [named, "relative", ` ${unnamed} `, muted, quiet, bundle].join(
-            ";",
-          ),
-        },
+        env: { CLAUDE_CODE_PLUGIN_DIRS: [...pluginDirs, dir("quiet"), dir("bundle")].join(";") },
       });
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace, {
-        CLAUDE_CODE_PLUGIN_DIRS: inherited,
+        CLAUDE_CODE_PLUGIN_DIRS: dir("inherited"),
       });
       assert.deepEqual(
         skills.map(({ name, scope, description }) => ({ name, scope, description })),
-        [
-          { name: "acme:qa", scope: "user", description: "QA a ticket" },
-          { name: "tools:fmt", scope: "user", description: undefined },
-          { name: "unnamed:lint", scope: "user", description: undefined },
-        ],
+        inlinePluginSkills,
       );
+    }),
+  );
 
-      // Managed enabledPlugins entries lock their plugin name against inline copies.
-      const programFiles = path.join(workspace, "program-files");
-      yield* writeManagedSettings(programFiles, '{"enabledPlugins":{"acme@shop":true}}');
+  it.effect("locks managed plugin names against inline copies and reads inherited dirs", () =>
+    Effect.gen(function* () {
+      const { workspace, dir } = yield* makeInlinePluginDirs;
+      const settings = { homePath: dir("empty") };
+      yield* writeManagedSettings(dir("program-files"), '{"enabledPlugins":{"acme@shop":true}}');
       assert.deepEqual(
-        yield* discoverSkillNames({ homePath: path.join(workspace, "empty") }, workspace, {
-          CLAUDE_CODE_PLUGIN_DIRS: [named, unnamed].join(";"),
-          ProgramFiles: programFiles,
+        yield* discoverSkillNames(settings, workspace, {
+          CLAUDE_CODE_PLUGIN_DIRS: [dir("named"), dir("unnamed")].join(";"),
+          ProgramFiles: dir("program-files"),
         }),
         ["unnamed:lint"],
       );
-
       assert.deepEqual(
-        yield* discoverSkillNames({ homePath: path.join(workspace, "empty") }, workspace, {
-          CLAUDE_CODE_PLUGIN_DIRS: inherited,
+        yield* discoverSkillNames(settings, workspace, {
+          CLAUDE_CODE_PLUGIN_DIRS: dir("inherited"),
         }),
         ["inherited:stale"],
       );
@@ -837,27 +843,14 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
 
   it.effect("discovers inline plugins from --plugin-dir launch args", () =>
     Effect.gen(function* () {
-      const { path, tempDir: workspace } = yield* makeTempDir;
-      const configDir = path.join(workspace, "config");
-      const named = path.join(workspace, "named");
-      yield* writePluginManifest(named, { name: "acme" });
-      yield* writeSkill(path.join(named, "skills"), "qa", "---\ndescription: QA a ticket\n---\n");
-      yield* writeSkill(path.join(workspace, "local", "skills"), "lint", "# Lint");
-      const bundle = path.join(workspace, "bundle");
-      yield* writePluginManifest(path.join(bundle, "tools"), { name: "tools" });
-      yield* writeSkill(path.join(bundle, "tools", "skills"), "fmt", "# Fmt");
-      yield* writeSkill(path.join(workspace, "muted", "skills"), "hidden", "# Hidden");
+      const { workspace, configDir, dir } = yield* makeInlinePluginDirs;
       yield* writeSettings(configDir, { enabledPlugins: { "muted@inline": false } });
 
-      const launchArgs = `--plugin-dir ${named} --plugin-dir=local --model sonnet --plugin-dir ${bundle} --plugin-dir muted`;
+      const launchArgs = `--plugin-dir ${dir("named")} --plugin-dir=unnamed --model sonnet --plugin-dir ${dir("bundle")} --plugin-dir muted`;
       const skills = yield* discoverClaudeSkills({ homePath: configDir, launchArgs }, workspace);
       assert.deepEqual(
         skills.map(({ name, scope, description }) => ({ name, scope, description })),
-        [
-          { name: "acme:qa", scope: "user", description: "QA a ticket" },
-          { name: "local:lint", scope: "user", description: undefined },
-          { name: "tools:fmt", scope: "user", description: undefined },
-        ],
+        inlinePluginSkills,
       );
       // Without a cwd, a relative --plugin-dir has nothing to resolve against.
       assert.deepEqual(yield* discoverSkillNames({ homePath: configDir, launchArgs }), [
