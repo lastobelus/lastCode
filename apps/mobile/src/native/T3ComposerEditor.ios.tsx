@@ -123,6 +123,24 @@ function settleViewCommand(command: Promise<void> | undefined): void {
   command?.catch(() => undefined);
 }
 
+interface NativeTextStyle {
+  readonly fontFamily: string;
+  readonly fontSize: number;
+  readonly lineHeight: number;
+}
+
+function resolveNativeTextStyle(
+  textStyle: ComposerEditorProps["textStyle"],
+  fallback: NativeTextStyle,
+): NativeTextStyle {
+  const style = StyleSheet.flatten(textStyle) ?? {};
+  return {
+    fontFamily: typeof style.fontFamily === "string" ? style.fontFamily : fallback.fontFamily,
+    fontSize: typeof style.fontSize === "number" ? style.fontSize : fallback.fontSize,
+    lineHeight: typeof style.lineHeight === "number" ? style.lineHeight : fallback.lineHeight,
+  };
+}
+
 export function ComposerEditor({
   ref,
   skills = EMPTY_SKILLS,
@@ -341,7 +359,11 @@ export function ComposerEditor({
     },
   }));
   const themeJson = JSON.stringify(createNativeComposerTheme(theme));
-  const resolvedTextStyle = StyleSheet.flatten(textStyle) ?? {};
+  const nativeTextStyle = resolveNativeTextStyle(textStyle, {
+    fontFamily,
+    fontSize: bodyText.fontSize,
+    lineHeight: bodyText.lineHeight,
+  });
   return (
     <NativeView
       ref={nativeRef}
@@ -349,19 +371,9 @@ export function ComposerEditor({
       clipboardFragment={props.clipboardFragment ?? ""}
       themeJson={themeJson}
       placeholder={props.placeholder ?? ""}
-      fontFamily={
-        typeof resolvedTextStyle.fontFamily === "string" ? resolvedTextStyle.fontFamily : fontFamily
-      }
-      fontSize={
-        typeof resolvedTextStyle.fontSize === "number"
-          ? resolvedTextStyle.fontSize
-          : bodyText.fontSize
-      }
-      lineHeight={
-        typeof resolvedTextStyle.lineHeight === "number"
-          ? resolvedTextStyle.lineHeight
-          : bodyText.lineHeight
-      }
+      fontFamily={nativeTextStyle.fontFamily}
+      fontSize={nativeTextStyle.fontSize}
+      lineHeight={nativeTextStyle.lineHeight}
       contentInsetVertical={contentInsetVertical}
       editable={props.editable ?? true}
       readOnly={props.readOnly ?? false}
