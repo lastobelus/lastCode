@@ -160,6 +160,21 @@ const streamHealthOutcome = (status: number, body: typeof ServeEmuHealth.Type | 
   return SERVE_EMU_COOLING_DOWN.test(body?.error ?? "") ? "cooling_down" : "starting";
 };
 
+const screenshotRequestError = (cause: unknown) =>
+  new DeviceOperationError({
+    operation: "screenshot",
+    reason:
+      HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
+        ? "hub_rejected"
+        : "request_failed",
+    cause,
+  });
+
+const needsDefaultDisplayScreenshot = (device: HostDevice, error: DeviceOperationError) =>
+  device.platform === "ios" &&
+  runsOnXcode26Runtime(device.version) &&
+  error.reason === "hub_rejected";
+
 const nonEmptyLines = (text: string) =>
   text
     .split(/\r?\n/)
@@ -439,13 +454,7 @@ export const makeDeviceHubOperations = (options: {
       const probeDeadlineMs = deadlineMs - ANDROID_EXIT_CONFIRM_RESERVE_MS;
       while (true) {
         const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
-        if (remainingMs <= 0) {
-          yield* Effect.logWarning("Timed out waiting for Android boot completion", {
-            hostId,
-            serial,
-          });
-          return false;
-        }
+        if (remainingMs <= 0) break;
         const probe = yield* run("adb", ["-s", serial, "shell", "getprop", "sys.boot_completed"], {
           timeoutMs: Math.min(Duration.toMillis(ADB_DEVICES_TIMEOUT), remainingMs),
         });
@@ -453,15 +462,11 @@ export const makeDeviceHubOperations = (options: {
         if (probe.code !== 0) {
           yield* failIfEmulatorExited(device, serial, deadlineMs, "before finishing boot", probe);
         }
-        if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_BOOT_POLL_INTERVAL)) {
-          yield* Effect.logWarning("Timed out waiting for Android boot completion", {
-            hostId,
-            serial,
-          });
-          return false;
-        }
+        if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_BOOT_POLL_INTERVAL)) break;
         yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
       }
+      yield* Effect.logWarning("Timed out waiting for Android boot completion", { hostId, serial });
+      return false;
     },
   );
 
@@ -496,10 +501,7 @@ export const makeDeviceHubOperations = (options: {
     let startupFailures = 0;
     while (true) {
       const remainingMs = probeDeadlineMs - (yield* Clock.currentTimeMillis);
-      if (remainingMs <= 0) {
-        yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
-        return;
-      }
+      if (remainingMs <= 0) break;
       const attempt = yield* requestStreamHealth(serial, remainingMs);
       if (attempt._tag === "Failure") {
         yield* failIfEmulatorExited(
@@ -543,12 +545,10 @@ export const makeDeviceHubOperations = (options: {
         });
         return;
       }
-      if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_STREAM_POLL_INTERVAL)) {
-        yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
-        return;
-      }
+      if (yield* pollWindowClosed(probeDeadlineMs, ANDROID_STREAM_POLL_INTERVAL)) break;
       yield* Effect.sleep(ANDROID_STREAM_POLL_INTERVAL);
     }
+    yield* Effect.logWarning("Android stream warm-up timed out", { hostId, serial });
   });
 
   // Waits for an emulator to finish booting, then warms its stream; each stage has its own deadline.
@@ -673,22 +673,9 @@ export const makeDeviceHubOperations = (options: {
         Effect.map((buffer) => new Uint8Array(buffer)),
         Effect.scoped,
         Effect.timeout(SCREENSHOT_TIMEOUT),
-        Effect.mapError(
-          (cause) =>
-            new DeviceOperationError({
-              operation: "screenshot",
-              reason:
-                HttpClientError.isHttpClientError(cause) && cause.reason._tag === "StatusCodeError"
-                  ? "hub_rejected"
-                  : "request_failed",
-              cause,
-            }),
-        ),
+        Effect.mapError(screenshotRequestError),
         Effect.catchIf(
-          (error) =>
-            device.platform === "ios" &&
-            runsOnXcode26Runtime(device.version) &&
-            error.reason === "hub_rejected",
+          (error) => needsDefaultDisplayScreenshot(device, error),
           () => defaultDisplayScreenshot(device.id),
         ),
         Effect.withSpan("DeviceHubOperations.screenshot"),
