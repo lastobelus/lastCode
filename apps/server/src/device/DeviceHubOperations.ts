@@ -473,9 +473,46 @@ const fetchHubJson = Effect.fn("DeviceHubOperations.fetchJson")(function* <A, I>
     );
 });
 
-interface HubListing {
+interface HubConnection {
   readonly httpClient: ScopedHttpClient;
   readonly origin: string;
+}
+
+const postHubAction = (
+  hub: HubConnection,
+  path: string,
+  body: Record<string, string>,
+  {
+    operation,
+    timeout = Duration.seconds(15),
+    responseOperation = operation,
+  }: {
+    readonly operation: string;
+    readonly timeout?: Duration.Input | undefined;
+    readonly responseOperation?: string;
+  },
+) =>
+  HttpClientRequest.post(`${hub.origin}${path}`).pipe(
+    HttpClientRequest.bodyJson(body),
+    Effect.mapError(
+      (cause) => new DeviceOperationError({ operation, reason: "invalid_payload", cause }),
+    ),
+    Effect.flatMap((request) =>
+      fetchHubJson(hub.httpClient, request, HubActionResult).pipe(
+        Effect.timeout(timeout),
+        Effect.mapError(
+          (cause) =>
+            new DeviceOperationError({
+              operation: responseOperation,
+              reason: "request_failed",
+              cause,
+            }),
+        ),
+      ),
+    ),
+  );
+
+interface HubListing extends HubConnection {
   readonly run: HostRun;
   readonly platformAvailable: (platform: DevicePlatform) => Effect.Effect<boolean>;
   /** Gates listing AVDs, which the hub does not report until they boot. Phones need only adb. */
@@ -548,6 +585,62 @@ const listHubDevices = Effect.fn("DeviceHubOperations.list")(function* (
   };
 });
 
+const shutdownHubDevice = Effect.fn("DeviceHubOperations.shutdown")(function* (
+  hub: HubConnection,
+  list: DeviceOperations["list"],
+  run: HostRun,
+  device: Parameters<DeviceOperations["shutdown"]>[0],
+) {
+  const postShutdown = (path: string, body: Record<string, string>, timeout?: Duration.Input) =>
+    postHubAction(hub, path, body, { operation: "shutdown", timeout }).pipe(
+      Effect.flatMap((result) =>
+        result.ok
+          ? Effect.void
+          : Effect.fail(
+              new DeviceOperationError({
+                operation: "shutdown",
+                reason: "hub_rejected",
+                cause: result,
+              }),
+            ),
+      ),
+    );
+
+  // The generic hub shutdown can leave serve-sim's capture session cached across a reboot.
+  // serve-sim closes that session first, then calls simctl, which rejects an already-off simulator.
+  if (device.platform === "ios") {
+    return yield* postShutdown(`${vendorPrefix("ios")}/grid/api/shutdown`, {
+      udid: device.id,
+    }).pipe(
+      Effect.catch((cause) =>
+        list.pipe(
+          Effect.flatMap(({ devices }) =>
+            devices.find((candidate) => candidate.id === device.id)?.booted === false
+              ? Effect.logInfo("iOS simulator was already shut down", { deviceId: device.id })
+              : Effect.fail(cause),
+          ),
+        ),
+      ),
+    );
+  }
+
+  yield* postShutdown(
+    "/api/devices/shutdown",
+    { platform: device.platform, id: device.id },
+    ANDROID_SHUTDOWN_TIMEOUT,
+  ).pipe(
+    Effect.catch((cause) =>
+      emulatorExited(run, device.id).pipe(
+        Effect.flatMap((exited) =>
+          exited
+            ? Effect.logInfo("Android emulator has exited", { deviceId: device.id })
+            : Effect.fail(cause),
+        ),
+      ),
+    ),
+  );
+});
+
 /** Device operations for a host that runs expo-device-hub at `origin`. */
 export const makeDeviceHubOperations = (options: {
   readonly hostId: DeviceHostId;
@@ -566,33 +659,20 @@ export const makeDeviceHubOperations = (options: {
       ? options.http
       : options.http.pipe(HttpClient.mapRequest(HttpClientRequest.bearerToken(token)))
   ).pipe(HttpClient.withScope);
-
-  const hubJson = <A, I>(
-    request: HttpClientRequest.HttpClientRequest,
-    schema: Schema.Codec<A, I>,
-    operation: string,
-    timeout: Duration.Input = Duration.seconds(15),
-  ) =>
-    fetchHubJson(httpClient, request, schema).pipe(
-      Effect.timeout(timeout),
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation, reason: "request_failed", cause }),
-      ),
-    );
-
-  const postJson = (path: string, body: Record<string, string>, operation: string) =>
-    HttpClientRequest.post(`${origin}${path}`).pipe(
-      HttpClientRequest.bodyJson(body),
-      Effect.mapError(
-        (cause) => new DeviceOperationError({ operation, reason: "invalid_payload", cause }),
-      ),
-    );
+  const hub = { httpClient, origin };
 
   // Booting alone does not attach a serve-sim helper; the grid start does both
   // and is idempotent for a booted simulator.
   const attachIosStream = (udid: string, operation: string) =>
-    postJson(`${vendorPrefix("ios")}/grid/api/start`, { udid }, operation).pipe(
-      Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
+    postHubAction(
+      hub,
+      `${vendorPrefix("ios")}/grid/api/start`,
+      { udid },
+      {
+        operation,
+        timeout: BOOT_TIMEOUT,
+        responseOperation: "attach stream",
+      },
     );
 
   const listing = {
@@ -606,11 +686,12 @@ export const makeDeviceHubOperations = (options: {
   const listCurrent: DeviceOperations["list"] = listHubDevices(listing, false);
 
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
-    const result = yield* postJson(
+    const result = yield* postHubAction(
+      hub,
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
-      "boot",
-    ).pipe(Effect.flatMap((request) => hubJson(request, HubActionResult, "boot", BOOT_TIMEOUT)));
+      { operation: "boot", timeout: BOOT_TIMEOUT },
+    );
     if (!result.ok) return yield* hubBootError(hostId, device, result);
     const bootedId = result.serial ?? result.id ?? device.id;
     if (device.platform === "ios") {
@@ -630,58 +711,8 @@ export const makeDeviceHubOperations = (options: {
       ? attachIosStream(device.id, "open").pipe(Effect.asVoid)
       : Effect.void;
 
-  const shutdown: DeviceOperations["shutdown"] = Effect.fn("DeviceHubOperations.shutdown")(
-    function* (device) {
-      const postShutdown = (path: string, body: Record<string, string>, timeout?: Duration.Input) =>
-        postJson(path, body, "shutdown").pipe(
-          Effect.flatMap((request) => hubJson(request, HubActionResult, "shutdown", timeout)),
-          Effect.flatMap((result) =>
-            result.ok
-              ? Effect.void
-              : Effect.fail(
-                  new DeviceOperationError({
-                    operation: "shutdown",
-                    reason: "hub_rejected",
-                    cause: result,
-                  }),
-                ),
-          ),
-        );
-      // serve-sim's shutdown closes its in-process capture session before it
-      // runs `simctl shutdown`; the hub's generic shutdown can leave that
-      // session cached across a reboot. serve-sim runs simctl bare, though, so
-      // a simulator that is already off fails there.
-      yield* device.platform === "ios"
-        ? postShutdown(`${vendorPrefix("ios")}/grid/api/shutdown`, { udid: device.id }).pipe(
-            Effect.catch((cause) =>
-              list.pipe(
-                Effect.flatMap(({ devices }) =>
-                  devices.find((candidate) => candidate.id === device.id)?.booted === false
-                    ? Effect.logInfo("iOS simulator was already shut down", { deviceId: device.id })
-                    : Effect.fail(cause),
-                ),
-              ),
-            ),
-          )
-        : postShutdown(
-            "/api/devices/shutdown",
-            { platform: device.platform, id: device.id },
-            ANDROID_SHUTDOWN_TIMEOUT,
-          ).pipe(
-            Effect.catch((cause) =>
-              emulatorExited(run, device.id).pipe(
-                Effect.flatMap((exited) =>
-                  exited
-                    ? Effect.logInfo("Android emulator has exited", {
-                        deviceId: device.id,
-                      })
-                    : Effect.fail(cause),
-                ),
-              ),
-            ),
-          );
-    },
-  );
+  const shutdown: DeviceOperations["shutdown"] = (device) =>
+    shutdownHubDevice(hub, list, run, device);
 
   const screenshot: DeviceOperations["screenshot"] = (device) =>
     httpClient
