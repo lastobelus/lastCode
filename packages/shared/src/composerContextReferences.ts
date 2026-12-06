@@ -634,15 +634,22 @@ export function threadReferenceUnavailableReason(input: {
   environments: ReadonlyMap<EnvironmentId, ThreadReferenceEnvironmentAvailability>;
 }): ThreadReferenceUnavailableReason | null {
   const destination = input.environments.get(input.destinationEnvironmentId);
-  if (destination === undefined || !destination.connected) return "disconnected";
-  if (!destination.canRead) return "permission-denied";
+  const destinationReason = environmentUnavailableReason(destination);
+  if (destinationReason !== null) return destinationReason;
   if (input.record.environmentId === input.destinationEnvironmentId) return null;
   const source = input.environments.get(input.record.environmentId);
-  if (source === undefined || !source.connected) return "disconnected";
-  if (!source.canRead) return "permission-denied";
-  if (!destination.supportsUniversalThreadReferences || !source.supportsUniversalThreadReferences)
-    return "unsupported";
-  return null;
+  const sourceReason = environmentUnavailableReason(source);
+  if (sourceReason !== null) return sourceReason;
+  return destination?.supportsUniversalThreadReferences && source?.supportsUniversalThreadReferences
+    ? null
+    : "unsupported";
+}
+
+function environmentUnavailableReason(
+  environment: ThreadReferenceEnvironmentAvailability | undefined,
+): ThreadReferenceUnavailableReason | null {
+  if (!environment?.connected) return "disconnected";
+  return environment.canRead ? null : "permission-denied";
 }
 
 /** Referenced thread records whose source the final destination cannot currently read. */
