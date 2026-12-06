@@ -33,6 +33,13 @@ const writeSkill = Effect.fn(function* (
 
 const namedSkill = (name: string) => ["---", `name: ${name}`, "---", "", "# Body"].join("\n");
 
+const writeDeploySkill = (skillsDir: string, description: string) =>
+  writeSkill(
+    skillsDir,
+    "deploy",
+    ["---", "name: deploy", `description: ${description}`, "---"].join("\n"),
+  );
+
 const writePluginManifest = Effect.fn(function* (
   pluginDir: string,
   manifest: Record<string, unknown>,
@@ -1012,21 +1019,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       const configDir = path.join(tempDir, "claude-home");
       const workspace = path.join(tempDir, "workspace");
 
-      yield* writeSkill(
-        path.join(configDir, "skills"),
-        "deploy",
-        ["---", "name: deploy", "description: User deploy.", "---"].join("\n"),
-      );
-      yield* writeSkill(
-        path.join(workspace, ".agents", "skills"),
-        "deploy",
-        ["---", "name: deploy", "description: Agents deploy.", "---"].join("\n"),
-      );
-      yield* writeSkill(
-        path.join(workspace, ".claude", "skills"),
-        "deploy",
-        ["---", "name: deploy", "description: Claude deploy.", "---"].join("\n"),
-      );
+      yield* writeDeploySkill(path.join(configDir, "skills"), "User deploy.");
+      yield* writeDeploySkill(path.join(workspace, ".agents", "skills"), "Agents deploy.");
+      yield* writeDeploySkill(path.join(workspace, ".claude", "skills"), "Claude deploy.");
 
       const skills = yield* discoverClaudeSkills({ homePath: configDir }, workspace);
 
@@ -1061,10 +1056,9 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
           skills.map((skill) => ({ ...skill, enabled: false })),
         );
       }
-      yield* writeSkill(
+      yield* writeDeploySkill(
         path.join(programFiles, "ClaudeCode", ".claude", "skills"),
-        "deploy",
-        ["---", "name: deploy", "description: Managed deploy.", "---"].join("\n"),
+        "Managed deploy.",
       );
       yield* writeSettings(configDir, '{"skillOverrides":{"deploy":"off"}}');
       yield* fs.writeFileString(
