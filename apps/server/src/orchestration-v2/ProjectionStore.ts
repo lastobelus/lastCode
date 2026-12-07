@@ -1060,6 +1060,15 @@ function preserveCompletionDelivery(
   return { ...next, completionDelivery: current.completionDelivery };
 }
 
+// Children created during an Action once copied its parent's running state.
+// That Action belongs to its stamped thread, even when reading retained rows
+// or replaying the creation event after the parent has finished.
+function withOwnedActionResume(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  return thread.actionResume != null && thread.actionResume.threadId !== thread.id
+    ? { ...thread, actionResume: null }
+    : thread;
+}
+
 export function emptyProjection<
   Init extends Pick<
     Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
@@ -1067,7 +1076,7 @@ export function emptyProjection<
   >,
 >(event: Init): OrchestrationV2ThreadProjection {
   return {
-    thread: event.payload,
+    thread: withOwnedActionResume(event.payload),
     runs: [],
     attempts: [],
     nodes: [],
@@ -1127,7 +1136,7 @@ export function applyToProjection(
     case "thread.guest-share-updated":
       return {
         ...base,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
       };
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
@@ -1137,14 +1146,14 @@ export function applyToProjection(
     case "thread.issue-synced":
       return {
         ...base,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
         updatedAt: event.payload.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
       return {
         ...projection,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
       };
     case "thread.visit-recorded":
       return {
@@ -1513,9 +1522,11 @@ const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
-const decodeThreadPayload = Schema.decodeUnknownEffect(
+const decodeStoredThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
+const decodeThreadPayload = (payload: string) =>
+  decodeStoredThreadPayload(payload).pipe(Effect.map(withOwnedActionResume));
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );

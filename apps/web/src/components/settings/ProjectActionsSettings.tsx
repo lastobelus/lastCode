@@ -96,6 +96,8 @@ export function ProjectActionsSettings() {
       keybinding: null,
       previewUrl: fileScript.previewUrl ?? null,
       autoOpenPreview: fileScript.previewUrl ? (fileScript.autoOpenPreview ?? false) : false,
+      // Import never grants an agent permission to execute a checked-in command.
+      allowAgentResume: false,
     };
     let createdScriptId: string | undefined;
     const result = await submit(null, payload, (id) => {
