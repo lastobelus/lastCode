@@ -8,17 +8,18 @@ import { expandHomeVariable } from "./pathExpansion.ts";
 export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
+  localCiSettingsPath?: string,
 ) {
   // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
   const hostEnv = stripAppImageRuntimeEnv(baseEnv);
-  if (!environment || environment.length === 0) {
+  if ((!environment || environment.length === 0) && localCiSettingsPath === undefined) {
     return hostEnv;
   }
 
   const home = yield* HostProcess.HomeDirectory;
   const windows = (yield* HostProcess.Platform) === "win32";
   const next: NodeJS.ProcessEnv = { ...hostEnv };
-  for (const variable of environment) {
+  for (const variable of environment ?? []) {
     // Windows reads names without regard to case, and a child gets the first spelling in sort
     // order. Upper case sorts first, so the configured value wins even where a spawn merges the
     // parent environment back in.
@@ -32,6 +33,10 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
     // provider), and an inherited value of the same name must not stand in for it.
     if (typeof variable.value !== "string") delete next[name];
     else next[name] = expandHomeVariable(name, variable.value, home);
+  }
+  // Provider shells run CI for this server, including servers with a custom home.
+  if (localCiSettingsPath !== undefined) {
+    next.T3CODE_LOCAL_CI_SETTINGS_PATH = localCiSettingsPath;
   }
   return next;
 });

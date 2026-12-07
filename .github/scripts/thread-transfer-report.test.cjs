@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 
-const { validateResult, validateScenarios } = require("./thread-transfer-report.cjs");
+const { resolve, validateResult, validateScenarios } = require("./thread-transfer-report.cjs");
 
 function result(overrides = {}) {
   const observed = {
@@ -81,4 +81,62 @@ test("validates the fixed artifact schema", () => {
       validateScenarios(scenarios({ phase: "idle thread resume", metric: "WebSocket messages" })),
     /repeats an earlier row/,
   );
+});
+
+test("uses the default-branch baseline for a stacked PR", async () => {
+  const outputs = {};
+  const listWorkflowRunArtifacts = () => {};
+  const baselineQueries = [];
+  await resolve({
+    github: {
+      paginate: async (method) => {
+        assert.equal(method, listWorkflowRunArtifacts);
+        return [{ name: "thread-transfer-results", expired: false }];
+      },
+      rest: {
+        actions: {
+          listWorkflowRunArtifacts,
+          listWorkflowRuns: async ({ branch, head_sha }) => {
+            baselineQueries.push({ branch, head_sha });
+            return { data: { workflow_runs: head_sha ? [] : [{ id: 1, head_sha: "main-sha" }] } };
+          },
+        },
+        pulls: {
+          get: async () => ({
+            data: {
+              head: { sha: "child-sha" },
+              base: { sha: "parent-sha", ref: "topic-parent" },
+            },
+          }),
+        },
+      },
+    },
+    context: {
+      repo: { owner: "lastobelus", repo: "lastCode" },
+      payload: {
+        repository: { default_branch: "lastcode/main" },
+        workflow_run: {
+          id: 2,
+          event: "pull_request",
+          workflow_id: 3,
+          head_sha: "child-sha",
+          pull_requests: [{ number: 222 }],
+          conclusion: "success",
+        },
+      },
+    },
+    core: {
+      setOutput: (key, value) => {
+        outputs[key] = value;
+      },
+    },
+  });
+
+  assert.deepEqual(baselineQueries, [
+    { branch: "lastcode/main", head_sha: "parent-sha" },
+    { branch: "lastcode/main", head_sha: undefined },
+  ]);
+  assert.equal(outputs.baseline_artifact, "true");
+  assert.equal(outputs.baseline_run_id, "1");
+  assert.equal(outputs.baseline_matches_base, "false");
 });

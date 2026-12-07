@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -12,9 +11,8 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
-import { threadEnvironment } from "../../state/threads";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
+import { environmentServerConfigsAtom } from "../../state/server";
 import type { ThreadMoveDestination } from "./threadOrder";
 import type {
   EnvironmentProject,
@@ -34,6 +32,12 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { actionRunningPresentation } from "@t3tools/shared/actionResume";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import * as Cause from "effect/Cause";
+import * as Option from "effect/Option";
+import { AsyncResult } from "effect/reactivity";
 import { memo, useCallback, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import {
   Platform,
@@ -73,6 +77,11 @@ import {
   resolveThreadPrBadgeAction,
   type ThreadPrPresentation,
 } from "../../state/thread-pr-presentation";
+import { threadEnvironment } from "../../state/threads";
+import { terminalEnvironment } from "../../state/terminal";
+import { previewEnvironment } from "../../state/preview";
+import { beginStopThreadProcessesFeedback } from "../../state/stop-thread-processes-feedback";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useThreadPr } from "../../state/use-thread-pr";
 import { useSwipeRowDormant } from "../home/swipe-row-activation";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
@@ -84,6 +93,7 @@ import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   threadListV2ShowMoreAccessibilityLabel,
+  resolveThreadListV2CleanupActions,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
@@ -94,10 +104,20 @@ import {
   resolveThreadListV2SwipeActions,
   layoutThreadListV2RowMenuActions,
   threadListV2RowAccessibilityLabel,
+  withThreadListV2ArchiveAction,
+  threadListV2ArchiveFailureActionId,
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
+import { PersistentThreadIcon } from "./PersistentThreadIcon";
+import {
+  buildThreadPersistenceMenuItems,
+  persistenceIntentForMenuEvent,
+  withThreadMenuDividers,
+} from "./thread-persistence-menu";
+import { resolveWorktreeCleanupStatus, shouldShowActionWaitingIndicator } from "./thread-status";
+import { presentThreadArchive } from "@t3tools/client-runtime/state/thread-archive";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
   ThreadHostPressureIcon,
@@ -116,9 +136,9 @@ import {
 interface StatusLabel {
   // Null when the icon and timer carry the status on their own.
   readonly label: string | Msg | null;
-  readonly icon: AppSymbolName;
+  readonly icon?: AppSymbolName;
   readonly className: string;
-  readonly iconTintClassName: string;
+  readonly iconTintClassName?: string;
 }
 const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> = {
   connecting: {
@@ -139,6 +159,10 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",
   },
+  archiving: { label: "Archiving…", className: "text-muted-foreground" },
+  "archive-failed": { label: "Archive failed", className: "text-warning-foreground" },
+  "not-responding": { label: "Not responding", className: "text-warning-foreground" },
+  "needs-repair": { label: "Needs repair", className: "text-warning-foreground" },
   approval: {
     label: msg({ context: "thread status, waiting for approval" })`Approval`,
     icon: "exclamationmark.shield",
@@ -287,15 +311,17 @@ export function ThreadRowStatus(props: {
   const { label } = value;
   return (
     <View className="flex-row items-center gap-1">
-      <SymbolView
-        name={label.icon}
-        size={13}
-        tintColorClassName={
-          selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
-        }
-        type="monochrome"
-        weight="semibold"
-      />
+      {label.icon ? (
+        <SymbolView
+          name={label.icon}
+          size={13}
+          tintColorClassName={
+            selected ? selectedThreadRowColors.iconTintClassName : label.iconTintClassName
+          }
+          type="monochrome"
+          weight="semibold"
+        />
+      ) : null}
       <Text
         className={cn(
           "text-xs font-t3-bold",
@@ -364,6 +390,11 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
     image: "trash",
     attributes: { destructive: true },
   },
+];
+
+const FAILED_CLEANUP_MENU_ACTIONS: MenuAction[] = [
+  { id: "retry-worktree-cleanup", title: "Retry", image: "arrow.clockwise" },
+  { id: "keep-worktree", title: "Keep worktree", image: "externaldrive" },
 ];
 
 function ThreadListV2Section(props: {
@@ -920,6 +951,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly triageOnly: boolean;
   readonly canShareWithGuest: boolean;
   readonly canMoveThreads: boolean;
+  /** False on servers that predate thread.persistence.set. */
+  readonly persistenceSupported: boolean;
+  /** Server supports reordering this card's section. */
   readonly reorderSupported?: boolean;
   readonly onMoveThread?: (
     thread: EnvironmentThreadShell,
@@ -963,6 +997,58 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const snoozedRow = props.snoozed === true;
   const pinnedRow = props.pinned === true;
   const dormant = useSwipeRowDormant(props.activationKey);
+  const runningAction = thread.actionResume?.outcome === "running" ? thread.actionResume : null;
+  const actionPresentation = runningAction ? actionRunningPresentation(runningAction) : null;
+  const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
+  const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
+  const retryWorktreeCleanup = useAtomCommand(threadEnvironment.retryWorktreeCleanup, {
+    reportFailure: false,
+  });
+  const abandonWorktreeCleanup = useAtomCommand(threadEnvironment.abandonWorktreeCleanup, {
+    reportFailure: false,
+  });
+  const unarchiveThread = useAtomCommand(threadEnvironment.unarchive, { reportFailure: false });
+  const setThreadPersistence = useAtomCommand(threadEnvironment.setPersistence, {
+    reportFailure: false,
+  });
+  const closeTerminal = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
+  const stopThreadProcesses = useAtomCommand(previewEnvironment.hostingStopThread, {
+    reportFailure: false,
+  });
+  const hasRunningSubprocess = useAtomValue(
+    terminalEnvironment.metadata({ environmentId: thread.environmentId, input: null }),
+    useCallback(
+      (result) =>
+        Option.exists(AsyncResult.value(result), (terminals) =>
+          terminals.some(
+            (terminal) => terminal.threadId === thread.id && terminal.hasRunningSubprocess,
+          ),
+        ),
+      [thread.id],
+    ),
+  );
+  const hasPreviewLease = useAtomValue(
+    previewEnvironment.hostingLeases({ environmentId: thread.environmentId, input: {} }),
+    useCallback(
+      (result) =>
+        Option.exists(AsyncResult.value(result), (leases) =>
+          leases.some((lease) => lease.threadId === thread.id),
+        ),
+      [thread.id],
+    ),
+  );
+  const supportsProcessControls = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(thread.environmentId)?.environment.capabilities.previewHostingProcessControl ===
+      true,
+  );
+  const archiveFamiliesSupported = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) =>
+      configs.get(thread.environmentId)?.environment.capabilities.threadArchiveFamiliesV2 === true,
+  );
+  const hasManagedProcesses = supportsProcessControls && (hasRunningSubprocess || hasPreviewLease);
 
   const selectThread = () => onSelectThread(thread);
   const { providerStack, providerIconUrl } = useMemo(() => {
@@ -998,14 +1084,34 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const selected = props.selected === true;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
 
+  const selectedForegroundColor = theme["--color-thread-selected-foreground"];
+  const foregroundColor = theme[sidebarPane ? "--color-drawer-foreground" : "--color-foreground"];
+  const mutedForegroundColor =
+    theme[sidebarPane ? "--color-drawer-foreground-muted" : "--color-foreground-muted"];
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
+  const archiveStatus = presentThreadArchive(thread);
+  const showActionWaitingIndicator = shouldShowActionWaitingIndicator(thread, status);
+  const cleanupStatus = resolveWorktreeCleanupStatus(thread);
+  // "Done" marks a completion the user has not opened yet — same emerald
+  // label as the web sidebar, sourced from the server-side visited watermark
+  // so checking a thread on any device clears it everywhere.
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const statusEntry = threadRowStatusLabel(status, {
-    goalActive: thread.goal?.status === "active",
-    unread: isUnread,
-  });
+  const statusEntry: StatusLabel | undefined =
+    cleanupStatus
+      ? { label: cleanupStatus.label, className: cleanupStatus.textClassName }
+      : status === "waiting" && actionPresentation?.state === "waiting"
+        ? {
+            ...STATUS_LABEL_BY_STATUS.waiting!,
+            label: "Action",
+            className: "text-warning-foreground",
+            iconTintClassName: "accent-warning-foreground",
+          }
+        : threadRowStatusLabel(status, {
+            goalActive: thread.goal?.status === "active",
+            unread: isUnread,
+          });
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -1027,6 +1133,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
   const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
   const { snoozeWakeLabelText } = props;
+  const slimStatusLabel =
+    archiveStatus?.label ?? (snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined);
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
   const firstIssue = thread.issues?.[0];
@@ -1050,7 +1158,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       woke: !pendingSync && showsWoke,
       statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
       timeLabel,
-      snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
+      snoozeWakeLabel: slimStatusLabel,
       providerNameLabel,
       hasQueuedMessages: props.hasQueuedMessages === true,
       regeneratingTitle: isRegeneratingTitle,
@@ -1141,8 +1249,137 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   );
   const handleMoveUp = useCallback(() => onMoveThread?.(thread, "up"), [onMoveThread, thread]);
   const handleMoveDown = useCallback(() => onMoveThread?.(thread, "down"), [onMoveThread, thread]);
-  const handleArchive = useCallback(() => onArchiveThread(thread), [onArchiveThread, thread]);
+  const handleArchive = useCallback((): void => onArchiveThread(thread), [onArchiveThread, thread]);
+  const handleFailedArchiveAction = useCallback(
+    async (actionId: string) => {
+      const retry = actionId.startsWith("retry-archive-failure:");
+      const pending = thread.archivePending;
+      if (
+        pending?.status !== "failed" ||
+        actionId !== threadListV2ArchiveFailureActionId(pending, retry ? "retry" : "dismiss")
+      ) {
+        Dialog.alert(
+          retry ? "Could not archive thread" : "Couldn't dismiss archive failure",
+          retry
+            ? "This failed archive changed. Review the conversation before retrying it."
+            : "This failed archive changed. Review the conversation before dismissing it.",
+        );
+        return;
+      }
+      if (retry) {
+        handleArchive();
+        return;
+      }
+      const result = await unarchiveThread({
+        environmentId: thread.environmentId,
+        input: { threadId: pending.threadId, expectedArchiveCommandId: pending.commandId },
+      });
+      if (result._tag === "Failure") {
+        const error = Cause.squash(result.cause);
+        Dialog.alert(
+          "Couldn't dismiss archive failure",
+          error instanceof Error ? error.message : "An error occurred.",
+        );
+      }
+    },
+    [handleArchive, unarchiveThread, thread.environmentId, thread.archivePending],
+  );
+  const handlePersistence = useCallback(
+    async (persistent: boolean) => {
+      const result = await setThreadPersistence({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id, persistent },
+      });
+      if (result._tag === "Failure") {
+        const error = Cause.squash(result.cause);
+        Dialog.alert(
+          "Could not update persistent thread",
+          error instanceof Error ? error.message : "The persistent thread could not be updated.",
+        );
+      }
+    },
+    [setThreadPersistence, thread.environmentId, thread.id],
+  );
+  const handleCancelAction = useCallback(async () => {
+    if (runningAction === null) return;
+    const result = await closeTerminal({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, terminalId: runningAction.terminalId },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        "Could not cancel Action",
+        error instanceof Error ? error.message : "The Project Action could not be cancelled.",
+      );
+    }
+  }, [closeTerminal, runningAction, thread.environmentId, thread.id]);
 
+  const handleStopThreadProcesses = useCallback(async () => {
+    const finishFeedback = beginStopThreadProcessesFeedback(thread.title);
+    const result = await stopThreadProcesses({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
+    if (result._tag === "Success") {
+      finishFeedback("success");
+    } else if (isAtomCommandInterrupted(result)) {
+      finishFeedback("interrupted");
+    } else {
+      finishFeedback("error");
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        "Could not stop all previews and processes",
+        error instanceof Error ? error.message : "The previews and processes could not be stopped.",
+      );
+    }
+  }, [stopThreadProcesses, thread.environmentId, thread.id, thread.title]);
+
+  const handleRetryWorktreeCleanup = useCallback(async () => {
+    const result = await retryWorktreeCleanup({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id },
+    });
+    if (result._tag === "Failure") {
+      const error = Cause.squash(result.cause);
+      Dialog.alert(
+        "Could not retry worktree cleanup",
+        error instanceof Error ? error.message : "The worktree cleanup could not be retried.",
+      );
+    }
+  }, [retryWorktreeCleanup, thread.environmentId, thread.id]);
+  const handleKeepWorktree = useCallback(() => {
+    Dialog.alert(
+      "Keep worktree?",
+      "LastCode will stop trying to remove this worktree. You can remove it manually later.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Keep worktree",
+          style: "destructive",
+          onPress: () => {
+            void abandonWorktreeCleanup({
+              environmentId: thread.environmentId,
+              input: { threadId: thread.id },
+            }).then((result) => {
+              if (result._tag === "Failure") {
+                const error = Cause.squash(result.cause);
+                Dialog.alert(
+                  "Could not keep worktree",
+                  error instanceof Error
+                    ? error.message
+                    : "The worktree cleanup could not be dismissed.",
+                );
+              }
+            });
+          },
+        },
+      ],
+    );
+  }, [abandonWorktreeCleanup, thread.environmentId, thread.id]);
+
+  // Swipe: the v2 primary action is the lifecycle transition. Un-settling a
+  // settled row keeps it active until new activity clears the user override.
   const canUnsettle = variant === "slim";
   // The gate's only time-dependent edge is the queued-turn grace window, so its
   // expiry is known without a clock: evaluate at the message's own timestamp.
@@ -1156,6 +1393,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const swipeActions = resolveThreadListV2SwipeActions({
     variant,
     settlementSupported: props.settlementSupported,
+    archiveFamiliesSupported,
+    persistent: thread.persistent === true,
+    archivePendingStatus: thread.archivePending?.status,
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
@@ -1282,13 +1522,27 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       isRegeneratingTitle,
     ],
   );
+  const actionMenuItems = useMemo<MenuAction[]>(
+    () =>
+      runningAction === null
+        ? []
+        : [
+            {
+              id: "cancel-action",
+              title: `Cancel ${runningAction.actionName}`,
+              image: "stop.fill",
+              attributes: { destructive: true },
+            },
+          ],
+    [runningAction],
+  );
   const menuActions = useMemo<MenuAction[]>(() => {
     const nested = Platform.OS === "ios";
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
       ...action,
       title: m(action.title),
     });
-    const direct: MenuAction[] = [
+    const directPrefix: MenuAction[] = [
       ...(thread.branch
         ? [
             {
@@ -1325,83 +1579,123 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           ]
         : []),
     ];
-    if (snoozedRow) {
-      return layoutThreadListV2RowMenuActions(
-        {
-          nested,
-          direct: [...direct, localized(SNOOZED_MENU_ACTIONS[0]!)],
-          reorder: [],
-          pin: [],
-          secondary: [
-            ...titleMenuItems,
-            ...autoSettleMenuItems,
-            localized(LEGACY_MENU_ACTIONS[0]!),
-            localized(SNOOZED_MENU_ACTIONS[1]!),
-          ],
-        },
-        m,
-      );
-    }
-    if (!props.settlementSupported) {
-      return layoutThreadListV2RowMenuActions(
-        {
-          nested,
-          direct: [...direct, localized(LEGACY_MENU_ACTIONS[0]!)],
-          reorder: reorderMenuItems,
-          pin: pinMenuItems,
-          secondary: [...titleMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
-        },
-        m,
-      );
-    }
-    if (canUnsettle) {
-      return layoutThreadListV2RowMenuActions(
-        {
-          nested,
-          direct: [...direct, localized(SLIM_MENU_ACTIONS[0]!)],
-          reorder: reorderMenuItems.filter(
-            (action) => action.id !== "move-up" && action.id !== "move-down",
-          ),
-          pin: pinMenuItems,
-          secondary: [
-            ...titleMenuItems,
-            ...autoSettleMenuItems,
-            localized(LEGACY_MENU_ACTIONS[0]!),
-            localized(SLIM_MENU_ACTIONS[1]!),
-          ],
-        },
-        m,
-      );
-    }
-    return layoutThreadListV2RowMenuActions(
-      {
-        nested,
-        direct: [
-          ...direct,
-          localized(CARD_MENU_ACTIONS[0]!),
-          ...(swipeActions.secondary === "snooze"
+    const layout = (
+      sections: Omit<Parameters<typeof layoutThreadListV2RowMenuActions>[0], "nested">,
+    ) => {
+      const archiveInDirect = sections.direct.some((action) => action.id === "archive");
+      const archiveOptions = { archiveFamiliesSupported, archivePending: thread.archivePending };
+      const withArchive = (actions: readonly MenuAction[]) =>
+        withThreadListV2ArchiveAction(actions, archiveOptions).map((action) =>
+          action.id === "archive" && action.title === "Archive"
+            ? { ...action, title: gt("Archive", { $context: "verb, thread action" }) }
+            : action,
+        );
+      const persistent = thread.persistent === true;
+      const supportsDividers = Platform.OS === "ios" || Platform.OS === "android";
+      const direct = buildThreadPersistenceMenuItems({
+        actions: [
+          ...(hasManagedProcesses
             ? [
                 {
-                  id: "snooze",
-                  title: gt({ context: "verb, thread action" })`Snooze`,
-                  image: "clock",
-                  subactions: snoozePresetActions,
+                  id: "stop-thread-processes",
+                  title: "Stop all previews & processes",
+                  image: "stop.fill",
+                  attributes: { destructive: true },
                 },
               ]
             : []),
+          ...(archiveInDirect ? withArchive(sections.direct) : sections.direct),
         ],
+        persistent,
+        supported: props.persistenceSupported,
+      });
+      const secondary = buildThreadPersistenceMenuItems({
+        actions: archiveInDirect ? sections.secondary : withArchive(sections.secondary),
+        persistent,
+        supported: false,
+      });
+      return withThreadMenuDividers(
+        layoutThreadListV2RowMenuActions(
+          {
+            ...sections,
+            nested,
+            direct: [...directPrefix, ...direct],
+            secondary: withThreadMenuDividers(secondary, supportsDividers),
+          },
+          m,
+        ),
+        supportsDividers,
+      );
+    };
+    if (snoozedRow) {
+      return layout({
+        direct: [localized(SNOOZED_MENU_ACTIONS[0]!)],
+        reorder: [],
+        pin: [],
+        secondary: [
+          ...titleMenuItems,
+          ...autoSettleMenuItems,
+          ...actionMenuItems,
+          localized(LEGACY_MENU_ACTIONS[0]!),
+          localized(SNOOZED_MENU_ACTIONS[1]!),
+        ],
+      });
+    }
+    if (!props.settlementSupported) {
+      return layout({
+        direct: [localized(LEGACY_MENU_ACTIONS[0]!)],
         reorder: reorderMenuItems,
+        pin: pinMenuItems,
+        secondary: [...titleMenuItems, ...actionMenuItems, localized(LEGACY_MENU_ACTIONS[1]!)],
+      });
+    }
+    if (canUnsettle) {
+      return layout({
+        direct: [localized(SLIM_MENU_ACTIONS[0]!)],
+        reorder: reorderMenuItems.filter(
+          (action) => action.id !== "move-up" && action.id !== "move-down",
+        ),
         pin: pinMenuItems,
         secondary: [
           ...titleMenuItems,
           ...autoSettleMenuItems,
+          ...actionMenuItems,
           localized(LEGACY_MENU_ACTIONS[0]!),
-          localized(CARD_MENU_ACTIONS[1]!),
+          localized(SLIM_MENU_ACTIONS[1]!),
         ],
-      },
-      m,
-    );
+      });
+    }
+    return layout({
+      direct: [
+        localized(CARD_MENU_ACTIONS[0]!),
+        ...(swipeActions.secondary === "snooze"
+          ? [
+              {
+                id: "snooze",
+                title: gt({ context: "verb, thread action" })`Snooze`,
+                image: "clock",
+                subactions: snoozePresetActions,
+              },
+            ]
+          : []),
+      ],
+      reorder: reorderMenuItems,
+      pin: pinMenuItems,
+      secondary: [
+        ...titleMenuItems,
+        ...autoSettleMenuItems,
+        ...actionMenuItems,
+        localized(LEGACY_MENU_ACTIONS[0]!),
+        localized(CARD_MENU_ACTIONS[1]!),
+      ],
+    });
   }, [
+    actionMenuItems,
+    archiveFamiliesSupported,
+    hasManagedProcesses,
+    props.persistenceSupported,
+    thread.archivePending,
+    thread.persistent,
     autoSettleMenuItems,
     canShareWithGuest,
     canContinueElsewhere,
@@ -1433,6 +1727,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       if (nativeEvent.event === "move-up") handleMoveUp();
       if (nativeEvent.event === "move-down") handleMoveDown();
       if (nativeEvent.event === "archive") handleArchive();
+      if (
+        nativeEvent.event.startsWith("dismiss-archive-failure:") ||
+        nativeEvent.event.startsWith("retry-archive-failure:")
+      )
+        void handleFailedArchiveAction(nativeEvent.event);
       if (nativeEvent.event === "rename") handleRename();
       if (nativeEvent.event === "regenerate-title") handleRegenerateTitle();
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
@@ -1475,6 +1774,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           threadId: thread.id,
         });
       }
+      if (nativeEvent.event === "cancel-action") void handleCancelAction();
+      if (nativeEvent.event === "stop-thread-processes") void handleStopThreadProcesses();
+      if (nativeEvent.event === "retry-worktree-cleanup") void handleRetryWorktreeCleanup();
+      if (nativeEvent.event === "keep-worktree") handleKeepWorktree();
+      const persistenceIntent = persistenceIntentForMenuEvent(nativeEvent.event);
+      if (persistenceIntent !== null) void handlePersistence(persistenceIntent);
       if (nativeEvent.event === "delete") handleDelete();
       if (nativeEvent.event === "snooze:custom") {
         setCustomSnoozeOpen(true);
@@ -1502,6 +1807,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       thread,
       navigation,
       handleArchive,
+      handleFailedArchiveAction,
+      handleCancelAction,
+      handleStopThreadProcesses,
+      handleKeepWorktree,
+      handlePersistence,
+      handleRetryWorktreeCleanup,
       handleDelete,
       handleRegenerateTitle,
       handleRename,
@@ -1579,10 +1890,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               onPressAction: handleMenuAction,
               title: gt`Snooze until`,
             },
-            onPress: () => undefined,
+            onPress: (): void => undefined,
           }
-        : null,
-    [gt, handleMenuAction, snoozePresetActions, swipeActions.secondary, thread.title],
+        : swipeActions.secondary === "archive" && canOperateThread
+          ? {
+              accessibilityLabel: `${thread.archivePending?.status === "failed" ? "Retry archive" : "Archive"} ${thread.title}`,
+              icon: "archivebox" as const,
+              label: thread.archivePending?.status === "failed" ? "Retry archive" : "Archive",
+              onPress: handleArchive,
+            }
+          : null,
+    [
+      canOperateThread,
+      gt,
+      handleArchive,
+      handleMenuAction,
+      snoozePresetActions,
+      swipeActions.secondary,
+      thread.title,
+      thread.archivePending?.status,
+    ],
   );
   const canSwipe =
     canOperateThread || (triageOnly && TRIAGE_MENU_ACTION_IDS.has(swipeActions.primary));
@@ -1590,7 +1917,20 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ? gt`Opens the thread`
     : secondaryAction === null
       ? primaryAction.swipeHint
-      : primaryAction.swipeSnoozeHint;
+      : swipeActions.secondary === "snooze"
+        ? primaryAction.swipeSnoozeHint
+        : `Opens the thread. Swipe left for ${primaryAction.label.toLowerCase()} and ${secondaryAction.label.toLowerCase()} actions.`;
+  const actionWaitingAccessibilityLabel =
+    showActionWaitingIndicator && runningAction && actionPresentation
+      ? `Waiting for ${runningAction.actionName}. ${actionPresentation.summary}`
+      : undefined;
+  const threadAccessibilityLabel = [
+    rowAccessibilityLabel,
+    archiveStatus ? `${archiveStatus.label}. ${archiveStatus.description}` : null,
+    actionWaitingAccessibilityLabel,
+  ]
+    .filter(Boolean)
+    .join(", ");
 
   const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
@@ -1601,7 +1941,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       !recede && "font-t3-medium",
       selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
       isRegeneratingTitle && "opacity-55",
+      thread.persistent === true && "italic",
     ),
+    titleLeading:
+      thread.persistent === true ? (
+        <View className="pt-1">
+          <PersistentThreadIcon
+            color={String(selected ? selectedForegroundColor : foregroundColor)}
+          />
+        </View>
+      ) : null,
     project: props.project,
     projectIconFallbacks,
     branch: thread.branch,
@@ -1645,7 +1994,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
-  const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
+  const hasTopTrailing = Boolean(
+    props.hasQueuedMessages || pinnedRow || hostPressure || actionWaitingAccessibilityLabel,
+  );
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -1686,6 +2037,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 }
               />
             ) : null}
+            {actionWaitingAccessibilityLabel ? (
+              <SymbolView
+                accessibilityLabel={actionWaitingAccessibilityLabel}
+                name="clock.arrow.circlepath"
+                size={12}
+                tintColor={selected ? String(selectedForegroundColor) : "#eab308"}
+                type="monochrome"
+              />
+            ) : null}
           </>
         ) : undefined
       }
@@ -1716,13 +2076,22 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         ) : undefined
       }
       belowTitle={
-        props.searchMatch ? (
-          <ThreadSearchMatchExcerpt
-            sidebar={sidebarPane}
-            match={props.searchMatch}
-            query={props.searchQuery ?? ""}
-            selected={selected}
-          />
+        archiveStatus?.status === "archive-failed" || props.searchMatch ? (
+          <>
+            {archiveStatus?.status === "archive-failed" ? (
+              <Text className="text-xs text-warning-foreground" accessibilityLiveRegion="polite">
+                {archiveStatus.description}
+              </Text>
+            ) : null}
+            {props.searchMatch ? (
+              <ThreadSearchMatchExcerpt
+                sidebar={sidebarPane}
+                match={props.searchMatch}
+                query={props.searchQuery ?? ""}
+                selected={selected}
+              />
+            ) : null}
+          </>
         ) : null
       }
     />
@@ -1746,6 +2115,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     [hostPressure, issueBadgeLabel, props.preview, showsSlimIssues],
   );
 
+  const rowAccessibilityHint = cleanupFailed
+    ? canOperateThread
+      ? "Thread unavailable. Long-press for worktree recovery actions"
+      : undefined
+    : canOperateThread && thread.persistent === true
+      ? "Persistent thread. Long-press to disable persistence"
+      : swipeAccessibilityHint;
   const rowContent = (close: () => void) =>
     variant === "card" ? (
       <RowPressable
@@ -1753,10 +2129,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
         className={rowAppearance.className}
-        accessibilityHint={props.preview ? undefined : swipeAccessibilityHint}
-        accessibilityLabel={rowAccessibilityLabel}
+        accessibilityHint={props.preview ? undefined : rowAccessibilityHint}
+        accessibilityLabel={threadAccessibilityLabel}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
         accessibilityActions={rowAccessibilityActions}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "openPullRequests") handleOpenPullRequests();
@@ -1766,7 +2141,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             showThreadHostPressureNote(hostPressure);
           }
         }}
+        accessibilityState={{ disabled: cleanupPending, selected }}
+        disabled={cleanupPending}
         onPress={() => {
+          if (cleanupFailed) return;
           close();
           selectThread();
         }}
@@ -1788,10 +2166,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         key={`${thread.environmentId}:${thread.id}`}
         interactionClassName={rowAppearance.interactionClassName}
         interactionOpacity={rowAppearance.interactionOpacity}
-        accessibilityHint={props.preview ? undefined : swipeAccessibilityHint}
-        accessibilityLabel={rowAccessibilityLabel}
+        accessibilityHint={props.preview ? undefined : rowAccessibilityHint}
+        accessibilityLabel={threadAccessibilityLabel}
         accessibilityRole="button"
-        accessibilityState={{ selected }}
+        accessibilityState={{ disabled: cleanupPending, selected }}
+        disabled={cleanupPending}
         accessibilityActions={slimAccessibilityActions}
         onAccessibilityAction={(event) => {
           if (event.nativeEvent.actionName === "openIssues") handleOpenIssues();
@@ -1801,6 +2180,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         }}
         className={rowAppearance.className}
         onPress={() => {
+          if (cleanupFailed) return;
           close();
           selectThread();
         }}
@@ -1827,18 +2207,26 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             </View>
           ) : null}
           <View className="min-w-0 flex-1">
-            <Text
-              className={cn(
-                "text-base",
-                selected
-                  ? selectedThreadRowColors.foregroundClassName
-                  : rowAppearance.mutedForegroundClassName,
-                isRegeneratingTitle && "opacity-55",
-              )}
-              numberOfLines={1}
-            >
-              {thread.title}
-            </Text>
+            <View className="flex-row items-center gap-1.5">
+              {thread.persistent === true ? (
+                <PersistentThreadIcon
+                  color={String(selected ? selectedForegroundColor : mutedForegroundColor)}
+                />
+              ) : null}
+              <Text
+                className={cn(
+                  "flex-1 text-base",
+                  selected
+                    ? selectedThreadRowColors.foregroundClassName
+                    : rowAppearance.mutedForegroundClassName,
+                  isRegeneratingTitle && "opacity-55",
+                  thread.persistent === true && "italic",
+                )}
+                numberOfLines={1}
+              >
+                {thread.title}
+              </Text>
+            </View>
             {providerNameLabel ? (
               <Text
                 className={cn(
@@ -1851,6 +2239,14 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 numberOfLines={1}
               >
                 {providerNameLabel}
+              </Text>
+            ) : null}
+            {archiveStatus?.status === "archive-failed" ? (
+              <Text
+                className="mt-1 text-xs text-warning-foreground"
+                accessibilityLiveRegion="polite"
+              >
+                {archiveStatus.description}
               </Text>
             ) : null}
             {props.searchMatch ? (
@@ -1886,7 +2282,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
             ? threadRowItemNode({ id: "issues", form: null, key: "issues" }, rowItemContent)
             : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
-          {!pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
+          {!archiveStatus && !pendingSync && snoozedRow && snoozeWakeLabelText !== undefined ? (
             <View className="flex-row items-center gap-1">
               <SymbolView
                 name="alarm"
@@ -1918,7 +2314,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   : rowAppearance.tertiaryForegroundClassName,
               )}
             >
-              {timeLabel}
+              {slimStatusLabel ?? timeLabel}
             </Text>
           )}
         </View>
@@ -1927,6 +2323,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   if (props.preview || !canSwipe)
     return <View style={rowAppearance.swipeContainerStyle}>{rowContent(() => {})}</View>;
+
+  const rowMenuActions = cleanupFailed
+    ? FAILED_CLEANUP_MENU_ACTIONS
+    : cleanupPending
+      ? []
+      : menuActions;
+  const visibleMenuActions = triageOnly
+    ? rowMenuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+    : rowMenuActions;
 
   return (
     <View collapsable={false}>
@@ -1938,6 +2343,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         threadKey={`${thread.environmentId}:${thread.id}`}
         backgroundColor={rowAppearance.swipeBackgroundColor}
         compactActions={variant === "slim"}
+        enabled={
+          !cleanupPending &&
+          !cleanupFailed &&
+          !(
+            swipeActions.primary === "archive" &&
+            (thread.persistent === true ||
+              !archiveFamiliesSupported ||
+              thread.archivePending?.status === "stopping")
+          )
+        }
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
@@ -1954,14 +2369,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       >
         {(close) => (
           <Menu
-            accessibilityLabel={rowAccessibilityLabel}
-            actions={
-              triageOnly
-                ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-                : menuActions
-            }
+            accessibilityLabel={threadAccessibilityLabel}
+            actions={visibleMenuActions}
             onPressAction={handleMenuAction}
-            shouldOpenOnLongPress
+            shouldOpenOnLongPress={visibleMenuActions.length > 0}
           >
             {rowContent(close)}
           </Menu>
@@ -2005,6 +2416,7 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  readonly titleLeading?: ReactNode;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -2080,16 +2492,23 @@ export function threadRowItemNode(
 ): ReactNode {
   const { metrics, tone, project, pr, agents } = content;
   switch (token.id) {
-    case "title":
-      return (
+    case "title": {
+      const title = (
         <Text
-          className={content.titleClassName}
+          className={cn(content.titleClassName, content.titleLeading != null && "min-w-0 shrink")}
           numberOfLines={token.form === "truncate" ? 1 : 2}
           onTextLayout={metrics.onTitleTextLayout}
         >
           {content.title}
         </Text>
       );
+      return content.titleLeading != null ? (
+        <View className="flex-row items-start gap-2">
+          {content.titleLeading}
+          {title}
+        </View>
+      ) : title;
+    }
     case "projectIcon": {
       if (!project) return null;
       const favicon = (
