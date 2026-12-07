@@ -145,42 +145,35 @@ function codeSpanLines(markdown: string) {
   return lines;
 }
 
-function findCodeSpanEnd(
-  markdown: string,
-  openIndex: number,
-  tickCount: number,
-  lines: ReturnType<typeof codeSpanLines>,
-  lineIndex: number,
-): number {
-  const openDepth = lines[lineIndex]!.depth;
-  let offset = openIndex + tickCount;
-  while (offset < markdown.length) {
-    if (markdown[offset] === "`") {
-      const runStart = offset;
-      offset++;
-      while (markdown[offset] === "`") offset++;
-      if (offset - runStart === tickCount) return offset;
-      continue;
-    }
-
-    offset++;
-    const nextLine = lines[lineIndex + 1];
-    if (nextLine?.start !== offset) continue;
-    lineIndex++;
-    SPAN_BREAK_LINE.lastIndex = offset;
-    if (SPAN_BREAK_LINE.test(markdown) || nextLine.breaksSpan || nextLine.depth > openDepth)
-      return -1;
-  }
-  return -1;
-}
-
 function createCodeSpanFinder(text: string) {
   let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
-  return (openIndex: number, tickCount: number, scanText = text) => {
+  let openerLineIndex = 0;
+  return (openIndex: number, tickCount: number, scanText = text): number => {
     lines ??= codeSpanLines(text);
-    while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= openIndex) lineIndex++;
-    return findCodeSpanEnd(scanText, openIndex, tickCount, lines, lineIndex);
+    while (openerLineIndex + 1 < lines.length && lines[openerLineIndex + 1]!.start <= openIndex)
+      openerLineIndex++;
+    // An unmatched span can look ahead beyond the next opener.
+    let lineIndex = openerLineIndex;
+    const openDepth = lines[lineIndex]!.depth;
+    let offset = openIndex + tickCount;
+    while (offset < scanText.length) {
+      if (scanText[offset] === "`") {
+        const runStart = offset;
+        offset++;
+        while (scanText[offset] === "`") offset++;
+        if (offset - runStart === tickCount) return offset;
+        continue;
+      }
+
+      offset++;
+      const nextLine = lines[lineIndex + 1];
+      if (nextLine?.start !== offset) continue;
+      lineIndex++;
+      SPAN_BREAK_LINE.lastIndex = offset;
+      if (SPAN_BREAK_LINE.test(scanText) || nextLine.breaksSpan || nextLine.depth > openDepth)
+        return -1;
+    }
+    return -1;
   };
 }
 
