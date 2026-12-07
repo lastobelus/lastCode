@@ -801,24 +801,26 @@ export type TurnItemDetailSource = (input: {
   readonly revision: string;
 }) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2GetTurnItemResult, unknown>>;
 
+interface TurnItemDetailTarget {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly itemId: TurnItemId;
+  readonly revision: string;
+}
+
+function turnItemDetailAtom(
+  { environmentId, threadId, itemId, revision }: TurnItemDetailTarget,
+  source: TurnItemDetailSource | undefined,
+) {
+  const input = { threadId, itemId, revision };
+  return source ? source(input) : orchestrationEnvironment.turnItem({ environmentId, input });
+}
+
 export function useTurnItemDetail(
-  target: {
-    readonly environmentId: EnvironmentId;
-    readonly threadId: ThreadId;
-    readonly itemId: TurnItemId;
-    readonly revision: string;
-  } | null,
+  target: TurnItemDetailTarget | null,
   source?: TurnItemDetailSource,
 ) {
-  const input =
-    target === null
-      ? null
-      : { threadId: target.threadId, itemId: target.itemId, revision: target.revision };
   return useEnvironmentQuery<OrchestrationV2GetTurnItemResult, unknown>(
-    target === null || input === null
-      ? null
-      : source
-        ? source(input)
-        : orchestrationEnvironment.turnItem({ environmentId: target.environmentId, input }),
+    target === null ? null : turnItemDetailAtom(target, source),
   );
 }
