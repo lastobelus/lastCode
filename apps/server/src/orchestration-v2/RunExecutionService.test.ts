@@ -3710,7 +3710,9 @@ function captureRootRunTermination(input: {
 
 // The fixture's adapter stream feeds a manager-style queue. The replacement
 // reader must consume all earlier events before acknowledging its marker.
-function bufferRecoveryTestSubscription(subscription: ProviderAdapter.ProviderAdapterV2EventSubscription) {
+function bufferRecoveryTestSubscription(
+  subscription: ProviderAdapter.ProviderAdapterV2EventSubscription,
+) {
   if (subscription.requestDrain !== undefined) return Effect.succeed(subscription);
   return Effect.gen(function* () {
     type Signal =
