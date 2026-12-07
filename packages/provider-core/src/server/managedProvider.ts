@@ -52,13 +52,9 @@ function withUsageLimits(
 
 export const bindUsageLimitsReporter = Effect.fn("ManagedServerProvider.bindUsageLimitsReporter")(
   function* (provider: ManagedServerProvider) {
-    let sessionAccountKey = nativeUsageReportAccount(yield* provider.getSnapshot);
-    return Effect.fnUntraced(function* (
-      update: Parameters<ManagedServerProvider["applyUsageLimits"]>[0],
-    ) {
-      sessionAccountKey ??= nativeUsageReportAccount(yield* provider.getSnapshot);
-      yield* provider.applyUsageLimits({ ...update, sessionAccountKey: sessionAccountKey ?? null });
-    });
+    const sessionAccountKey = nativeUsageReportAccount(yield* provider.getSnapshot) ?? null;
+    return (update: Parameters<ManagedServerProvider["applyUsageLimits"]>[0]) =>
+      provider.applyUsageLimits({ ...update, sessionAccountKey });
   },
 );
 
@@ -449,8 +445,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
         if (
-          update.sessionAccountKey &&
-          update.sessionAccountKey !== nativeUsageReportAccount(state.snapshot)
+          update.sessionAccountKey !== undefined &&
+          update.sessionAccountKey !== (nativeUsageReportAccount(state.snapshot) ?? null)
         ) {
           return [null, state] as const;
         }

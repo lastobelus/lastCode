@@ -777,7 +777,10 @@ describe("makeManagedServerProvider", () => {
           });
           assert.strictEqual(sameAccount.auth.label, "Pro");
           const lateSessionReport = yield* bindUsageLimitsReporter(provider);
-          assert.isDefined(lateSessionReport);
+          const unverifiedSessionReport = yield* bindUsageLimitsReporter({
+            ...provider,
+            getSnapshot: Effect.succeed(initialSnapshot),
+          });
           yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
@@ -790,10 +793,12 @@ describe("makeManagedServerProvider", () => {
             switched.usageLimits?.accountKey,
             sameAccount.usageLimits?.accountKey,
           );
-          yield* lateSessionReport!({
+          const lateReport = {
             checkedAt: "2026-04-10T00:07:00.000Z",
             windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
-          });
+          } as const;
+          yield* lateSessionReport(lateReport);
+          yield* unverifiedSessionReport(lateReport);
           assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, switched.usageLimits);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");
