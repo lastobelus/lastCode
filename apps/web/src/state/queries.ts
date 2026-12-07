@@ -31,6 +31,7 @@ import type {
   ProjectContentMatch,
   ProjectEntry,
   ProjectEntryKind,
+  ProjectSearchContentsResult,
   ThreadId,
   TurnItemId,
   VcsListRefsResult,
@@ -626,6 +627,20 @@ function projectContentSearchRequest(
   return { atom, sourceKey };
 }
 
+function useVisibleContentSearchAnswer(
+  sourceKey: string,
+  result: EnvironmentQueryView<ProjectSearchContentsResult>,
+  useRegex: boolean,
+) {
+  const kept = useRetainedFileSearchAnswer(sourceKey, result);
+  const shownData = kept?.data ?? result.data;
+  return {
+    matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
+    truncated: shownData?.truncated ?? false,
+    invalidRegex: useRegex && shownData?.regexFallbackError !== undefined,
+  };
+}
+
 function useSearchIndexTimeoutRetry({
   isPending,
   failure,
@@ -662,14 +677,17 @@ export function useProjectContentSearch(
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
   const { atom, sourceKey } = projectContentSearchRequest(target, debouncedQuery, canSearch);
   const result = useEnvironmentQuery(atom, resolve);
-  const kept = useRetainedFileSearchAnswer(sourceKey, result);
-  const shownData = kept?.data ?? result.data;
+  const { matches, truncated, invalidRegex } = useVisibleContentSearchAnswer(
+    sourceKey,
+    result,
+    target.useRegex,
+  );
   useSearchIndexTimeoutRetry(result);
 
   return {
     canReadFiles,
     isCheckingAccess,
-    matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
+    matches,
     error: resolveFileSearchError(hasTarget, fileAccess, resolve, () =>
       queryTooLong
         ? resolve(
@@ -679,8 +697,8 @@ export function useProjectContentSearch(
     ),
     isPending: isCheckingAccess || (canSearch && (query !== debouncedQuery || result.isPending)),
     hasQuery,
-    truncated: shownData?.truncated ?? false,
-    invalidRegex: target.useRegex && shownData?.regexFallbackError !== undefined,
+    truncated,
+    invalidRegex,
   };
 }
 
