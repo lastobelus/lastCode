@@ -421,6 +421,14 @@ function useVcsRefPagination(targetKey: string | null) {
   return { cursors: vcsRefCursorsForTarget(pagination, targetKey), refresh, appendCursor };
 }
 
+function retainedSearchAnswer<T extends { readonly sourceKey: string }>(
+  answer: T | null,
+  sourceKey: string | null,
+  awaitingAnswer: boolean,
+): T | null {
+  return awaitingAnswer && answer?.sourceKey === sourceKey ? answer : null;
+}
+
 function useVisibleBranchSearchResult(
   sourceKey: string | null,
   results: ReadonlyArray<VcsRefPageResult>,
@@ -437,7 +445,7 @@ function useVisibleBranchSearchResult(
     setSettled({ sourceKey, results, data });
   }
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
-  return isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
+  return retainedSearchAnswer(settled, sourceKey, isLoadingFirstPage)?.data ?? data;
 }
 
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
@@ -556,7 +564,7 @@ function useRetainedFileSearchAnswer<Data, Target = undefined>(
     return null;
   }
   const awaitingAnswer = isPending && !error;
-  return awaitingAnswer && settled?.sourceKey === sourceKey ? settled : null;
+  return retainedSearchAnswer(settled, sourceKey, awaitingAnswer);
 }
 
 function useVisiblePathSearchAnswer(
