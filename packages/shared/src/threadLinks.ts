@@ -655,10 +655,9 @@ function parsedLinkSource(markdown: string) {
       links.set(link.start, link);
       continue;
     }
-    if ("children" in node) {
-      for (let index = node.children.length - 1; index >= 0; index--) {
-        pending.push(node.children[index]!);
-      }
+    if (!("children" in node)) continue;
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      pending.push(node.children[index]!);
     }
   }
   return { text, source: scanCode ? text : source, links, skippedRanges };
