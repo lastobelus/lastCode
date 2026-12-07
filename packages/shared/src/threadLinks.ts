@@ -235,6 +235,21 @@ export interface ThreadLinkReference {
   readonly legacyThreadId?: ThreadId | undefined;
 }
 
+function parseV1ThreadLinkPath(path: string): ThreadLinkReference | null {
+  const separator = path.indexOf("/");
+  const legacyThreadId = Option.getOrNull(decodeThreadId(path));
+  if (separator !== -1) {
+    const threadId = Option.getOrNull(decodeThreadId(path.slice(separator + 1)));
+    if (threadId !== null) {
+      const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, separator)));
+      if (environmentId !== null) {
+        return { environmentId, threadId, version: 1, legacyThreadId: legacyThreadId ?? undefined };
+      }
+    }
+  }
+  return legacyThreadId === null ? null : { threadId: legacyThreadId, version: 1 };
+}
+
 /** V2 segments decode once. V1 ids preserve their literal percent escapes. */
 export function parseThreadLinkReference(href: string): ThreadLinkReference | null {
   if (href.startsWith(HOSTED_PREFIX)) {
@@ -245,28 +260,7 @@ export function parseThreadLinkReference(href: string): ThreadLinkReference | nu
     const segments = href.slice(V2_PREFIX.length).split("/");
     return segments.length === 2 ? parseV2ThreadLinkSegments(segments[0]!, segments[1]!) : null;
   }
-  if (!href.startsWith(V1_PREFIX)) return null;
-  const path = href.slice(V1_PREFIX.length);
-  const separator = path.indexOf("/");
-  const legacyThreadId = Option.getOrNull(decodeThreadId(path));
-  const threadId = Option.getOrNull(
-    decodeThreadId(separator === -1 ? path : path.slice(separator + 1)),
-  );
-  if (threadId === null) {
-    return legacyThreadId === null ? null : { threadId: legacyThreadId, version: 1 };
-  }
-  if (separator === -1) return { threadId, version: 1 };
-  const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, separator)));
-  return environmentId === null
-    ? legacyThreadId === null
-      ? null
-      : { threadId: legacyThreadId, version: 1 }
-    : {
-        environmentId,
-        threadId,
-        version: 1,
-        legacyThreadId: legacyThreadId ?? undefined,
-      };
+  return href.startsWith(V1_PREFIX) ? parseV1ThreadLinkPath(href.slice(V1_PREFIX.length)) : null;
 }
 
 function referenceCandidates(reference: ThreadLinkReference) {
