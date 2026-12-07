@@ -325,6 +325,13 @@ it.effect(
 it.effect("renames and removes a project added through a symlink by its real folder", () =>
   Effect.gen(function* () {
     const baseDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-cli-"));
+    const ownedLease = {
+      endpoint: NodePath.join(baseDir, "server-owner.lock"),
+      release: Effect.void,
+    };
+    using _lease = vi
+      .spyOn(ServerOwnerLease, "acquireServerOwnerLease")
+      .mockReturnValue(Effect.succeed(ownedLease));
     const realRoot = NodeFS.realpathSync(
       NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-v2-project-real-")),
     );
