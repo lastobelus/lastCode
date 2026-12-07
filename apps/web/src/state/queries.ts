@@ -580,6 +580,28 @@ function projectContentSearchRequest(
   return { atom, sourceKey };
 }
 
+function useSearchIndexTimeoutRetry({
+  isPending,
+  failure,
+  refresh,
+}: Pick<EnvironmentQueryView<unknown>, "isPending" | "failure" | "refresh">): void {
+  // Only once the timeout has come back: a refresh restarts a search still in flight.
+  const settledScanTimeout =
+    !isPending &&
+    isProjectSearchContentsError(failure) &&
+    failure.failure === "search_index_scan_timed_out"
+      ? failure
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server's first scan ends
+  useEffect(() => {
+    if (settledScanTimeout === null) return;
+    const timer = window.setTimeout(refresh, PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [refresh, settledScanTimeout]);
+}
+
 export function useProjectContentSearch(
   target: ProjectContentSearchTarget,
   resolve: MessageResolver = m,
@@ -598,22 +620,7 @@ export function useProjectContentSearch(
   const result = useEnvironmentQuery(atom, resolve);
   const kept = useRetainedFileSearchAnswer(sourceKey, result);
   const shownData = kept?.data ?? result.data;
-  // Only once the timeout has come back: a refresh restarts a search still in flight.
-  const settledScanTimeout =
-    !result.isPending &&
-    isProjectSearchContentsError(result.failure) &&
-    result.failure.failure === "search_index_scan_timed_out"
-      ? result.failure
-      : null;
-  const { refresh } = result;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retry timer: nothing tells the client when the server's first scan ends
-  useEffect(() => {
-    if (settledScanTimeout === null) return;
-    const timer = window.setTimeout(refresh, PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [refresh, settledScanTimeout]);
+  useSearchIndexTimeoutRetry(result);
 
   return {
     canReadFiles,
