@@ -630,12 +630,35 @@ function parsedLinkSource(markdown: string) {
   const scanCode = needsParsedSkipRanges(markdown, text !== markdown);
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
+  const root = scanCode || scanLabels ? parseMarkdown(markdown) : undefined;
+  if (!root) {
+    return { text, source, links: new Map<number, ComplexLabelLink>(), skippedRanges: undefined };
+  }
+
+  const { links, skippedRanges } = collectParsedLinkRanges(root, {
+    markdown,
+    text,
+    scanCode,
+    scanLabels,
+  });
+  return { text, source: scanCode ? text : source, links, skippedRanges };
+}
+
+function collectParsedLinkRanges(
+  root: Nodes,
+  {
+    markdown,
+    text,
+    scanCode,
+    scanLabels,
+  }: {
+    markdown: string;
+    text: string;
+    scanCode: boolean;
+    scanLabels: boolean;
+  },
+) {
   const links = new Map<number, ComplexLabelLink>();
-  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
-
-  const root = parseMarkdown(markdown);
-  if (!root) return { text, source, links, skippedRanges: undefined };
-
   const skippedRanges = scanCode ? new Array<SourceRange>() : undefined;
   let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
   const pending: Nodes[] = [root];
@@ -666,7 +689,7 @@ function parsedLinkSource(markdown: string) {
       pending.push(node.children[index]!);
     }
   }
-  return { text, source: scanCode ? text : source, links, skippedRanges };
+  return { links, skippedRanges };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
