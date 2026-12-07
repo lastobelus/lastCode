@@ -156,6 +156,12 @@ function breaksCodeSpanAtLine(markdown: string, line: CodeSpanLine, openDepth: n
   return SPAN_BREAK_LINE.test(markdown) || line.breaksSpan || line.depth > openDepth;
 }
 
+function endOfBacktickRun(text: string, start: number): number {
+  let end = start + 1;
+  while (text[end] === "`") end++;
+  return end;
+}
+
 function createCodeSpanFinder(text: string) {
   let lines: CodeSpanLine[] | undefined;
   let openerLineIndex = 0;
@@ -169,10 +175,9 @@ function createCodeSpanFinder(text: string) {
     let offset = openIndex + tickCount;
     while (offset < scanText.length) {
       if (scanText[offset] === "`") {
-        const runStart = offset;
-        offset++;
-        while (scanText[offset] === "`") offset++;
-        if (offset - runStart === tickCount) return offset;
+        const runEnd = endOfBacktickRun(scanText, offset);
+        if (runEnd - offset === tickCount) return runEnd;
+        offset = runEnd;
         continue;
       }
 
