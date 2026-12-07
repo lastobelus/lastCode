@@ -3,8 +3,11 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import { preserveUsageWindowReset } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+
+import { reconcileUsageProbe, windowObservedAt } from "./usageLimitObservations.ts";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
@@ -53,28 +56,40 @@ export function applyUsageLimitsUpdate(input: {
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
   readonly checkedAt: string;
+  readonly measured?: boolean | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    update.windows.length === 0 ||
+    previous?.needsUsageAccess ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
-  const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
+  const merged = new Map(
+    previous?.windows.map((window) => [
+      window.id,
+      { ...window, observedAt: windowObservedAt(window, previous.checkedAt) },
+    ]),
+  );
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
   let changed = false;
   for (const window of update.windows) {
     const existing = merged.get(window.id);
+    if (existing && Date.parse(existing.observedAt) > Date.parse(input.checkedAt)) continue;
     const next: ServerProviderUsageWindow = {
-      ...window,
+      ...preserveUsageWindowReset(window, existing, input.checkedAt),
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
-        ? { resetsAt: existing.resetsAt }
-        : {}),
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
         ? { windowDurationMins: existing.windowDurationMins }
         : {}),
     };
-    if (existing === undefined || !usageWindowEquals(existing, next)) {
-      merged.set(window.id, next);
+    if (
+      existing === undefined ||
+      !usageWindowEquals(existing, next) ||
+      (input.measured && Date.parse(existing.observedAt) < Date.parse(input.checkedAt))
+    ) {
+      merged.set(window.id, { ...next, observedAt: input.checkedAt });
       changed = true;
     }
   }
@@ -84,7 +99,18 @@ export function applyUsageLimitsUpdate(input: {
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   return {
-    ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+    ...makeUsageLimits({
+      checkedAt:
+        previous && Date.parse(previous.checkedAt) > Date.parse(input.checkedAt)
+          ? previous.checkedAt
+          : input.checkedAt,
+      windows: merged.values(),
+    }),
+    ...(previous && !previous.unavailable
+      ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
+      : {}),
+    ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
+    ...(previous?.lastProbeFailedAt ? { lastProbeFailedAt: previous.lastProbeFailedAt } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
@@ -108,6 +134,8 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
         a.providerIds.length === b.providerIds.length &&
         a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
     a.resetsAt === b.resetsAt &&
+    a.instanceLocal === b.instanceLocal &&
+    a.notStarted === b.notStarted &&
     a.windowDurationMins === b.windowDurationMins
   );
 }
@@ -118,17 +146,24 @@ export function resolveUsageLimitsAfterProbe(input: {
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
-    return published;
+    if (published.accountKey && probed.accountKey && published.accountKey !== probed.accountKey) {
+      return probed;
+    }
+    if (
+      Date.parse(published.lastProbeFailedAt ?? published.checkedAt) > Date.parse(probed.checkedAt)
+    ) {
+      return published;
+    }
+    return { ...published, lastProbeFailedAt: probed.checkedAt };
   }
   if (
     published &&
     probed &&
-    !published.unavailable &&
+    published.unavailable?.reason !== "unsupported" &&
     !probed.unavailable &&
-    !probed.needsUsageAccess &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+    !probed.needsUsageAccess
   ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+    return reconcileUsageProbe(published, probed);
   }
   return probed;
 }

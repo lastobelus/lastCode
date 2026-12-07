@@ -26,6 +26,7 @@ import {
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
 } from "./usageLimits.ts";
+import { nativeUsageReportAccount, withNativeUsageAccount } from "./usageLimitObservations.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
@@ -42,12 +43,25 @@ function withUsageLimits(
   snapshot: ServerProvider,
   usageLimits: ServerProvider["usageLimits"],
 ): ServerProvider {
-  if (snapshot.usageLimits === usageLimits) {
+  const observed = usageLimits && withNativeUsageAccount(snapshot, usageLimits);
+  if (snapshot.usageLimits === observed) {
     return snapshot;
   }
   const { usageLimits: _previous, ...rest } = snapshot;
-  return usageLimits ? { ...rest, usageLimits } : rest;
+  return observed ? { ...rest, usageLimits: observed } : rest;
 }
+
+export const bindUsageLimitsReporter = Effect.fn("ManagedServerProvider.bindUsageLimitsReporter")(
+  function* (provider: ManagedServerProvider) {
+    let sessionAccountKey = nativeUsageReportAccount(yield* provider.getSnapshot);
+    return Effect.fnUntraced(function* (
+      update: Parameters<ManagedServerProvider["applyUsageLimits"]>[0],
+    ) {
+      sessionAccountKey ??= nativeUsageReportAccount(yield* provider.getSnapshot);
+      yield* provider.applyUsageLimits({ ...update, sessionAccountKey: sessionAccountKey ?? null });
+    });
+  },
+);
 
 // A probe cannot know the latest version, so until enrichment looks it up again, keep the last
 // answer for the same installed version. Otherwise known updates blink out on every recheck.
@@ -353,17 +367,27 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             (probedSnapshot.auth.workspaceId !== undefined &&
               probedSnapshot.auth.workspaceId !== previous.workspaceId);
+          const scopedProbe =
+            !switchedAccount && !probedSnapshot.auth.workspaceId && previous.workspaceId
+              ? {
+                  ...probedSnapshot,
+                  auth: { ...probedSnapshot.auth, workspaceId: previous.workspaceId },
+                }
+              : probedSnapshot;
+          const probedUsage =
+            probedSnapshot.usageLimits &&
+            withNativeUsageAccount(scopedProbe, probedSnapshot.usageLimits);
           const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
+            ? probedUsage
             : probedSnapshot.usageLimits === undefined &&
                 state.snapshot.usageLimits !== usageBeforeProbe
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,
-                  probed: probedSnapshot.usageLimits,
+                  probed: probedUsage,
                 });
           const workspaceId =
-            usageLimits === probedSnapshot.usageLimits
+            usageLimits === probedUsage && switchedAccount
               ? undefined
               : state.snapshot.auth.workspaceId;
           const usageAuthLabel =
@@ -425,6 +449,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        if (
+          update.sessionAccountKey &&
+          update.sessionAccountKey !== nativeUsageReportAccount(state.snapshot)
+        ) {
+          return [null, state] as const;
+        }
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
@@ -433,7 +463,20 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
           : complete
             ? makeUsageLimits(update)
-            : applyUsageLimitsUpdate({ previous, update, checkedAt: update.checkedAt });
+            : applyUsageLimitsUpdate({
+                previous,
+                update:
+                  update.sessionAccountKey !== undefined
+                    ? {
+                        windows: update.windows.map((window) => ({
+                          ...window,
+                          instanceLocal: true,
+                        })),
+                      }
+                    : update,
+                checkedAt: update.checkedAt,
+                measured: update.measured,
+              });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
@@ -527,12 +570,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         probedAuth !== undefined &&
         (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
           differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
-      const usageLimits = probedSwitched
-        ? probed
-        : resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed,
-          });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
@@ -560,10 +597,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           };
         }
       }
-      const snapshot = withUsageLimits(
-        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },
-        usageLimits,
-      );
+      const nextSnapshot =
+        nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth };
+      const attempted = withNativeUsageAccount(nextSnapshot, probed);
+      const usageLimits = probedSwitched
+        ? attempted
+        : resolveUsageLimitsAfterProbe({
+            published: state.snapshot.usageLimits,
+            probed: attempted,
+          });
+      const snapshot = withUsageLimits(nextSnapshot, usageLimits);
       const usageAuthLabel = probedSwitched
         ? undefined
         : (probedAuth?.label ?? state.usageAuthLabel);

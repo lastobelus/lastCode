@@ -24,6 +24,71 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export function preserveUsageWindowReset(
+  next: ServerProviderUsageWindow,
+  previous: ServerProviderUsageWindow | undefined,
+  observedAt: string,
+): ServerProviderUsageWindow {
+  return !next.notStarted &&
+    next.kind === previous?.kind &&
+    (next.windowDurationMins === undefined ||
+      previous.windowDurationMins === undefined ||
+      next.windowDurationMins === previous.windowDurationMins) &&
+    next.resetsAt === undefined &&
+    previous.resetsAt !== undefined &&
+    Date.parse(previous.resetsAt) > Date.parse(observedAt)
+    ? { ...next, resetsAt: previous.resetsAt }
+    : next;
+}
+
+export function mergeAccountUsageWindows(
+  preferred: ServerProviderUsageLimits,
+  other: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  if (!preferred.accountKey || preferred.accountKey !== other.accountKey) return preferred;
+  if (preferred.windows.some((window) => window.instanceLocal)) {
+    return other.windows.some((window) => window.instanceLocal) ? preferred : other;
+  }
+  if (other.windows.some((window) => window.instanceLocal)) return preferred;
+  const fullCheck = (limits: ServerProviderUsageLimits) =>
+    limits.lastFullCheckedAt ?? limits.checkedAt;
+  const [baseline, secondary] =
+    !other.unavailable && Date.parse(fullCheck(other)) > Date.parse(fullCheck(preferred))
+      ? [other, preferred]
+      : [preferred, other];
+  const checkedAt =
+    Date.parse(baseline.checkedAt) > Date.parse(secondary.checkedAt)
+      ? baseline.checkedAt
+      : secondary.checkedAt;
+  const windows = new Map(
+    baseline.windows.map((window) => [
+      window.id,
+      { ...window, observedAt: window.observedAt ?? baseline.checkedAt },
+    ]),
+  );
+  for (const window of secondary.windows) {
+    const observedAt = window.observedAt ?? secondary.checkedAt;
+    const existing = windows.get(window.id);
+    if (Date.parse(observedAt) > Date.parse(existing?.observedAt ?? fullCheck(baseline))) {
+      windows.set(window.id, {
+        ...preserveUsageWindowReset(window, existing, observedAt),
+        observedAt,
+      });
+    } else if (existing) {
+      windows.set(window.id, {
+        ...preserveUsageWindowReset(existing, window, existing.observedAt),
+        observedAt: existing.observedAt,
+      });
+    }
+  }
+  return {
+    ...preferred,
+    checkedAt,
+    lastFullCheckedAt: fullCheck(baseline),
+    windows: Array.from(windows.values()),
+  };
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -223,6 +288,7 @@ function accountKey(
 ): string | null {
   const normalizedEmail = email?.trim().toLowerCase();
   if (normalizedEmail) return `${driver}:${normalizedEmail}`;
+  if (limits?.accountKey) return `${driver}:account:${limits.accountKey}`;
   return limits?.credentialFingerprint
     ? `${driver}:credential:${limits.credentialFingerprint}`
     : null;
@@ -245,10 +311,12 @@ const nativeReport = (provider: ServerProvider): AccountReport => ({
 // Include every enabled login, even unreadable workspaces.
 function accountKeyResolver(reports: Iterable<AccountReport>) {
   const workspaces = new Map<string, Set<string>>();
+  const verifiedWorkspaces = new Set<string>();
   for (const report of reports) {
     const key = accountKey(report.driver, report.email, report.usageLimits);
     if (key && report.workspaceId) {
       workspaces.set(key, (workspaces.get(key) ?? new Set()).add(report.workspaceId));
+      if (report.usageLimits?.accountKey) verifiedWorkspaces.add(key);
     }
   }
   return (report: AccountReport): string | null => {
@@ -257,6 +325,10 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
     if (report.workspaceId) return `${key}:${report.workspaceId}`;
     const known = workspaces.get(key);
     if (!known) return key;
+    if (report.usageLimits?.accountKey || verifiedWorkspaces.has(key)) {
+      const verified = report.usageLimits?.accountKey;
+      return verified ? `${key}:account:${verified}` : null;
+    }
     return known.size === 1 ? `${key}:${[...known][0]}` : null;
   };
 }
@@ -417,7 +489,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
       limits: {
-        ...winner.limits,
+        ...mergeAccountUsageWindows(winner.limits, (fresher ? previous : next).limits),
         ...(creditSource?.limits.resetCredits
           ? { resetCredits: creditSource.limits.resetCredits }
           : { resetCredits: undefined }),
@@ -1085,8 +1157,12 @@ export function collectProviderUsageLimits(
         Date.parse(snapshot.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
         ? snapshot
         : (previousCredit ?? null);
+    const winner = providerWins ? snapshot : previous.usage;
+    const other = providerWins ? previous?.usage : snapshot;
     nativeByAccount.set(key, {
-      usage: providerWins ? snapshot : previous.usage,
+      usage: other
+        ? { ...winner, limits: mergeAccountUsageWindows(winner.limits, other.limits) }
+        : winner,
       credits,
     });
   }

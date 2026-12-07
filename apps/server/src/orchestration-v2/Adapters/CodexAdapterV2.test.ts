@@ -10610,7 +10610,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           entry.label === "account/rateLimits/updated/late"
             ? Deferred.await(terminalReceipt)
             : Effect.void,
-        () => Deferred.succeed(snapshotReceipt, undefined),
+        Effect.succeed(() => Deferred.succeed(snapshotReceipt, undefined)),
       );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({

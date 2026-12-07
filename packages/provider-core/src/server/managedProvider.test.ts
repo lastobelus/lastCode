@@ -18,7 +18,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderHost from "./ProviderHost.ts";
-import { makeManagedServerProvider } from "./managedProvider.ts";
+import { bindUsageLimitsReporter, makeManagedServerProvider } from "./managedProvider.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const fastModeCapabilities = createModelCapabilities({
@@ -691,13 +691,21 @@ describe("makeManagedServerProvider", () => {
         assert.strictEqual(update?.auth.label, "tier-1");
         assert.deepStrictEqual(update?.usageLimits, {
           checkedAt: "2026-04-10T00:05:00.000Z",
+          lastFullCheckedAt: "2026-04-10T00:00:01.000Z",
           windows: [
-            { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
+            {
+              id: "five_hour",
+              kind: "session",
+              label: "Session",
+              usedPercent: 10,
+              observedAt: "2026-04-10T00:00:01.000Z",
+            },
             {
               id: "seven_day",
               kind: "weekly",
               label: "Weekly",
               usedPercent: 25,
+              observedAt: "2026-04-10T00:05:00.000Z",
               resetsAt: "2026-04-17T00:00:00.000Z",
             },
           ],
@@ -762,12 +770,31 @@ describe("makeManagedServerProvider", () => {
           assert.strictEqual(yield* Ref.get(providerChecks), 1);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
           const sameAccount = yield* provider.getSnapshot;
-          assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
+          assert.match(sameAccount.usageLimits?.accountKey ?? "", /^[0-9a-f]{64}$/);
+          assert.deepStrictEqual(sameAccount.usageLimits, {
+            ...updatedLimits,
+            accountKey: sameAccount.usageLimits?.accountKey,
+          });
           assert.strictEqual(sameAccount.auth.label, "Pro");
+          const lateSessionReport = yield* bindUsageLimitsReporter(provider);
+          assert.isDefined(lateSessionReport);
           yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
-          assert.deepStrictEqual(switched.usageLimits, switchedFailure);
+          assert.match(switched.usageLimits?.accountKey ?? "", /^[0-9a-f]{64}$/);
+          assert.deepStrictEqual(switched.usageLimits, {
+            ...switchedFailure,
+            accountKey: switched.usageLimits?.accountKey,
+          });
+          assert.notStrictEqual(
+            switched.usageLimits?.accountKey,
+            sameAccount.usageLimits?.accountKey,
+          );
+          yield* lateSessionReport!({
+            checkedAt: "2026-04-10T00:07:00.000Z",
+            windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 100 }],
+          });
+          assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, switched.usageLimits);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");
         }),

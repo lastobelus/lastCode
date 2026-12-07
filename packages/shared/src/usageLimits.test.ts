@@ -208,6 +208,46 @@ describe("pools", () => {
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
 
+  it("keeps the newer pushed window and the newer full reading of its sibling", () => {
+    const key = "fixture-account-key";
+    const middle = "2026-09-03T11:10:00.000Z";
+    const latest = "2026-09-03T11:20:00.000Z";
+    const native = provider({
+      driver: claude,
+      auth: { status: "authenticated", email: "quota@example.com" },
+      usageLimits: {
+        accountKey: key,
+        checkedAt: middle,
+        windows: [
+          { ...window, usedPercent: 10 },
+          { ...weekly, usedPercent: 30 },
+        ],
+      },
+    });
+    const partial = {
+      ...native,
+      usageLimits: {
+        accountKey: key,
+        checkedAt: latest,
+        lastFullCheckedAt: checkedAt,
+        windows: [
+          { ...window, usedPercent: 20, observedAt: latest },
+          { ...weekly, usedPercent: 25, observedAt: checkedAt },
+        ],
+      },
+    };
+    const accounts = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [native] } }],
+        [EnvironmentId.make("env-b"), { ...laptop, serverConfig: { providers: [partial] } }],
+      ]),
+    );
+    expect(accounts[0]?.limits.windows).toEqual([
+      { ...window, usedPercent: 20, observedAt: latest },
+      { ...weekly, usedPercent: 30, observedAt: middle },
+    ]);
+  });
+
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({
       driver: claude,
