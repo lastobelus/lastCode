@@ -567,6 +567,13 @@ interface ProjectContentSearchTarget {
   readonly useRegex: boolean;
 }
 
+function checkProjectContentQuery(query: string) {
+  // Preserve query whitespace; trim only to detect blank input.
+  const hasQuery = query.trim().length > 0;
+  const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
+  return { hasQuery, queryTooLong, isSearchable: hasQuery && !queryTooLong };
+}
+
 function projectContentSearchRequest(
   target: ProjectContentSearchTarget,
   query: string,
@@ -580,8 +587,7 @@ function projectContentSearchRequest(
     enabled &&
     environmentId !== null &&
     cwd !== null &&
-    query.trim().length > 0 &&
-    query.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
+    checkProjectContentQuery(query).isSearchable
       ? projectContentSearch({
           environmentId,
           input: { cwd, query, limit: PROJECT_CONTENT_SEARCH_LIMIT, ...options },
@@ -620,11 +626,9 @@ export function useProjectContentSearch(
   const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
   const canReadFiles = hasTarget && fileAccess.canReadFiles;
   const isCheckingAccess = hasTarget && fileAccess.isPending;
-  // Preserve query whitespace; trim only to detect blank input.
   const query = target.query;
-  const hasQuery = query.trim().length > 0;
-  const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
-  const canSearch = canReadFiles && hasQuery && !queryTooLong;
+  const { hasQuery, queryTooLong, isSearchable } = checkProjectContentQuery(query);
+  const canSearch = canReadFiles && isSearchable;
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
   const { atom, sourceKey } = projectContentSearchRequest(target, debouncedQuery, canSearch);
   const result = useEnvironmentQuery(atom, resolve);
