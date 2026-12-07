@@ -464,6 +464,21 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
+function useDebouncedProjectPathTarget(target: ProjectPathSearchTarget) {
+  const normalizedTarget = {
+    environmentId: target.environmentId,
+    cwd: target.cwd,
+    query: target.query == null ? null : target.query.trim(),
+    kind: target.kind,
+    imageOnly: target.imageOnly,
+  };
+  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  return {
+    debouncedTarget,
+    isDebouncing: !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget),
+  };
+}
+
 function projectPathSearchRequest(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -527,14 +542,7 @@ export function useProjectPathSearch(
   resolve: MessageResolver = m,
 ) {
   const allowEmptyQuery = options?.allowEmptyQuery === true;
-  const normalizedTarget = {
-    environmentId: target.environmentId,
-    cwd: target.cwd,
-    query: target.query == null ? null : target.query.trim(),
-    kind: target.kind,
-    imageOnly: target.imageOnly,
-  };
-  const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
+  const { debouncedTarget, isDebouncing } = useDebouncedProjectPathTarget(target);
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const request = projectPathSearchRequest(debouncedTarget, limit, allowEmptyQuery);
@@ -551,9 +559,7 @@ export function useProjectPathSearch(
   return {
     entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
     error: resolveFileSearchError(hasTarget, fileAccess, resolve, () => result.error),
-    isPending:
-      !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
-      (hasTarget && (fileAccess.isPending || result.isPending)),
+    isPending: isDebouncing || (hasTarget && (fileAccess.isPending || result.isPending)),
     searchedTarget: shownTarget,
     searchedQuery: shownTarget.query ?? "",
     truncated: shownData?.truncated ?? false,
