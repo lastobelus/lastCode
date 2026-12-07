@@ -13,6 +13,9 @@ paths:
   - apps/server/src/scheduledTasks/
   - apps/server/src/provider/CodexThreadTool.ts
   - apps/server/src/cli/thread.ts
+  - packages/provider-core/src/server/orchestrationInstructions.ts
+  - packages/provider-core/src/server/runtimeInstructions.ts
+  - packages/provider-core/src/server/subagentProjection.ts
 ---
 
 # Agents directing agents
@@ -34,6 +37,7 @@ An agent can hand work to other agents, wait on long-running work, and pick up t
 
 - Agents can find, read and message threads on this machine and on linked machines by id, without the user tracking which machine owns a thread.
 - Codex sessions get `lastcode-thread` (current, list, read, send, wait) on their `PATH`; `send` confirms only what was persisted, and `--wait` returns the exact resulting turn.
+- Agents on every provider get the same complete guidance for these tools (delegating, ownership, waiting and PR watches), and that guidance stays within the context budget. Upstream's wording replaces ours wherever it already says the same thing.
 
 ### Waiting without polling
 
