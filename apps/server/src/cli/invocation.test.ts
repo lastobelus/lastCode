@@ -7,7 +7,11 @@ import * as Path from "effect/Path";
 
 import packageJson from "../../package.json" with { type: "json" };
 import { posixLauncherScript } from "../cloud/pinnedRuntime.ts";
-import { resolveRootCliCommand, resolveServerInstallation } from "./invocation.ts";
+import {
+  resolveHostCliCommand,
+  resolveRootCliCommand,
+  resolveServerInstallation,
+} from "./invocation.ts";
 
 it.layer(NodeServices.layer)("root CLI commands", (it) => {
   const rootCommand = (input: {

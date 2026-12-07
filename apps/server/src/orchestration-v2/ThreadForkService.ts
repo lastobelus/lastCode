@@ -106,11 +106,14 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         handoff: _handoff,
         creatorThreadId: _creatorThreadId,
+        creatorOrigin: _creatorOrigin,
+        scheduledTaskOrigin: _scheduledTaskOrigin,
         creatorGrouping: _creatorGrouping,
         ...sourceThread
       } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {
         ...sourceThread,
+        groupedUnderThreadId: null,
         // PR context follows the conversation; watching remains the source thread's responsibility.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, ...link }) => link,
@@ -123,8 +126,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         titleRegeneration: null,
         titleRenamed: false,
         activeProviderThreadId: null,
-        subagentPromotion: null,
-        dashboardItems: [],
         actionResume: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,

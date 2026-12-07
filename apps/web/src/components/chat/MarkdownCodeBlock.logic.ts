@@ -72,16 +72,16 @@ export function isClosedCodeFence(node: Element | undefined, text: string, code:
   );
 }
 
-export function nodeToPlainText(node: ReactNode, normalizeSoftBreaks = false): string {
+export function nodeToPlainText(node: ReactNode, preserveBreaks = false): string {
   if (typeof node === "string" || typeof node === "number") {
-    return normalizeSoftBreaks ? String(node).replace(/\r?\n/g, " ") : String(node);
+    return String(node);
   }
   if (Array.isArray(node)) {
-    return node.map((child) => nodeToPlainText(child, normalizeSoftBreaks)).join("");
+    return node.map((child) => nodeToPlainText(child, preserveBreaks)).join("");
   }
   if (isValidElement<{ children?: ReactNode }>(node)) {
-    if (node.type === "br") return "\n";
-    return nodeToPlainText(node.props.children, normalizeSoftBreaks);
+    if (preserveBreaks && node.type === "br") return "\n";
+    return nodeToPlainText(node.props.children, preserveBreaks);
   }
   return "";
 }

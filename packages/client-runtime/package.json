@@ -191,10 +191,6 @@
       "types": "./src/environment/index.ts",
       "default": "./src/environment/index.ts"
     },
-    "./markdown-images": {
-      "types": "./src/markdownImages.ts",
-      "default": "./src/markdownImages.ts"
-    },
     "./media-reference": {
       "types": "./src/mediaReference.ts",
       "default": "./src/mediaReference.ts"
@@ -383,6 +379,10 @@
       "types": "./src/state/projects.ts",
       "default": "./src/state/projects.ts"
     },
+    "./state/temporary-projects": {
+      "types": "./src/state/temporaryProjects.ts",
+      "default": "./src/state/temporaryProjects.ts"
+    },
     "./state/provider-instance-display": {
       "types": "./src/state/providerInstanceDisplay.ts",
       "default": "./src/state/providerInstanceDisplay.ts"
@@ -427,6 +427,10 @@
       "types": "./src/state/outdatedServerUpdate.ts",
       "default": "./src/state/outdatedServerUpdate.ts"
     },
+    "./state/bootstrap": {
+      "types": "./src/state/bootstrap.ts",
+      "default": "./src/state/bootstrap.ts"
+    },
     "./state/session": {
       "types": "./src/state/session.ts",
       "default": "./src/state/session.ts"
@@ -454,6 +458,18 @@
     "./state/terminal": {
       "types": "./src/state/terminal.ts",
       "default": "./src/state/terminal.ts"
+    },
+    "./state/thread-recovery": {
+      "types": "./src/state/threadRecovery.ts",
+      "default": "./src/state/threadRecovery.ts"
+    },
+    "./state/thread-archive": {
+      "types": "./src/state/threadArchive.ts",
+      "default": "./src/state/threadArchive.ts"
+    },
+    "./state/last-user-message": {
+      "types": "./src/state/lastUserMessage.ts",
+      "default": "./src/state/lastUserMessage.ts"
     },
     "./state/threads": {
       "types": "./src/state/threads.ts",
@@ -539,6 +555,10 @@
       "types": "./src/state/threadRequests.ts",
       "default": "./src/state/threadRequests.ts"
     },
+    "./state/lastcode-queue-presentation": {
+      "types": "./src/state/lastcodeQueuePresentation.ts",
+      "import": "./src/state/lastcodeQueuePresentation.ts"
+    },
     "./state/thread-workflows": {
       "types": "./src/state/threadWorkflows.ts",
       "default": "./src/state/threadWorkflows.ts"
@@ -567,6 +587,14 @@
       "types": "./src/state/threadSearch.ts",
       "default": "./src/state/threadSearch.ts"
     },
+    "./thread-tag-search": {
+      "types": "./src/threadTagSearch.ts",
+      "default": "./src/threadTagSearch.ts"
+    },
+    "./thread-tag-discovery": {
+      "types": "./src/threadTagDiscovery.ts",
+      "default": "./src/threadTagDiscovery.ts"
+    },
     "./state/thread-visits": {
       "types": "./src/state/threadVisits.ts",
       "default": "./src/state/threadVisits.ts"
@@ -574,6 +602,10 @@
     "./state/turn-item-presentation": {
       "types": "./src/state/turnItemPresentation.ts",
       "default": "./src/state/turnItemPresentation.ts"
+    },
+    "./state/promptSnippets": {
+      "types": "./src/state/promptSnippets.ts",
+      "default": "./src/state/promptSnippets.ts"
     },
     "./state/vcs": {
       "types": "./src/state/vcs.ts",
@@ -594,6 +626,10 @@
     "./work-log/presentation": {
       "types": "./src/work-log/presentation.ts",
       "default": "./src/work-log/presentation.ts"
+    },
+    "./work-log/codex-retry-copy": {
+      "types": "./src/work-log/codexRetryCopy.ts",
+      "default": "./src/work-log/codexRetryCopy.ts"
     },
     "./work-log/tool-presentation": {
       "types": "./src/work-log/toolPresentation.ts",
@@ -638,6 +674,10 @@
     "./file-preview": {
       "types": "./src/filePreview.ts",
       "default": "./src/filePreview.ts"
+    },
+    "./preview-hosting": {
+      "types": "./src/previewHosting.ts",
+      "default": "./src/previewHosting.ts"
     },
     "./device/frame": {
       "types": "./src/device/frame.ts",
@@ -746,6 +786,14 @@
     "./pull-request-list": {
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
+    },
+    "./state/action-resume": {
+      "types": "./src/state/actionResume.ts",
+      "default": "./src/state/actionResume.ts"
+    },
+    "./state/environment-pause": {
+      "types": "./src/state/environmentPause.ts",
+      "default": "./src/state/environmentPause.ts"
     },
     "./model-traits": {
       "types": "./src/modelTraits.ts",

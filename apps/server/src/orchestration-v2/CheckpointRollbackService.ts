@@ -27,6 +27,7 @@ import {
   withCheckpointRestoreReservation,
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
+import * as WorkspaceAcquisition from "../workspace/WorkspaceAcquisition.ts";
 import {
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
@@ -34,7 +35,7 @@ import {
 import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { type ProjectionCheckpointRollbackContext, ProjectionStoreV2 } from "./ProjectionStore.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -129,9 +130,11 @@ export const layer: Layer.Layer<
   | ServerSettings.ServerSettingsService
   | TaskFolders.TaskFolders
   | ThreadCommandExecutor.ThreadCommandExecutor
+  | WorkspaceAcquisition.WorkspaceAcquisition
 > = Layer.effect(
   CheckpointRollbackServiceV2,
   Effect.gen(function* () {
+    const workspaceAcquisition = yield* WorkspaceAcquisition.WorkspaceAcquisition;
     const checkpoints = yield* CheckpointServiceV2;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const eventSink = yield* EventSinkV2;
@@ -146,14 +149,18 @@ export const layer: Layer.Layer<
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
 
-    const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (input: {
-      readonly threadId: ThreadId;
-      readonly providerThreadId: ProviderThreadId;
-      readonly checkpointId: CheckpointId;
-      readonly scopeId: CheckpointScopeId;
-      readonly restoreFiles?: boolean;
-      readonly requestId?: CommandId;
-    }) {
+    type RollbackInput = Parameters<CheckpointRollbackServiceV2Shape["execute"]>[0];
+    const readRollbackContext = (input: RollbackInput) =>
+      projections.getCheckpointRollbackContext(input.threadId, input);
+
+    const execute = Effect.fn("orchestrationV2.checkpointRollback.execute")(function* (
+      input: RollbackInput,
+      current: ProjectionCheckpointRollbackContext,
+      acquisition?: {
+        readonly originalPath: string;
+        readonly workspace: WorkspaceAcquisition.AcquiredWorkspace;
+      },
+    ) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
       // provider can still change (reconcile) until then, and any failure puts the folder back.
       let setAside: { readonly worktreePath: string; readonly aside: string } | undefined;
@@ -172,8 +179,33 @@ export const layer: Layer.Layer<
           ),
         );
       });
-      const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
-      if (context.thread.deletedAt !== null) return;
+      if (current.thread.deletedAt !== null) return;
+      const relativeScope =
+        current.scope === undefined || acquisition === undefined
+          ? null
+          : path.relative(acquisition.originalPath, current.scope.cwd);
+      const context =
+        acquisition?.workspace.restored && current.thread.worktreePath !== null
+          ? {
+              ...current,
+              thread: {
+                ...current.thread,
+                worktreePath: acquisition.workspace.path,
+                branch: acquisition.workspace.branch,
+              },
+              scope:
+                current.scope !== undefined &&
+                relativeScope !== null &&
+                relativeScope !== ".." &&
+                !relativeScope.startsWith(`..${path.sep}`) &&
+                !path.isAbsolute(relativeScope)
+                  ? {
+                      ...current.scope,
+                      cwd: path.resolve(acquisition.workspace.path, relativeScope),
+                    }
+                  : current.scope,
+            }
+          : current;
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
       const restoreFiles = input.restoreFiles !== false;
@@ -311,6 +343,14 @@ export const layer: Layer.Layer<
           (yield* isManagedWorktreePath(worktreePath))
         ) {
           yield* ensureProviderCanOpen;
+          if (acquisition?.workspace.restored)
+            return yield* new CheckpointRollbackExecutionError({
+              reason: "unexpected-failure",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+              cause: new WorkspaceAcquisition.WorkspaceUnavailableError({ reason: "blocked" }),
+            });
           const project = yield* projects.get(context.thread.projectId);
           if (Option.isSome(project)) {
             const recreate = gitWorkflow
@@ -579,15 +619,70 @@ export const layer: Layer.Layer<
         function* (input) {
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
-          if (thread.worktreePath === null) return yield* execute(input);
-          const worktreePath = path.resolve(thread.worktreePath);
-          const rollback = withWorkspaceLease(worktreePath, execute(input));
-          // Shared-workspace restores are rejected and conversation-only rewinds
-          // touch no files; reserving for them would stall turn starts on the
-          // slow provider rollback for nothing.
-          yield* input.restoreFiles === false
+          if (thread.deletedAt !== null) return;
+          const project =
+            thread.worktreePath === null
+              ? Option.getOrUndefined(yield* projects.get(thread.projectId))
+              : undefined;
+          const workspacePath = thread.worktreePath ?? project?.workspaceRoot;
+          const rollback =
+            workspacePath === undefined
+              ? readRollbackContext(input).pipe(
+                  Effect.flatMap((current) => execute(input, current)),
+                )
+              : withWorkspaceLease(
+                  path.resolve(workspacePath),
+                  Effect.gen(function* () {
+                    if ((yield* projections.getThread(input.threadId)).deletedAt !== null) return;
+                    const current = yield* readRollbackContext(input);
+                    if (current.thread.deletedAt !== null) return;
+                    const { providerThread, checkpoint, scope } = current;
+                    // Acquiring a suspended workspace can restore files before the provider opens.
+                    const canOpenTarget =
+                      providerThread?.providerSessionId != null &&
+                      providerThread.id === current.thread.activeProviderThreadId &&
+                      providerThread.providerInstanceId ===
+                        current.thread.modelSelection.instanceId &&
+                      scope !== undefined &&
+                      typeof scope.repositoryPath !== "string" &&
+                      checkpoint !== undefined &&
+                      checkpoint.scopeId === scope.id &&
+                      (checkpoint.status === "ready" ||
+                        checkpoint.status === "missing" ||
+                        (checkpoint.status === "error" && input.restoreFiles === false));
+                    if (!canOpenTarget) return yield* execute(input, current);
+                    yield* sessions.checkCompatible({
+                      providerSessionId: providerThread.providerSessionId,
+                      instanceId: providerThread.providerInstanceId,
+                      expectedDriver:
+                        providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+                    });
+                    const acquired = yield* workspaceAcquisition.acquire({
+                      path: workspacePath,
+                      threadId: input.threadId,
+                      purpose: "checkpoint",
+                    });
+                    yield* withWorkspaceLease(
+                      acquired.path,
+                      Effect.gen(function* () {
+                        const context = yield* readRollbackContext(input);
+                        yield* execute(input, context, {
+                          originalPath: workspacePath,
+                          workspace: acquired,
+                        });
+                      }),
+                    );
+                  }),
+                );
+          // Conversation-only rewinds do not reserve a file restore against turn starts.
+          yield* input.restoreFiles === false || thread.worktreePath === null
             ? rollback
-            : withCheckpointRestoreReservation(fileSystem, path, worktreePath, rollback);
+            : withCheckpointRestoreReservation(
+                fileSystem,
+                path,
+                path.resolve(thread.worktreePath),
+                rollback,
+              );
         },
         (effect, input) =>
           effect.pipe(

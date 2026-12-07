@@ -178,6 +178,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     lingerStartsManager: boolean;
     enabled: boolean;
     active: boolean;
+    launchAgentLoaded: boolean;
     /** systemd refuses starts until `reset-failed`, as after `StartLimitBurst` trips. */
     startLimitHit: boolean;
     /** A Windows launcher: it holds its lock until its task ends. */
@@ -195,6 +196,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     lingerStartsManager: true,
     enabled: true,
     active: true,
+    launchAgentLoaded: false,
     startLimitHit: false,
     fixtures: new Map(),
     callCounts: new Map(),
@@ -207,11 +209,12 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       const command = `${input.command} ${input.args.join(" ")}`;
       commands.push(command);
       const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+      const launchdBootout = input.command === "launchctl" && input.args[0] === "bootout";
       if (
         command === "systemctl --user stop t3code.service" ||
         command === "systemctl --user disable --now t3code.service" ||
         command === "systemctl --user restart --no-block t3code.service" ||
-        command.startsWith("launchctl bootout --wait ") ||
+        launchdBootout ||
         (input.command === SCHTASKS && input.args[0] === "/End")
       ) {
         markersAtStop.push(yield* fs.exists(marker));
@@ -255,23 +258,18 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
         if (input.args[0] === "/Delete") delete control.task;
         if (input.args[0] === "/End") control.launcher?.close();
       }
-      if (
-        !refusedStart &&
-        !failed &&
-        (command.startsWith("systemctl --user restart ") ||
-          command.startsWith("launchctl bootstrap "))
-      ) {
+      if (!refusedStart && !failed && command.startsWith("systemctl --user restart ")) {
         control.active = true;
+      }
+      if (!failed && input.command === "launchctl" && input.args[0] === "bootstrap") {
+        control.launchAgentLoaded = true;
       }
       // The manager loads units only from its own unit directory.
       const unitOutsideManager =
         command === "systemctl --user enable t3code.service" &&
         !(yield* fs.exists(path.join(managerUnitDir, "t3code.service")));
       // A timed-out stop may still stop the service.
-      if (
-        command === "systemctl --user stop t3code.service" ||
-        command.startsWith("launchctl bootout --wait ")
-      ) {
+      if (command === "systemctl --user stop t3code.service") {
         control.active = false;
       }
       if (
@@ -288,7 +286,9 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
       const fixture = control.fixtures.get(command);
       if (fixture) return fixture(call);
       if (failed) return processResult({ code: 1 });
+      if (launchdBootout) control.launchAgentLoaded = false;
       if (command === `launchctl print ${launchdServiceTarget}`) {
+        if (control.launchAgentLoaded) return processResult();
         return processResult({
           code: 113,
           stderr: `Bad request.\n${launchdNotLoadedMessage}\n`,
@@ -341,11 +341,6 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
               ? 1
               : 0,
         ),
-        timedOut: false,
-        stdoutTruncated: false,
-        stderrTruncated: false,
-        stdoutInvalidUtf8: false,
-        stderrInvalidUtf8: false,
       });
     }, Effect.orDie),
   });
@@ -1063,7 +1058,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
         installedVersion: "1.2.3",
         problems: [],
       });
-      control.active = false;
+      control.launchAgentLoaded = false;
       control.enabled = false;
       expect(yield* service.status).toMatchObject({
         current: false,
@@ -1339,6 +1334,7 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       const { service, commands, control } = yield* makeHarness("darwin");
       yield* service.install();
       commands.length = 0;
+      control.launchAgentLoaded = false;
       control.fixtures.set("launchctl bootout gui/501/com.t3tools.t3code.service", () =>
         processResult({ code: 3, stderr: "Boot-out failed: 3: No such process\n" }),
       );

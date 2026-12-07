@@ -10,21 +10,20 @@ Nightly source tracking is documented separately in
 ## Worktree preparation
 
 Worktrees created by LastCode initially contain source and linked environment files.
-When tests, development, or a build need dependencies, run the **Prepare Dependencies**
-Project Action in that worktree. Grant agent resume permission before first use;
-managed installations use `--trusted-project-action lc-prepare-dependencies`
-as described in the [setup trust instructions](setup.md#clone-and-bootstrap).
-It requires the exact pnpm version pinned by that
-worktree's `package.json` and installs from its lockfile without building or warming
-web caches. **Run Quick CI** includes this preparation
-automatically. For a saved Full CI Action, copy the **Run Quick CI** command from
-`t3.json` and change its final `--quick` argument to `--full`. The Node launcher
-resolves the primary preparation helper while preserving the target worktree cwd,
-and stops before CI if preparation fails. It works without shell-specific environment
-expansion or command chaining. Repeat preparation after dependency
-cleanup. A successful install does not verify every file inside existing packages: if a tool
-still reports missing package files, diagnose the affected installation before retrying or
-removing anything.
+When tests, development, or a build need dependencies, run `./scripts/lc-run prepare`
+in that checkout. It installs from the checkout's lockfile with its pinned pnpm.
+Repeat preparation after dependency cleanup. `./scripts/lc-run ci --quick` and
+`./scripts/lc-run ci --full` prepare dependencies before running CI.
+Follow [the wrapper's wait instructions](../../AGENTS.md#dev-servers-and-test-data)
+for all `lc-run` commands. If a tool still reports missing package files, diagnose
+the affected installation before retrying or removing anything.
+
+Automatic background waits are on by default. To opt out, set
+`lastcodeBackgroundWaitEnabled` to `false` in the server state directory's
+`settings.json`. The default location is `userdata/settings.json` under the
+LastCode data directory. New provider sessions pick up the change. Codex and OpenCode v2 threads
+that attach to a running shared session use that session's setting until it
+closes. In either mode, follow the wrapper's wait instructions above.
 
 ## Pull Request CI
 
@@ -51,7 +50,7 @@ Always local waits for capacity; GitHub only skips local checks. Set the mode in
 Settings → LastCode → Local CI, or use `pnpm lastcode:ci:quick -- --require-local`
 for an explicitly local run. Full CI always runs locally and waits for capacity.
 
-Agents can run the independent **Run Quick CI** Project Action before a push.
+Agents can run `./scripts/lc-run ci --quick` from the clean checkout before a push.
 A local pass records the exact head and the selected workstream base ref and
 commit: `upstream/main` for upstream `fix/*` and `feat/*` branches, or
 `origin/lastcode/main` for LastCode branches. The pre-push hook consumes that
@@ -62,7 +61,7 @@ head and base without recording a passing receipt. Do not recreate deferred
 checks with direct parallel workspace typechecks.
 
 Local CI shares a resource budget across worktrees and independent clones on the
-same machine. Explicit local runs wait in their existing Action or terminal and
+same machine. Explicit local runs wait in their terminal and
 can be cancelled. Settings → LastCode → Local CI controls each environment's run
 limit, package concurrency, native TypeScript compiler CPU limit, and background priority;
 mobile exposes the same controls in Maintenance. Defaults allow one CI run and
@@ -88,16 +87,16 @@ managed specification; a locally diverged or removed declaration is retained
 and reported instead of being overwritten or deleted. A managed resume grant is
 revoked while an Action's executable fields are locally diverged.
 
-New Actions remain unavailable to agents until the environment grants trust.
+Where legacy agent launches are still enabled, the environment must grant trust
+before an agent can launch a new saved Action.
 Setup accepts repeated `--trusted-project-action <lc-id>` flags and saves that
 allowlist for subsequent checkpoint-supervisor refreshes. Managed checkout
 configuration uses `projectActions.trustedActionIds`. Removing a managed trust
 entry revokes only that managed grant; permissions enabled directly in Project
 Settings remain local user state.
 
-The action never pushes: after it resumes, the agent still decides whether and
-what to push. A changed head, changed base tracking ref, or dirty worktree makes
-the receipt unusable. Without a matching receipt, ordinary command-line pushes
+Quick CI leaves the push to the agent. A changed head, changed base tracking ref,
+or dirty worktree makes the receipt unusable. Without a matching receipt, ordinary command-line pushes
 follow the selected mode synchronously: run locally, defer when capacity is
 busy, or skip local checks. Only a local pass records a receipt for transport
 retries of the same commit. Keep the pre-push hook enabled in every mode.
@@ -148,15 +147,19 @@ suites on whichever CI node runs the gate.
 
 PR waits use the native pull-request watch, not a Project Action. Call
 `watch_pull_request` with the PR URL, then run the one-shot
-`pnpm lastcode:pr-gates [--pr PR_NUMBER]` check; when it reports `pending`, end
+`pnpm --config.verify-deps-before-run=false lastcode:pr-gates [--pr PR_NUMBER]` check; when it reports `pending`, end
 the turn. On each wake, run the check again. It reads the exact GitHub pull-request workflow run,
 whose identity records the PR number, head, base, and synthetic merge commit
 behind one stable aggregate `CI Gate`, together with exact-head Codex review
-and unresolved review threads. Head or base drift invalidates earlier evidence
-and requires the agent to decide whether to rebase, republish, and request
-review again. The watch has no review timeout. A CI run that never registers
-cannot wake it, so the check reports `ci-not-registered` attention once review
-is no longer pending.
+and unresolved review threads. A new head push invalidates earlier evidence.
+Main advancing does not: the guarded merge rechecks the PR against the current
+tip. Review waits end at a configurable quiet deadline, 45 minutes by
+default: once the newest exact-head review request is older than the deadline,
+the check reports `review-stalled` attention, even if Codex has reacted with
+eyes. The timeout never counts as approval, permits a merge, or substitutes for
+review. [LastCode PR](../../.agents/skills/lastcode-pr/SKILL.md#babysit-and-merge)
+owns the handling. A CI run that never registers cannot wake the watch, so the
+check reports `ci-not-registered` attention once review is no longer pending.
 
 For sequential stacked PRs, `--pr` checks one PR independently of the current
 checkout and rebuilds its parent chain live on every run. See
@@ -174,19 +177,35 @@ This applies to authorized repair PRs opened during checkpoint or build recovery
 without a separate request to babysit. Handle existing findings first, then
 use the check and watch above. Do not poll GitHub or run a separate watcher.
 
+Checkpoint review keeps `gpt-6.1-sol` at high effort as its default. A small
+pilot supported that choice, but its limited evidence does not show either model
+is better in general. Add `gpt-6.1-terra` at xhigh effort selectively, as an
+independent second opinion on publication or validation safety. It is not
+required on every review and never replaces the required exact-head GitHub Codex
+review. The selected model and effort must be available in the capability
+catalog; [External Review Mechanics](../../.agents/skills/_references/external-review-mechanics.md)
+covers how to check that and run the review.
+
 Merge the current ready PR with:
 
 ```bash
-pnpm lastcode:merge
+pnpm --config.verify-deps-before-run=false lastcode:merge
 ```
+
+The gate check and the merge need only Node, `git` and `gh`, so they run in a
+checkout without `node_modules`. The flag stops pnpm installing dependencies
+before the script.
 
 The merge wrapper refuses dirty worktrees, missing or stale exact GitHub CI,
 exact-head Codex review that is missing or pending, unresolved review threads,
-stale bases, draft or non-clean PRs, and PRs that do not target
-`lastcode/main`. The wrapper and checkpoint publisher share a short exclusive
+draft or non-clean PRs, and PRs that do not target `lastcode/main`. A PR behind
+main may merge; the wrapper refuses it only when it conflicts with the current
+tip, fails carry compilation against it, or was tested against a base that a
+checkpoint rewrote. The wrapper and checkpoint publisher share a short exclusive
 Git ref lock on the remote. After acquiring it, the wrapper checks the exact PR
-head, base, CI result, and review readiness again, then squash-merges with the
-exact-head guard. The lock protects only the final main write, not preparation or CI waits.
+head, unchanged base, CI result, and review readiness again, then squash-merges
+with the exact-head guard and prints the merge commit whose main CI the lander
+confirms. The lock protects only the final main write, not preparation or CI waits.
 Ordinary merges request no checkpoint; `--skip-checkpoint` explicitly selects
 that default. Use `--checkpoint` only with separate user authorization for an
 extra service run. Permission to merge or a request for a dependent feature is
@@ -209,13 +228,26 @@ checkpoint log and publication can still proceed.
 
 ### Waiting for the checkpoint service
 
-After an authorized service run has started, use the independent **Wait for
-Checkpoint** Project Action (`lc-wait-for-checkpoint`) to observe its completion.
-List Actions, launch the eligible returned ID with
-`run_project_action_and_resume`, and end the turn immediately. Do not poll
-`launchctl`, processes, dashboard output, or log tails while it runs.
+The checkpoint supervisor configuration accepts an optional `postPublishCommand`
+argv array. It runs directly from the automation checkout after each new
+checkpoint or revision tag reaches the push remote. The command receives the
+full tag name in `LASTCODE_CHECKPOINT_TAG` and its full commit SHA in
+`LASTCODE_CHECKPOINT_SHA`.
 
-The action observes the active local macOS checkpoint service. It does not start
+A nonzero exit fails the run during `post-publish` and leaves the published tag
+in place. The next publishing run verifies that exact tag and commit on the
+remote and retries the command before proceeding. Commands must tolerate
+repeating the same tag and commit. Local update selection and checkpoint status
+hold that version back until the command succeeds.
+
+After an authorized service run has started, run `./scripts/lc-run wait-checkpoint`
+to observe its completion. Follow the wrapper's wait instructions.
+If the maintenance checkout predates `lc-run`, use the wrapper from the current
+primary LastCode checkout and keep the maintenance checkout as your shell's
+working directory. Use the wrapper's literal absolute path so LastCode can
+recognize the command and register its wake.
+
+The command observes the active local macOS checkpoint service. It does not start
 a checkpoint, rebuild, recover, install, or restart anything. It captures the
 active process and launch count, waits for it to finish, and reports the terminal
 state whose recorded launchd PID matches that process (the scheduler for daily
@@ -226,34 +258,35 @@ the supervisor is still delivering notifications is accepted after exit. The
 installed supervisor must include this PID field. A missing active run,
 unavailable service, replaced run, missing matching
 result, or one-hour timeout requires attention; an old success is not proof of
-the requested checkpoint. Cancelling the action leaves the service running.
-After resume, inspect the result and use `lastcode-checkpoints --verbose` once
+the requested checkpoint. Cancelling the command leaves the service running.
+After it returns, inspect the result and use `lastcode-checkpoints --verbose` once
 for the concrete next recovery or verification step.
-
-The importable declaration is in `t3.json`. As with the PR action, the owning
-environment must import it and grant resume permission. Managed installations
-use the `lc-wait-for-checkpoint` trust entry. The command loads from
-`T3CODE_PROJECT_ROOT`, so an older maintenance-thread worktree can use the
-updated observer after the primary checkout is refreshed. If the action is missing or
-disabled, report that setup problem rather than reverting to a sleep loop.
 
 ### Resuming a repaired checkpoint
 
 When the checkpoint failure record links a conflict dossier, read it before you resolve a retained carry conflict.
 
+When a conflict or failing test touches keyboard scrolling (`lastcodeScrollKeys`, `timelineViewport.ts`, workspace focus, or the composer's arrow and page keys), read [Keyboard scrolling](keyboard-scrolling.md) first. It defines the behaviour to keep and when to stop and report a clash with upstream.
+
 Preserve the retained worktree, including resolutions and subsequent repairs.
 The checkpoint command enables rerere in repository configuration for
 historical, non-carry rebases; carry replay overrides it on its own rebase
 commands only. Continue a carry replay manually with
-`git -c rerere.enabled=false -c rerere.autoupdate=false rebase --continue`.
+`node <automation>/scripts/lastcode-carry-replay.ts --continue <worktree>`.
 When a replay or incorporation conflict is in a derived field, take either side
 of that field to clear the markers and continue; all of them are regenerated after the replay.
 The derived files are `pnpm-lock.yaml`,
 `apps/server/src/provider/agentContextBudget.json`, and the instruction text in
 `apps/server/src/orchestration-v2/testkit/fixtures/*/muse_transcript.ndjson`.
 Regeneration rewrites only those fixtures' instruction fields from the tree's
-runtime instructions; their recorded behavior stays as it is.
-Resolve conflicts in recorded behavior normally; regeneration cannot repair those fields.
+runtime instructions. Resolve conflicts in their recorded behavior normally.
+
+Clean nightly carry checkpoints refresh the agent-context snapshot after replay.
+When replay needs a repair, the regeneration command below refreshes it.
+LastCode PR CI measures the proposed merge against its exact base and reports the
+byte change for each value. Growth in any value requires a maintainer to add
+`agent-context-increase` to the PR. Leave snapshot updates to checkpoint regeneration.
+
 The retained recovery worktree is the only checkout that receives committed
 repairs. Incorporate any downstream merges made since that attempt before
 selecting its exact head.
@@ -275,13 +308,17 @@ the retained worktree, regenerate the derived files with this command, and
 commit any changes with `Carry-Group: incubator` so they replay after every group's inputs:
 
 ```bash
-pnpm --config.verify-deps-before-run=false lastcode:regenerate-derived --upstream <replay-upstream-head>
+./scripts/lc-run prepare-checkpoint --upstream <replay-upstream-head>
 ```
+
+If the retained checkout predates `lc-run`, use the current primary LastCode
+checkout's wrapper by its literal absolute path. Keep the retained checkout as
+your shell's working directory and pass the same full upstream SHA.
 
 1. Run the gate and client QA in one separate checkout, always; the service
    validates the retained recovery worktree, so neither runs there. Create the
    separate checkout at the completed retained HEAD before preparing dependencies
-   once through the owning Project Action,
+   once with `./scripts/lc-run prepare`,
    and prepare again only if a repair changes dependency manifests or the lockfile.
    Name it `lastcode-checkpoint-<build>-qa`. After each successful service run, the
    supervisor force-removes such worktrees whose HEAD commit is more than seven days
@@ -318,8 +355,8 @@ pnpm --config.verify-deps-before-run=false lastcode:regenerate-derived --upstrea
    head the selection prints as `<selected-head>`, not the commit you passed in.
    Aim to start Full CI within about five minutes of replay completion; measure
    preparation and the gate if it takes longer.
-4. Run the required integrated client QA alongside Full CI, using `test-t3-app`
-   or `test-t3-mobile` as applicable. Additional investigation and broader focused
+4. Run the required integrated client QA alongside Full CI, as
+   [Verifying](../../AGENTS.md#verifying) describes. Additional investigation and broader focused
    checks also belong alongside Full CI. A successful CI result does not prove
    client QA passed. If either finds a defect, follow the repair procedure below.
 
@@ -364,12 +401,14 @@ Selection requires a clean, completed `sync/nightly/<nightly>` worktree and is
 bound to its head, nightly, and current source. The service skips only that
 nightly's rebase and runs Full CI against the unpublished candidate before
 publication. Repair revisions use the same complete validation. Every
-checkpoint first runs the `vp check` format/lint gate after dependency
-installation and fork invariants; a failure there aborts immediately with
-retained recovery and no Full CI diagnostic pass. Ordinary checkpoints then
-retain their fast smoke gate; any later check failure triggers a Full CI
-diagnostic pass so independent failures are visible in the same recovery.
-Dependency preparation and interrupted execution remain fatal.
+checkpoint first installs dependencies and checks fork invariants, including
+`git diff --check`; a failure there aborts with retained recovery and no Full CI
+diagnostic pass. Selected recoveries and repair revisions then go straight to
+Full CI, which includes `vp check`. Ordinary checkpoints run the
+[smoke gate](nightly-workflow.md#checkpointing) instead; if any smoke check
+fails, the service still runs Full CI on the candidate so independent failures
+appear in the same recovery, then refuses to publish. Interrupted execution
+remains fatal.
 The service publishes the immutable tag and source ref, then promotes main with a
 lease against the selected source commit. Open PRs do not block publication or promotion. Merges made after
 selection or during validation do not invalidate it: the tag still publishes,
@@ -384,10 +423,10 @@ validation or be automatically superseded. A changed head,
 or a main that no longer descends from the selected source, requires inspection
 and selection again. Failed validation retains the worktree and selection.
 
-Once concurrent QA and other useful work are finished, use **Wait for Checkpoint**
-for a service run that is still active, then end the turn; do not poll its status.
-After publication, use **Build Local Package** on the exact new
-installable tag; selection and publication do not install or restart the app.
+Once concurrent QA and other useful work are finished, run
+`./scripts/lc-run wait-checkpoint` if the service run is still active. After
+publication, run `./scripts/lc-run package --tag <exact-installable-tag>` for the new
+tag. Installation and restart require separate authorization.
 Selected recovery processes only its selected nightly. Later nightlies belong
 to a separately admitted run after the selected repair is reconciled.
 If publication succeeded but cleanup was interrupted, a retry recognizes the
@@ -399,8 +438,8 @@ republishing.
 `run-now` requests another pass without interrupting the current one. Selection
 shares the checkpoint operation lock, so a running pass cannot be superseded by
 selecting a different head. If QA or another check finds a defect, let the active
-pass finish untouched and wait on it with **Wait for Checkpoint**; its retained
-checkout stays unedited while it validates. What happens next depends on the result:
+pass finish untouched and wait on it with `./scripts/lc-run wait-checkpoint`. Its
+retained checkout stays unedited while it validates. What happens next depends on the result:
 
 - **Failed without publishing:** fix and commit the defect in the retained worktree
   with its owning `Carry-Group`, and update the path list. If step 2's
@@ -438,7 +477,7 @@ history directory so they do not replace the nightly recovery record. Retrying
 after an interrupted publication cleans up only a clean revision worktree that
 matches the published commit; changed repairs remain available for inspection.
 
-After publication, select the exact revision tag for **Build Local Package**.
+After publication, pass the exact revision tag to `./scripts/lc-run package --tag <tag>`.
 Publishing or building does not install or restart the app.
 
 ### Validating a checkpoint manually
@@ -469,7 +508,7 @@ that need a failed prerequisite are reported as blocked; cancellation and
 process-ownership failures stop the run. Any failed or blocked check prevents a
 passing CI stamp and packaging. Quick CI retains its fast failure behavior.
 
-The Action result links a retained JSON report and per-check output under the
+The command output links a retained JSON report and per-check output under the
 repository's common Git directory, in `lastcode-ci-diagnostics/`. The report
 records the candidate commit, validation-tool commit, runtime, commands and
 each check's result. Use that inventory to distinguish source failures from
@@ -482,36 +521,22 @@ expires. An interrupted report is incomplete evidence.
 
 ### Resumable local builds
 
-For an authorized local Apple Silicon build, first select one exact installable
-checkpoint or revision in the requesting thread's worktree:
+For an authorized local Apple Silicon build, pass the exact installable
+checkpoint or revision tag to the wrapper in the requesting thread's worktree:
 
 ```bash
-MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.12.1 -- node "$T3CODE_PROJECT_ROOT/scripts/lastcode-build-local-package.ts" select \
-  --tag lastcode/revision/v0.0.34-nightly.20260825.1185.3
+./scripts/lc-run package --tag lastcode/revision/v0.0.34-nightly.20260825.1185.3
 ```
 
-`T3CODE_PROJECT_ROOT` must identify the primary repository checkout; when invoking
-this outside a Project Action, substitute that checkout's absolute path if the
-variable is unset. Selection records the tag and full commit for this worktree.
-Then list Project Actions, launch the eligible **Build Local Package** action
-(`lc-build-local-package`) with `run_project_action_and_resume`, and end the turn
-immediately. Do not run the helper directly, tail logs, or poll the action.
+If that worktree predates `lc-run`, use the current primary LastCode checkout's
+wrapper by its literal absolute path. Keep the requesting worktree as your
+shell's working directory and pass the same exact tag.
 
-The action runs the existing local-update build helper, including its build lock,
-checkpoint validation, full CI, and packaging. It returns the selected tag and
-commit plus the resulting artifact location, or a concrete failure requiring
-attention. It does not install or restart the application. It starts its own
-build operation and cannot attach to a build previously launched in a terminal.
-Each selection permits one attempt. Inspect a failed or interrupted result before
-selecting the tag again for a deliberate retry.
-
-The `t3.json` declaration loads from the primary checkout so maintenance threads
-with older worktrees can use it. Import the action and grant resume permission in
-the owning environment; managed installations use the `lc-build-local-package`
-trust entry. If a previous Action is running or awaiting continuation delivery,
-preserve the next step and end the turn so its result can arrive. After delivery,
-list Actions again. For other disabled reasons, report the specific blocker;
-do not substitute a synchronous build or a polling loop.
+The command runs the existing local-update build helper, including its build lock,
+checkpoint validation, full CI, and packaging. It reports the selected tag and
+commit plus the artifact location, or a concrete failure requiring attention.
+Installation and restart require separate authorization. The command starts a new
+build, so inspect a failed or interrupted result before retrying.
 
 ### Direct builder
 
@@ -541,7 +566,7 @@ until LastCode intentionally publishes compatible releases.
 
 ## Intel DMG build publication
 
-The resumable **Build Intel package (macOS)** Project Action attaches to or dispatches the manual
+The Intel build command attaches to or dispatches the manual
 **LastCode Intel artifact** workflow for one exact
 `lastcode/checkpoint/...` or `lastcode/revision/...` tag and its full advertised
 commit. It rejects moving refs and tag/commit mismatches. The Intel job runs no
@@ -559,20 +584,15 @@ pnpm lastcode:intel-build select \
   --tag lastcode/revision/v0.0.34-nightly.20260825.1185.3
 ```
 
-Then run the imported **Build Intel package (macOS)** Project Action. The
-LastCode environment hosting the project and Action terminal must run on macOS;
-the connected client may run anywhere, and that environment need not be an Intel
-builder. The actual x64 build runs on GitHub's hosted Intel runner. For
-agent-triggered
-one-shot continuation, enable **Allow Codex and Claude to run and resume** on that
-Action in Project Settings. The Action follows the selected build's request token
+Then run `pnpm lastcode:intel-build run` on macOS. The actual x64 build runs on
+GitHub's hosted Intel runner. The command follows the selected build's request token
 and run ID, and returns to the thread on
 success, workflow failure or cancellation, missing workflow configuration, or a
 run-registration timeout. It reports both the workflow-run URL and immutable
 release URL.
 
 The request is marked before dispatch so an interrupted or ambiguous transport
-result is never dispatched a second time. The Action waits for the unique token
+result is never dispatched a second time. The command waits for the unique token
 to appear and then records the matching run ID for later reattachment. If GitHub
 never registers it, select the tag again to create a deliberate new request.
 
@@ -581,9 +601,9 @@ automation files match current `origin/lastcode/main` or its package build has
 succeeded, saving its token and run ID without dispatching again. It cancels
 outdated builds without a successful package for the selected or older tags,
 preserving newer targets, current-workflow builds, and packages being published. Before dispatching
-a replacement, the Action waits for active same-tag runs to finish cancellation.
+a replacement, the command waits for active same-tag runs to finish cancellation.
 
-The Action only builds and publishes. It never stages, installs, promotes,
+The command only builds and publishes. It never stages, installs, promotes,
 restarts, or updates an Intel artifact-consumer node. Those remain separate
 agent decisions.
 
@@ -612,7 +632,7 @@ deletes an exact-tag release. Recovery from a partial or conflicting publication
 therefore requires a maintainer decision rather than silently changing an
 immutable artifact.
 
-The agent-facing action remains explicitly selected. The hosted Intel dispatcher
+The agent command still requires an explicit selection. The hosted Intel dispatcher
 also runs when a checkpoint or revision tag is published, including publication
 outside the daily schedule. It verifies the exact event tag's advertised commit
 and builds that target even if a newer tag exists. The daily schedule continues
@@ -631,9 +651,8 @@ tag against the local artifact's commit and reuses an active exact-target
 dispatcher or requests one hosted run. It never waits for Intel packaging,
 installs, or restarts an app. Missing configuration or `enabled:false` disables
 the hook. Dispatch failure leaves the local package built and is reported in
-the build result's `intelTrigger` field, command output, and local-build Action
-evidence. Set `enabled:false` or remove the configuration to stop requesting
-Intel work after local builds.
+the build result's `intelTrigger` field and command output. Set `enabled:false`
+or remove the configuration to stop requesting Intel work after local builds.
 Installation remains a separate artifact-consumer decision.
 
 ### Intel artifact-consumer staging

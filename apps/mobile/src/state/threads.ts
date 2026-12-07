@@ -68,12 +68,15 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
 export const steadyNavigationThreadShellsAtom = steadyNavigationShells.navigationThreadShellsAtom;
 export const steadyLiveNavigationThreadShellsAtom =
   steadyNavigationShells.liveNavigationThreadShellsAtom;
+export const steadyAnnotationHiddenThreadKeysAtom =
+  steadyNavigationShells.annotationHiddenThreadKeysAtom;
 export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, (ref) =>
   Atom.map(environmentThreadShells.threadShellAtom(ref), (thread) => thread !== null),
 );
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(
   environmentThreads.stateAtom,
 );
+export const lastUserMessageTargetAtom = environmentThreads.lastUserMessageTargetAtom;
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

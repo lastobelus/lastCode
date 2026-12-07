@@ -18,6 +18,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import { codexRetryCopy } from "@t3tools/client-runtime/work-log/codex-retry-copy";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -333,10 +334,21 @@ function projectedWorkEntryTone(item: OrchestrationV2TurnItem): WorkLogEntry["to
   }
 }
 
+function providerRetryDetail(message: string, delayMs: number | null, resolve: MessageResolver) {
+  if (delayMs === null || !(delayMs > 0)) return message;
+  const retry =
+    delayMs < 1_000
+      ? resolve(msg`Retrying in ${{ delay: delayMs }}ms.`)
+      : resolve(msg`Retrying in ${{ delay: (delayMs / 1_000).toFixed(1).replace(/\.0$/u, "") }}s.`);
+  return `${message} ${retry}`;
+}
+
 function providerErrorPresentation(
   item: Extract<OrchestrationV2TurnItem, { readonly type: "error" }>,
   resolve: MessageResolver = m,
 ): { readonly label: string; readonly detail: string } {
+  const diagnostic = codexRetryCopy(item, resolve);
+  if (diagnostic !== undefined) return diagnostic;
   if (item.retry === undefined) {
     return {
       label:
@@ -350,53 +362,51 @@ function providerErrorPresentation(
     item.retry.maxAttempts === null
       ? `${item.retry.attempt}`
       : `${item.retry.attempt}/${item.retry.maxAttempts}`;
-  const counts = { progress, attempt: item.retry.attempt };
-  const label =
-    item.status === "running"
-      ? resolve(msg`Retrying provider (${{ progress }})`)
-      : item.status === "completed"
-        ? resolve(
-            msg`${plural(
-              { attempt: counts.attempt },
-              {
-                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-                other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
-              },
-            )}`,
-          )
-        : item.status === "failed"
-          ? item.failure.class === "usage_limit"
-            ? resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                    other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-            : resolve(
-                msg`${plural(
-                  { attempt: counts.attempt },
-                  {
-                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
-                    other: part`Provider error after ${{ progress: counts.progress }} retries`,
-                  },
-                )}`,
-              )
-          : resolve(msg`Provider retry stopped (${{ progress }})`);
-  const retryDelay =
-    item.status === "running" && item.retry.retryDelayMs !== null && item.retry.retryDelayMs > 0
-      ? item.retry.retryDelayMs < 1_000
-        ? ` ${resolve(msg`Retrying in ${{ delay: item.retry.retryDelayMs }}ms.`)}`
-        : ` ${resolve(
-            msg`Retrying in ${{ delay: (item.retry.retryDelayMs / 1_000).toFixed(1).replace(/\.0$/u, "") }}s.`,
-          )}`
-      : "";
-  return {
-    label,
-    detail: `${item.failure.message}${retryDelay}`,
-  };
+  const { attempt } = item.retry;
+  const detail = item.failure.message;
+  switch (item.status) {
+    case "running":
+      return {
+        label: resolve(msg`Retrying provider (${{ progress }})`),
+        detail: providerRetryDetail(detail, item.retry.retryDelayMs, resolve),
+      };
+    case "completed":
+      return {
+        label: resolve(
+          msg`${plural(
+            { attempt },
+            {
+              one: part`Provider recovered (${{ progress }} retries)`,
+              other: part`Provider recovered (${{ progress }} retries)`,
+            },
+          )}`,
+        ),
+        detail,
+      };
+    case "failed":
+      return {
+        label: resolve(
+          item.failure.class === "usage_limit"
+            ? msg`${plural(
+                { attempt },
+                {
+                  one: part`Usage limit reached after ${{ progress }} retries`,
+                  other: part`Usage limit reached after ${{ progress }} retries`,
+                },
+              )}`
+            : msg`${plural(
+                { attempt },
+                {
+                  one: part`Provider error after ${{ progress }} retries`,
+                  other: part`Provider error after ${{ progress }} retries`,
+                },
+              )}`,
+        ),
+        detail,
+      };
+    default:
+      return { label: resolve(msg`Provider retry stopped (${{ progress }})`), detail };
+  }
 }
 
 function projectedWorkEntry(
@@ -689,6 +699,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
               ...(item.idleCompaction !== undefined ? { idleCompaction: item.idleCompaction } : {}),
               ...(item.scheduledTaskId !== undefined
                 ? { scheduledTaskId: item.scheduledTaskId }
+                : {}),
+              ...(item.incomingSummary !== undefined
+                ? { incomingSummary: item.incomingSummary }
                 : {}),
             }
           : {}),

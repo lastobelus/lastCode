@@ -10,6 +10,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  serverReachedVersion,
   SKIPPED_SERVER_UPDATE,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
@@ -308,6 +309,22 @@ describe("collectUpdateEverythingResult", () => {
     expect(result.updatedProviders).toBe(1);
     // An interrupted provider command proves nothing about the update, so it is neither counted nor failed.
     expect(result.failures).toEqual([`managed-server: ${SKIPPED_SERVER_UPDATE}`]);
+  });
+});
+
+describe("serverReachedVersion", () => {
+  it.each([
+    ["1.2.4", "1.2.4", true],
+    ["1.2.5", "1.2.4", true],
+    ["1.2.3", "1.2.4", false],
+    ["1.2.4-beta.1", "1.2.4", false],
+    ["0.1.8-nightly.20261107.4301", "0.1.8-nightly.20261107.4301", true],
+    ["0.1.8-nightly.20261106.4262", "0.1.8-nightly.20261107.4301", false],
+    ["not-a-version", "1.2.4", false],
+    ["not-a-version", "not-a-version", false],
+    [null, "1.2.4", false],
+  ] as const)("%s reaching %s is %s", (serverVersion, targetVersion, reached) => {
+    expect(serverReachedVersion(serverVersion, targetVersion)).toBe(reached);
   });
 });
 

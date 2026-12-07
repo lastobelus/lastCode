@@ -14,7 +14,7 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@t3tools/shared/markdownLinks";
+import { absoluteFilePathMatches, parseMarkdownFileLink } from "@t3tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -154,100 +154,64 @@ interface Tokenized {
  * Hast for Words' HTML. Its own markup is well formed; raw HTML closes where its end tags say,
  * and is sanitized afterwards, so a misnested tag can only change structure, never safety.
  */
-function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
-  const root: Root = { type: "root", children: [] };
-  const positioned: Element[] = [];
-  const stack: Array<Root | Element> = [root];
-  let svgDepth = 0;
-  let last = 0;
+/** The open elements while tokenize builds a tree, and what it records along the way. */
+class TreeBuilder {
+  readonly root: Root = { type: "root", children: [] };
+  readonly positioned: Element[] = [];
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
-  // One that does close also closed the attributed anchor it opened in (`nested`), as `<a>` does.
-  const anchors: Array<{
-    element: Element;
-    parent: Root | Element;
-    tag: string;
-    nested: boolean;
-  } | null> = [];
-  // Where `anchors` holds attributed ones (`null`), so finding the last is not a scan.
-  const links: number[] = [];
-  const popAnchor = () => {
-    const anchor = anchors.pop();
-    if (links.at(-1) === anchors.length) links.pop();
-    return anchor;
-  };
-  // Bare anchors closed by a later attributed one: each opening tag stays as text.
-  const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
-  // The attributed anchor opened last, which the next attributed `<a>` closes.
-  let link: Element | undefined;
-  const text = (end: number) => {
-    if (end <= last) return;
-    const parent = stack.at(-1)!;
-    const value = decode(html.slice(last, end));
+  // A closed bare anchor also closes the attributed anchor it opened in.
+  readonly anchors: Array<BareAnchor | null> = [];
+  readonly unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
+  readonly #links: number[] = [];
+  #link: Element | undefined;
+  readonly #stack: Array<Root | Element> = [this.root];
+  readonly #offsetOf: (byte: number) => number;
+  #svgDepth = 0;
+
+  constructor(offsetOf: (byte: number) => number) {
+    this.#offsetOf = offsetOf;
+  }
+
+  text(value: string) {
+    const parent = this.#stack.at(-1)!;
     const previous = parent.children.at(-1);
     if (previous?.type === "text") previous.value += value;
     else parent.children.push({ type: "text", value } as Text);
-  };
-  for (const match of html.matchAll(TAG)) {
-    text(match.index);
-    last = match.index + match[0].length;
-    const tagName = match[2]?.toLowerCase();
-    if (!tagName) continue;
-    if (match[1]) {
-      const anchor = tagName === "a" ? popAnchor() : undefined;
-      if (tagName === "p" && openParagraph(stack) < 0) {
-        // A stray `</p>` is an empty paragraph to an HTML parser.
-        (stack.at(-1)!.children as ElementContent[]).push({
-          type: "element",
-          tagName: "p",
-          properties: {},
-          children: [],
-        });
-        continue;
-      }
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
-      if (at > 0) {
-        for (let index = at; index < stack.length; index++) {
-          if ((stack[index] as Element).tagName === "svg") svgDepth--;
-        }
-        stack.length = at;
-      }
-      if (anchor?.nested) {
-        popAnchor();
-        const outer = stack.findLastIndex(
-          (node) => node.type === "element" && node.tagName === "a",
-        );
-        if (outer > 0) {
-          stack.length = outer;
-          anchor.parent.children.splice(anchor.parent.children.indexOf(anchor.element), 1);
-          (stack.at(-1)!.children as ElementContent[]).push(anchor.element);
-        }
-      }
-      continue;
+  }
+
+  #popAnchor() {
+    const anchor = this.anchors.pop();
+    if (this.#links.at(-1) === this.anchors.length) this.#links.pop();
+    return anchor;
+  }
+
+  endTag(tagName: string) {
+    const anchor = tagName === "a" ? this.#popAnchor() : undefined;
+    this.#svgDepth -= closeElement(this.#stack, tagName);
+    if (!anchor?.nested) return;
+    this.#popAnchor();
+    const outer = this.#stack.findLastIndex(
+      (node) => node.type === "element" && node.tagName === "a",
+    );
+    if (outer > 0) {
+      this.#stack.length = outer;
+      anchor.parent.children.splice(anchor.parent.children.indexOf(anchor.element), 1);
+      (this.#stack.at(-1)!.children as ElementContent[]).push(anchor.element);
     }
-    const inSvg = svgDepth > 0 || tagName === "svg";
-    if (!inSvg && tagName === "li") {
-      for (let index = stack.length - 1; index > 0; index--) {
-        const openTag = (stack[index] as Element).tagName;
-        if (openTag === "li") {
-          stack.length = index;
-          break;
-        }
-        if (LIST_ITEM_SCOPE.has(openTag)) break;
-      }
-    }
-    if (!inSvg && CLOSES_PARAGRAPH.has(tagName)) {
-      const paragraph = openParagraph(stack);
-      if (paragraph > 0) stack.length = paragraph;
-    }
+  }
+
+  startTag(match: RegExpMatchArray, tagName: string) {
+    const inSvg = this.#svgDepth > 0 || tagName === "svg";
+    if (!inSvg) closeImpliedElements(this.#stack, tagName);
     const attributed = Boolean(match[3]?.trim());
-    const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
+    const outer = !inSvg && attributed && tagName === "a" ? (this.#links.pop() ?? -1) : -1;
     if (outer >= 0) {
       // Bare anchors opened inside the attributed one close with it and stay text.
-      for (const anchor of anchors.splice(outer)) {
-        if (anchor) unclosed.set(anchor.element, anchor);
+      for (const anchor of this.anchors.splice(outer)) {
+        if (anchor) this.unclosed.set(anchor.element, anchor);
       }
-      const at = link ? stack.indexOf(link) : -1;
-      if (at > 0) stack.length = at;
+      const at = this.#link ? this.#stack.indexOf(this.#link) : -1;
+      if (at > 0) this.#stack.length = at;
     }
     const element: Element = {
       type: "element",
@@ -255,32 +219,42 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       properties: properties(match[3], inSvg),
       children: [],
     };
-    const sourcepos = element.properties.dataSourcepos;
-    if (typeof sourcepos === "string") {
-      delete element.properties.dataSourcepos;
-      const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
-      element.position = {
-        start: { line: 1, column: start! + 1, offset: start! },
-        end: { line: 1, column: end! + 1, offset: end! },
-      };
-      positioned.push(element);
-    }
-    const parent = stack.at(-1)!;
+    if (takeSourcePosition(element, this.#offsetOf)) this.positioned.push(element);
+    const parent = this.#stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
-      if (attributed && !inSvg) link = element;
-      if (attributed) links.push(anchors.length);
-      anchors.push(
-        attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
+      if (attributed && !inSvg) this.#link = element;
+      if (attributed) this.#links.push(this.anchors.length);
+      this.anchors.push(
+        attributed
+          ? null
+          : { element, parent, tag: match[0], nested: this.anchors.at(-1) === null },
       );
     }
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
-    if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
-      stack.push(element);
-      if (tagName === "svg") svgDepth++;
-    }
+    if (VOID.has(tagName) || (match[4] && inSvg)) return;
+    this.#stack.push(element);
+    if (tagName === "svg") this.#svgDepth++;
+  }
+}
+
+function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
+  const builder = new TreeBuilder(offsetOf);
+  let last = 0;
+  const text = (end: number) => {
+    if (end > last) builder.text(decode(html.slice(last, end)));
+  };
+  for (const match of html.matchAll(TAG)) {
+    text(match.index);
+    last = match.index + match[0].length;
+    const tagName = match[2]?.toLowerCase();
+    if (!tagName) continue;
+    if (match[1]) builder.endTag(tagName);
+    else builder.startTag(match, tagName);
   }
   text(html.length);
+  const { root, positioned } = builder;
+  const { unclosed } = builder;
   // One pass per outermost placeholder, so a long chain of them moves each child once.
   for (const [element, { tag, parent }] of unclosed) {
     if (parent.type === "element" && unclosed.has(parent)) continue;
@@ -304,6 +278,41 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
     if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
   }
+  unwrapUnclosedAnchors(builder.anchors);
+  normalizeRawTables(root);
+  trimFinalLineEnding(root);
+  return { root, positioned };
+}
+
+/**
+ * Pops the open element an end tag closes and all it encloses, and returns how many `<svg>`s
+ * that closed. A stray `</p>` is an empty paragraph to an HTML parser.
+ */
+function closeElement(stack: Array<Root | Element>, tagName: string): number {
+  if (tagName === "p" && openParagraph(stack) < 0) {
+    (stack.at(-1)!.children as ElementContent[]).push({
+      type: "element",
+      tagName: "p",
+      properties: {},
+      children: [],
+    });
+    return 0;
+  }
+  const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === tagName);
+  if (at <= 0) return 0;
+  const closed = stack.splice(at);
+  return closed.filter((node) => (node as Element).tagName === "svg").length;
+}
+
+interface BareAnchor {
+  readonly element: Element;
+  readonly parent: Root | Element;
+  readonly tag: string;
+  readonly nested: boolean;
+}
+
+/** An `<a>` with no attributes that never closed becomes its tag as text, then its children. */
+function unwrapUnclosedAnchors(anchors: ReadonlyArray<BareAnchor | null>) {
   for (const anchor of anchors) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
@@ -314,14 +323,14 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       .slice(0, at)
       .concat(flat, anchor.element.children, siblings.slice(at + 1));
   }
-  normalizeRawTables(root);
-  // Words ends each block with a newline; hast from remark has none after the last.
+}
+
+/** Words ends each block with a newline; hast from remark has none after the last. */
+function trimFinalLineEnding(root: Root) {
   const end = root.children.at(-1);
-  if (end?.type === "text") {
-    end.value = end.value.replace(/\n$/, "");
-    if (end.value.trim() === "") root.children.pop();
-  }
-  return { root, positioned };
+  if (end?.type !== "text") return;
+  end.value = end.value.replace(/\n$/, "");
+  if (end.value.trim() === "") root.children.pop();
 }
 
 const positionKey = (node: Element) =>
@@ -362,6 +371,37 @@ function parse(markdown: string, options: RenderOptions): Root {
     if (claimed.get(key)! > (generated.get(key) ?? 0)) delete node.position;
   }
   return root;
+}
+
+/** Pops what an HTML parser closes before an HTML start tag: an open `<li>` for `<li>`, and `<p>`. */
+function closeImpliedElements(stack: Array<Root | Element>, tagName: string) {
+  if (tagName === "li") {
+    for (let index = stack.length - 1; index > 0; index--) {
+      const openTag = (stack[index] as Element).tagName;
+      if (openTag === "li") {
+        stack.length = index;
+        break;
+      }
+      if (LIST_ITEM_SCOPE.has(openTag)) break;
+    }
+  }
+  if (CLOSES_PARAGRAPH.has(tagName)) {
+    const paragraph = openParagraph(stack);
+    if (paragraph > 0) stack.length = paragraph;
+  }
+}
+
+/** Moves Words' `data-sourcepos` byte range into the element's position; true when it had one. */
+function takeSourcePosition(element: Element, offsetOf: (byte: number) => number): boolean {
+  const sourcepos = element.properties.dataSourcepos;
+  if (typeof sourcepos !== "string") return false;
+  delete element.properties.dataSourcepos;
+  const [start, end] = sourcepos.split("-").map((byte) => offsetOf(Number(byte)));
+  element.position = {
+    start: { line: 1, column: start! + 1, offset: start! },
+    end: { line: 1, column: end! + 1, offset: end! },
+  };
+  return true;
 }
 
 /** The stack index of the `<p>` an HTML parser would close, or -1 when none is in scope. */
@@ -416,6 +456,13 @@ const isElement = (node: unknown, tagName?: string): node is Element =>
   (tagName === undefined || (node as Element).tagName === tagName);
 
 const isElementNode = (node: ElementContent): node is Element => node.type === "element";
+
+/** Visits each element under `node` depth first, descending into those `visit` returns true for. */
+function walkElements(node: Root | Element, visit: (element: Element) => boolean) {
+  for (const child of node.children) {
+    if (child.type === "element" && visit(child)) walkElements(child, visit);
+  }
+}
 
 const isMarkdownImage = (node: unknown): boolean =>
   (isElement(node, "img") && node.position !== undefined) ||
@@ -477,6 +524,8 @@ function sanitizeMath(node: Element): Element | null {
 }
 
 interface Walk {
+  readonly inLink: boolean;
+  readonly inCode: boolean;
   /** Words' hast for more Markdown, rendered with the same options; `indent` as leadingWhitespace's. */
   readonly render: (markdown: string, indent: number) => Root;
   /** Reference definitions for re-rendering `markdown`; its own come first, as the first one wins. */
@@ -530,33 +579,36 @@ function directiveAttributes(node: Element): Record<string, string> {
   );
 }
 
-/** remarkCodexDirectives: what a directive Words parsed becomes, as the remark plugin builds it. */
-function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementContent {
-  const name = node.properties.dataDirective;
-  const attributes = directiveAttributes(node);
-  const asText = (): ElementContent => {
-    const value: ElementContent = { type: "text", value: sourceOf(node, walk.source) };
-    return node.tagName === "div"
-      ? { type: "element", tagName: "p", properties: {}, children: [value] }
-      : value;
+type DirectiveAttributes = Record<string, string>;
+
+/** A directive shown as the text it was written as; a block one keeps its paragraph. */
+function directiveAsText(node: Element, source: string): ElementContent {
+  const value: ElementContent = { type: "text", value: sourceOf(node, source) };
+  return node.tagName === "div"
+    ? { type: "element", tagName: "p", properties: {}, children: [value] }
+    : value;
+}
+
+function fileCitationLink(node: Element, attributes: DirectiveAttributes): Element | null {
+  const citation = resolveCodexFileCitationLink(attributes);
+  if (!citation) return null;
+  return {
+    type: "element",
+    tagName: "a",
+    properties: { href: citation.href },
+    children: [{ type: "text", value: citation.label }],
+    ...(node.position ? { position: node.position } : {}),
   };
-  if (name === "codex-file-citation") {
-    const citation = resolveCodexFileCitationLink(attributes);
-    if (!citation || inLink) return asText();
-    return {
-      type: "element",
-      tagName: "a",
-      properties: { href: citation.href },
-      children: [{ type: "text", value: citation.label }],
-      ...(node.position ? { position: node.position } : {}),
-    };
-  }
-  if (name === "codex-followup") {
-    if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return asText();
-    return { type: "element", tagName: "span", properties: {}, children: node.children };
-  }
+}
+
+function followupSpan(node: Element, attributes: DirectiveAttributes): Element | null {
+  if (!attributes.prompt?.trim() || !node.children.map(textOf).join("").trim()) return null;
+  return { type: "element", tagName: "span", properties: {}, children: node.children };
+}
+
+function artifactTemplateCard(attributes: DirectiveAttributes): Element | null {
   const template = resolveCodexArtifactTemplate(attributes);
-  if (!template) return asText();
+  if (!template) return null;
   return {
     type: "element",
     tagName: "div",
@@ -572,11 +624,75 @@ function codexDirective(node: Element, walk: Walk, inLink: boolean): ElementCont
   };
 }
 
+/** What a directive builds, or null when it stays text. A file citation inside a link stays text. */
+function buildDirective(node: Element, inLink: boolean): Element | null {
+  const attributes = directiveAttributes(node);
+  switch (node.properties.dataDirective) {
+    case "codex-file-citation":
+      return inLink ? null : fileCitationLink(node, attributes);
+    case "codex-followup":
+      return followupSpan(node, attributes);
+    default:
+      return artifactTemplateCard(attributes);
+  }
+}
+
+/** remarkCodexDirectives: what a directive Words parsed becomes, as the remark plugin builds it. */
+function codexDirective(node: Element, walk: Walk): ElementContent {
+  return buildDirective(node, walk.inLink) ?? directiveAsText(node, walk.source);
+}
+
 const INLINE_PREFIX = "t3-markdown-inline-prefix ";
 
 function stripPositions(node: ElementContent) {
   delete node.position;
   if (node.type === "element") node.children.forEach(stripPositions);
+}
+
+/** Indented code that starts on its list marker's line, tabs expanded; null for other code. */
+function codeOnMarkerLine(code: Element, item: Element, source: string): string | null {
+  const start = code.position?.start.offset;
+  const itemStart = item.position?.start.offset;
+  if (start === undefined || itemStart === undefined) return null;
+  const value = textOf(code);
+  if (!/^[\t ]/.test(value)) return null;
+  if (/[\r\n]/.test(source.slice(itemStart, start)) || /[`~]/.test(source[start]!)) return null;
+  return expandIndentedCodeTabs(value, source, itemStart);
+}
+
+/** The column `value`'s leading spaces and tabs reach, with a tab stop every four columns. */
+const leadingColumn = (value: string) =>
+  [.../^[\t ]*/.exec(value)![0]].reduce(
+    (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
+    0,
+  );
+
+/** The first block of `recovered` without INLINE_PREFIX, when it is a paragraph or heading. */
+function stripInlinePrefix(recovered: Root): Element | null {
+  const block = recovered.children.find((child) => child.type === "element");
+  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return null;
+  const first = block.children[0];
+  if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return null;
+  first.value = first.value.slice(INLINE_PREFIX.length);
+  if (first.value === "") block.children.shift();
+  return block;
+}
+
+const isBlankText = (node: Root["children"][number] | undefined): boolean =>
+  node?.type === "text" && node.value.trim() === "";
+
+/** A tight item shows its text bare, as remark-rehype unwraps its paragraphs. */
+const unwrapTightBlocks = (blocks: ElementContent[]): ElementContent[] =>
+  blocks.flatMap((block, index) => [
+    ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
+    ...(isElement(block, "p") ? block.children : [block]),
+  ]);
+
+/** Where bare paragraph text replaces the code in a tight item: with the blank text around it. */
+function bareParagraphRange(item: Element, at: number): [start: number, remove: number] {
+  let [start, remove] = at === 1 && isBlankText(item.children[0]) ? [0, 2] : [at, 1];
+  if (start + remove === item.children.length - 1 && isBlankText(item.children.at(-1))) remove++;
+  return [start, remove];
 }
 
 /**
@@ -585,59 +701,31 @@ function stripPositions(node: ElementContent) {
  * when it recovered the item, whose children it then has transformed.
  */
 function recoverIndentedCode(
+  code: Element,
   item: Element,
   list: Root | Element,
   walk: Walk,
-  inLink: boolean,
-  inCode: boolean,
 ): boolean {
-  const code = item.children.find((child) => child.type === "element");
-  const start = code?.position?.start.offset;
-  const itemStart = item.position?.start.offset;
-  if (!isElement(code, "pre") || start === undefined || itemStart === undefined) return false;
-  let value = textOf(code);
-  if (!/^[\t ]/.test(value)) return false;
-  if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
-    return false;
-  }
-  value = expandIndentedCodeTabs(value, walk.source, itemStart);
-  // The trimmed first line sets where the item's content starts.
-  const indent = [.../^[\t ]*/.exec(value)![0]].reduce(
-    (column, character) => (character === "\t" ? (Math.floor(column / 4) + 1) * 4 : column + 1),
-    0,
-  );
+  const value = codeOnMarkerLine(code, item, walk.source);
+  if (value === null) return false;
   // The prefix keeps block syntax at the start, such as `#`, from opening a block.
   const source = `${walk.definitions(value)}${INLINE_PREFIX}${value.trim()}`;
-  const recovered = walk.render(source, indent);
-  const block = recovered.children.find((child) => child.type === "element");
-  if (!block || !/^(?:p|h[1-6])$/.test(block.tagName)) return false;
-  const first = block.children[0];
-  if (first?.type !== "text" || !first.value.startsWith(INLINE_PREFIX)) return false;
-  first.value = first.value.slice(INLINE_PREFIX.length);
-  if (first.value === "") block.children.shift();
-  transform(recovered, { ...walk, source }, inLink, inCode);
-  transform(item, walk, inLink, inCode);
-  let blocks = recovered.children.filter(
-    (child) => !(child.type === "text" && child.value.trim() === ""),
-  ) as ElementContent[];
+  // The trimmed first line sets where the item's content starts.
+  const recovered = walk.render(source, leadingColumn(value));
+  const block = stripInlinePrefix(recovered);
+  if (!block) return false;
+  transform(recovered, { ...walk, source });
+  transform(item, walk);
+  const blocks = recovered.children.filter((child) => !isBlankText(child)) as ElementContent[];
   // Their positions point into `source`, not the message.
   blocks.forEach(stripPositions);
-  let at = item.children.indexOf(code);
-  let remove = 1;
-  if (!isLooseList(list, walk.source)) {
-    // A tight item shows its text bare, as remark-rehype unwraps its paragraphs.
-    blocks = blocks.flatMap((block, index) => [
-      ...(index > 0 ? [{ type: "text", value: "\n" } as Text] : []),
-      ...(isElement(block, "p") ? block.children : [block]),
-    ]);
-    if (block.tagName === "p") {
-      const isBlank = (node: ElementContent | undefined) =>
-        node?.type === "text" && node.value.trim() === "";
-      if (at === 1 && isBlank(item.children[0])) [at, remove] = [0, 2];
-      if (at + remove === item.children.length - 1 && isBlank(item.children.at(-1))) remove++;
-    }
+  const at = item.children.indexOf(code);
+  if (isLooseList(list, walk.source)) {
+    item.children.splice(at, 1, ...blocks);
+  } else {
+    const [start, remove] = block.tagName === "p" ? bareParagraphRange(item, at) : [at, 1];
+    item.children.splice(start, remove, ...unwrapTightBlocks(blocks));
   }
-  item.children.splice(at, remove, ...blocks);
   return true;
 }
 
@@ -682,193 +770,324 @@ const link = (href: string, label: string, properties: Element["properties"] = {
   children: [{ type: "text", value: label }],
 });
 
-/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
-function linkText(value: string, walk: Walk): ElementContent[] | null {
-  let parts: ElementContent[] = [];
+/** A link to put in place of `length` characters of text at `index`. */
+interface TextLink {
+  readonly index: number;
+  readonly length: number;
+  readonly link: Element;
+}
+
+/** `value` with each of `links`, which come in order without overlapping, in place of its text. */
+function spliceLinks(value: string, links: readonly TextLink[]): ElementContent[] {
+  const parts: ElementContent[] = [];
   let offset = 0;
-  for (const { index, path } of absoluteFilePathMatches(value)) {
+  for (const { index, length, link } of links) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
-    parts.push(link(path, path));
-    offset = index + path.length;
+    parts.push(link);
+    offset = index + length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
+  return parts;
+}
+
+/** A change request's references in a text part, linked. */
+function autolinkPart(
+  part: ElementContent,
+  autolinks: (text: string) => ReadonlyArray<ReferenceAutolink>,
+): ElementContent[] {
+  if (part.type !== "text") return [part];
+  const found = autolinks(part.value);
+  if (found.length === 0) return [part];
+  return spliceLinks(
+    part.value,
+    found.map((reference) => ({
+      index: reference.index,
+      length: reference.text.length,
+      link: link(reference.url, reference.label, { dataPullRequestAutolink: reference.kind }),
+    })),
+  );
+}
+
+/** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
+function linkText(value: string, walk: Walk): ElementContent[] | null {
+  const paths = absoluteFilePathMatches(value).map(({ index, path }) => ({
+    index,
+    length: path.length,
+    link: link(path, path),
+  }));
+  let parts = spliceLinks(value, paths);
   const autolinks = walk.options.extensions.changeRequest?.autolinks;
-  if (autolinks) {
-    parts = parts.flatMap((part) => {
-      if (part.type !== "text") return [part];
-      const found = autolinks(part.value);
-      if (found.length === 0) return [part];
-      const linked: ElementContent[] = [];
-      let start = 0;
-      for (const reference of found) {
-        if (start < reference.index) {
-          linked.push({ type: "text", value: part.value.slice(start, reference.index) });
-        }
-        linked.push(
-          link(reference.url, reference.label, { dataPullRequestAutolink: reference.kind }),
-        );
-        start = reference.index + reference.text.length;
-      }
-      if (start < part.value.length) linked.push({ type: "text", value: part.value.slice(start) });
-      return linked;
-    });
-  }
+  if (autolinks) parts = parts.flatMap((part) => autolinkPart(part, autolinks));
   return parts.length === 1 && parts[0]!.type === "text" ? null : parts;
 }
 
-function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: boolean) {
-  const children = node.children as ElementContent[];
-  for (let index = 0; index < children.length; index++) {
-    const child = children[index]!;
-    if (child.type === "text") {
-      if (inCode) continue;
-      if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
-        child.value = expandGithubEmojiAliases(child.value);
-      }
-      if (inLink) continue;
-      const parts = linkText(child.value, walk);
-      if (!parts) continue;
-      children.splice(index, 1, ...parts);
-      index += parts.length - 1;
-      continue;
-    }
-    if (child.type !== "element") continue;
-    // Words gives what it generates a source position; raw HTML that copies its attributes has none.
-    if (child.properties.dataDirective !== undefined && child.position) {
-      children[index] = codexDirective(child, walk, inLink);
-      index--;
-      continue;
-    }
-    const { tagName, properties: props } = child;
-    if (tagName === "svg") {
-      // Sanitizing drops SVG, so math waits under a placeholder until after it.
-      const clean = walk.options.math && child.position ? sanitizeMath(child) : null;
-      if (clean) {
-        const key = `${walk.mathKey}-${walk.math.size}`;
-        walk.math.set(key, clean);
-        children[index] = {
-          type: "element",
-          tagName: "span",
-          properties: { id: key },
-          children: [],
-        };
-      }
-      continue;
-    }
-    if (tagName === "a" && props.dataFootnoteRef !== undefined) {
-      // remark-rehype's footnote markup, before rehype-sanitize prefixes ids again.
-      props.href = `#user-content-${String(props.href).slice(1)}`;
-      props.id = `user-content-${String(props.id)}`;
-      props.ariaDescribedBy = ["footnote-label"];
-    } else if (tagName === "a" && props.dataFootnoteBackref !== undefined) {
-      const { href, ariaLabel } = props;
-      child.properties = {
-        href: `#user-content-${String(href).slice(1)}`,
-        dataFootnoteBackref: "",
-        ariaLabel,
-        className: ["data-footnote-backref"],
-      };
-    } else if (tagName === "li" && typeof props.id === "string" && props.id.startsWith("fn-")) {
-      props.id = `user-content-${props.id}`;
-    } else if (tagName === "section" && props.dataFootnotes !== undefined) {
-      child.properties = { dataFootnotes: "", className: ["footnotes"] };
-      child.children.unshift({
-        type: "element",
-        tagName: "h2",
-        properties: { className: ["sr-only"], id: "footnote-label" },
-        children: [{ type: "text", value: "Footnotes" }],
-      });
-    } else if (tagName === "a" && typeof props.href === "string") {
-      // remarkNormalizeLinksAndTagInlineCode: a Windows drive path links as a file URL.
-      const path = windowsPath(props.href);
-      props.href = path ? `file:///${path.replaceAll("\\", "/")}` : normalizeUri(props.href);
-    } else if (tagName === "img" && typeof props.src === "string") {
-      const changeRequest = walk.options.extensions.changeRequest;
-      const src = changeRequest
-        ? resolveChangeRequestMediaUrl(props.src, changeRequest.repositoryUrl)
-        : props.src;
-      props.src = windowsPath(src) ?? normalizeUri(src);
-    } else if (tagName === "code" && isElement(node, "pre")) {
-      if (props.dataMeta !== undefined) {
-        props.dataCodeMeta = props.dataMeta;
-        delete props.dataMeta;
-      }
-    } else if (tagName === "code" && !inLink) {
-      props.dataInlineCode = "";
-    } else if (tagName === "ol" && walk.options.extensions.userMessage) {
-      keepListNumbers(child, walk.source);
-    } else if (tagName === "li") {
-      const firstBlock = child.children.find(isElementNode);
-      if (isElement(firstBlock, "pre") && recoverIndentedCode(child, node, walk, inLink, inCode)) {
-        continue;
-      }
-      // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
-      const checkbox = isElement(child.children[0], "input")
-        ? child.children[0]
-        : isElement(firstBlock, "p") && isElement(firstBlock.children[0], "input")
-          ? firstBlock.children[0]
-          : undefined;
-      if (checkbox) {
-        props.className = ["task-list-item"];
-        const { checked } = checkbox.properties;
-        checkbox.properties = { type: "checkbox", checked, disabled: true };
-        if (node.type === "element") node.properties.className = ["contains-task-list"];
-      }
-      if (child.position) breakLines(child, walk.options.breaks);
-    } else if (tagName === "p" && Object.keys(child.properties).length === 0) {
-      // Words writes a Markdown paragraph bare; one with attributes is raw HTML, which keeps its
-      // lines as written, as remark-breaks never touched raw HTML.
-      breakLines(child, walk.options.breaks);
-    } else if (tagName === "blockquote") {
-      // remarkGithubAlerts
-      const paragraph = child.children.find((item) => item.type === "element");
-      const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
-      const text = first?.type === "text" ? first.value : "";
-      const insight = walk.insightMarker?.exec(text);
-      const alert = GITHUB_ALERT_MARKER.exec(text);
-      // An alert marker followed by more inline content on its line is text, as remarkGithubAlerts reads it.
-      const match = insight
-        ? ([insight[0], "insight"] as const)
-        : alert && (alert[0].endsWith("\n") || (paragraph as Element).children.length === 1)
-          ? alert
-          : null;
-      if (match && first?.type === "text" && isElement(paragraph, "p")) {
-        first.value = first.value.slice(match[0].length);
-        if (first.value === "") paragraph.children.shift();
-        if (paragraph.children.length === 0) {
-          const at = child.children.indexOf(paragraph);
-          const next = child.children[at + 1];
-          // The line ending after it goes too, as remark leaves none for a removed paragraph.
-          const blank = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
-          child.children.splice(at, blank);
-        }
-        props.dataAlert = match[1]!.toLowerCase();
-      }
-    }
-    transform(
-      child,
-      walk,
-      inLink || tagName === "a",
-      inCode || tagName === "code" || tagName === "pre",
-    );
+function transformText(child: Text, walk: Walk): ElementContent[] | null {
+  if (walk.inCode) return null;
+  if (walk.options.extensions.githubEmoji && child.value.includes(":")) {
+    child.value = expandGithubEmojiAliases(child.value);
+  }
+  return walk.inLink ? null : linkText(child.value, walk);
+}
+
+// Sanitizing drops SVG, so math waits under a placeholder until after it.
+function mathPlaceholder(svg: Element, walk: Walk): Element {
+  if (!walk.options.math || !svg.position) return svg;
+  const clean = sanitizeMath(svg);
+  if (!clean) return svg;
+  const key = `${walk.mathKey}-${walk.math.size}`;
+  walk.math.set(key, clean);
+  return { type: "element", tagName: "span", properties: { id: key }, children: [] };
+}
+
+const footnoteHref = (href: unknown) => `#user-content-${String(href).slice(1)}`;
+
+/** remark-rehype's footnote markup, before rehype-sanitize prefixes ids again; false for other links. */
+function transformFootnoteAnchor(anchor: Element): boolean {
+  const props = anchor.properties;
+  if (props.dataFootnoteRef !== undefined) {
+    props.href = footnoteHref(props.href);
+    props.id = `user-content-${String(props.id)}`;
+    props.ariaDescribedBy = ["footnote-label"];
+    return true;
+  }
+  if (props.dataFootnoteBackref === undefined) return false;
+  anchor.properties = {
+    href: footnoteHref(props.href),
+    dataFootnoteBackref: "",
+    ariaLabel: props.ariaLabel,
+    className: ["data-footnote-backref"],
+  };
+  return true;
+}
+
+/** A link destination as the chat's remark pipeline wrote it; `markdown` when Words parsed it. */
+function chatHref(href: string, markdown: boolean): string {
+  const path = windowsPath(href);
+  if (path) return `file:///${path.replaceAll("\\", "/")}`;
+  // The sanitizer treats the first colon in a filename position as a URL scheme.
+  const target = markdown && /^[^/\\?#]*:/.test(href) ? parseMarkdownFileLink(href) : null;
+  return normalizeUri(target && !/[\\/]/.test(target.path) ? href.replaceAll(":", "%3A") : href);
+}
+
+function transformAnchor(anchor: Element) {
+  if (transformFootnoteAnchor(anchor)) return;
+  const { href } = anchor.properties;
+  if (typeof href === "string")
+    anchor.properties.href = chatHref(href, anchor.position !== undefined);
+}
+
+function transformFootnotesSection(section: Element) {
+  if (section.properties.dataFootnotes === undefined) return;
+  section.properties = { dataFootnotes: "", className: ["footnotes"] };
+  section.children.unshift({
+    type: "element",
+    tagName: "h2",
+    properties: { className: ["sr-only"], id: "footnote-label" },
+    children: [{ type: "text", value: "Footnotes" }],
+  });
+}
+
+function transformImage(image: Element, walk: Walk) {
+  const { src } = image.properties;
+  if (typeof src !== "string") return;
+  const changeRequest = walk.options.extensions.changeRequest;
+  const url = changeRequest ? resolveChangeRequestMediaUrl(src, changeRequest.repositoryUrl) : src;
+  image.properties.src = windowsPath(url) ?? normalizeUri(url);
+}
+
+function transformCode(code: Element, parent: Root | Element, walk: Walk) {
+  const props = code.properties;
+  if (isElement(parent, "pre")) {
+    if (props.dataMeta === undefined) return;
+    props.dataCodeMeta = props.dataMeta;
+    delete props.dataMeta;
+  } else if (!walk.inLink) {
+    props.dataInlineCode = "";
   }
 }
 
-/**
- * remark-breaks puts a `<br>` before every soft line ending, and remarkBreakAroundImageLines
- * before those next to a Markdown image. Both keep the line ending after it.
- */
+function markTaskItem(item: Element, list: Root | Element, firstBlock: Element | undefined) {
+  // Tight items put the checkbox directly in `<li>`, loose ones inside its first `<p>`.
+  const checkbox = isElement(firstBlock, "p") ? firstBlock.children[0] : item.children[0];
+  if (!isElement(checkbox, "input")) return;
+  item.properties.className = ["task-list-item"];
+  const { checked } = checkbox.properties;
+  checkbox.properties = { type: "checkbox", checked, disabled: true };
+  if (list.type === "element") list.properties.className = ["contains-task-list"];
+}
+
+function transformListItem(item: Element, list: Root | Element, walk: Walk): Walk | null {
+  const { id } = item.properties;
+  if (typeof id === "string" && id.startsWith("fn-")) {
+    item.properties.id = `user-content-${id}`;
+  } else {
+    const firstBlock = item.children.find(isElementNode);
+    if (isElement(firstBlock, "pre") && recoverIndentedCode(firstBlock, item, list, walk))
+      return null;
+    markTaskItem(item, list, firstBlock);
+    if (item.position) breakLines(item, walk.options.breaks);
+  }
+  return walk;
+}
+
+interface QuoteAlert {
+  readonly kind: string;
+  /** The length of the marker at the start of the quote's first paragraph. */
+  readonly markerLength: number;
+}
+
+/** The alert a quote's first paragraph opens with: an insight, or a GitHub alert on its own line. */
+function quoteAlert(paragraph: Element, insightMarker: RegExp | null): QuoteAlert | null {
+  const first = paragraph.children[0];
+  if (first?.type !== "text") return null;
+  const insight = insightMarker?.exec(first.value);
+  if (insight) return { kind: "insight", markerLength: insight[0].length };
+  const alert = GITHUB_ALERT_MARKER.exec(first.value);
+  if (!alert) return null;
+  // An alert marker followed by more inline content on its line is text.
+  if (!alert[0].endsWith("\n") && paragraph.children.length !== 1) return null;
+  return { kind: alert[1]!.toLowerCase(), markerLength: alert[0].length };
+}
+
+/** Drops the alert marker, and the paragraph when the marker was all it held. */
+function removeAlertMarker(quote: Element, paragraph: Element, markerLength: number) {
+  const first = paragraph.children[0] as Text;
+  first.value = first.value.slice(markerLength);
+  if (first.value === "") paragraph.children.shift();
+  if (paragraph.children.length > 0) return;
+  const at = quote.children.indexOf(paragraph);
+  const next = quote.children[at + 1];
+  // The line ending after it goes too, as remark leaves none for a removed paragraph.
+  const count = next?.type === "text" && next.value.trim() === "" ? 2 : 1;
+  quote.children.splice(at, count);
+}
+
+function transformBlockquote(quote: Element, walk: Walk) {
+  const paragraph = quote.children.find(isElementNode);
+  if (!isElement(paragraph, "p")) return;
+  const alert = quoteAlert(paragraph, walk.insightMarker);
+  if (!alert) return;
+  removeAlertMarker(quote, paragraph, alert.markerLength);
+  quote.properties.dataAlert = alert.kind;
+}
+
+type ElementTransform = (element: Element, parent: Root | Element, walk: Walk) => Walk | null;
+
+/** How each element is prepared: each returns the walk for its children, or null if done. */
+const ELEMENT_TRANSFORMS = new Map<string, ElementTransform>([
+  [
+    "a",
+    (anchor, _parent, walk) => {
+      transformAnchor(anchor);
+      return { ...walk, inLink: true };
+    },
+  ],
+  [
+    "code",
+    (code, parent, walk) => {
+      transformCode(code, parent, walk);
+      return { ...walk, inCode: true };
+    },
+  ],
+  ["pre", (_pre, _parent, walk) => ({ ...walk, inCode: true })],
+  ["li", transformListItem],
+  [
+    "ol",
+    (list, _parent, walk) => {
+      if (walk.options.extensions.userMessage) keepListNumbers(list, walk.source);
+      return walk;
+    },
+  ],
+  [
+    "p",
+    (paragraph, _parent, walk) => {
+      // Words writes a Markdown paragraph bare; raw HTML with attributes keeps its line endings.
+      if (Object.keys(paragraph.properties).length === 0)
+        breakLines(paragraph, walk.options.breaks);
+      return walk;
+    },
+  ],
+  [
+    "section",
+    (section, _parent, walk) => {
+      transformFootnotesSection(section);
+      return walk;
+    },
+  ],
+  [
+    "img",
+    (image, _parent, walk) => {
+      transformImage(image, walk);
+      return walk;
+    },
+  ],
+  [
+    "blockquote",
+    (quote, _parent, walk) => {
+      transformBlockquote(quote, walk);
+      return walk;
+    },
+  ],
+]);
+
+/** Prepare the element and return the walk for its children, or null if already transformed. */
+function transformElement(child: Element, parent: Root | Element, walk: Walk): Walk | null {
+  const transformTag = ELEMENT_TRANSFORMS.get(child.tagName);
+  return transformTag ? transformTag(child, parent, walk) : walk;
+}
+
+/** Replaces the text at `index` with its linked parts; returns the index after them. */
+function transformTextChild(children: ElementContent[], index: number, walk: Walk): number {
+  const parts = transformText(children[index] as Text, walk);
+  if (!parts) return index + 1;
+  children.splice(index, 1, ...parts);
+  return index + parts.length;
+}
+
+/** Transforms the child at `index` and returns the index of the next child to transform. */
+function transformChild(node: Root | Element, index: number, walk: Walk): number {
+  const children = node.children as ElementContent[];
+  const child = children[index]!;
+  if (child.type === "text") return transformTextChild(children, index, walk);
+  if (child.type !== "element") return index + 1;
+  // Words gives what it generates a source position; raw HTML that copies its attributes has none.
+  if (child.properties.dataDirective !== undefined && child.position) {
+    // What the directive became is transformed in turn.
+    children[index] = codexDirective(child, walk);
+    return index;
+  }
+  if (child.tagName === "svg") {
+    children[index] = mathPlaceholder(child, walk);
+  } else {
+    const childWalk = transformElement(child, node, walk);
+    if (childWalk) transform(child, childWalk);
+  }
+  return index + 1;
+}
+
+function transform(node: Root | Element, walk: Walk) {
+  for (let index = 0; index < node.children.length;) {
+    index = transformChild(node, index, walk);
+  }
+}
+
+/** A line starts after `before`: the paragraph's start, a line ending or a `<br>`. */
+function lineStartsAfter(before: ElementContent | undefined): boolean {
+  if (before === undefined) return true;
+  if (before.type === "text") return /\n[ \t]*$/.test(before.value);
+  return isElement(before, "br");
+}
+
+/** A line ends before `after`: the paragraph's end or a line ending. */
+function lineEndsBefore(after: ElementContent | undefined): boolean {
+  if (after === undefined) return true;
+  return after.type === "text" && /^[ \t]*\n/.test(after.value);
+}
+
 /** A Markdown image alone on its line: nothing but a line ending (or the paragraph's edge) around it. */
 function imageOwnsLine(items: ElementContent[], at: number): boolean {
   if (!isMarkdownImage(items[at])) return false;
-  const before = items[at - 1];
-  const after = items[at + 1];
-  const startsLine =
-    before === undefined ||
-    (before.type === "text" && /\n[ \t]*$/.test(before.value)) ||
-    isElement(before, "br");
-  const endsLine = after === undefined || (after.type === "text" && /^[ \t]*\n/.test(after.value));
-  return startsLine && endsLine;
+  return lineStartsAfter(items[at - 1]) && lineEndsBefore(items[at + 1]);
 }
 
 const isBlockElement = (node: ElementContent | undefined) =>
@@ -885,84 +1104,124 @@ function trailingImagesStart(items: ElementContent[]): number | undefined {
   return undefined;
 }
 
+/** A line already ends after `node`: it is a `<br>`, kept indentation, or text ending a line. */
+function endsLine(node: ElementContent): boolean {
+  if (node.type === "text") return /\n[ \t]*$/.test(node.value);
+  if (node.type !== "element") return false;
+  return (
+    node.tagName === "br" || (node.tagName === "span" && "dataLeadingWhitespace" in node.properties)
+  );
+}
+
+/** Trailing images start their own line in paragraphs and list items. */
+function startTrailingImageLine(paragraph: Element): ElementContent | undefined {
+  if (paragraph.tagName !== "p" && paragraph.tagName !== "li") return;
+  const items = paragraph.children;
+  const trailing = trailingImagesStart(items);
+  if (trailing === undefined) return;
+  const image = items[trailing];
+  const before = items[trailing - 1];
+  if (!before || endsLine(before)) return image;
+  items.splice(trailing, 0, BREAK, { type: "text", value: "\n" });
+  if (before.type === "text") {
+    before.value = before.value.replace(/[ \t]+$/, "");
+    if (!before.value) items.splice(trailing - 1, 1);
+  }
+  return image;
+}
+
+/** What surrounds a text node's line endings, which decides where they break. */
+interface LineEdges {
+  readonly breaks: boolean;
+  readonly afterHardBreak: boolean;
+  readonly afterImage: boolean;
+  readonly beforeImage: boolean;
+  readonly afterBlock: boolean;
+  readonly beforeBlock: boolean;
+}
+
+function lineEdges(
+  paragraph: Element,
+  at: number,
+  trailingImage: ElementContent | undefined,
+  breaks: boolean,
+): LineEdges {
+  const items = paragraph.children;
+  const inItem = paragraph.tagName === "li";
+  return {
+    breaks,
+    afterHardBreak: isElement(items[at - 1], "br"),
+    afterImage: imageOwnsLine(items, at - 1),
+    beforeImage:
+      imageOwnsLine(items, at + 1) ||
+      (trailingImage !== undefined && items[at + 1] === trailingImage),
+    afterBlock: isBlockElement(items[at - 1]) || (at === 0 && inItem),
+    beforeBlock: isBlockElement(items[at + 1]) || (at === items.length - 1 && inItem),
+  };
+}
+
+function* lineEndingsWithin(value: string, start: number, end: number) {
+  for (
+    let at = value.indexOf("\n", start);
+    at !== -1 && at < end;
+    at = value.indexOf("\n", at + 1)
+  ) {
+    yield at;
+  }
+}
+
+/** Which line endings get a `<br>` in a text node that contains at least one newline. */
+function lineBreakOffsets(value: string, edges: LineEdges): Iterable<number> {
+  const first = value.indexOf("\n");
+  const last = value.lastIndexOf("\n");
+  // Hard breaks and structural line endings stay as they are, even next to an image.
+  const startsAtBlock = first === 0 && edges.afterBlock;
+  const endsAtBlock = last === value.length - 1 && edges.beforeBlock;
+  const start = edges.afterHardBreak || startsAtBlock ? first + 1 : first;
+  const end = endsAtBlock ? last : last + 1;
+  if (edges.breaks) return lineEndingsWithin(value, start, end);
+
+  const imageEndings = new Set<number>();
+  if (edges.afterImage) imageEndings.add(first);
+  if (edges.beforeImage) imageEndings.add(last);
+  return [...imageEndings].filter((at) => at >= start && at < end);
+}
+
+/** Text with a `<br>` before each line ending that breaks, joined as remark's text nodes are. */
+function splitLineEndings(value: string, edges: LineEdges): ElementContent[] {
+  const parts: ElementContent[] = [];
+  let from = 0;
+  for (const at of lineBreakOffsets(value, edges)) {
+    if (at > from) {
+      parts.push({ type: "text", value: value.slice(from, at).replace(/[ \t]+$/, "") });
+    }
+    parts.push(BREAK);
+    from = at;
+  }
+  parts.push({ type: "text", value: value.slice(from) });
+  return parts;
+}
+
+/** An inline element whose own line endings break under `breaks`; code keeps its line endings. */
+function breaksWithin(item: ElementContent): item is Element {
+  if (item.type !== "element") return false;
+  return item.tagName !== "code" && !CLOSES_PARAGRAPH.has(item.tagName);
+}
+
+/**
+ * remark-breaks puts a `<br>` before every soft line ending, and remarkBreakAroundImageLines
+ * before those next to a Markdown image. Both keep the line ending after it.
+ */
 function breakLines(paragraph: Element, breaks: boolean) {
   const items = paragraph.children;
-  // Inline elements recurse here under `breaks`; only a paragraph's own end is a caption's end.
-  const trailing =
-    paragraph.tagName === "p" || paragraph.tagName === "li"
-      ? trailingImagesStart(items)
-      : undefined;
-  const trailingImage = trailing === undefined ? undefined : items[trailing];
-  const beforeTrailing = trailing === undefined ? undefined : items[trailing - 1];
-  // A line ending before the images breaks below; kept indentation already starts a line.
-  if (
-    trailing !== undefined &&
-    beforeTrailing &&
-    !(
-      beforeTrailing.type === "element" &&
-      (beforeTrailing.tagName === "br" ||
-        (beforeTrailing.tagName === "span" && "dataLeadingWhitespace" in beforeTrailing.properties))
-    ) &&
-    !(beforeTrailing.type === "text" && /\n[ \t]*$/.test(beforeTrailing.value))
-  ) {
-    items.splice(trailing, 0, BREAK, { type: "text", value: "\n" });
-    if (beforeTrailing.type === "text") {
-      beforeTrailing.value = beforeTrailing.value.replace(/[ \t]+$/, "");
-      if (!beforeTrailing.value) items.splice(trailing - 1, 1);
-    }
-  }
+  const trailingImage = startTrailingImageLine(paragraph);
   for (let at = 0; at < items.length; at++) {
     const item = items[at]!;
-    if (
-      item.type === "element" &&
-      breaks &&
-      item.tagName !== "code" &&
-      !CLOSES_PARAGRAPH.has(item.tagName)
-    ) {
-      breakLines(item, breaks);
-    }
+    if (breaks && breaksWithin(item)) breakLines(item, breaks);
     if (item.type !== "text" || !item.value.includes("\n")) continue;
-    const afterImage = imageOwnsLine(items, at - 1);
-    const beforeImage =
-      imageOwnsLine(items, at + 1) ||
-      (trailingImage !== undefined && items[at + 1] === trailingImage);
-    const afterBlock = isBlockElement(items[at - 1]) || (at === 0 && paragraph.tagName === "li");
-    const beforeBlock =
-      isBlockElement(items[at + 1]) || (at === items.length - 1 && paragraph.tagName === "li");
-    const lines = item.value.split("\n");
-    const parts: ElementContent[] = [];
-    lines.forEach((line, index) => {
-      // A hard break's own line ending follows its <br>, and adds no second one;
-      // structural line endings around a list item's block children stay breaks between blocks.
-      const afterHardBreak = index === 1 && isElement(items[at - 1], "br");
-      const blockBoundary =
-        (index === 1 && lines[0] === "" && afterBlock) ||
-        (index === lines.length - 1 && line === "" && beforeBlock);
-      const breaksHere =
-        index > 0 &&
-        !afterHardBreak &&
-        !blockBoundary &&
-        (breaks || (index === 1 && afterImage) || (index === lines.length - 1 && beforeImage));
-      if (index > 0) {
-        if (breaksHere) {
-          const previous = parts.at(-1);
-          if (previous?.type === "text") previous.value = previous.value.replace(/[ \t]+$/, "");
-          parts.push(BREAK);
-        }
-        parts.push({ type: "text", value: `\n${line}` });
-      } else if (line) {
-        parts.push({ type: "text", value: line });
-      }
-    });
-    // Rejoin text that did not break, so the tree matches remark's text nodes.
-    const merged: ElementContent[] = [];
-    for (const part of parts) {
-      const previous = merged.at(-1);
-      if (part.type === "text" && previous?.type === "text") previous.value += part.value;
-      else merged.push(part);
-    }
-    items.splice(at, 1, ...merged);
-    at += merged.length - 1;
+    const parts = splitLineEndings(item.value, lineEdges(paragraph, at, trailingImage, breaks));
+    items.splice(at, 1, ...parts);
+    at += parts.length - 1;
   }
 }
 
@@ -1034,6 +1293,151 @@ interface InsightSource {
   readonly toOriginal: (offset: number) => number;
 }
 
+type SourceRange = readonly [start: number, end: number];
+
+/** The source ranges of the code blocks in `tree`. */
+function codeRanges(tree: Root): SourceRange[] {
+  const ranges: SourceRange[] = [];
+  walkElements(tree, (element) => {
+    if (element.tagName !== "pre" || !element.position) return true;
+    ranges.push([element.position.start.offset!, element.position.end.offset!]);
+    return false;
+  });
+  return ranges;
+}
+
+/** A line's offset in the message and in the rewritten source, and how much longer it got. */
+interface LineOffset {
+  readonly original: number;
+  readonly source: number;
+  readonly length: number;
+  readonly delta: number;
+}
+
+/** What every pass of insightSource shares. */
+interface InsightPass {
+  readonly code: readonly SourceRange[];
+  readonly nonce: string;
+  readonly anywhere: RegExp;
+  /** Openings an earlier pass found opened no quote, which later passes leave as text. */
+  readonly skipped: Set<number>;
+}
+
+const lineText = (line: string) => line.replace(/[\r\n]+$/u, "");
+
+/** The text of the blockquote's first paragraph, when it starts with text. */
+function quoteFirstText(node: Element): Text | undefined {
+  const paragraph = node.tagName === "blockquote" ? node.children.find(isElementNode) : undefined;
+  const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
+  return first?.type === "text" ? first : undefined;
+}
+
+/** Each insight marker in `tree`'s text, and whether it starts a quote's first paragraph. */
+function insightMarkers(
+  tree: Root,
+  anywhere: RegExp,
+): Array<{ line: number; opensQuote: boolean }> {
+  const markers: Array<{ line: number; opensQuote: boolean }> = [];
+  const visit = (node: Root | Element, quoteStart: Text | undefined) => {
+    for (const child of node.children) {
+      if (child.type === "text") {
+        for (const found of child.value.matchAll(anywhere)) {
+          markers.push({
+            line: Number(found[1]),
+            opensQuote: child === quoteStart && found.index === 0,
+          });
+        }
+      } else if (child.type === "element") visit(child, quoteFirstText(child) ?? quoteStart);
+    }
+  };
+  visit(tree, undefined);
+  return markers;
+}
+
+/** One pass that rewrites each insight block as a quote opening with its line's numbered marker. */
+class InsightQuoting {
+  readonly offsets: LineOffset[] = [];
+  /** The lines that opened an insight. */
+  readonly opened = new Set<number>();
+  readonly #pass: InsightPass;
+  #original = 0;
+  #rewritten = 0;
+  #indent: string | undefined;
+
+  constructor(pass: InsightPass) {
+    this.#pass = pass;
+  }
+
+  quote(lines: readonly string[]): string {
+    return lines.map((line, lineIndex) => this.#line(line, lineIndex)).join("");
+  }
+
+  /** Skips each opening that started no quote in `tree`; true when one is newly skipped. */
+  skipUnopened(tree: Root): boolean {
+    const unopened = new Set(this.opened);
+    let stranded = false;
+    for (const { line, opensQuote } of insightMarkers(tree, this.#pass.anywhere)) {
+      if (opensQuote) unopened.delete(line);
+      else {
+        this.#pass.skipped.add(line);
+        stranded = true;
+      }
+    }
+    // A marker the parser dropped, as in an HTML comment, opened no quote.
+    for (const line of unopened) this.#pass.skipped.add(line);
+    return stranded || unopened.size > 0;
+  }
+
+  #line(line: string, lineIndex: number): string {
+    const inCode = this.#pass.code.some(
+      ([start, end]) => this.#original >= start && this.#original < end,
+    );
+    const output =
+      this.#indent === undefined
+        ? this.#opening(line, lineIndex, inCode)
+        : this.#inside(line, inCode);
+    this.offsets.push({
+      original: this.#original,
+      source: this.#rewritten,
+      length: line.length,
+      delta: output.length - line.length,
+    });
+    this.#original += line.length;
+    this.#rewritten += output.length;
+    return output;
+  }
+
+  #opening(line: string, lineIndex: number, inCode: boolean): string {
+    if (inCode || this.#pass.skipped.has(lineIndex)) return line;
+    const value = lineText(line);
+    const opening = INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^﻿/u, "") : value);
+    if (!opening) return line;
+    this.#indent = opening[1] ?? "";
+    this.opened.add(lineIndex);
+    return `> [!T3-INSIGHT-${this.#pass.nonce}-${lineIndex}]${line.slice(value.length)}`;
+  }
+
+  #inside(line: string, inCode: boolean): string {
+    const value = lineText(line);
+    if (inCode || INSIGHT_CLOSING.exec(value)?.[1] !== this.#indent) return `> ${line}`;
+    this.#indent = undefined;
+    return line.slice(value.length);
+  }
+}
+
+/** The offset in the message for `offset` in the rewritten source. */
+function originalOffset(offsets: readonly LineOffset[], offset: number): number {
+  let low = 0;
+  let high = offsets.length - 1;
+  while (low < high) {
+    const mid = (low + high + 1) >>> 1;
+    if (offsets[mid]!.source <= offset) low = mid;
+    else high = mid - 1;
+  }
+  const line = offsets[low]!;
+  return line.original + Math.min(Math.max(offset - line.source - line.delta, 0), line.length);
+}
+
 /**
  * remarkAssistantInsights: a `★ Insight ───` line opens a quoted insight block, which a `───` line
  * at the same indentation closes; the end of the text closes one that never does. Lines in code
@@ -1042,124 +1446,42 @@ interface InsightSource {
  */
 function insightSource(text: string, options: RenderOptions): InsightSource | null {
   if (!text.includes("★ Insight")) return null;
-  const code: Array<readonly [number, number]> = [];
-  const findCode = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "pre" && child.position) {
-        code.push([child.position.start.offset!, child.position.end.offset!]);
-      } else findCode(child);
-    }
-  };
-  findCode(parse(text, options));
   const nonce = Math.random().toString(36).slice(2);
+  const pass: InsightPass = {
+    code: codeRanges(parse(text, options)),
+    nonce,
+    anywhere: new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g"),
+    skipped: new Set(),
+  };
   const marker = new RegExp(String.raw`^\[!T3-INSIGHT-${nonce}-(\d+)\](?:\r?\n)?`);
-  const anywhere = new RegExp(String.raw`\[!T3-INSIGHT-${nonce}-(\d+)\]`, "g");
   const lines = text.split(/(?<=\n)|(?<=\r)(?!\n)/u);
-  const skipped = new Set<number>();
   for (;;) {
-    const unopened = new Set<number>();
-    // Each line's offset in the message and in the source, and how much longer it got.
-    const offsets: Array<{ original: number; source: number; length: number; delta: number }> = [];
-    let original = 0;
-    let rewritten = 0;
-    let opened = 0;
-    let indent: string | undefined;
-    const source = lines
-      .map((line, lineIndex) => {
-        const value = line.replace(/[\r\n]+$/u, "");
-        const ending = line.slice(value.length);
-        const inCode = code.some(([start, end]) => original >= start && original < end);
-        let output = line;
-        if (indent === undefined) {
-          const opening = inCode
-            ? null
-            : INSIGHT_OPENING.exec(lineIndex === 0 ? value.replace(/^\uFEFF/u, "") : value);
-          if (opening && !skipped.has(lineIndex)) {
-            indent = opening[1] ?? "";
-            opened++;
-            unopened.add(lineIndex);
-            output = `> [!T3-INSIGHT-${nonce}-${lineIndex}]${ending}`;
-          }
-        } else {
-          const closing = inCode ? null : INSIGHT_CLOSING.exec(value);
-          if (closing && closing[1] === indent) {
-            indent = undefined;
-            output = ending;
-          } else output = `> ${line}`;
-        }
-        offsets.push({
-          original,
-          source: rewritten,
-          length: line.length,
-          delta: output.length - line.length,
-        });
-        original += line.length;
-        rewritten += output.length;
-        return output;
-      })
-      .join("");
-    if (opened === 0) return null;
+    const quoting = new InsightQuoting(pass);
+    const source = quoting.quote(lines);
+    if (quoting.opened.size === 0) return null;
     const tree = parse(source, options);
-    let stranded = false;
-    const visit = (node: Root | Element, quoteStart: Text | undefined) => {
-      for (const child of node.children) {
-        if (child.type === "text") {
-          for (const found of child.value.matchAll(anywhere)) {
-            if (child === quoteStart && found.index === 0) {
-              unopened.delete(Number(found[1]));
-              continue;
-            }
-            skipped.add(Number(found[1]));
-            stranded = true;
-          }
-        } else if (child.type === "element") {
-          const paragraph =
-            child.tagName === "blockquote" ? child.children.find(isElementNode) : undefined;
-          const first = isElement(paragraph, "p") ? paragraph.children[0] : undefined;
-          visit(child, first?.type === "text" ? first : quoteStart);
-        }
-      }
-    };
-    visit(tree, undefined);
-    // A marker the parser dropped, as in an HTML comment, opened no quote.
-    for (const lineIndex of unopened) skipped.add(lineIndex);
-    if (stranded || unopened.size > 0) continue;
+    if (quoting.skipUnopened(tree)) continue;
     return {
       source,
       tree,
       marker,
-      toOriginal: (offset) => {
-        let low = 0;
-        let high = offsets.length - 1;
-        while (low < high) {
-          const mid = (low + high + 1) >>> 1;
-          if (offsets[mid]!.source <= offset) low = mid;
-          else high = mid - 1;
-        }
-        const line = offsets[low]!;
-        return (
-          line.original + Math.min(Math.max(offset - line.source - line.delta, 0), line.length)
-        );
-      },
+      toOriginal: (offset) => originalOffset(quoting.offsets, offset),
     };
   }
 }
 
 /** Positions that point into an insight's rewritten source, moved back into the message. */
 function restorePositions(node: Root | Element, toOriginal: (offset: number) => number) {
-  for (const child of node.children) {
-    if (child.type !== "element") continue;
-    if (child.position) {
-      const start = toOriginal(child.position.start.offset!);
-      const end = toOriginal(child.position.end.offset!);
-      child.position = {
-        start: { line: 1, column: start + 1, offset: start },
-        end: { line: 1, column: end + 1, offset: end },
-      };
-    }
-    restorePositions(child, toOriginal);
-  }
+  walkElements(node, (element) => {
+    if (!element.position) return true;
+    const start = toOriginal(element.position.start.offset!);
+    const end = toOriginal(element.position.end.offset!);
+    element.position = {
+      start: { line: 1, column: start + 1, offset: start },
+      end: { line: 1, column: end + 1, offset: end },
+    };
+    return true;
+  });
 }
 
 const PREVIEW_SEPARATED = new Set([
@@ -1172,6 +1494,29 @@ const PREVIEW_SEPARATED = new Set([
   "tbody",
   "tr",
 ]);
+
+const isFootnoteMarkup = (node: Element) =>
+  node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined;
+
+/** One line has no room for display math, which a preview shows inline. */
+function inlinePreviewMath(wrapper: Element): Element {
+  const svg = wrapper.children[0];
+  if (wrapper.properties.dataMarkdownMath !== "display" || svg?.type !== "element") return wrapper;
+  return mathWrapper({
+    ...svg,
+    properties: {
+      ...svg.properties,
+      style: "display:inline;vertical-align:middle;overflow:visible",
+    },
+  });
+}
+
+/** A preview shows an image as its alt text and a `<br>` as a space. */
+function previewLeafText(node: Element): string | undefined {
+  if (node.tagName === "img") return String(node.properties.alt ?? "");
+  if (node.tagName === "br") return " ";
+  return undefined;
+}
 
 /** remarkThoughtPreview: the message as one line of text, keeping math, cut at `maxLength`. */
 function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["preview"]>): Root {
@@ -1195,41 +1540,23 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
       fragments.push(take(node.value));
       return;
     }
-    if (
-      node.type === "element" &&
-      (node.properties.dataFootnotes !== undefined || node.properties.dataFootnoteRef !== undefined)
-    ) {
+    if (node.type === "root") {
+      visitChildren(node.children as ElementContent[], true);
       return;
     }
-    if (node.type === "element" && node.properties.dataMarkdownMath !== undefined) {
+    if (node.type !== "element" || isFootnoteMarkup(node)) return;
+    if (node.properties.dataMarkdownMath !== undefined) {
       flush();
-      // One line has no room for display math, which a preview shows inline.
-      const svg = node.children[0];
-      children.push(
-        node.properties.dataMarkdownMath === "display" && svg?.type === "element"
-          ? mathWrapper({
-              ...svg,
-              properties: {
-                ...svg.properties,
-                style: "display:inline;vertical-align:middle;overflow:visible",
-              },
-            })
-          : node,
-      );
+      children.push(inlinePreviewMath(node));
       return;
     }
-    if (node.type === "element" && node.tagName === "img") {
-      fragments.push(take(String(node.properties.alt ?? "")));
-      return;
-    }
-    if (node.type === "element" && node.tagName === "br") {
-      fragments.push(take(" "));
-      return;
-    }
-    if (node.type !== "root" && node.type !== "element") return;
-    const separates = node.type === "root" || PREVIEW_SEPARATED.has(node.tagName);
+    const leaf = previewLeafText(node);
+    if (leaf !== undefined) fragments.push(take(leaf));
+    else visitChildren(node.children, PREVIEW_SEPARATED.has(node.tagName));
+  };
+  const visitChildren = (nodes: ElementContent[], separates: boolean) => {
     let first = true;
-    for (const child of node.children as ElementContent[]) {
+    for (const child of nodes) {
       if (remaining === 0) break;
       if (child.type === "text" && child.value.trim() === "" && separates) continue;
       if (!first && separates) fragments.push(take(" "));
@@ -1250,6 +1577,24 @@ function flattenPreview(tree: Root, preview: NonNullable<MarkdownExtensions["pre
   };
 }
 
+/** The text an inert message shows for an image or inline code, or null for other elements. */
+function inertText(element: Element): Text | null {
+  if (element.tagName === "img") {
+    return { type: "text", value: String(element.properties.alt ?? "") };
+  }
+  if (element.tagName === "code" && element.properties.dataInlineCode !== undefined) {
+    return { type: "text", value: textOf(element) };
+  }
+  return null;
+}
+
+function showMermaidAsText(element: Element) {
+  if (element.tagName !== "code") return;
+  if (String(element.properties.className ?? "").includes("language-mermaid")) {
+    element.properties.className = ["language-text"];
+  }
+}
+
 /** Links become their text, images their alt text, inline code plain text, Mermaid plain code. */
 function makeInert(node: Root | Element) {
   const children = node.children as ElementContent[];
@@ -1261,20 +1606,12 @@ function makeInert(node: Root | Element) {
       index--;
       continue;
     }
-    if (child.tagName === "img") {
-      children[index] = { type: "text", value: String(child.properties.alt ?? "") };
+    const text = inertText(child);
+    if (text) {
+      children[index] = text;
       continue;
     }
-    if (child.tagName === "code" && child.properties.dataInlineCode !== undefined) {
-      children[index] = { type: "text", value: textOf(child) };
-      continue;
-    }
-    if (
-      child.tagName === "code" &&
-      String(child.properties.className ?? "").includes("language-mermaid")
-    ) {
-      child.properties.className = ["language-text"];
-    }
+    showMermaidAsText(child);
     makeInert(child);
   }
 }
@@ -1335,10 +1672,9 @@ function applyFootnoteMode(hast: Root, mode: NonNullable<MarkdownExtensions["foo
   hast.children = kept;
 }
 
-/** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
-export function wordsHast(text: string, options: WordsHastOptions): Root {
+function chatRenderOptions(options: WordsHastOptions): RenderOptions {
   const { extensions } = options;
-  const renderOptions: RenderOptions = {
+  return {
     math: options.math,
     // llm-math's `\(…\)` and `\[…\]`, which agents write as often as `$`.
     texDelimiters: options.math,
@@ -1355,18 +1691,42 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       ? { skipHtml: true }
       : { escapeHtml: options.escapeHtml }),
   };
+}
+
+/** Walk["definitions"] for parts of `source`, which reads the document's definitions once. */
+function definitionsWithin(source: string): Walk["definitions"] {
+  let documentDefinitions: string[] | undefined;
+  return (markdown) =>
+    [
+      ...markdownReferenceDefinitions(markdown),
+      ...(documentDefinitions ??= markdownReferenceDefinitions(source)),
+    ]
+      .map((definition) => `${definition}\n\n`)
+      .join("");
+}
+
+/** Sanitized hast as a kind of message shows it. */
+function finishHast(hast: Root, extensions: MarkdownExtensions): Root {
+  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
+  if (extensions.inert) makeInert(hast);
+  if (extensions.preview) return flattenPreview(hast, extensions.preview);
+  addHeadingIds(hast);
+  addTextDirection(hast as never);
+  groupChipPunctuation(hast as never);
+  return hast;
+}
+
+/** ChatMarkdown's sanitized hast for `text`, rendered by Words. */
+export function wordsHast(text: string, options: WordsHastOptions): Root {
+  const { extensions } = options;
+  const renderOptions = chatRenderOptions(options);
   const insights = options.insights ? insightSource(text, renderOptions) : null;
   const source = insights?.source ?? text;
   const tree = insights?.tree ?? parse(source, renderOptions);
-  let documentDefinitions: string[] | undefined;
   const walk: Walk = {
-    definitions: (markdown) =>
-      [
-        ...markdownReferenceDefinitions(markdown),
-        ...(documentDefinitions ??= markdownReferenceDefinitions(source)),
-      ]
-        .map((definition) => `${definition}\n\n`)
-        .join(""),
+    inCode: false,
+    inLink: false,
+    definitions: definitionsWithin(source),
     render: (markdown, indent) =>
       parse(markdown, {
         ...renderOptions,
@@ -1378,19 +1738,13 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     mathKey: `t3-math-${Math.random().toString(36).slice(2)}`,
     insightMarker: insights?.marker ?? null,
   };
-  transform(tree, walk, false, false);
+  transform(tree, walk);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);
   const hast = sanitizeChatHast(tree);
   if (walk.math.size > 0) restoreMath(hast, walk.math);
   if (insights) restorePositions(hast, insights.toOriginal);
-  if (extensions.footnotes) applyFootnoteMode(hast, extensions.footnotes);
-  if (extensions.inert) makeInert(hast);
-  if (extensions.preview) return flattenPreview(hast, extensions.preview);
-  addHeadingIds(hast);
-  addTextDirection(hast as never);
-  groupChipPunctuation(hast as never);
-  return hast;
+  return finishHast(hast, extensions);
 }
 
 export interface CodexDirectiveSource {
@@ -1411,21 +1765,9 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
   const visit = (node: Root | Element, inLink: boolean) => {
     for (const child of node.children) {
       if (child.type !== "element") continue;
-      const name = child.properties.dataDirective;
-      if (typeof name === "string" && child.position) {
-        const { start, end } = child.position;
-        const attributes = directiveAttributes(child);
-        const hasLabel = textOf(child).trim().length > 0;
-        found.push({
-          name,
-          attributes,
-          start: start.offset!,
-          end: end.offset!,
-          label: hasLabel ? directiveLabel(markdown, child) : "",
-          inLink,
-        });
-        if (name === "codex-followup" && (!hasLabel || !attributes.prompt?.trim())) continue;
-      }
+      const source = directiveSource(markdown, child, inLink);
+      if (source) found.push(source);
+      if (source && isTextFollowup(source, child)) continue;
       visit(child, inLink || child.tagName === "a");
     }
   };
@@ -1440,32 +1782,64 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
   return found;
 }
 
+/** The directive `node` is, as written in `markdown`, or null when Words did not parse one. */
+function directiveSource(
+  markdown: string,
+  node: Element,
+  inLink: boolean,
+): CodexDirectiveSource | null {
+  const name = node.properties.dataDirective;
+  if (typeof name !== "string" || !node.position) return null;
+  const { start, end } = node.position;
+  return {
+    name,
+    attributes: directiveAttributes(node),
+    start: start.offset!,
+    end: end.offset!,
+    label: textOf(node).trim() ? directiveLabel(markdown, node) : "",
+    inLink,
+  };
+}
+
+/** A follow-up with no label or prompt stays text, so nothing in it is a directive. */
+function isTextFollowup(source: CodexDirectiveSource, node: Element): boolean {
+  if (source.name !== "codex-followup") return false;
+  return !textOf(node).trim() || !source.attributes.prompt?.trim();
+}
+
+/** Where each positioned descendant of `directive` starts and ends, relative to the directive. */
+function descendantRanges(directive: Element): Map<number, number> {
+  const ranges = new Map<number, number>();
+  const offset = directive.position!.start.offset!;
+  walkElements(directive, (element) => {
+    if (!element.position) return true;
+    ranges.set(element.position.start.offset! - offset, element.position.end.offset! - offset);
+    return false;
+  });
+  return ranges;
+}
+
+/** The index of the `]` closing the `[` at `open`, skipping `skip`'s ranges whole; -1 if none. */
+function closingBracket(written: string, open: number, skip: ReadonlyMap<number, number>): number {
+  let depth = 0;
+  for (let index = open; index < written.length; index++) {
+    const character = written[index];
+    if (index > open && skip.has(index)) index = skip.get(index)! - 1;
+    else if (character === "\\") index++;
+    else if (character === "[") depth++;
+    else if (character === "]" && --depth === 0) return index;
+  }
+  return -1;
+}
+
 /** The label of a directive as written, `:name[label]{…}`: brackets nest in it, and `\` escapes. */
 function directiveLabel(markdown: string, directive: Element): string {
   const written = markdown.slice(directive.position!.start.offset, directive.position!.end.offset);
   const open = written.indexOf("[");
   if (open < 0) return "";
   // A nested link's destination can hold `]`, so skip each positioned descendant whole.
-  const childEnds = new Map<number, number>();
-  const offset = directive.position!.start.offset!;
-  const collect = (node: Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (!child.position) collect(child);
-      else
-        childEnds.set(child.position.start.offset! - offset, child.position.end.offset! - offset);
-    }
-  };
-  collect(directive);
-  let depth = 0;
-  for (let index = open; index < written.length; index++) {
-    const character = written[index];
-    if (index > open && childEnds.has(index)) index = childEnds.get(index)! - 1;
-    else if (character === "\\") index++;
-    else if (character === "[") depth++;
-    else if (character === "]" && --depth === 0) return written.slice(open + 1, index);
-  }
-  return "";
+  const close = closingBracket(written, open, descendantRanges(directive));
+  return close < 0 ? "" : written.slice(open + 1, close);
 }
 
 /**
@@ -1492,19 +1866,13 @@ export function markdownTree(
 export function markdownMathRanges(text: string): Array<{ start: number; end: number }> {
   if (!/[$\\]|(?:`{3,}|~{3,})[ \t]*math\b/.test(text)) return [];
   const ranges: Array<{ start: number; end: number }> = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      if (child.tagName === "svg") {
-        if (child.position) {
-          ranges.push({ start: child.position.start.offset!, end: child.position.end.offset! });
-        }
-        continue;
-      }
-      visit(child);
+  walkElements(parse(text, { math: true, texDelimiters: true }), (element) => {
+    if (element.tagName !== "svg") return true;
+    if (element.position) {
+      ranges.push({ start: element.position.start.offset!, end: element.position.end.offset! });
     }
-  };
-  visit(parse(text, { math: true, texDelimiters: true }));
+    return false;
+  });
   return ranges;
 }
 
@@ -1567,6 +1935,18 @@ export function markdownFootnoteLabels(markdown: string): string[] {
   });
 }
 
+/** The footnote number an `<li id="fn-N">` defines, or undefined for any other element. */
+function footnoteItemNumber(node: Element): string | undefined {
+  const id = typeof node.properties.id === "string" ? node.properties.id : "";
+  return node.tagName === "li" && id.startsWith("fn-") ? id.slice(3) : undefined;
+}
+
+/** The label whose `[^label]: index` stub a footnote item holds. */
+function stubLabel(item: Element, labels: readonly string[]): string | undefined {
+  const text = item.children.find((child) => isElement(child, "p"))?.children[0];
+  return text?.type === "text" ? labels[Number(text.value.trim())] : undefined;
+}
+
 /** The labels `markdown` cites, in order and once per citation, when `labels` are defined. */
 export function markdownFootnoteCitations(markdown: string, labels: readonly string[]): string[] {
   if (labels.length === 0 || !markdown.includes("[^")) return [];
@@ -1574,20 +1954,17 @@ export function markdownFootnoteCitations(markdown: string, labels: readonly str
   const tree = parse(`${stubs}\n\n<!-- -->\n\n${markdown}`, { windowsPaths: true });
   const numbers: string[] = [];
   const labelByNumber = new Map<string, string>();
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const id = typeof child.properties.id === "string" ? child.properties.id : "";
-      if (child.tagName === "a" && child.properties.dataFootnoteRef !== undefined) {
-        numbers.push(String(child.properties.href).replace(/^#fn-/, ""));
-      } else if (child.tagName === "li" && id.startsWith("fn-")) {
-        const text = child.children.find((item) => isElement(item, "p"))?.children[0];
-        const label = text?.type === "text" ? labels[Number(text.value.trim())] : undefined;
-        if (label !== undefined) labelByNumber.set(id.slice(3), label);
-      } else visit(child);
+  walkElements(tree, (element) => {
+    const number = footnoteItemNumber(element);
+    if (element.tagName === "a" && element.properties.dataFootnoteRef !== undefined) {
+      numbers.push(String(element.properties.href).replace(/^#fn-/, ""));
+      return false;
     }
-  };
-  visit(tree);
+    if (number === undefined) return true;
+    const label = stubLabel(element, labels);
+    if (label !== undefined) labelByNumber.set(number, label);
+    return false;
+  });
   return numbers.flatMap((number) => labelByNumber.get(number) ?? []);
 }
 
@@ -1615,25 +1992,23 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
   }
   probe += markdown.replace(/^\uFEFF/, "");
   const definitions: string[] = [];
-  const visit = (node: Root | Element) => {
-    for (const child of node.children) {
-      if (child.type !== "element") continue;
-      const label = lookups.get(child.position?.start.offset ?? -1);
-      if (
-        child.tagName === "a" &&
-        label !== undefined &&
-        child.properties.dataFootnoteRef === undefined
-      ) {
-        const href = String(child.properties.href ?? "")
-          .replace(/&/g, "&amp;")
-          .replace(/[<>\\\n]/g, encodeURIComponent);
-        const title = child.properties.title;
-        definitions.push(
-          `[${label}]: <${href}>${typeof title === "string" ? ` "${title.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replace(/&/g, "&amp;")}"` : ""}`,
-        );
-      } else visit(child);
+  walkElements(parse(probe, { windowsPaths: true }), (element) => {
+    const label = lookups.get(element.position?.start.offset ?? -1);
+    if (
+      element.tagName !== "a" ||
+      label === undefined ||
+      element.properties.dataFootnoteRef !== undefined
+    ) {
+      return true;
     }
-  };
-  visit(parse(probe, { windowsPaths: true }));
+    const href = String(element.properties.href ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/[<>\\\n]/g, encodeURIComponent);
+    const title = element.properties.title;
+    definitions.push(
+      `[${label}]: <${href}>${typeof title === "string" ? ` "${title.replace(/\s+/g, " ").replace(/["\\]/g, "\\$&").replace(/&/g, "&amp;")}"` : ""}`,
+    );
+    return false;
+  });
   return definitions;
 }

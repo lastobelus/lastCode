@@ -525,6 +525,64 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("keeps a local nightly build running when its remote request is cancelled", () => {
+    const buildStarted = Deferred.makeUnsafe<void>();
+    let buildInterrupted = false;
+    const checkpointTag = "lastcode/checkpoint/v1.2.4-nightly.20260814.1089";
+    const harness = makeHarness({
+      localNightliesEnabled: true,
+      localInspection: {
+        schemaVersion: 2,
+        checkpointRequested: false,
+        status: "available",
+        checkpointTag,
+        availableVersion: "1.2.4-nightly.20260814.1089",
+        releaseNotes: {
+          lastCode: { status: "known", items: [], omittedItems: 0 },
+          upstream: { groups: [], omittedGroups: 0 },
+        },
+      },
+      localBuildEffect: () =>
+        Deferred.succeed(buildStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() =>
+            Effect.sync(() => {
+              buildInterrupted = true;
+            }),
+          ),
+        ),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests, cancellations }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const { currentVersion } = yield* updates.getState;
+        yield* Queue.offer(requests, request("req-local-build"));
+        yield* Deferred.await(buildStarted);
+        yield* Queue.offer(cancellations, {
+          version: 1,
+          type: "cancelDesktopUpdate",
+          requestId: "req-local-build",
+        });
+        // This request ends whether the build still holds the updater or the app is up to date.
+        // Its report proves the cancelled request has exited the serial request stream.
+        yield* Queue.offer(requests, {
+          ...request("req-after-cancel"),
+          channel: "latest",
+          targetVersion: currentVersion,
+        });
+        yield* takeTerminalReport.pipe(
+          Effect.repeat({
+            until: (report) => report.requestId === "req-after-cancel",
+          }),
+        );
+
+        assert.isFalse(buildInterrupted);
+        assert.equal((yield* updates.getState).status, "downloading");
+      }),
+    );
+  });
+
   it.effect("cancels an active preparation so the next request can run", () => {
     const releaseCheck = Deferred.makeUnsafe<void>();
     const harness = makeHarness({ checkForUpdates: Deferred.await(releaseCheck) });

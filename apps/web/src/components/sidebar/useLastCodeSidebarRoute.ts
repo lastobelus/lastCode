@@ -19,5 +19,6 @@ export function useLastCodeSidebarRoute() {
       ? selectThreadTerminalUiState(state.terminalUiStateByThreadKey, routeThreadRef).terminalOpen
       : false,
   );
-  return { routeThreadRef, routeThreadKey, routeTerminalOpen };
+  const panelHostKey = routeTarget?.kind === "server" ? routeThreadKey : null;
+  return { routeThreadRef, routeThreadKey, routeTerminalOpen, panelHostKey };
 }

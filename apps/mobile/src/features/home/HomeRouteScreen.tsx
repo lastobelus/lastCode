@@ -13,6 +13,7 @@ import { useThreadSearchHistory } from "./useThreadSearchHistory";
 
 import { useProjects } from "../../state/entities";
 import {
+  steadyAnnotationHiddenThreadKeysAtom,
   steadyLiveNavigationThreadShellsAtom,
   steadyNavigationThreadShellsAtom,
 } from "../../state/threads";
@@ -37,6 +38,7 @@ import {
   sortHomeProjectScopes,
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
+import { filterLastCodeAnnotationThreadRows } from "../threads/lastCodeAnnotationThreadLists";
 import { useThreadListActions } from "./useThreadListActions";
 import {
   useWorkspaceTabControls,
@@ -63,13 +65,18 @@ export function HomeRouteScreen() {
   const [localSearchQuery, setLocalSearchQuery] = useState("");
   const searchQuery =
     Platform.OS === "android" ? primarySidebarSearchQuery : (threadsTab?.query ?? localSearchQuery);
-  const threads = useLaunchingThreads(
+  const orderCandidates = useLaunchingThreads(
     useAtomValueWhileVisible(
       searchQuery.trim().length > 0
         ? steadyLiveNavigationThreadShellsAtom
         : steadyNavigationThreadShellsAtom,
       visible,
     ),
+  );
+  const annotationHidden = useAtomValueWhileVisible(steadyAnnotationHiddenThreadKeysAtom, visible);
+  const threads = useMemo(
+    () => filterLastCodeAnnotationThreadRows(orderCandidates, annotationHidden),
+    [orderCandidates, annotationHidden],
   );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const { savedConnectionsById } = useSavedRemoteConnections();
@@ -246,6 +253,7 @@ export function HomeRouteScreen() {
           selectedEnvironmentId={selectedEnvironmentId}
           selectedProjectKey={selectedProjectKey}
           threads={threads}
+          orderCandidates={orderCandidates}
           visible={visible}
           noticeClearance={noticeClearance}
         />

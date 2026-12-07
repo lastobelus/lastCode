@@ -66,6 +66,7 @@ function observeInbox(
  */
 export function useThreadListV2(input: {
   readonly threads: LayoutInput["threads"];
+  readonly orderCandidates?: LayoutInput["threads"] | undefined;
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
   readonly environmentId: EnvironmentId | null;
   readonly projectRefs: LayoutInput["projectRefs"];
@@ -92,6 +93,7 @@ export function useThreadListV2(input: {
   // Rows hold resolved text, so two builds of an unchanged row compare equal; a language switch rebuilds them.
   const messages = useMessages();
   const { threads, workingShelfEnabled } = input;
+  const orderCandidates = input.orderCandidates ?? threads;
   const layoutTime = useMemo(
     () => threadListV2LayoutTime({ threads, now: input.now, searchQuery: input.searchQuery }),
     [threads, input.now, input.searchQuery],
@@ -109,7 +111,7 @@ export function useThreadListV2(input: {
   const moveAvailability = useMemo(() => {
     const sectionAvailability = (section: "pinned" | "active") =>
       computeThreadMoveAvailability({
-        allThreads: threads,
+        allThreads: orderCandidates,
         section,
         pendingOrder: input.pendingOrder,
         reorderableEnvironmentIds:
@@ -130,6 +132,7 @@ export function useThreadListV2(input: {
     ]);
   }, [
     threads,
+    orderCandidates,
     input.pendingOrder,
     input.pinReorderEnvironmentIds,
     input.activeReorderEnvironmentIds,
@@ -162,7 +165,7 @@ export function useThreadListV2(input: {
     () =>
       buildThreadListV2Items({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
+        threads,
         environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
@@ -187,7 +190,7 @@ export function useThreadListV2(input: {
         selectedThreadKey: input.selectedThreadKey,
         isListedSettled: isListed,
         unloadedSettledCount: unloadedCount(
-          threads.filter(
+          orderCandidates.filter(
             (thread) =>
               thread.archivedAt === null &&
               scopes.some(
@@ -201,6 +204,7 @@ export function useThreadListV2(input: {
     [
       input.pendingOrder,
       threads,
+      orderCandidates,
       input.environmentId,
       input.projectRefs,
       input.searchQuery,

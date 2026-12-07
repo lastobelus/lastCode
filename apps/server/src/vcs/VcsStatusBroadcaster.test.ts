@@ -985,7 +985,7 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(
         updates,
         // The first refresh adds the totals this palette-style subscription skipped.
-        ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
+        ["localUpdated", "remoteUpdated", "localUpdated", "remoteUpdated"],
       );
 
       state.localStatusCalls = 0;

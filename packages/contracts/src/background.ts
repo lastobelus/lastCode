@@ -76,8 +76,66 @@ export const ClientActivityReportInput = Schema.Struct({
   scopes: Schema.Array(BackgroundScope),
   ttlMs: Schema.optionalKey(Schema.Number),
   observedAt: Schema.DateTimeUtc,
+  ownerActivity: Schema.optionalKey(
+    Schema.Struct({
+      instanceId: ClientActivityClientId,
+      generation: Schema.Int,
+      interactionSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      coverageUnknown: Schema.optionalKey(Schema.Boolean),
+      coverageUnknownWhileHidden: Schema.optionalKey(Schema.Boolean),
+    }),
+  ),
 });
 export type ClientActivityReportInput = typeof ClientActivityReportInput.Type;
+
+export const OwnerActivityConfigureInput = Schema.Struct({
+  action: Schema.Literals(["enable", "disable", "clear"]),
+});
+export type OwnerActivityConfigureInput = typeof OwnerActivityConfigureInput.Type;
+
+export const OwnerActivityStatus = Schema.Struct({
+  enabled: Schema.Boolean,
+  generation: Schema.Int,
+  lastActivityMs: Schema.NullOr(Schema.Int),
+  revision: Schema.Int,
+  coverageUnknown: Schema.Boolean,
+  instances: Schema.Array(
+    Schema.Struct({
+      instanceId: ClientActivityClientId,
+      clientKind: ClientKind,
+      covered: Schema.Boolean,
+      coverageSinceMs: Schema.NullOr(Schema.Int),
+    }),
+  ),
+});
+export type OwnerActivityStatus = typeof OwnerActivityStatus.Type;
+
+export const OwnerActivitySnapshot = Schema.Struct({
+  ...OwnerActivityStatus.fields,
+  bucketStartsMs: Schema.Array(Schema.Int),
+});
+export type OwnerActivitySnapshot = typeof OwnerActivitySnapshot.Type;
+
+export class OwnerActivityError extends Schema.TaggedError<
+  OwnerActivityError,
+  { readonly brand: unique symbol }
+>()("OwnerActivityError", {
+  operation: Schema.Literals([
+    "report",
+    "disconnect",
+    "read",
+    "configure",
+    "canProceed",
+    "status",
+    "collectionGeneration",
+    "prune",
+  ]),
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `Owner activity operation failed (${this.operation}).`;
+  }
+}
 
 export const ClientActivityLease = Schema.Struct({
   sessionId: AuthSessionId,

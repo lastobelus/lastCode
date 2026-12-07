@@ -1,6 +1,4 @@
 {
-  "20bcb51b72f81d18": "Läs in ändå",
-  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "1cddd78588e82fc5": "Chattar",
   "b6bcd5a674924f68": "Pull requests",
   "fa6d4078ba835d1f": "Ärenden",
@@ -441,11 +439,17 @@
   "e415d3fa370ee1ca": "Öppna i webbläsaren",
   "67e986f069cdaa44": "Öppna i Safari",
   "6a46665bf291e113": "Dela",
-  "aaa8d2ef5b9ce1ab": "Spara video",
-  "e5d6452f7cc33d19": "Spara bild",
   "803b8be95bc84f86": ["Sparad i ", ["folder"]],
+  "206e7ded56e57bd0": "Sparat i Bilder",
   "adf5b34fa8c2558e": "Kunde inte spara videon",
   "5d9ec13a4496fad2": "Kunde inte spara bilden",
+  "3ddbe29369a0f958": "Videon är för stor för att delas som fil",
+  "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
+  "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
+  "fac006738a9bb6b1": "Dela länk",
+  "155b5572ac312150": "Kunde inte dela filen",
+  "aaa8d2ef5b9ce1ab": "Spara video",
+  "e5d6452f7cc33d19": "Spara bild",
   "02a856cd05be1a3a": "Dela",
   "a2abf7c762846f68": "Bild",
   "0b303b3ba7026e1f": "Filer",
@@ -469,15 +473,20 @@
   "54b1dcb4f1e09e57": "Läser in PDF...",
   "78f92f77b25e0470": "Kunde inte läsa in PDF-filen",
   "64419c6b039ed4f0": "PDF-filen kunde inte läsas in.",
+  "3d7f0127e2fee356": "Sparar…",
+  "c8e72948aaef7156": "Sparad",
+  "d7607321ec3bd1a8": "Spara",
+  "4a9289e77a1b2b26": "Öppnar delningsbladet…",
   "0510d67033913b3f": "Kunde inte bläddra i ZIP-filen",
   "af8f2a96e9672196": [["error"], " Spara ZIP-filen för att öppna den i en annan app."],
   "7fcd2323ff2d0db8": "Den kan vara ofullständig eller skadad. Spara ZIP-filen för att öppna den i en annan app.",
-  "c93f1b3dfbe58a92": "För stor för att bläddra i här",
+  "ff043b6f11a3c75e": "Filen är för stor för att förhandsgranska.",
   "b401dc3c2f7e61bb": "Kunde inte ladda ned ZIP-filen",
   "8c18fd07bd45995d": "Kontrollera anslutningen till miljön och försök igen.",
   "da7046455e7d4ecb": "Öppnar ZIP...",
   "ea130b171ebcb8cd": "Nedladdningen avbröts",
   "bde787813659d239": "ZIP-filen laddades inte ned. Försök igen för att lista dess filer.",
+  "20bcb51b72f81d18": "Läs in ändå",
   "fecb660d5f347ef9": "Spara ZIP",
   "1b3dad9b33723237": [
     [
@@ -504,6 +513,7 @@
     ]
   ],
   "dacf5e91681c0bf1": "Tillbaka",
+  "c93f1b3dfbe58a92": "För stor för att bläddra i här",
   "e484739922d1e141": [
     "Förhandsvisningar stannar vid ",
     ["size"],
@@ -732,14 +742,14 @@
   "57e709214d46e57b": "Tråden kunde inte markeras som ej klar.",
   "e45dcf348dd8213e": "Den här anslutningen kan inte ändra trådar.",
   "00fd39155f15d018": "Den här miljöns server stöder inte markering som klar än. Uppdatera servern för att använda Markera som klar.",
-  "1bc98082547bea7b": "Tråden arbetar. Avbryt den först och försök sedan igen.",
+  "1bc98082547bea7b": "Den här tråden arbetar. Avbryt den först och försök sedan igen.",
   "62665fcc9d0035d5": "Kunde inte ångra lossningen",
   "462b43405ff77a6b": "Kunde inte ångra markeringen som klar",
   "d1d4186f433d5161": "Kunde inte återställa snoozen",
   "94a3b12ed12fc440": "Tråden kunde inte snoozas.",
   "094a9abda77d1989": "Kunde inte ångra trådåtgärden",
   "c81f48a1488d2e78": "Ta bort tråden?",
-  "64030fb4a166c441": ["”", ["title"], "” tas bort permanent, inklusive dess terminalhistorik."],
+  "64030fb4a166c441": ["”", ["title"], "” tas bort permanent, inklusive terminalhistoriken."],
   "b380e2b9067dce82": "Ta bort",
   "ab1925265e8f195c": "Minuter",
   "638aecaf76618853": "Snooza i hur många minuter?",
@@ -803,7 +813,6 @@
   "a08dc15d5a75f0af": "Titel",
   "9c14882e16c9eef8": "Skriv i Markdown…",
   "08e6731c7e71f01a": "Du kan inte redigera det här ärendet.",
-  "3d7f0127e2fee356": "Sparar…",
   "f014b8c4f111a8d0": "Kunde inte ändra etiketter",
   "ceb04aa7bec4922a": "Att ändra etiketter kräver triageåtkomst i den här ärendehanteraren.",
   "bc34dd4771eb7472": "Kunde inte ändra tilldelade",
@@ -905,9 +914,7 @@
   "12f9d264060c664a": "In messages",
   "97d101d919c70e1e": "Searching messages…",
   "6e8122bde65de7f1": "Sök kommandon, projekt och trådar…",
-  "80cd3498537b75c5": "Command palette",
   "a480b18658a30b68": "Öppna länk",
-  "fac006738a9bb6b1": "Dela länk",
   "1d6d1bc6b624d711": "Kopiera som Markdown",
   "83d282f3430621a8": "Kopiera bild-URL",
   "63be85f17b77b3ff": "Kopiera bild-URL:er",
@@ -2492,6 +2499,7 @@
   "de336a36ed3702e1": "Gäller inmatningsfältet när ett fysiskt tangentbord är anslutet.",
   "6fd8b0f580e69288": "Shortcuts",
   "3dd3065dbcc29dd1": "Open command palette",
+  "80cd3498537b75c5": "Command palette",
   "3c5d787d0d7f483a": "Jump to thread",
   "20651692094c6a10": "Next machine",
   "e98b74aba820f414": "Gruppera efter repo",
@@ -3572,6 +3580,13 @@
   "46537f0d9f731ba8": "Kunde inte öppna inloggningssidan.",
   "26b95e1b582381ed": "Godkänn åtkomsten i webbläsaren. Den öppnar sedan en sida som kanske inte laddas: kopiera sidans adress och klistra in den här.",
   "08ace06c89b1257e": "Slutför inloggningen",
+  "59663bc2895bd020": "Tråden hittades inte",
+  "c7e754bdace59255": ["Den kan vara borttagen eller inte finnas på ", ["environment"], "."],
+  "9950fe1527269349": "Miljön är inte tillagd",
+  "1ff116090cdf42cb": "Lägg till den för att öppna tråden.",
+  "3751256d2cd6d469": "Kopiera fullständig sökväg",
+  "a8d56811af708de0": "Kopiera relativ sökväg",
+  "dc739255cb39d311": "Öppna i filvisaren",
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "b0869ddd3f0cf8c2": "Den här anslutningen kan inte läsa värdens filer. Parkoppla igen med en ny länk för att visa den.",
   "bd07c6957afd1119": "Kunde inte läsa in underagentens arbete.",
@@ -3854,6 +3869,7 @@
   "2a114c4f5385d50d": "Läser in utdata…",
   "6c7a46304d5a10a9": ["Användningsgränsen har nåtts. Försök igen efter ", ["resetTime"], "."],
   "1879b8ed43369156": "Användningsgränsen har nåtts.",
+  "8657b4fbc05cc08e": "Verifiera Google-konto",
   "6000c9d9d237a5f1": "Ange en sökväg i arbetsytan",
   "0cd7bc65f49511c7": "Planen sparades i arbetsytan",
   "63dd1b5421a581ed": "Kunde inte spara planen",
@@ -3946,6 +3962,7 @@
   "9740d4ee4eb5763d": "Avbruten",
   "efb476970bebe324": "Avbruten",
   "9e54267112d61252": "Övrigt",
+  "47405be6479f2642": "Tråd",
   "4c363d865e9f082e": "Välj ett projekt",
   "5d3ec9d6b326fe06": "Kunde inte starta felsökningen",
   "38f9abb166d8185b": [
@@ -4400,7 +4417,6 @@
   "2a91e070e09c10f2": "Commit, grenar, repon",
   "0bd50ddaa62021e1": "Commit, filer, grenar",
   "ee478f4526b4ca8f": "Tråd",
-  "e059497cb4d3306a": ["Tråd på ", ["machine"]],
   "921d084f1108785b": "Dator",
   "c3190af064a382a4": "Stoppad av användaren",
   "0d152217ba893473": "Stoppad av leverantören",
@@ -4860,1228 +4876,6 @@
     " på servervärden eller spara en token här."
   ],
   "98ab3de98919a4ea": ["Kunde inte verifiera ", ["provider"], ". ", ["detail"]],
-  "449bdf8b5897d197": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Delegerade ", ["count"], " uppgift"],
-        "other": ["Delegerade ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "a0ab6f156dfbd7cf": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte delegera ", ["count"], " uppgift"],
-        "other": ["Försökte delegera ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "0e1af1cb6d4044af": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde avbrott för ", ["count"], " tråd"],
-        "other": ["Begärde avbrott för ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "82731a1fab71995a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte avbryta ", ["count"], " tråd"],
-        "other": ["Försökte avbryta ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "b86eb469cfb03009": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde stopp för ", ["count"], " arbetsflöde"],
-        "other": ["Begärde stopp för ", ["count"], " arbetsflöden"]
-      }
-    ]
-  ],
-  "6dd742567b09bc91": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte stoppa ", ["count"], " arbetsflöde"],
-        "other": ["Försökte stoppa ", ["count"], " arbetsflöden"]
-      }
-    ]
-  ],
-  "328b1e587f408f21": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde avbrytande av ", ["count"], " uppgift"],
-        "other": ["Begärde avbrytande av ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "c50095df913abd54": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte avbryta ", ["count"], " uppgift"],
-        "other": ["Försökte avbryta ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "ce32588b5e8d5eac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Schemalade ", ["count"], " uppgift"],
-        "other": ["Schemalade ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "b48fbed86f80db98": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte schemalägga ", ["count"], " uppgift"],
-        "other": ["Försökte schemalägga ", ["count"], " uppgifter"]
-      }
-    ]
-  ],
-  "309c0d506880df5e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade ", ["count"], " schemalagd uppgift"],
-        "other": ["Uppdaterade ", ["count"], " schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "70e0e9dd62d303d5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera ", ["count"], " schemalagd uppgift"],
-        "other": ["Försökte uppdatera ", ["count"], " schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "a531a056f7856d0d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde borttagning av ", ["count"], " schemalagd uppgift"],
-        "other": ["Begärde borttagning av ", ["count"], " schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "980fae62f8d8473e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte ta bort ", ["count"], " schemalagd uppgift"],
-        "other": ["Försökte ta bort ", ["count"], " schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "5e92ec81a54f1071": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde ", ["count"], " körning av schemalagd uppgift"],
-        "other": ["Begärde ", ["count"], " körningar av schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "f901e7bef13c4a37": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte begära ", ["count"], " körning av schemalagd uppgift"],
-        "other": ["Försökte begära ", ["count"], " körningar av schemalagda uppgifter"]
-      }
-    ]
-  ],
-  "c500529ec3ebdd80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde ", ["count"], " trådfork"],
-        "other": ["Begärde ", ["count"], " trådforkar"]
-      }
-    ]
-  ],
-  "c259139710e485b5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte begära ", ["count"], " trådfork"],
-        "other": ["Försökte begära ", ["count"], " trådforkar"]
-      }
-    ]
-  ],
-  "dc6af53d84b061d9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde ", ["count"], " kontextsammanslagning"],
-        "other": ["Begärde ", ["count"], " kontextsammanslagningar"]
-      }
-    ]
-  ],
-  "397f3740c0212dad": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte begära ", ["count"], " kontextsammanslagning"],
-        "other": ["Försökte begära ", ["count"], " kontextsammanslagningar"]
-      }
-    ]
-  ],
-  "46db66aa80b96c4f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade ", ["count"], " tråd"],
-        "other": ["Uppdaterade ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "b1215f744749a6a1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera ", ["count"], " tråd"],
-        "other": ["Försökte uppdatera ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "6e50bccd02e38b4f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " köat meddelande"],
-        "other": ["Läste ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "7822e30c31cf37a2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " köat meddelande"],
-        "other": ["Försökte läsa ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "76d0678dd81c7248": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Redigerade ", ["count"], " köat meddelande"],
-        "other": ["Redigerade ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "205c479a0a5fb8d6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte redigera ", ["count"], " köat meddelande"],
-        "other": ["Försökte redigera ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "e3230774d0710d81": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde avbrytande av ", ["count"], " köad körning"],
-        "other": ["Begärde avbrytande av ", ["count"], " köade körningar"]
-      }
-    ]
-  ],
-  "ccd81a802354be9d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte avbryta ", ["count"], " köad körning"],
-        "other": ["Försökte avbryta ", ["count"], " köade körningar"]
-      }
-    ]
-  ],
-  "042a5d9dbed3bfac": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Ändrade ordning på ", ["count"], " köad körning"],
-        "other": ["Ändrade ordning på ", ["count"], " köade körningar"]
-      }
-    ]
-  ],
-  "3aad6cdcde3e8ddf": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte ändra ordning på ", ["count"], " köad körning"],
-        "other": ["Försökte ändra ordning på ", ["count"], " köade körningar"]
-      }
-    ]
-  ],
-  "703ad72bfbc7072b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde omstyrning med ", ["count"], " köat meddelande"],
-        "other": ["Begärde omstyrning med ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "730a9f2829ff785e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte styra om med ", ["count"], " köat meddelande"],
-        "other": ["Försökte styra om med ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "84b2fe140aecc2ea": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " väntande frågebegäran"],
-        "other": ["Läste ", ["count"], " väntande frågebegäranden"]
-      }
-    ]
-  ],
-  "7efb4e8a964f7eb9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " väntande frågebegäran"],
-        "other": ["Försökte läsa ", ["count"], " väntande frågebegäranden"]
-      }
-    ]
-  ],
-  "62d95a59cfbd7766": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Besvarade ", ["count"], " väntande frågebegäran"],
-        "other": ["Besvarade ", ["count"], " väntande frågebegäranden"]
-      }
-    ]
-  ],
-  "157f65eb61ba8724": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte besvara ", ["count"], " väntande frågebegäran"],
-        "other": ["Försökte besvara ", ["count"], " väntande frågebegäranden"]
-      }
-    ]
-  ],
-  "f3b26c9b5a357a8a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Bad om ", ["count"], " hemlighet"],
-        "other": ["Bad om ", ["count"], " hemligheter"]
-      }
-    ]
-  ],
-  "adf26ff82af9d40a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte be om ", ["count"], " hemlighet"],
-        "other": ["Försökte be om ", ["count"], " hemligheter"]
-      }
-    ]
-  ],
-  "f228a8b0988c3d29": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Lämnade över till ", ["count"], " worktree"],
-        "other": ["Lämnade över till ", ["count"], " worktrees"]
-      }
-    ]
-  ],
-  "c8b79ab24381d15e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lämna över till ", ["count"], " worktree"],
-        "other": ["Försökte lämna över till ", ["count"], " worktrees"]
-      }
-    ]
-  ],
-  "2a9e02e3cc09dd32": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " projekt"],
-        "other": ["Läste ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "951e70898eeb43b4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " projekt"],
-        "other": ["Försökte läsa ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "24d1642190d85f57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Registrerade ", ["count"], " projekt"],
-        "other": ["Registrerade ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "d18b054508621cf8": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte registrera ", ["count"], " projekt"],
-        "other": ["Försökte registrera ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "1f3a6f6c78a5fedc": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade ", ["count"], " projekt"],
-        "other": ["Uppdaterade ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "003e9be486d493a5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera ", ["count"], " projekt"],
-        "other": ["Försökte uppdatera ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "ff8e2084d7537432": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tog bort ", ["count"], " projekt"],
-        "other": ["Tog bort ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "2b06b17fd9b66a11": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte ta bort ", ["count"], " projekt"],
-        "other": ["Försökte ta bort ", ["count"], " projekt"]
-      }
-    ]
-  ],
-  "c04f14e1b85eb47f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Klonade ", ["count"], " repo"],
-        "other": ["Klonade ", ["count"], " repon"]
-      }
-    ]
-  ],
-  "670a4947fb72afcb": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte klona ", ["count"], " repo"],
-        "other": ["Försökte klona ", ["count"], " repon"]
-      }
-    ]
-  ],
-  "1b6f7ac074eab833": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Bad om att länka ", ["count"], " miljö"],
-        "other": ["Bad om att länka ", ["count"], " miljöer"]
-      }
-    ]
-  ],
-  "b47f9ea4d37a84da": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte be om att länka ", ["count"], " miljö"],
-        "other": ["Försökte be om att länka ", ["count"], " miljöer"]
-      }
-    ]
-  ],
-  "89170f30e5543893": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Glömde ", ["count"], " länkad miljö"],
-        "other": ["Glömde ", ["count"], " länkade miljöer"]
-      }
-    ]
-  ],
-  "cf51cb7aa9346a80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte glömma ", ["count"], " länkad miljö"],
-        "other": ["Försökte glömma ", ["count"], " länkade miljöer"]
-      }
-    ]
-  ],
-  "be312db081b4428f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Förberedde ", ["count"], " uppladdning av bilaga"],
-        "other": ["Förberedde ", ["count"], " uppladdningar av bilagor"]
-      }
-    ]
-  ],
-  "643f82a656804ba7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte förbereda ", ["count"], " uppladdning av bilaga"],
-        "other": ["Försökte förbereda ", ["count"], " uppladdningar av bilagor"]
-      }
-    ]
-  ],
-  "c6287747d6866166": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kastade ", ["count"], " väntande bilaga"],
-        "other": ["Kastade ", ["count"], " väntande bilagor"]
-      }
-    ]
-  ],
-  "4d039d9988e03605": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kasta ", ["count"], " väntande bilaga"],
-        "other": ["Försökte kasta ", ["count"], " väntande bilagor"]
-      }
-    ]
-  ],
-  "d5bd9f385954e282": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Bevakar ", ["count"], " pull request"],
-        "other": ["Bevakar ", ["count"], " pull requests"]
-      }
-    ]
-  ],
-  "48a25443db00cfd3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte bevaka ", ["count"], " pull request"],
-        "other": ["Försökte bevaka ", ["count"], " pull requests"]
-      }
-    ]
-  ],
-  "ad84e1d9c7551773": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Slutade bevaka ", ["count"], " pull request"],
-        "other": ["Slutade bevaka ", ["count"], " pull requests"]
-      }
-    ]
-  ],
-  "b0207a2c1cec365b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte sluta bevaka ", ["count"], " pull request"],
-        "other": ["Försökte sluta bevaka ", ["count"], " pull requests"]
-      }
-    ]
-  ],
-  "d5a3e620a8c7c609": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " granskningsguide"],
-        "other": ["Läste ", ["count"], " granskningsguider"]
-      }
-    ]
-  ],
-  "3afa63f7ab9be83c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " granskningsguide"],
-        "other": ["Försökte läsa ", ["count"], " granskningsguider"]
-      }
-    ]
-  ],
-  "6ae4859c99e1fee6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade ärenden ", ["count"], " gång"],
-        "other": ["Listade ärenden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "9e3d155e5b7ce987": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista ärenden ", ["count"], " gång"],
-        "other": ["Försökte lista ärenden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "684b8803fe7b6818": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " ärende"],
-        "other": ["Läste ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "fc262e20cab5e51e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " ärende"],
-        "other": ["Försökte läsa ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "f9955d07abaf893a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skapade ", ["count"], " ärende"],
-        "other": ["Skapade ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "f375d8211721b817": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte skapa ", ["count"], " ärende"],
-        "other": ["Försökte skapa ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "3f367090db4eda5f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kommenterade ", ["count"], " ärende"],
-        "other": ["Kommenterade ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "166b6715f3b3c17d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kommentera ", ["count"], " ärende"],
-        "other": ["Försökte kommentera ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "fe624e918c303c7f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Ändrade status för ", ["count"], " ärende"],
-        "other": ["Ändrade status för ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "fe82450b252e9336": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte ändra status för ", ["count"], " ärende"],
-        "other": ["Försökte ändra status för ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "20f346f2c784002c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Länkade ", ["count"], " ärende"],
-        "other": ["Länkade ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "24ad1bebc3d6d26c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte länka ", ["count"], " ärende"],
-        "other": ["Försökte länka ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "7422c8df2867398d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tog bort länken till ", ["count"], " ärende"],
-        "other": ["Tog bort länkarna till ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "27a4488b496300ab": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte ta bort länken till ", ["count"], " ärende"],
-        "other": ["Försökte ta bort länkarna till ", ["count"], " ärenden"]
-      }
-    ]
-  ],
-  "6ce488aca787e6c3": "Kontrollerade länkade ärenden",
-  "85bc02790a389d5b": "Försökte kontrollera länkade ärenden",
-  "c5e8abebeb78e918": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade länkade ärenden ", ["count"], " gång"],
-        "other": ["Kontrollerade länkade ärenden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "3ba884d2d1a3bf41": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera länkade ärenden ", ["count"], " gång"],
-        "other": ["Försökte kontrollera länkade ärenden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "323f1084062c25e2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Förhandsvisade ", ["count"], " HTML-sida"],
-        "other": ["Förhandsvisade ", ["count"], " HTML-sidor"]
-      }
-    ]
-  ],
-  "0d15945149507ad6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte förhandsvisa ", ["count"], " HTML-sida"],
-        "other": ["Försökte förhandsvisa ", ["count"], " HTML-sidor"]
-      }
-    ]
-  ],
-  "610a9e5faa8b697b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Renderade ", ["count"], " HTML-sida"],
-        "other": ["Renderade ", ["count"], " HTML-sidor"]
-      }
-    ]
-  ],
-  "d3a26798256de86d": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte rendera ", ["count"], " HTML-sida"],
-        "other": ["Försökte rendera ", ["count"], " HTML-sidor"]
-      }
-    ]
-  ],
-  "2fdb19ea67ff5c1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skickade ", ["count"], " meddelande"],
-        "other": ["Skickade ", ["count"], " meddelanden"]
-      }
-    ]
-  ],
-  "d614e1263207ab30": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte skicka ", ["count"], " meddelande"],
-        "other": ["Försökte skicka ", ["count"], " meddelanden"]
-      }
-    ]
-  ],
-  "8c1d2bab52241228": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade trådar ", ["count"], " gång"],
-        "other": ["Listade trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "5939640a1b139c05": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista trådar ", ["count"], " gång"],
-        "other": ["Försökte lista trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "231ec63090e5651e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade uppgiftsstatus ", ["count"], " gång"],
-        "other": ["Kontrollerade uppgiftsstatus ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "89dca2d0c13ec76a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera uppgiftsstatus ", ["count"], " gång"],
-        "other": ["Försökte kontrollera uppgiftsstatus ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "52e7d684c3a53745": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade bakgrundsväntan ", ["count"], " gång"],
-        "other": ["Uppdaterade bakgrundsväntan ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "2658f051a485969e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera bakgrundsväntan ", ["count"], " gång"],
-        "other": ["Försökte uppdatera bakgrundsväntan ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "6f4cb98b3a822d5c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade schemalagda uppgifter ", ["count"], " gång"],
-        "other": ["Listade schemalagda uppgifter ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "acd0b76e854c9b6a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista schemalagda uppgifter ", ["count"], " gång"],
-        "other": ["Försökte lista schemalagda uppgifter ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "da775c6c76a38780": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade trådkonfiguration ", ["count"], " gång"],
-        "other": ["Kontrollerade trådkonfiguration ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "3594cfa554c8f4b0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera trådkonfiguration ", ["count"], " gång"],
-        "other": ["Försökte kontrollera trådkonfiguration ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "98dfe529fd9613c5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Valde trådmodell ", ["count"], " gång"],
-        "other": ["Valde trådmodell ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "473d15fff51f041c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte välja trådmodell ", ["count"], " gång"],
-        "other": ["Försökte välja trådmodell ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "30547d1f4715abfa": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Sökte i trådar ", ["count"], " gång"],
-        "other": ["Sökte i trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "5431f3353811fbc6": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte söka i trådar ", ["count"], " gång"],
-        "other": ["Försökte söka i trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "dabd13e188044e64": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade trådöverföringar ", ["count"], " gång"],
-        "other": ["Kontrollerade trådöverföringar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "0b91b4754f5ddaf2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera trådöverföringar ", ["count"], " gång"],
-        "other": ["Försökte kontrollera trådöverföringar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "4b4e3f89847aaaef": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Organiserade trådar ", ["count"], " gång"],
-        "other": ["Organiserade trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "7fecb313008b2173": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte organisera trådar ", ["count"], " gång"],
-        "other": ["Försökte organisera trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "901b600a8745a9c2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade köade meddelanden ", ["count"], " gång"],
-        "other": ["Listade köade meddelanden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "e2a5ea3bb6e884e5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista köade meddelanden ", ["count"], " gång"],
-        "other": ["Försökte lista köade meddelanden ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "d7b4952ef93ee5dd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade väntande frågor ", ["count"], " gång"],
-        "other": ["Listade väntande frågor ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "a29774445a8e0403": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista väntande frågor ", ["count"], " gång"],
-        "other": ["Försökte lista väntande frågor ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "f42bf953e876c4e4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade arbetsytans grenar ", ["count"], " gång"],
-        "other": ["Listade arbetsytans grenar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "48af782b161a950c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista arbetsytans grenar ", ["count"], " gång"],
-        "other": ["Försökte lista arbetsytans grenar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "7190e762ca0ec658": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade worktree-status ", ["count"], " gång"],
-        "other": ["Kontrollerade worktree-status ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "375a956a303bff4e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera worktree-status ", ["count"], " gång"],
-        "other": ["Försökte kontrollera worktree-status ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "7a33b77a76b6f518": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade projekt ", ["count"], " gång"],
-        "other": ["Listade projekt ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "70adb681adb3ebd4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista projekt ", ["count"], " gång"],
-        "other": ["Försökte lista projekt ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "728106cc0344e6fd": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade miljöinställningar ", ["count"], " gång"],
-        "other": ["Kontrollerade miljöinställningar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "81c1f92a33fcdda4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera miljöinställningar ", ["count"], " gång"],
-        "other": ["Försökte kontrollera miljöinställningar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "a6d75673728ca8b7": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Uppdaterade miljöinställningar ", ["count"], " gång"],
-        "other": ["Uppdaterade miljöinställningar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "4c021f76b1e2d51b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte uppdatera miljöinställningar ", ["count"], " gång"],
-        "other": ["Försökte uppdatera miljöinställningar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "5c1b76d71d997bd9": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade teman ", ["count"], " gång"],
-        "other": ["Kontrollerade teman ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "1b154eba05367b3e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera teman ", ["count"], " gång"],
-        "other": ["Försökte kontrollera teman ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "bc21d23c12125114": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Valde tema ", ["count"], " gång"],
-        "other": ["Valde tema ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "7a12d0cdae17179b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte välja tema ", ["count"], " gång"],
-        "other": ["Försökte välja tema ", ["count"], " gånger"]
-      }
-    ]
-  ],
   "aef5df95b3f3c660": [
     [
       "count",
@@ -6139,274 +4933,6 @@
       {
         "one": ["Försökte ta bort ", ["count"], " MCP-server"],
         "other": ["Försökte ta bort ", ["count"], " MCP-servrar"]
-      }
-    ]
-  ],
-  "615176df27d7c853": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Listade länkade miljöer ", ["count"], " gång"],
-        "other": ["Listade länkade miljöer ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "995c7e349939f9f2": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte lista länkade miljöer ", ["count"], " gång"],
-        "other": ["Försökte lista länkade miljöer ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "26cb6119cdefb0ca": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Använde webbläsaren ", ["count"], " gång"],
-        "other": ["Använde webbläsaren ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "b66ced4e55bae19f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte använda webbläsaren ", ["count"], " gång"],
-        "other": ["Försökte använda webbläsaren ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "d8865a052fc68f70": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Använde enhetskontroller ", ["count"], " gång"],
-        "other": ["Använde enhetskontroller ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "527bcefa90d24de5": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte använda enhetsstyrning ", ["count"], " gång"],
-        "other": ["Försökte använda enhetsstyrning ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "44ffe89f0d8b4186": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade orkestreringsfunktioner ", ["count"], " gång"],
-        "other": ["Kontrollerade orkestreringsfunktioner ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "6bf6b4a1004d24fa": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera orkestreringsfunktioner ", ["count"], " gång"],
-        "other": ["Försökte kontrollera orkestreringsfunktioner ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "53f35f1717b3e5fa": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste ", ["count"], " tråd"],
-        "other": ["Läste ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "ad6fe1d968fa5d25": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa ", ["count"], " tråd"],
-        "other": ["Försökte läsa ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "5266106ddeaa19ff": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste trådar ", ["count"], " gång"],
-        "other": ["Läste trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "77f45b0b20bc504c": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa trådar ", ["count"], " gång"],
-        "other": ["Försökte läsa trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "e8f4e957f9f64340": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Väntade på ", ["count"], " tråd"],
-        "other": ["Väntade på ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "5ae22d360954ed5e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte vänta på ", ["count"], " tråd"],
-        "other": ["Försökte vänta på ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "8a7223f16f4cb7a3": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Väntade på trådar ", ["count"], " gång"],
-        "other": ["Väntade på trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "051ac11e2729216e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte vänta på trådar ", ["count"], " gång"],
-        "other": ["Försökte vänta på trådar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "a1c16be2b0604f00": [
-    [
-      "threads",
-      "plural",
-      {
-        "one": ["Skickade meddelanden till ", ["threads"], " tråd"],
-        "other": ["Skickade meddelanden till ", ["threads"], " trådar"]
-      }
-    ]
-  ],
-  "87b62d18b0d19c65": [
-    [
-      "threads",
-      "plural",
-      {
-        "one": ["Försökte skicka meddelanden till ", ["threads"], " tråd"],
-        "other": ["Försökte skicka meddelanden till ", ["threads"], " trådar"]
-      }
-    ]
-  ],
-  "be844013061314d2": [
-    [
-      "messages",
-      "plural",
-      {
-        "one": [
-          "Skickade ",
-          ["messages"],
-          " meddelande till ",
-          [
-            "threads",
-            "plural",
-            {
-              "one": [["threads"], " tråd"],
-              "other": [["threads"], " trådar"]
-            }
-          ]
-        ],
-        "other": [
-          "Skickade ",
-          ["messages"],
-          " meddelanden till ",
-          [
-            "threads",
-            "plural",
-            {
-              "one": [["threads"], " tråd"],
-              "other": [["threads"], " trådar"]
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "fdc9ee42e9488353": [
-    [
-      "messages",
-      "plural",
-      {
-        "one": [
-          "Försökte skicka ",
-          ["messages"],
-          " meddelande till ",
-          [
-            "threads",
-            "plural",
-            {
-              "one": [["threads"], " tråd"],
-              "other": [["threads"], " trådar"]
-            }
-          ]
-        ],
-        "other": [
-          "Försökte skicka ",
-          ["messages"],
-          " meddelanden till ",
-          [
-            "threads",
-            "plural",
-            {
-              "one": [["threads"], " tråd"],
-              "other": [["threads"], " trådar"]
-            }
-          ]
-        ]
-      }
-    ]
-  ],
-  "3a1561ff3a5676df": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Skapade ", ["count"], " tråd"],
-        "other": ["Skapade ", ["count"], " trådar"]
-      }
-    ]
-  ],
-  "aee22143bb614c5a": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Begärde att skapa tråd ", ["count"], " gång"],
-        "other": ["Begärde att skapa tråd ", ["count"], " gånger"]
       }
     ]
   ],
@@ -6590,68 +5116,43 @@
       }
     ]
   ],
-  "55b3d573e44ed675": "Försökte länka pull requests",
-  "a4929d2246c030dc": [
+  "be312db081b4428f": [
     [
       "count",
       "plural",
       {
-        "one": ["Länkade ", ["count"], " pull request"],
-        "other": ["Länkade ", ["count"], " pull requests"]
+        "one": ["Förberedde ", ["count"], " uppladdning av bilaga"],
+        "other": ["Förberedde ", ["count"], " uppladdningar av bilagor"]
       }
     ]
   ],
-  "111753b9d199c017": [
+  "643f82a656804ba7": [
     [
       "count",
       "plural",
       {
-        "one": ["Försökte länka ", ["count"], " pull request"],
-        "other": ["Försökte länka ", ["count"], " pull requests"]
+        "one": ["Försökte förbereda ", ["count"], " uppladdning av bilaga"],
+        "other": ["Försökte förbereda ", ["count"], " uppladdningar av bilagor"]
       }
     ]
   ],
-  "bfb41b8d99a6f69d": "Tog bort länkar till pull requests",
-  "3920d50c4926bb7f": "Försökte ta bort länkar till pull requests",
-  "2616f2c36598d990": [
+  "c6287747d6866166": [
     [
       "count",
       "plural",
       {
-        "one": ["Tog bort länken till ", ["count"], " pull request"],
-        "other": ["Tog bort länken till ", ["count"], " pull requests"]
+        "one": ["Kastade ", ["count"], " väntande bilaga"],
+        "other": ["Kastade ", ["count"], " väntande bilagor"]
       }
     ]
   ],
-  "6aa38c9ff03e2b8f": [
+  "4d039d9988e03605": [
     [
       "count",
       "plural",
       {
-        "one": ["Försökte ta bort länken till ", ["count"], " pull request"],
-        "other": ["Försökte ta bort länkarna till ", ["count"], " pull requests"]
-      }
-    ]
-  ],
-  "9f42e4d4e7c6d292": "Kontrollerade länkade pull requests",
-  "4ea34a7a4ea1a5fe": "Försökte kontrollera länkade pull requests",
-  "4c37db780ca46a45": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kontrollerade länkade pull requests ", ["count"], " gång"],
-        "other": ["Kontrollerade länkade pull requests ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "192eaedcd8d0b221": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte kontrollera länkade pull requests ", ["count"], " gång"],
-        "other": ["Försökte kontrollera länkade pull requests ", ["count"], " gånger"]
+        "one": ["Försökte kasta ", ["count"], " väntande bilaga"],
+        "other": ["Försökte kasta ", ["count"], " väntande bilagor"]
       }
     ]
   ],
@@ -6674,6 +5175,46 @@
       {
         "one": ["Försökte börja skriva granskningsguider ", ["count"], " gång"],
         "other": ["Försökte börja skriva granskningsguider ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "9455d93e2466d900": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde om CI ", ["count"], " gång"],
+        "other": ["Körde om CI ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "9eda63067b2c880e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte köra om CI ", ["count"], " gång"],
+        "other": ["Försökte köra om CI ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d5a3e620a8c7c609": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " granskningsguide"],
+        "other": ["Läste ", ["count"], " granskningsguider"]
+      }
+    ]
+  ],
+  "3afa63f7ab9be83c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " granskningsguide"],
+        "other": ["Försökte läsa ", ["count"], " granskningsguider"]
       }
     ]
   ],
@@ -6736,6 +5277,824 @@
       {
         "one": ["Försökte starta ", ["started"], " granskningsguide"],
         "other": ["Försökte starta ", ["started"], " granskningsguider"]
+      }
+    ]
+  ],
+  "2356c8d5dd6540f1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste CI-loggar ", ["count"], " gång"],
+        "other": ["Läste CI-loggar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "c4c0a742fff35d79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa CI-loggar ", ["count"], " gång"],
+        "other": ["Försökte läsa CI-loggar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "6c49a7f003b216bf": "Hittade inga misslyckade kontroller att köra om",
+  "54621b78c1154894": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kunde inte köra om ", ["count"], " kontroll"],
+        "other": ["Kunde inte köra om ", ["count"], " kontroller"]
+      }
+    ]
+  ],
+  "8adb8e8731b1e926": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Körde om ", ["count"], " kontroll"],
+        "other": ["Körde om ", ["count"], " kontroller"]
+      }
+    ]
+  ],
+  "4aff4e6968acdaf6": [
+    [
+      "rerun",
+      "plural",
+      {
+        "one": ["Körde om ", ["rerun"], " kontroll, ", ["refused"], " nekades"],
+        "other": ["Körde om ", ["rerun"], " kontroller, ", ["refused"], " nekades"]
+      }
+    ]
+  ],
+  "323f1084062c25e2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Förhandsvisade ", ["count"], " HTML-sida"],
+        "other": ["Förhandsvisade ", ["count"], " HTML-sidor"]
+      }
+    ]
+  ],
+  "0d15945149507ad6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte förhandsvisa ", ["count"], " HTML-sida"],
+        "other": ["Försökte förhandsvisa ", ["count"], " HTML-sidor"]
+      }
+    ]
+  ],
+  "610a9e5faa8b697b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Renderade ", ["count"], " HTML-sida"],
+        "other": ["Renderade ", ["count"], " HTML-sidor"]
+      }
+    ]
+  ],
+  "d3a26798256de86d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte rendera ", ["count"], " HTML-sida"],
+        "other": ["Försökte rendera ", ["count"], " HTML-sidor"]
+      }
+    ]
+  ],
+  "2fdb19ea67ff5c1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skickade ", ["count"], " meddelande"],
+        "other": ["Skickade ", ["count"], " meddelanden"]
+      }
+    ]
+  ],
+  "d614e1263207ab30": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skicka ", ["count"], " meddelande"],
+        "other": ["Försökte skicka ", ["count"], " meddelanden"]
+      }
+    ]
+  ],
+  "26cb6119cdefb0ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde webbläsaren ", ["count"], " gång"],
+        "other": ["Använde webbläsaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "b66ced4e55bae19f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda webbläsaren ", ["count"], " gång"],
+        "other": ["Försökte använda webbläsaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d8865a052fc68f70": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Använde enhetskontroller ", ["count"], " gång"],
+        "other": ["Använde enhetskontroller ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "527bcefa90d24de5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte använda enhetsstyrning ", ["count"], " gång"],
+        "other": ["Försökte använda enhetsstyrning ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "1b6f7ac074eab833": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bad om att länka ", ["count"], " miljö"],
+        "other": ["Bad om att länka ", ["count"], " miljöer"]
+      }
+    ]
+  ],
+  "b47f9ea4d37a84da": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte be om att länka ", ["count"], " miljö"],
+        "other": ["Försökte be om att länka ", ["count"], " miljöer"]
+      }
+    ]
+  ],
+  "89170f30e5543893": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Glömde ", ["count"], " länkad miljö"],
+        "other": ["Glömde ", ["count"], " länkade miljöer"]
+      }
+    ]
+  ],
+  "cf51cb7aa9346a80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte glömma ", ["count"], " länkad miljö"],
+        "other": ["Försökte glömma ", ["count"], " länkade miljöer"]
+      }
+    ]
+  ],
+  "728106cc0344e6fd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade miljöinställningar ", ["count"], " gång"],
+        "other": ["Kontrollerade miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "81c1f92a33fcdda4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera miljöinställningar ", ["count"], " gång"],
+        "other": ["Försökte kontrollera miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a6d75673728ca8b7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade miljöinställningar ", ["count"], " gång"],
+        "other": ["Uppdaterade miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "4c021f76b1e2d51b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera miljöinställningar ", ["count"], " gång"],
+        "other": ["Försökte uppdatera miljöinställningar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "615176df27d7c853": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade länkade miljöer ", ["count"], " gång"],
+        "other": ["Listade länkade miljöer ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "995c7e349939f9f2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista länkade miljöer ", ["count"], " gång"],
+        "other": ["Försökte lista länkade miljöer ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5c1b76d71d997bd9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade teman ", ["count"], " gång"],
+        "other": ["Kontrollerade teman ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "1b154eba05367b3e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera teman ", ["count"], " gång"],
+        "other": ["Försökte kontrollera teman ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "bc21d23c12125114": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Valde tema ", ["count"], " gång"],
+        "other": ["Valde tema ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7a12d0cdae17179b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte välja tema ", ["count"], " gång"],
+        "other": ["Försökte välja tema ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "6ae4859c99e1fee6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade ärenden ", ["count"], " gång"],
+        "other": ["Listade ärenden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "9e3d155e5b7ce987": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista ärenden ", ["count"], " gång"],
+        "other": ["Försökte lista ärenden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "684b8803fe7b6818": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " ärende"],
+        "other": ["Läste ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "fc262e20cab5e51e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " ärende"],
+        "other": ["Försökte läsa ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "f9955d07abaf893a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skapade ", ["count"], " ärende"],
+        "other": ["Skapade ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "f375d8211721b817": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skapa ", ["count"], " ärende"],
+        "other": ["Försökte skapa ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "3f367090db4eda5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kommenterade ", ["count"], " ärende"],
+        "other": ["Kommenterade ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "166b6715f3b3c17d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kommentera ", ["count"], " ärende"],
+        "other": ["Försökte kommentera ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "fe624e918c303c7f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändrade status för ", ["count"], " ärende"],
+        "other": ["Ändrade status för ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "fe82450b252e9336": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ändra status för ", ["count"], " ärende"],
+        "other": ["Försökte ändra status för ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "20f346f2c784002c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Länkade ", ["count"], " ärende"],
+        "other": ["Länkade ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "24ad1bebc3d6d26c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte länka ", ["count"], " ärende"],
+        "other": ["Försökte länka ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "7422c8df2867398d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort länken till ", ["count"], " ärende"],
+        "other": ["Tog bort länkarna till ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "27a4488b496300ab": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort länken till ", ["count"], " ärende"],
+        "other": ["Försökte ta bort länkarna till ", ["count"], " ärenden"]
+      }
+    ]
+  ],
+  "6ce488aca787e6c3": "Kontrollerade länkade ärenden",
+  "85bc02790a389d5b": "Försökte kontrollera länkade ärenden",
+  "c5e8abebeb78e918": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade länkade ärenden ", ["count"], " gång"],
+        "other": ["Kontrollerade länkade ärenden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3ba884d2d1a3bf41": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera länkade ärenden ", ["count"], " gång"],
+        "other": ["Försökte kontrollera länkade ärenden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2a9e02e3cc09dd32": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " projekt"],
+        "other": ["Läste ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "951e70898eeb43b4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " projekt"],
+        "other": ["Försökte läsa ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "24d1642190d85f57": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Registrerade ", ["count"], " projekt"],
+        "other": ["Registrerade ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "d18b054508621cf8": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte registrera ", ["count"], " projekt"],
+        "other": ["Försökte registrera ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "1f3a6f6c78a5fedc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " projekt"],
+        "other": ["Uppdaterade ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "003e9be486d493a5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " projekt"],
+        "other": ["Försökte uppdatera ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "ff8e2084d7537432": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort ", ["count"], " projekt"],
+        "other": ["Tog bort ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "2b06b17fd9b66a11": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " projekt"],
+        "other": ["Försökte ta bort ", ["count"], " projekt"]
+      }
+    ]
+  ],
+  "c04f14e1b85eb47f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Klonade ", ["count"], " repo"],
+        "other": ["Klonade ", ["count"], " repon"]
+      }
+    ]
+  ],
+  "670a4947fb72afcb": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte klona ", ["count"], " repo"],
+        "other": ["Försökte klona ", ["count"], " repon"]
+      }
+    ]
+  ],
+  "7a33b77a76b6f518": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade projekt ", ["count"], " gång"],
+        "other": ["Listade projekt ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "70adb681adb3ebd4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista projekt ", ["count"], " gång"],
+        "other": ["Försökte lista projekt ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "f228a8b0988c3d29": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Lämnade över till ", ["count"], " worktree"],
+        "other": ["Lämnade över till ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "c8b79ab24381d15e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lämna över till ", ["count"], " worktree"],
+        "other": ["Försökte lämna över till ", ["count"], " worktrees"]
+      }
+    ]
+  ],
+  "f42bf953e876c4e4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade arbetsytans grenar ", ["count"], " gång"],
+        "other": ["Listade arbetsytans grenar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "48af782b161a950c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista arbetsytans grenar ", ["count"], " gång"],
+        "other": ["Försökte lista arbetsytans grenar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7190e762ca0ec658": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade worktree-status ", ["count"], " gång"],
+        "other": ["Kontrollerade worktree-status ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "375a956a303bff4e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera worktree-status ", ["count"], " gång"],
+        "other": ["Försökte kontrollera worktree-status ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d5bd9f385954e282": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bevakar ", ["count"], " pull request"],
+        "other": ["Bevakar ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "48a25443db00cfd3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte bevaka ", ["count"], " pull request"],
+        "other": ["Försökte bevaka ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "ad84e1d9c7551773": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Slutade bevaka ", ["count"], " pull request"],
+        "other": ["Slutade bevaka ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "b0207a2c1cec365b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte sluta bevaka ", ["count"], " pull request"],
+        "other": ["Försökte sluta bevaka ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "55b3d573e44ed675": "Försökte länka pull requests",
+  "a4929d2246c030dc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Länkade ", ["count"], " pull request"],
+        "other": ["Länkade ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "111753b9d199c017": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte länka ", ["count"], " pull request"],
+        "other": ["Försökte länka ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "bfb41b8d99a6f69d": "Tog bort länkar till pull requests",
+  "3920d50c4926bb7f": "Försökte ta bort länkar till pull requests",
+  "2616f2c36598d990": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tog bort länken till ", ["count"], " pull request"],
+        "other": ["Tog bort länken till ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "6aa38c9ff03e2b8f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort länken till ", ["count"], " pull request"],
+        "other": ["Försökte ta bort länkarna till ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "9f42e4d4e7c6d292": "Kontrollerade länkade pull requests",
+  "4ea34a7a4ea1a5fe": "Försökte kontrollera länkade pull requests",
+  "4c37db780ca46a45": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade länkade pull requests ", ["count"], " gång"],
+        "other": ["Kontrollerade länkade pull requests ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "192eaedcd8d0b221": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera länkade pull requests ", ["count"], " gång"],
+        "other": ["Försökte kontrollera länkade pull requests ", ["count"], " gånger"]
       }
     ]
   ],
@@ -6919,77 +6278,6 @@
       }
     ]
   ],
-  "2356c8d5dd6540f1": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Läste CI-loggar ", ["count"], " gång"],
-        "other": ["Läste CI-loggar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "c4c0a742fff35d79": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte läsa CI-loggar ", ["count"], " gång"],
-        "other": ["Försökte läsa CI-loggar ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "9eda63067b2c880e": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte köra om CI ", ["count"], " gång"],
-        "other": ["Försökte köra om CI ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "6c49a7f003b216bf": "Hittade inga misslyckade kontroller att köra om",
-  "9455d93e2466d900": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Körde om CI ", ["count"], " gång"],
-        "other": ["Körde om CI ", ["count"], " gånger"]
-      }
-    ]
-  ],
-  "54621b78c1154894": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Kunde inte köra om ", ["count"], " kontroll"],
-        "other": ["Kunde inte köra om ", ["count"], " kontroller"]
-      }
-    ]
-  ],
-  "8adb8e8731b1e926": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Körde om ", ["count"], " kontroll"],
-        "other": ["Körde om ", ["count"], " kontroller"]
-      }
-    ]
-  ],
-  "4aff4e6968acdaf6": [
-    [
-      "rerun",
-      "plural",
-      {
-        "one": ["Körde om ", ["rerun"], " kontroll, ", ["refused"], " nekades"],
-        "other": ["Körde om ", ["rerun"], " kontroller, ", ["refused"], " nekades"]
-      }
-    ]
-  ],
   "7b7048dd26546035": [
     [
       "count",
@@ -7007,6 +6295,874 @@
       {
         "one": ["Försökte granska ", ["count"], " pull request"],
         "other": ["Försökte granska ", ["count"], " pull requests"]
+      }
+    ]
+  ],
+  "6e50bccd02e38b4f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " köat meddelande"],
+        "other": ["Läste ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "7822e30c31cf37a2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " köat meddelande"],
+        "other": ["Försökte läsa ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "76d0678dd81c7248": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Redigerade ", ["count"], " köat meddelande"],
+        "other": ["Redigerade ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "205c479a0a5fb8d6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte redigera ", ["count"], " köat meddelande"],
+        "other": ["Försökte redigera ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "e3230774d0710d81": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde avbrytande av ", ["count"], " köad körning"],
+        "other": ["Begärde avbrytande av ", ["count"], " köade körningar"]
+      }
+    ]
+  ],
+  "ccd81a802354be9d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte avbryta ", ["count"], " köad körning"],
+        "other": ["Försökte avbryta ", ["count"], " köade körningar"]
+      }
+    ]
+  ],
+  "042a5d9dbed3bfac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ändrade ordning på ", ["count"], " köad körning"],
+        "other": ["Ändrade ordning på ", ["count"], " köade körningar"]
+      }
+    ]
+  ],
+  "3aad6cdcde3e8ddf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ändra ordning på ", ["count"], " köad körning"],
+        "other": ["Försökte ändra ordning på ", ["count"], " köade körningar"]
+      }
+    ]
+  ],
+  "703ad72bfbc7072b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde omstyrning med ", ["count"], " köat meddelande"],
+        "other": ["Begärde omstyrning med ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "730a9f2829ff785e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte styra om med ", ["count"], " köat meddelande"],
+        "other": ["Försökte styra om med ", ["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "901b600a8745a9c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade köade meddelanden ", ["count"], " gång"],
+        "other": ["Listade köade meddelanden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e2a5ea3bb6e884e5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista köade meddelanden ", ["count"], " gång"],
+        "other": ["Försökte lista köade meddelanden ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "84b2fe140aecc2ea": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " väntande frågebegäran"],
+        "other": ["Läste ", ["count"], " väntande frågebegäranden"]
+      }
+    ]
+  ],
+  "7efb4e8a964f7eb9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " väntande frågebegäran"],
+        "other": ["Försökte läsa ", ["count"], " väntande frågebegäranden"]
+      }
+    ]
+  ],
+  "62d95a59cfbd7766": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Besvarade ", ["count"], " väntande frågebegäran"],
+        "other": ["Besvarade ", ["count"], " väntande frågebegäranden"]
+      }
+    ]
+  ],
+  "157f65eb61ba8724": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte besvara ", ["count"], " väntande frågebegäran"],
+        "other": ["Försökte besvara ", ["count"], " väntande frågebegäranden"]
+      }
+    ]
+  ],
+  "d7b4952ef93ee5dd": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade väntande frågor ", ["count"], " gång"],
+        "other": ["Listade väntande frågor ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a29774445a8e0403": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista väntande frågor ", ["count"], " gång"],
+        "other": ["Försökte lista väntande frågor ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "f3b26c9b5a357a8a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Bad om ", ["count"], " hemlighet"],
+        "other": ["Bad om ", ["count"], " hemligheter"]
+      }
+    ]
+  ],
+  "adf26ff82af9d40a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte be om ", ["count"], " hemlighet"],
+        "other": ["Försökte be om ", ["count"], " hemligheter"]
+      }
+    ]
+  ],
+  "449bdf8b5897d197": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Delegerade ", ["count"], " uppgift"],
+        "other": ["Delegerade ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "a0ab6f156dfbd7cf": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte delegera ", ["count"], " uppgift"],
+        "other": ["Försökte delegera ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "231ec63090e5651e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade uppgiftsstatus ", ["count"], " gång"],
+        "other": ["Kontrollerade uppgiftsstatus ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "89dca2d0c13ec76a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera uppgiftsstatus ", ["count"], " gång"],
+        "other": ["Försökte kontrollera uppgiftsstatus ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "328b1e587f408f21": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde avbrytande av ", ["count"], " uppgift"],
+        "other": ["Begärde avbrytande av ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "c50095df913abd54": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte avbryta ", ["count"], " uppgift"],
+        "other": ["Försökte avbryta ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "b86eb469cfb03009": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde stopp för ", ["count"], " arbetsflöde"],
+        "other": ["Begärde stopp för ", ["count"], " arbetsflöden"]
+      }
+    ]
+  ],
+  "6dd742567b09bc91": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte stoppa ", ["count"], " arbetsflöde"],
+        "other": ["Försökte stoppa ", ["count"], " arbetsflöden"]
+      }
+    ]
+  ],
+  "52e7d684c3a53745": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade bakgrundsväntan ", ["count"], " gång"],
+        "other": ["Uppdaterade bakgrundsväntan ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "2658f051a485969e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera bakgrundsväntan ", ["count"], " gång"],
+        "other": ["Försökte uppdatera bakgrundsväntan ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "44ffe89f0d8b4186": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade orkestreringsfunktioner ", ["count"], " gång"],
+        "other": ["Kontrollerade orkestreringsfunktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "6bf6b4a1004d24fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera orkestreringsfunktioner ", ["count"], " gång"],
+        "other": ["Försökte kontrollera orkestreringsfunktioner ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "ce32588b5e8d5eac": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Schemalade ", ["count"], " uppgift"],
+        "other": ["Schemalade ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "b48fbed86f80db98": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte schemalägga ", ["count"], " uppgift"],
+        "other": ["Försökte schemalägga ", ["count"], " uppgifter"]
+      }
+    ]
+  ],
+  "309c0d506880df5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " schemalagd uppgift"],
+        "other": ["Uppdaterade ", ["count"], " schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "70e0e9dd62d303d5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " schemalagd uppgift"],
+        "other": ["Försökte uppdatera ", ["count"], " schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "a531a056f7856d0d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde borttagning av ", ["count"], " schemalagd uppgift"],
+        "other": ["Begärde borttagning av ", ["count"], " schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "980fae62f8d8473e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte ta bort ", ["count"], " schemalagd uppgift"],
+        "other": ["Försökte ta bort ", ["count"], " schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "5e92ec81a54f1071": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde ", ["count"], " körning av schemalagd uppgift"],
+        "other": ["Begärde ", ["count"], " körningar av schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "f901e7bef13c4a37": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte begära ", ["count"], " körning av schemalagd uppgift"],
+        "other": ["Försökte begära ", ["count"], " körningar av schemalagda uppgifter"]
+      }
+    ]
+  ],
+  "6f4cb98b3a822d5c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade schemalagda uppgifter ", ["count"], " gång"],
+        "other": ["Listade schemalagda uppgifter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "acd0b76e854c9b6a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista schemalagda uppgifter ", ["count"], " gång"],
+        "other": ["Försökte lista schemalagda uppgifter ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "be844013061314d2": [
+    [
+      "messages",
+      "plural",
+      {
+        "one": [
+          "Skickade ",
+          ["messages"],
+          " meddelande till ",
+          [
+            "threads",
+            "plural",
+            {
+              "one": [["threads"], " tråd"],
+              "other": [["threads"], " trådar"]
+            }
+          ]
+        ],
+        "other": [
+          "Skickade ",
+          ["messages"],
+          " meddelanden till ",
+          [
+            "threads",
+            "plural",
+            {
+              "one": [["threads"], " tråd"],
+              "other": [["threads"], " trådar"]
+            }
+          ]
+        ]
+      }
+    ]
+  ],
+  "fdc9ee42e9488353": [
+    [
+      "messages",
+      "plural",
+      {
+        "one": [
+          "Försökte skicka ",
+          ["messages"],
+          " meddelande till ",
+          [
+            "threads",
+            "plural",
+            {
+              "one": [["threads"], " tråd"],
+              "other": [["threads"], " trådar"]
+            }
+          ]
+        ],
+        "other": [
+          "Försökte skicka ",
+          ["messages"],
+          " meddelanden till ",
+          [
+            "threads",
+            "plural",
+            {
+              "one": [["threads"], " tråd"],
+              "other": [["threads"], " trådar"]
+            }
+          ]
+        ]
+      }
+    ]
+  ],
+  "0e1af1cb6d4044af": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde avbrott för ", ["count"], " tråd"],
+        "other": ["Begärde avbrott för ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "82731a1fab71995a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte avbryta ", ["count"], " tråd"],
+        "other": ["Försökte avbryta ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "c500529ec3ebdd80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde ", ["count"], " trådfork"],
+        "other": ["Begärde ", ["count"], " trådforkar"]
+      }
+    ]
+  ],
+  "c259139710e485b5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte begära ", ["count"], " trådfork"],
+        "other": ["Försökte begära ", ["count"], " trådforkar"]
+      }
+    ]
+  ],
+  "dc6af53d84b061d9": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde ", ["count"], " kontextsammanslagning"],
+        "other": ["Begärde ", ["count"], " kontextsammanslagningar"]
+      }
+    ]
+  ],
+  "397f3740c0212dad": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte begära ", ["count"], " kontextsammanslagning"],
+        "other": ["Försökte begära ", ["count"], " kontextsammanslagningar"]
+      }
+    ]
+  ],
+  "46db66aa80b96c4f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdaterade ", ["count"], " tråd"],
+        "other": ["Uppdaterade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "b1215f744749a6a1": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte uppdatera ", ["count"], " tråd"],
+        "other": ["Försökte uppdatera ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "8c1d2bab52241228": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Listade trådar ", ["count"], " gång"],
+        "other": ["Listade trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5939640a1b139c05": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte lista trådar ", ["count"], " gång"],
+        "other": ["Försökte lista trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "da775c6c76a38780": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade trådkonfiguration ", ["count"], " gång"],
+        "other": ["Kontrollerade trådkonfiguration ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "3594cfa554c8f4b0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera trådkonfiguration ", ["count"], " gång"],
+        "other": ["Försökte kontrollera trådkonfiguration ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "98dfe529fd9613c5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Valde trådmodell ", ["count"], " gång"],
+        "other": ["Valde trådmodell ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "473d15fff51f041c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte välja trådmodell ", ["count"], " gång"],
+        "other": ["Försökte välja trådmodell ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "30547d1f4715abfa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sökte i trådar ", ["count"], " gång"],
+        "other": ["Sökte i trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "5431f3353811fbc6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte söka i trådar ", ["count"], " gång"],
+        "other": ["Försökte söka i trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "dabd13e188044e64": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Kontrollerade trådöverföringar ", ["count"], " gång"],
+        "other": ["Kontrollerade trådöverföringar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "0b91b4754f5ddaf2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte kontrollera trådöverföringar ", ["count"], " gång"],
+        "other": ["Försökte kontrollera trådöverföringar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "4b4e3f89847aaaef": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Organiserade trådar ", ["count"], " gång"],
+        "other": ["Organiserade trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "7fecb313008b2173": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte organisera trådar ", ["count"], " gång"],
+        "other": ["Försökte organisera trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "53f35f1717b3e5fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste ", ["count"], " tråd"],
+        "other": ["Läste ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "ad6fe1d968fa5d25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa ", ["count"], " tråd"],
+        "other": ["Försökte läsa ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "5266106ddeaa19ff": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Läste trådar ", ["count"], " gång"],
+        "other": ["Läste trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "77f45b0b20bc504c": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte läsa trådar ", ["count"], " gång"],
+        "other": ["Försökte läsa trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "e8f4e957f9f64340": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Väntade på ", ["count"], " tråd"],
+        "other": ["Väntade på ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "5ae22d360954ed5e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte vänta på ", ["count"], " tråd"],
+        "other": ["Försökte vänta på ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "8a7223f16f4cb7a3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Väntade på trådar ", ["count"], " gång"],
+        "other": ["Väntade på trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "051ac11e2729216e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte vänta på trådar ", ["count"], " gång"],
+        "other": ["Försökte vänta på trådar ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "a1c16be2b0604f00": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": ["Skickade meddelanden till ", ["threads"], " tråd"],
+        "other": ["Skickade meddelanden till ", ["threads"], " trådar"]
+      }
+    ]
+  ],
+  "87b62d18b0d19c65": [
+    [
+      "threads",
+      "plural",
+      {
+        "one": ["Försökte skicka meddelanden till ", ["threads"], " tråd"],
+        "other": ["Försökte skicka meddelanden till ", ["threads"], " trådar"]
+      }
+    ]
+  ],
+  "3a1561ff3a5676df": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skapade ", ["count"], " tråd"],
+        "other": ["Skapade ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "aee22143bb614c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Begärde att skapa tråd ", ["count"], " gång"],
+        "other": ["Begärde att skapa tråd ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
       }
     ]
   ],
@@ -7032,6 +7188,9 @@
   "b069ded57ef01684": "Granska introduktionstexterna",
   "01f591cca48d38b4": "Uppgradera redigeraren till nya API:et",
   "10205cfa484b5416": "Ta reda på varför sidofältet hoppar när fönstret ändrar storlek i delad vy",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "Komprimerar innan cachen går ut…",
   "01072a167f10eb08": "Komprimerar…",
   "cd7b04b6cf312a8e": "Komprimerades automatiskt innan cachen gick ut",
@@ -7109,7 +7268,10 @@
   "c987a6d0235cc6c4": "Den här enheten når inte T3 Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect kunde inte nå tunneln för ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code på ", ["host"], " godtog inte den här enheten"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": ["T3 Code på ", ["host"], " svarade inte"],
   "bb54c41bcdcd711b": [
     "Öppna Inställningar > Delning och åtkomst på ",
@@ -7172,15 +7334,25 @@
   "886730f4461ac81a": "Ett VPN, en brandvägg eller en annonsblockerare på den här enheten kan blockera T3 Connect.",
   "78e71c35396e1200": "Ett VPN, en brandvägg eller ett DNS-filter på den här enheten kan blockera tunneln.",
   "1a91e028fcc66d25": "Prova ett annat nätverk eller lägg till en direkt rutt, till exempel en Tailscale-adress.",
-  "a13e24621d73dee1": [
-    "Den här enhetens inloggning till ",
+  "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
     ["host"],
-    " har gått ut eller återkallats. Parkoppla den igen med en ny parkopplingslänk från ",
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
     ["host"],
-    "."
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
   ],
   "af6e26f55b8534f4": ["Se till att T3 Code körs på ", ["host"], "."],
-  "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
   "77cf0dd437e97fc8": ["T3 Code på ", ["host"]],
   "19525502f7f9d83d": "Orsak",
@@ -7318,6 +7490,7 @@
   "a9406cb603a18154": "Bifogade bilder",
   "d18a37db2d462005": ["Fil: ", ["name"]],
   "9de35f14a75f98a8": "Du har kontrollen",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "Agenten har kontrollen",
   "d7e20b83b8345d80": "En annan tittare har kontrollen",
   "19dd7c79d1e9f4bd": "Tittar",
@@ -7711,6 +7884,37 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "Arkivstatus för länkade maskiner",
+  "7fecd7c77c5bf734": "Det finns inga länkade maskiner att kontrollera för den här tråden",
+  "29a7db6b2fe1459b": "Retry archive",
+  "d2f7ebad236077a5": "Försök återställa igen",
+  "356710416286ff44": "Arkivera också trådar du har skrivit i och deras undertrådar",
+  "d83b5f3a9fe1d145": "Om en länkad maskin inte är klar kan du kontrollera status eller försöka igen under Arkiverade trådar → Arkivstatus för länkade maskiner.",
+  "d99136a4ca38b013": "Åtkomst nekad",
+  "ef47c63b0e3dfad6": "Uppdatera den här datorn för att granska dess trådar",
+  "999ed2d945af36a0": "Inte längre länkad",
+  "8334b6f35fa0ba28": "Länken går nu till en annan maskin",
+  "81ace0ac2d60443f": "Arkivvalet har ändrats",
+  "2e64cc90d4775007": "Väntar",
+  "ef9d8dfb2af74ca5": "Blockerad",
+  "75a6bdec5d1f4eb2": "Behöver granskas",
+  "512c0fd8ae5f4b68": "Arkiverad",
+  "e77628b16b240545": "Återställd",
+  "5a880d5a7ba95979": "Hoppa över komprimering och skicka",
+  "d66108db9bc55611": "Flytta kommandot först",
+  "c42b42d5e30a0e5b": "Tillämpa mål (kan stoppa turen)",
+  "4fef0e5207bd5a12": "Begär sändning efter uppstart",
+  "5e0e283de648f186": "Pågående tur behöver inmatning",
+  "1d71de619ed453a1": "Förbereder arbetsträd",
+  "5fa69daed7481765": "Pågående tur startar",
+  "2e0aa10d69c720d1": "Pågående tur körs",
+  "4e02f974ba9ee999": "Leverantören kan inte styra pågående tur",
+  "0b796045ebca55cf": "Pågående tur avslutas",
+  "f9bd4a69092f25b6": "Kön är pausad",
+  "26690e6582440adc": "Väntar på start",
+  "fd117ab71018b980": "Nyss köad",
+  "df7fdfaf0c99e003": ["Köad i ", ["duration"]],
+  "5af7323b1455e9c8": "Sändning begärd",
   "a338ec1b5745c745": [["count"], " s"],
   "416268289fa2ef0f": [["count"], " min"],
   "87bf9917a9349f91": [["hours"], " h ", ["minutes"], " min"],
@@ -7742,11 +7946,9 @@
   "94e485621988ab44": ["Sökväg: ", ["path"]],
   "ff56417bdb195448": ["Miljö: ", ["environment"]],
   "d4c2ae84e841347e": ["Det här tar bort ", ["count"], " grupperade projektposter."],
-  "883dcb0264d65bf1": "De trådarna och eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
-  "f8991a490732b907": "Eventuella arkiverade trådar tas bort från T3 Code. Leverantörssessioner behålls.",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "Det här tar bara bort projektposterna, inte filerna på disken.",
   "35dbd4fa0d95b57e": "Andra poster i det här grupperade projektet påverkas inte.",
-  "0e54bead1984a4c7": "Den här åtgärden kan inte ångras.",
   "fc2ffe5f298d89fa": "Den här miljösessionen är inte längre giltig (invalid_credential). Uppdatera sidan eller avsluta och öppna T3 Code igen.",
   "f35ed412353e4761": "Miljön svarade inte på PR-begäran.",
   "fbd8f6c6e68baa18": "Miljön togs bort.",
@@ -7865,6 +8067,65 @@
   "775c4a4f12684201": "Behöver din input",
   "7648cd8201317d85": "Misslyckades",
   "cfc3f175863ddf0f": "Stoppad",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "De här tillfälliga projekten och deras trådhistorik raderas. Mapparna och filerna finns kvar på disken. Avarkivering återställer dem inte.",
+  "5ecf4ad2b003c0c6": "Håll öppen",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "Du har skrivit i den här tråden",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "Trådar som är markerade för arkivering arkiveras. De som fortfarande arbetar stoppas, och deras väntande godkännanden och köade meddelanden avbryts.",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "Trådar på länkade datorer förblir öppna.",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "Arkivera trådar",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "Det finns inget att granska på den här datorn",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": ["Läser in plugins för ", ["provider"]],
   "51922e4821d3a5fd": ["Startar MCP-servrar för ", ["provider"]],
   "c357fbf49a743a2a": ["Läser in hooks för ", ["provider"]],
@@ -7959,6 +8220,21 @@
   "9d8419ae066f8832": "Ändra ordning",
   "912fa18b4e5bb780": "Markera som ej klar",
   "1fd83569bffef27c": "Avsluta snooze",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "ffb70d35dc17a8fa": "Välj repon",
   "3b547051bce84063": "Inga repon",
   "89a13c7190850571": "Alla repon",
@@ -8207,6 +8483,13 @@
   "83d4b58f3b272668": "Röstinspelningar är begränsade till fem minuter.",
   "e5dd1bc7e06d05c5": "Kunde inte skicka ljud från mikrofonen.",
   "2aa7bc5b038bc9b2": "Kunde inte slutföra livetranskriberingen.",
+  "349269a196f4f10e": [
+    "Codex är hastighetsbegränsad (",
+    ["progress"],
+    ") · Nytt försök efter ",
+    ["duration"]
+  ],
+  "2df72e1a2d7b1fdc": "Codex modellleverantör begränsar antalet förfrågningar (HTTP 429).",
   "35bce3e0c031e2f9": "Kontextkomprimeringen misslyckades",
   "e6f8df86f9a695b1": "Kontextkomprimeringen stoppades",
   "652d49a870f94e28": ["Kontexten komprimerades ", ["before"], " → ", ["after"], " token"],
@@ -10282,6 +10565,14 @@
   "41368b7c175d0079": "Öppna eller dela bilaga",
   "ccf2eaa2a0d8c2af": "Bilagan är inte tillgänglig. Återanslut och försök igen.",
   "d0014927278c92ef": "Källa",
+  "15594e98b4702a92": "Check read permission for the source and selected machines, or remove this reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
+  "f9c26ab7f31b864b": "Tråd",
+  "f966c20ff2e9ff3a": "Source",
+  "e796c428f6934b8b": "Availability",
   "88e62b27bfc8fb32": "utkast",
   "63e273eb1ff6ddca": "Sida",
   "c9891dc3d7c338f5": "URL",
@@ -10292,7 +10583,6 @@
   "0c977be7a4dbb10b": "HTML",
   "b75ae5933cbf7748": "Stilar",
   "2b4bba10fa47d233": "Sökväg",
-  "f9c26ab7f31b864b": "Tråd",
   "9387a8d2fa579d7d": "Dator",
   "4430660a0919afca": "Färdighet",
   "0b63f56d3b1ca80b": "Ingen beskrivning finns för den här färdigheten.",
@@ -10375,7 +10665,6 @@
   "8d312dd412580772": "Återanslut till den här miljön och försök igen.",
   "5cc512fd5cc02f57": "Den lokala filen är inte tillgänglig.",
   "42c2b330d1501e1d": "Bilagan är inte tillgänglig.",
-  "155b5572ac312150": "Kunde inte dela filen",
   "6c987c36a20ce867": "Försök igen.",
   "fd9d2ae3840573a0": "Att spara och dela filer är inte tillgängligt på den här enheten.",
   "5190febb53736f24": "Kunde inte öppna delningsbladet. Försök igen.",
@@ -10489,19 +10778,18 @@
   ],
   "aa738d5fa6a52e05": "Den här anslutningen kan inte ändra bilagor.",
   "887ada5ce3e05577": "Ta bort bilagor från inmatningsfältet innan du redigerar meddelandet.",
-  "47405be6479f2642": "Tråd",
   "3326a14ee3ac5341": "Lägg till i chatten",
-  "3751256d2cd6d469": "Kopiera fullständig sökväg",
-  "a8d56811af708de0": "Kopiera relativ sökväg",
   "e3c66e03f487e479": "Kopiera URL",
-  "dc739255cb39d311": "Öppna i filvisaren",
   "bfea4e1c08096661": "Sparar videon…",
   "185e40f146327a75": "Sparar bilden…",
-  "4a9289e77a1b2b26": "Öppnar delningsbladet…",
   "e08b80d1dd34d864": "Det gick inte att läsa in refs.",
   "ee22957b5fbb641a": "Den här anslutningen kan inte söka i värdens filer.",
   "7ecfc36e54bf413d": "Meddelandet har redan startat. Din redigering finns kvar i inmatningsfältet.",
   "0bb45e49433354bd": "Meddelandet har redan startat, så redigeringen kastades.",
+  "9fd11a45bfe51f12": "Stopping all previews and processes…",
+  "e1f6ed4e2f930189": "All previews and processes stopped",
+  "847f42590c95b622": "Could not confirm previews and processes stopped",
+  "7c02129844ddc56a": [["count"], " stopping"],
   "463fcb12d9b63828": "Kunde inte tillämpa modellvalet",
   "7e29ccd5cb6fa639": ["Det här modellvalet sparades inte. ", ["detail"]],
   "9d0c24b338fe5036": [
@@ -10806,6 +11094,22 @@
   ],
   "d11234c744676a1e": ["Visa ", ["label"]],
   "7a1900b7ac10f58e": ["Öppna ", ["label"]],
+  "ff492a8b7bef5c9f": "its machine",
+  "c487703f49108958": [
+    "Attached thread unavailable. Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "31dec52c55b34010": [
+    "Attached thread unavailable. Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "e983e87b319623de": [
+    "Attached thread unavailable. Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "7c2deafa0f649acf": [
     "Ta bort bilagor från utkastet innan du återställer meddelandet. Meddelanden kan innehålla högst ",
     ["max"],
@@ -10833,6 +11137,7 @@
   "25ea9413fd563724": "Kunde inte parkoppla med miljön.",
   "ba2b444c4aebc6ec": "Den här anslutningen kan inte uppdatera trådens gren.",
   "9ca21d8f7622f31a": "Bilagorna är inte klara",
+  "42e35a6d1296e101": "För många bilagor",
   "e8e508394f9ae7ab": "Vänta tills uppladdningarna är klara, eller försök igen med misslyckade uppladdningar.",
   "7f900c33fec31cf9": [
     [
@@ -10854,10 +11159,24 @@
       }
     ]
   ],
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "ee73f305272c8fa9": "Kunde inte spara det köade meddelandet",
   "023ea5007bca3f66": "Vänta tills ändringarna i utkastet är klara innan du sparar.",
   "452f59906fb9d03b": "Lägg till ett meddelande",
-  "42e35a6d1296e101": "För många bilagor",
   "84c79b5ed7054100": "Det köade meddelandet uppdaterades inte",
   "d73ffe0a484114e2": [
     "Ett köat meddelande kan inte flyttas till en sidochatt. Ta bort ",
@@ -10868,6 +11187,7 @@
   ],
   "bec1ad1f8e0c8823": "Din redigering finns kvar i inmatningsfältet.",
   "6523120a122f473a": "För mycket kontext",
+  "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
   "13e193600720c760": "Sidochatten startades inte",
   "41eefa9664feb838": "Ställ en sidofråga",
   "a2d531704cf91055": ["Skriv frågan efter ", ["command"], " och skicka den sedan."],
@@ -10917,8 +11237,12 @@
   "6a23e2b2e563f467": "Agentaviseringar",
   "8483b7ab8af1d10a": "Alternativ för arkiverade trådar",
   "28c0be74dd5fad3b": "Uppdatera arkiverade trådar",
+  "2ed420c2d4519556": ["Restore ", ["title"], " and its archived thread family"],
+  "51be0c46cbfc88ed": "Restore family",
   "ef5fd3138f95f318": "Kunde inte läsa in alla arkiv",
   "26a8e439cedbce61": "Läser in arkivet...",
+  "487572ed0f8e7a6c": "Review",
+  "dcc89ec4135da5fd": "Trådfamiljen har ändrats. Granska arkivbekräftelsen igen.",
   "b95d1b796e53bf8f": "Stäng webbläsaren",
   "08155183d8929aa3": "Bakåt",
   "31e04598b19a2d2d": "Adress",
@@ -10929,11 +11253,11 @@
   "ae2afe28c1d8d481": "Bild-i-bild",
   "ca6caf15eddf0fb3": "Uppladdningen nekades.",
   "1e1462aa94650d01": "Kunde inte spara nedladdningen",
-  "e0dba26c06830eb7": "Välj filer",
-  "2d953f6a28ba58e5": "Välj fil",
   "8b792eeab644546b": "Dialogsvar",
   "7ecf17b186073619": "Ta kontrollen för att svara.",
   "3e4009e52983e6cb": ["Kopiera ", ["command"]],
+  "e0dba26c06830eb7": "Välj filer",
+  "2d953f6a28ba58e5": "Välj fil",
   "9d90749256c2e447": ["Öppna webbläsaren, ", ["title"]],
   "701803815df46b6e": "Öppnar webbläsarfliken i helskärm",
   "bdfd50409fc94532": "Stäng svävande förhandsvisning",
@@ -11136,6 +11460,8 @@
   "666bf5f70f91f9d2": "Bakåt 15 sekunder",
   "5971649eec406dd6": "Framåt 15 sekunder",
   "393214c42bc1b7a0": "Ljudet kunde inte spelas upp. Försök igen eller spara det för att öppna i en annan app.",
+  "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
+  "e84dc5292fbdadf7": "The preview could not be restored. Tap the link to retry.",
   "21737fd15a710fa9": "Öppna fil",
   "e659068c7ee0070c": ["Läser in ", ["name"]],
   "d7d246c541306dd2": "Prova en annan sökning.",
@@ -11152,15 +11478,11 @@
   "e9ad5923798dfaa4": "Dölj filnavigatorn",
   "73d50a16866a58a6": "Visa filnavigatorn",
   "9888330e39630ded": "Öppnar filer...",
-  "db0ba6dfd35ed1db": "Klar med markering",
-  "1215afca9f8fa0a9": "Öppna PDF",
-  "19a9b9806761347e": "Uppdatera",
   "3def8ad09982590d": "Filsökvägen är ogiltig.",
   "e2428d6c91729176": ["Öppna helskärmsförhandsvisning av ", ["name"]],
   "b9743b02c1cb496d": "Bilden kunde inte återges.",
   "d7b9e42894b5f221": "Förbereder bildförhandsvisning...",
   "1ab7e046a358fe79": "Miljö",
-  "8ee720af9d54a762": "Förhandsvisningen är inte tillgänglig",
   "39b2599ab56ad7c3": "Filen kan saknas, inte stödjas eller inte vara tillgänglig i den här miljön.",
   "0db4c2630cd8e7d9": "Förbereder förhandsvisning...",
   "4999654db9f660b2": "Tillbaka till dokumentet",
@@ -11212,6 +11534,9 @@
       ]
     }
   ],
+  "db0ba6dfd35ed1db": "Klar med markering",
+  "1215afca9f8fa0a9": "Öppna PDF",
+  "19a9b9806761347e": "Uppdatera",
   "da26d922c7e1895b": ["Tvångsstoppa ", ["name"]],
   "c4664e872a13bbbb": "Filtrera trådar efter miljö",
   "52df2c66071357de": "Filtrera trådar efter projekt",
@@ -11219,10 +11544,28 @@
   "f046283284b14165": "Öppnar miljöinställningar",
   "c690eb4cecfe1ee0": "Visa trådar från alla miljöer",
   "95777969dc4e701b": "Visa trådar från alla projekt",
+  "48d819eee122a20e": "Server update required",
+  "785b9bf07dac760a": "The archive owner is no longer available. Refresh the thread list before retrying.",
+  "1b38a951c3fdb028": "This thread is persistent. Remove its persistent protection before archiving it.",
+  "d20a11b52a5dd921": "Back",
+  "57a3fc414db4922a": "Review agent",
+  "c11f30de6787dae8": "Ask the agent",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "32ee2d4c0c7933ca": "Review before archiving",
+  "942d37aab93a9c3c": "Review family",
+  "aa503a2e88e7bebd": "Review agent work",
+  "45403e0b093408a9": "Next agent",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
+  "76a79fdd08201548": "Close",
   "c9490daa2b447b64": "Kasta utkastet?",
   "002002033d8524aa": ["”", ["title"], "” tas bort."],
   "1abf6226cbbaa6cb": "Kasta",
   "12a912f709be37d3": "Den väntande uppgiften kunde inte tas bort.",
+  "d048b0d28776c264": [
+    "“",
+    ["title"],
+    "” and any of its subagents, including archived ones, will be deleted; other forks and independent threads are kept. This cannot be undone."
+  ],
   "6a66deb361123960": "Publicerar kommentar",
   "75a44bdd14d5f8f2": "Kommentera",
   "77a81425efc4d055": "Kommentarens synlighet",
@@ -11814,6 +12157,9 @@
   "e53efea34895f488": "Uppdatering klar",
   "e0f68c2e11d6a0a1": "Startar om…",
   "18040c4f55f3b533": "Version",
+  "b694104ea13ec147": "Project icons",
+  "e65550d232b06eb0": "Rounded project icons",
+  "68a7d36ec7e4b9cd": "Round favicon corners instead of preserving each icon's original shape.",
   "89607fc089432360": ["Rensa cache för ", ["environment"], "?"],
   "439396cf73bd66d6": "Detta tar bort offlinetrådar, servermetadata och cachade grenar för den här miljön. Den sparade anslutningen och autentiseringsuppgifterna påverkas inte.",
   "8c213eeb0e2cd68e": "Rensa cache",
@@ -11875,6 +12221,18 @@
     " när du skickar."
   ],
   "06cd6b2977eca575": "Gäller inmatningsfältet när ett fysiskt tangentbord är anslutet.",
+  "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "6b5c95d1f04eefbe": "Environment pause is not supported by the selected environments.",
+  "27763bbf63ea526a": "Pause to go offline",
+  "045d29bd1deddf9c": "Show environment pause button",
+  "5f147cb22690653f": "Show pause and resume controls on this environment's Connections card.",
+  "8ee83c144379a3eb": [
+    "Applies to ",
+    ["environments"],
+    ". This setting applies to the whole environment."
+  ],
+  "fb103ba375700ac7": "This connection does not have permission to change settings on every selected environment.",
+  "7c785ec68fc205f5": "Saving…",
   "594e7e2af13a8e52": "Telefoner visar de fyra första aktiverade avsnitten; Android-surfplattors sidolist visar alla aktiverade avsnitt. Återstående avsnitt visas överst i Inställningar. Dolda avsnitt visas bara här. Inställningar ligger alltid sist. Sparas på den här enheten.",
   "e4ae57e5f7524e2b": "Välj länkarna i navigeringen. Inställningar visas alltid. Sparas på den här enheten.",
   "36c7621ada1896ee": "Navigeringsposter",
@@ -11997,10 +12355,47 @@
       "v": "v"
     }
   ],
+  "94263a5633bbe4cf": "Custom",
+  "cb202db1d23c43ae": "Use each environment's automatic cleanup rules.",
+  "f05020f0ca11f238": "Off",
+  "527e9e5118c78ef7": "Disable all automatic worktree and dependency cleanup for this project.",
+  "698c4b66b25c90e8": "Use this project's automatic cleanup rules.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
-  "3df28e6504fad0c4": "Använd filtret ovan för att välja en ansluten miljö.",
+  "ad35914203cbbcf8": "Automatic worktree cleanup",
+  "0033447e646087ce": "Worktree dependencies",
+  "bb23133af9f75962": "1 to 3650 days",
   "5debd2174f396089": "Valda projektutcheckningar använder olika värden",
   "2e07ac73a545eb58": "Valda miljöer använder olika värden",
+  "f6349c7bc12ef520": [
+    "Select ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to change this project's dependency cleanup."
+  ],
+  "02fce5a5056b500a": "Update the selected environments to configure project worktree and dependency cleanup.",
+  "4e84af440058cc36": [
+    "Choose updated ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " environments to use dependency cleanup."
+  ],
+  "ad8ab6077a1d2586": [
+    "Update older servers to configure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "3c65f5fcf5915911": "Blandat",
   "373a91e6afc23b7b": [
     "Vissa inställningar hanteras av ",
@@ -12170,6 +12565,13 @@
   "06f2a471c549be90": "Den här terminalvägen kräver en aktiv tråd och arbetsyta.",
   "92f2abd803e5398b": "Bifoga utdata",
   "1f0617ea7c1c6041": "Bifoga synlig utdata",
+  "8882774bede97f94": "Could not cancel Action",
+  "48c399e14eaa7f1e": "The Project Action could not be cancelled.",
+  "6ff344a4a91e4f32": "Could not resume agent",
+  "e0065cfa821079c4": "Could not discard follow-up",
+  "f9fd0ef09698e475": "The interrupted Action follow-up could not be updated.",
+  "9a55179b52dd022d": "Discarding…",
+  "108445da994290ce": "Resuming…",
   "d8253f319a36de54": "Tokendelning med ChatGPT är aktiv",
   "38686ba99bc82e59": "ChatGPT-delning är på",
   "7aa72bb35c3ece19": "Berättigad användning använder ditt ChatGPT-abonnemang. Kreditinställningar och gränser hanteras i ChatGPT.",
@@ -12186,6 +12588,8 @@
   ],
   "43c5fbd02c6f330a": "Visa mindre",
   "918cd5477d0c0e9b": "Visa hela meddelandet",
+  "8952c7b5414527c2": "Add to message",
+  "203a1db0f6e55a8e": "Common Prompts",
   "4be158f9c86c2b99": "Inga matchande omnämnanden.",
   "9202658afc17a39b": "Inga färdigheter hittades.",
   "4381c94345c4140e": "Inga matchande kommandon.",
@@ -12212,6 +12616,50 @@
   ],
   "cd33167e7c49cac0": "Åtgärden kräver en sparad tråd.",
   "bd011a70a5d3a000": "Kunde inte pulla",
+  "ddd34bf2e7c3e4f2": ["Resume ", ["environment"]],
+  "9097ff73884fd961": ["Pause ", ["environment"]],
+  "4199451a0f652495": "Reconnect to check whether all work is quiet.",
+  "7c7b341d7d13cd99": "Could not check the environment. Reconnect or try again.",
+  "3d1269852c3ba0d1": "Checking the environment…",
+  "664a291a6ff05ded": "Resuming paused threads",
+  "cd754ae24ec253b7": [
+    "Sending “",
+    ["resume"],
+    "” to the threads that received Pause. Automatic thread wake-ups are back on."
+  ],
+  "391a560ceadf91fa": "Waiting for environment work to finish",
+  "fc0cc18dc51e4c25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ],
+    " remaining"
+  ],
+  "8327e8234ec51e5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " in this pause. You can resume at any time; only threads that got the pause message receive “",
+    ["resume"],
+    "”."
+  ],
+  "627d4f73a016d239": "Message not delivered.",
+  "fde3b1b75b543ad3": "Close",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "a48c9db9a533068d": "Resume",
+  "99d408235cb29c77": "Not paused.",
+  "78061839e2d45797": "All work is quiet. Ready to go offline.",
+  "3fb7792cdaf56507": "Automatic thread wake-ups are held until you resume.",
   "4e0710d19dfc2e7e": "Skicka den här rapporten till T3-teamet?",
   "bddfc683c21e1362": "Det här är allt som lämnar din dator. Inget skickas förrän du trycker på Skicka.",
   "bf19826f81484328": "Ta med konversationen",
@@ -12223,6 +12671,10 @@
   "8ecb601325fea12b": ["Öppna ", ["title"]],
   "d9209e3f3cade31a": ["Läs in ", ["title"], " igen"],
   "12f0890f800baa7a": "Sidan är inte tillgänglig",
+  "c057295727f318ca": [["action"], ", meddelande ", ["number"], " i kön"],
+  "fc96d553515f4515": "Hoppa till det senaste användarmeddelandet",
+  "607cd9cb391252b3": "Ovanför det synliga området",
+  "7dfbc7644edbdfe2": "Nedanför det synliga området",
   "481373fbd4042755": "Bara en session som hanterar åtkomst här kan svara på det här.",
   "a5df4321e1820773": "Agenter här kan sedan starta, skicka meddelanden till och vänta på trådar där. Den visas under Auktoriserade klienter i datorns Delning och åtkomst, där den kan återkallas.",
   "9cab5bd6475291cf": "Kontrollera den här adressen",
@@ -12375,19 +12827,23 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "Byter gren...",
-  "2bc2042ad0d9099f": "Den bifogade tråden är inte tillgänglig",
-  "e0739762afd0b0ff": [
-    "”",
-    ["title"],
-    "” finns på en annan dator. Byt tillbaka till dess dator eller ta bort den från utkastet."
-  ],
-  "53224e9bbdc3dd86": [
-    "”",
-    ["title"],
-    "” finns på en annan dator. Byt tillbaka till ",
+  "3dfcbf0c43b7deb5": "its machine",
+  "870de7af50ee8c77": [
+    "Check that you have read access to ",
     ["owner"],
-    " eller ta bort den från utkastet."
+    " and to the machine you're sending to."
   ],
+  "da76e93990788fa3": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to."
+  ],
+  "d9b2cf662eb1af9c": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending."
+  ],
+  "fef9230a39357622": "The reference is still in your draft.",
   "355c1fda8a1cc178": "Kunde inte köa uppgiften",
   "5ed58f4bd714f5b2": "Uppgiften kunde inte sparas i utkorgen.",
   "e5a6480346fec1d3": "Välj en basgren innan du skapar en worktree.",
@@ -12497,6 +12953,30 @@
       "v": "v"
     }
   ],
+  "d5fd5f56baf253cd": "Prompt still saving",
+  "3e8d6c78185ffb31": "Discard unsaved changes?",
+  "b2b0196ed100a298": "Unsaved changes",
+  "b7134b98f1506d31": "Save your edits first, or close this sheet to discard them.",
+  "2ee32472e6dbc1d2": "Save this prompt before dismissing it.",
+  "0bd470faf10d4936": "Common prompts",
+  "aba0cb084ea3a520": "Search common prompts",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "ebacd801d685ee5a": "Undo",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "ca7ec1adc8753893": ["Insert ", ["title"]],
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "133fea641ae461d1": "New prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "36dbf313e95240ff": "Save prompt",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "aa2d8ae1f3bf073f": "No prompts found.",
+  "7b6cfb86fed9e38e": "Search",
+  "ea1a86e07636334b": "Edit",
+  "63c843a95aca6a76": "Finding common prompts…",
+  "57dcd2f806d27815": "Title",
+  "9a67c89d7eda7994": "Prompt",
+  "3383594cc6c9e207": "Select a prompt to edit.",
   "640735abeed14519": "Kopiera plan",
   "5775e5e751d0b204": "Ange en sökväg relativt trådens arbetsyta. En fil som redan finns på den sökvägen ersätts.",
   "a4c719dc1000e7a4": [
@@ -12581,43 +13061,45 @@
   "3dc87739c7bec663": "Kunde inte redigera meddelandet",
   "2d70e3b344c65591": "Konversationen kunde inte visas",
   "3931dd33281646aa": "Startar uppgiften…",
-  "1e4799a24780496c": "Kopiera promptlänk",
+  "173bb3a942561a0e": "Ny session",
+  "e068ab7312d3a55a": "Kontextöverlämning väntar",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " token"],
-  "a2195e7a986c1341": "Väntar",
-  "c2cd1abeed1da46d": "Kontextkomprimering",
-  "c37f986818531665": "Redigera väntande meddelande",
-  "de5331276861cb54": "Kopiera meddelande",
-  "afe99176d9110617": "Forka från det här svaret",
-  "5280dada1f877583": "Dela svar",
-  "da64789fe051c23a": "Fil",
-  "bd1803359fc85c16": "Bilagan kunde inte öppnas.",
-  "61a3d1ef248832b0": ["Ladda ned ", ["name"]],
   "3b3e92c2b7d50036": "Använd mall",
   "e67d305ddecc3b56": ["Använd mallen ", ["name"]],
   "de47f523169f904e": "Välj källa för citatet",
   "5d8e9eaa0b66771c": "Den här texten förekommer flera gånger. Välj det avsnitt du markerade.",
   "24c1aec317862a40": ["Förekomst ", ["index"], " av ", ["count"]],
+  "da64789fe051c23a": "Fil",
+  "bd1803359fc85c16": "Bilagan kunde inte öppnas.",
+  "61a3d1ef248832b0": ["Ladda ned ", ["name"]],
   "38b9653646d9f760": [["label"], ": ", ["summary"]],
   "852568b9d5341ccc": "Dubbeltryck för att dölja meddelandet.",
   "b78b10cdc142d34b": "Dubbeltryck för att visa meddelandet.",
   "ea335a9d9bd63e36": ["Automatisering: ", ["summary"]],
   "1594d4e86e1d316e": "Dubbeltryck för att dölja prompten.",
   "11758500a6495dbb": "Dubbeltryck för att visa prompten.",
+  "437ec8e933af9bc1": "Copy automation message",
+  "ded43a280aed9f20": "Öppna tråd",
+  "5097fdc4275cdf52": "Automatisering",
+  "7635dd64bbbe10ec": "Öppna automatisering",
+  "a2195e7a986c1341": "Väntar",
   "bb39394924cd6ba0": "Kunde inte läsa in arbetet. Tryck för att försöka igen.",
+  "0eacc25529bfcee6": "Läser in överhoppad aktivitet…",
+  "b305d7ec9afe74c5": "Läs in överhoppad aktivitet",
+  "1e4799a24780496c": "Kopiera promptlänk",
+  "afe99176d9110617": "Forka från det här svaret",
+  "5280dada1f877583": "Dela svar",
+  "c2cd1abeed1da46d": "Kontextkomprimering",
+  "de5331276861cb54": "Kopiera meddelande",
   "30bc625b0f991ee2": [["label"], " (inte tillgänglig)"],
   "513d92d3dc60aff7": "Kontexten är inte tillgänglig",
   "1ce4bd0145cb2a26": "Öppna kontext",
   "342f4795811eaf33": "Kopiera kontext",
   "4409a0724b5312d6": "Kunde inte kopiera kontexten",
   "980ec2f26bf88a09": "Försök kopiera kontexten igen.",
-  "0cd2f28e806054ac": "Kopiera färdighet",
-  "173bb3a942561a0e": "Ny session",
-  "e068ab7312d3a55a": "Kontextöverlämning väntar",
-  "0eacc25529bfcee6": "Läser in överhoppad aktivitet…",
-  "b305d7ec9afe74c5": "Läs in överhoppad aktivitet",
-  "ded43a280aed9f20": "Öppna tråd",
-  "5097fdc4275cdf52": "Automatisering",
-  "7635dd64bbbe10ec": "Öppna automatisering",
+  "c37f986818531665": "Redigera väntande meddelande",
+  "de655c0e00232d70": "Copy original message",
   "36e611becc48c0fc": "Inga projektskript",
   "e4cc0c9d2dab4b7a": "Projektet har inga sparade skript än",
   "ff14af278ec777a8": ["Avvisa meddelande från ", ["guestName"]],
@@ -12647,17 +13129,14 @@
   "5d10a3131a8d5949": "Automatisering",
   "4fb2612d7b539d95": "Kunde inte återuppta kön",
   "88fd7892a67d9bac": "Öppnar meddelandet i inmatningsfältet för redigering",
-  "b5e9dcc6e500bf20": ["Skicka nu, köat meddelande ", ["number"]],
   "2ef0a0cae25e2ffd": "Kön är pausad",
   "62180f6d3648fd2f": "Inga meddelanden väntar i kön.",
-  "d506b798402041ab": "Skicka nu",
+  "e544353b2d8a5979": "Opening…",
+  "f4e6817faebc0e5d": "Dismiss",
+  "9f1563b5c7761ba8": "Could not recover this run.",
   "93588122692ad0be": "Öppnar tråden…",
-  "9950fe1527269349": "Miljön är inte tillagd",
-  "1ff116090cdf42cb": "Lägg till den för att öppna tråden.",
   "8f8642c009bcb299": [["environment"], " är avstängd"],
-  "59663bc2895bd020": "Tråden hittades inte",
   "25d88defe97b83fd": "Slå på den för att öppna tråden.",
-  "c7e754bdace59255": ["Den kan vara borttagen eller inte finnas på ", ["environment"], "."],
   "3736b4f57bef5d72": "Slå på",
   "867fcf71df86d4e0": ["Ansluter till ", ["environment"]],
   "004a7c346792b455": ["Kan inte nå ", ["environment"]],
@@ -12778,6 +13257,16 @@
   "a30f05c0c2a88f23": ["Kunde inte ansluta till ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " är inte ansluten"],
   "62ded9fcbceb5b7b": [["name"], " (gäst)"],
+  "12047c170c0667e5": "Incoming message",
+  "508e313cc87522f0": [["preview"], ". ", ["attachments"]],
+  "8d00fc415b4304ba": ["Summarizing. ", ["preview"]],
+  "07ba64a85b6659a0": "Collapse message.",
+  "ced060171976cfcf": "Expand to read the full summary or original message.",
+  "19a04743a0c051ad": "Expand to read the original message.",
+  "8bb63bb2ffc21feb": "Hide original message",
+  "775e7be94f3ceff2": "Show original message",
+  "99edf3e32ce768f4": "Hide original",
+  "5cd3ae630e2f8c9a": "Show original",
   "e89422a28c0fd585": "Det delade innehållet finns inte längre i inkorgen.",
   "b0a1dc7cdfcb3222": "Serverns stöd för bilagor läses fortfarande in.",
   "d8a3d4a23e206230": [
@@ -12797,11 +13286,18 @@
   "f7f2709e6c390635": "Kunde inte byta dator",
   "432b9348e3be0d06": "Servern kunde inte förbereda triage.",
   "d709f5b9ca38b7d9": "Skickar…",
+  "a94f4f487f873c7c": "Utkast",
+  "79e1c2414afe8ab5": "Skickas vid återanslutning",
   "55122b5dbc32e6d1": "Identifieringen av leverantörer misslyckades.",
   "346e42415ac6d374": "Tidigare utdata visas inte",
   "fcbb0fb807f28ffe": "Visa leverantörskonto",
   "ee1504893044fff8": "Maximera tråden",
   "97ef817cf428fd96": "Stäng tråden",
+  "e7de49df44a55333": "Kasta",
+  "2901319785f41e37": ["Kasta ", ["title"]],
+  "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
+  "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
+  "b0ee53f27b5d15c8": ["Ny tråd på ", ["branch"]],
   "d6b473a058bd2034": [
     [
       "count",
@@ -12838,43 +13334,28 @@
   ],
   "212c7a5ff1b4dcb4": "Fäller ihop de klara trådarna.",
   "09c38219cc596953": "Fäller ut de klara trådarna.",
-  "e7de49df44a55333": "Kasta",
+  "edd144ee5929d2fc": [["action"], " (disable persistence first)"],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
+  "64be0eb1323e1e16": "Retry",
+  "d5a370c1b2c7f1f9": "Keep worktree",
+  "212acd0557abc175": "Stop all previews & processes",
+  "33db9717f03232b4": "Oläst",
+  "12baf3bb9e05b579": "Action",
   "4eee0e126aaba815": "Stäng aviseringen Väckt",
-  "2901319785f41e37": ["Kasta ", ["title"]],
-  "6ca37631ec036fbf": "Öppnar utkastet i inmatningsfältet för ny uppgift. Svep åt vänster för att kasta.",
-  "2e185af8a72e4ed3": "Skickas när miljön återansluter. Öppnar uppgiften för redigering. Svep åt vänster för att ta bort.",
-  "acc03b4574ee55a1": "Väntar",
-  "8006e6f0f5eca085": ["Öppna ärende ", ["key"]],
-  "aa39617918698ec0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " länkat ärende"],
-        "other": [["count"], " länkade ärenden"]
-      }
-    ]
-  ],
-  "44cce1ae2a0c6181": "Ordna trådar…",
-  "76381aba1fa60acd": "Försök kopiera tråden igen.",
-  "3f2c947ba5cd21d9": "Öppnar tråden. Svep åt vänster för att arkivera.",
-  "efa198520bc8e843": "Öppnar tråden. Svep åt vänster för arkiverings- och snooze-åtgärder.",
-  "5d62b7e79f946033": "Öppnar tråden. Svep åt vänster för att väcka.",
-  "3f8eed427c97803b": "Öppnar tråden. Svep åt vänster för väcknings- och snooze-åtgärder.",
-  "3d487b1b50bfa8ae": "Öppnar tråden. Svep åt vänster för att markera som ej klar.",
-  "2dbe79234d049223": "Öppnar tråden. Svep åt vänster för att markera som ej klar eller snooza.",
-  "612d4933262f05d8": "Öppnar tråden. Svep åt vänster för att markera som klar.",
-  "b24786c2d168ef2b": "Öppnar tråden. Svep åt vänster för att markera som klar eller snooza.",
-  "898d04352debc06e": "Öppnar tråden",
-  "a94f4f487f873c7c": "Utkast",
-  "79e1c2414afe8ab5": "Skickas vid återanslutning",
-  "b0ee53f27b5d15c8": ["Ny tråd på ", ["branch"]],
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "d80c94b6e3daa949": "Deleting",
+  "57d4035a581a2fbd": "Needs Approval",
+  "1fa6718f54a57470": "Awaiting Input",
+  "1906b580fc086ade": "Connecting",
+  "e8cf9530c4cbb6c4": "Error",
+  "6268469827bc3657": "Plan Ready",
   "e42976095384db57": [["label"], ", ", ["summary"]],
   "ae34c537dfc5679e": "Leverantörshanterad agent",
   "dcdf040dcbb09692": "Försök förbereda arbetsytan igen",
   "63023e9894d35df8": [["summary"], ": ", ["message"]],
   "7d74a624fd65f8a2": "Tryck länge för att kopiera.",
-  "8657b4fbc05cc08e": "Verifiera Google-konto",
   "5bc8a1e94c73fec7": [["preview"], ", verktygsanropet misslyckades"],
   "8c619cae0c6c6a08": [["preview"], ", inloggad"],
   "366f45c9a43941f7": "Öppnar agentens tråd. Tryck länge för att kopiera.",
@@ -12914,6 +13395,10 @@
   "b93a0fc300745519": "Det gick inte att synkronisera meddelanden",
   "31bba4f1e8eedc76": "Synkroniserar meddelanden…",
   "df4264a13829e7f0": "Läser in meddelanden…",
+  "61d3c10d2c2bef65": "The host home directory is unknown. Ask for an absolute file link.",
+  "d42b839c78dce066": "The workspace is unavailable, so this relative file link cannot be resolved.",
+  "c9be47a5382f01c5": "Archive (update server first)",
+  "097bc150a0c768a0": "Dismiss archive failure",
   "ed12ae36a17a12b7": [
     [
       "count",
@@ -12927,6 +13412,60 @@
   "c28d4acb59f3bc45": "meddelanden köade för att skickas",
   "c222cb94d9e147e5": "genererar om titeln",
   "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
+  "9ae6e7372c6272c1": "Type at least two characters to search more threads.",
+  "226ffa3a8205dbce": "Some environments could not be searched. Results may be incomplete.",
+  "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
+  "ffde9f28db3a5bd9": "Thread unavailable. Long-press for worktree recovery actions",
+  "f66a00c4f290d183": "Persistent thread. Long-press to disable persistence",
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
+  "f8dece01a9ee9858": "This failed archive changed. Review the conversation before retrying it.",
+  "19111dd784d328e6": "This failed archive changed. Review the conversation before dismissing it.",
+  "0b428c85a684f98a": "Could not update persistent thread",
+  "55521f2600d7ae59": "The persistent thread could not be updated.",
+  "171d2709f350ac24": "Could not stop all previews and processes",
+  "8c4b27c0f7d64f49": "The previews and processes could not be stopped.",
+  "8da87104721a1055": "Could not retry worktree cleanup",
+  "e397910fc962d72b": "The worktree cleanup could not be retried.",
+  "706a89993f8b8654": "Keep worktree?",
+  "9de34938feef3f95": [
+    ["product"],
+    " will stop trying to remove this worktree. You can remove it manually later."
+  ],
+  "98c9441264655863": "Cancel",
+  "69919bdf2472ecf7": "Could not keep worktree",
+  "2f22cc3b8b7ffbf5": "The worktree cleanup could not be dismissed.",
+  "44cce1ae2a0c6181": "Ordna trådar…",
+  "da1ec0dce02afe42": ["Cancel ", ["actionName"]],
+  "76381aba1fa60acd": "Försök kopiera tråden igen.",
+  "acc03b4574ee55a1": "Väntar",
+  "8006e6f0f5eca085": ["Öppna ärende ", ["key"]],
+  "aa39617918698ec0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " länkat ärende"],
+        "other": [["count"], " länkade ärenden"]
+      }
+    ]
+  ],
+  "3f2c947ba5cd21d9": "Öppnar tråden. Svep åt vänster för att arkivera.",
+  "efa198520bc8e843": "Öppnar tråden. Svep åt vänster för arkiverings- och snooze-åtgärder.",
+  "5d62b7e79f946033": "Öppnar tråden. Svep åt vänster för att väcka.",
+  "3f8eed427c97803b": "Öppnar tråden. Svep åt vänster för väcknings- och snooze-åtgärder.",
+  "3d487b1b50bfa8ae": "Öppnar tråden. Svep åt vänster för att markera som ej klar.",
+  "2dbe79234d049223": "Öppnar tråden. Svep åt vänster för att markera som ej klar eller snooza.",
+  "612d4933262f05d8": "Öppnar tråden. Svep åt vänster för att markera som klar.",
+  "b24786c2d168ef2b": "Öppnar tråden. Svep åt vänster för att markera som klar eller snooza.",
+  "037d64439e9a3b26": ["Retry archive ", ["title"]],
+  "898d04352debc06e": "Öppnar tråden",
+  "1118a0e1ee025987": "Opens the thread. Swipe left for wake and retry archive actions.",
+  "e9ced256d3ed42bb": "Opens the thread. Swipe left for wake and archive actions.",
+  "792776d457271655": "Opens the thread. Swipe left for un-settle and retry archive actions.",
+  "58861367f0733a65": "Opens the thread. Swipe left for un-settle and archive actions.",
+  "292ec3e76251f750": "Opens the thread. Swipe left for settle and retry archive actions.",
+  "9c919e825dee407a": "Opens the thread. Swipe left for settle and archive actions.",
   "8354df41546ca2a0": [
     [
       "term",
@@ -12949,6 +13488,8 @@
       }
     ]
   ],
+  "83690272e2be1308": "Senaste användarmeddelandet",
+  "0cd2f28e806054ac": "Kopiera färdighet",
   "5661986afecc9e5e": "Omstyrning · väntar på att läsas",
   "270bc6ec122a3a2f": "Styr om väntar på att agenten läser den när det pågående kommandot är klart",
   "f79d0bbc0cdc88f6": "Styr om",
@@ -13217,6 +13758,30 @@
       "v": "v"
     }
   ],
+  "8de9bc82928420cc": "Thread tags on this device",
+  "cd5534e544f8db6c": "Tags button in thread header",
+  "c46a12e0dbb45c1a": "Add and remove this thread's tags from the header. Turning this off keeps tags.",
+  "c4e9525566df1c65": "Sidebar tag filter",
+  "7abf3853cc4190e9": "Filter threads by tag. A parent tag also shows its nested tags. Turning this off shows the full list and keeps tags.",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
+  "03b2c76d954826ef": "Thread tags",
+  "861a6e21a86d725d": "Filter by tag",
+  "aa2cef02fa5b9b59": "Search tags",
+  "c22b4549c50064c8": "Clear tag search",
+  "a05fca9b64b5028d": "Find or add a tag",
+  "2fc54e939a5b333f": "Find a tag",
+  "fc43bbcca0a8829f": ["Remove #", ["tag"]],
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "9f4df12005584ef5": "Loading tags…",
+  "c75e01e5485ac67b": "No matching tags.",
+  "64ad0290dcb34802": "No tags yet.",
+  "015376536340cb74": ["#", ["tag"], " and nested tags"],
+  "83272dc8934f2ce8": "Clear tag filter",
+  "96d29102aa9cd7c9": "Could not search every connection. Results may be incomplete.",
+  "6cb049118fad473a": "Finding threads…",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "76fb70f5a527746c": "No threads with this tag.",
+  "0329fab4b2274e62": "Could not load tags from every connection. This list may be incomplete.",
   "f86e230035fbc5eb": "Filtrera ärenden",
   "34bb3200495d37ad": "Filtrera pull requests",
   "51e4c77f8ed218f0": [
@@ -13277,8 +13842,39 @@
   "60edca873aeab5aa": "Databaserna håller fortfarande utrymme som frigjorts av historikrensning. Kör kommandot på varje dator för att återta det. Det startar om bakgrundstjänsten. Avsluta skrivbordsappen först om den är värd för miljön.",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["Ärendehanterare · ", ["environment"]],
+  "870be729cc9be853": "Automatic",
+  "e065e598dfb7657e": ["Use free local capacity, otherwise defer to ", ["host"], "."],
+  "db32e819087237f3": "Always local",
+  "39e0185db588f0b7": ["Wait for local capacity before running ", ["check"], "."],
+  "a2990d58695f45b2": [["host"], " only"],
+  "b41e47ad38022656": ["Skip local ", ["check"], " and use ", ["host"], " checks."],
+  "60976a57d38884ae": "Concurrent CI runs",
+  "a5450267001ff7fb": ["Automatic defers to ", ["host"], " when busy; explicit local runs wait."],
+  "ab371fa2305f581b": "Decrease concurrent CI runs",
+  "24af72129e3b7d1f": "Increase concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "8182458d005f36d2": "Packages checked in parallel within each run.",
+  "98f33975c9bb97c1": "Decrease packages checked at once",
+  "ddd972f1617c8512": "Increase packages checked at once",
+  "fdf1919f1eb9060f": [["language"], " compiler CPU limit"],
+  "ed11ced48296276f": ["Native ", ["language"], " compiler CPU parallelism within each run."],
+  "c921de065935ca89": ["Decrease ", ["language"], " compiler cpu limit"],
+  "5e7b0bfe0e3e660b": ["Increase ", ["language"], " compiler cpu limit"],
+  "0566f56b6f7edc7f": "Local CI",
+  "148e7cb56b96926d": [["check"], " mode · Mixed"],
+  "67338a185832a1cc": [["check"], " mode"],
+  "5e09008ff74eeec0": [["host"], " checks remain required to merge."],
+  "e1dc0285351926a4": "Mixed",
+  "ca5bb20635db76ca": "Background CI priority",
+  "06b873760f3b9c77": "Use a lower CPU priority to keep the app responsive. Applies to new runs.",
+  "f0c36ae5ffaf60e2": "Mixed",
+  "847cbb07a997ef38": "Inactive days before worktree dependency cleanup",
+  "6d59f02d3fac2774": "Enter 1 to 3650 days, then tap Save.",
+  "d95bbf535aff0286": "Save dependency retention days",
+  "f3287c4ed3bdb117": "Save",
   "3c6e7b02cb4c62de": "Prompt",
   "640ef61ba6165793": ["Ändra ordning på ", ["item"]],
+  "5517dfe58a4742e8": "Filter settings environments",
   "cad1b4daa85f3b10": "Filtrera miljöer och projekt i inställningar",
   "2cc08647bf57a097": [
     [
@@ -13300,6 +13896,12 @@
   "0c6a492b49c4667c": ["Hantera ", ["provider"]],
   "bd8c6798c25a4b73": ["Leverantörer för versionshantering · ", ["environment"]],
   "c73b6841a79e2e6d": ["Erbjud ", ["provider"], " när ett projekt läggs till eller publiceras"],
+  "0c15b603f1fb484a": "Minuter mellan städningar",
+  "d80dccf84ca5d18d": "Växla vad som städas",
+  "ecfa0c626256c2c2": "Städa beroenden och byggfiler vid en körning och resten vid nästa.",
+  "edd07be2019a0419": "Vänta på Time Machine",
+  "cfa956d91108181a": "Vänta med automatisk städning tills Time Machine har säkerhetskopierat klart.",
+  "9f4616b3c5b84414": "Automatisk städning",
   "7b43c9e41d7bb5eb": "Namn på ny gren",
   "795d309da3ee9571": "Basgren för worktree",
   "f85f86d550f7586e": "Grennamn för worktree",
@@ -13391,11 +13993,5 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
-  "206e7ded56e57bd0": "Sparat i Bilder",
-  "3ddbe29369a0f958": "Videon är för stor för att delas som fil",
-  "83eb023509d8d7e6": "Videor över 50 MB kan inte delas direkt. Spara den i Bilder i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
-  "9c628cb3fde9da73": "Videor över 50 MB kan inte delas direkt. Spara den på enheten i stället eller dela en tillfällig länk (mottagarna måste kunna nå den här servern).",
-  "c8e72948aaef7156": "Sparad",
-  "d7607321ec3bd1a8": "Spara"
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

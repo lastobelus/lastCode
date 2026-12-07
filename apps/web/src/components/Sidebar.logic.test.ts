@@ -260,7 +260,9 @@ describe("sidebar thread lineage helpers", () => {
       expect(
         filterSidebarV2VisibleThreads([owner, child, ordinaryChild], scope, new Set()),
       ).toEqual([child]);
-      expect(filterSidebarV2VisibleThreads([child, ordinaryChild], scope, new Set())).toEqual([child]);
+      expect(filterSidebarV2VisibleThreads([child, ordinaryChild], scope, new Set())).toEqual([
+        child,
+      ]);
       expect(
         filterSidebarV2VisibleThreads(
           [{ ...owner, archivedAt: null }, child, ordinaryChild],
@@ -760,6 +762,8 @@ describe("getFallbackThreadIdAfterDelete", () => {
           threads: [deleted, activeSibling, archivedSibling],
           deletedThreadId: deleted.id,
           sortOrder,
+          now: "2026-09-09T12:00:00.000Z",
+          delegatedUnderParent: new Set(),
         }),
       ).toBe(activeSibling.id);
       expect(
@@ -767,6 +771,8 @@ describe("getFallbackThreadIdAfterDelete", () => {
           threads: [deleted, archivedSibling],
           deletedThreadId: deleted.id,
           sortOrder,
+          now: "2026-09-09T12:00:00.000Z",
+          delegatedUnderParent: new Set(),
         }),
       ).toBeNull();
     },

@@ -369,8 +369,8 @@ export function findHighlightedCommandPaletteItem(
 }
 
 export function enumerateCommandPaletteItems(
-  items: ReadonlyArray<CommandPaletteActionItem>,
-): CommandPaletteActionItem[] {
+  items: ReadonlyArray<CommandPaletteActionItem | CommandPaletteSubmenuItem>,
+): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
   return items.map((item, index) => {
     const shortcutCommand = THREAD_JUMP_KEYBINDING_COMMANDS[index];
     if (shortcutCommand) return { ...item, shortcutCommand };
@@ -484,11 +484,19 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
     runThread: (thread: TThread) => Promise<void>;
     /** Makes the environment searchable; pass it only with two or more environments. */
     environmentLabelOf?: (thread: TThread) => string | null;
+    isThreadListed?: (thread: TThread) => boolean;
   },
   resolve: MessageResolver = m,
 ): CommandPaletteActionItem[] {
   // Callers order these: recents by last use, search results by rank.
-  const visibleThreads = filterSearchableThreads(input.threads);
+  const visibleThreads = input.isThreadListed
+    ? input.threads.filter(
+        (thread) =>
+          thread.archivedAt === null &&
+          thread.handoff?.state !== "departed" &&
+          input.isThreadListed?.(thread) === true,
+      )
+    : filterSearchableThreads(input.threads);
 
   return visibleThreads.map((thread) => {
     const project = input.projectByKey.get(`${thread.environmentId}:${thread.projectId}`);

@@ -1,10 +1,41 @@
 import { page, userEvent } from "vite-plus/test/browser";
-import { expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
 
 import { render } from "../../../test/render";
-import { SidebarProvider, SidebarTrigger } from "./sidebar";
+import { Sidebar, SidebarProvider, SidebarRail, SidebarTrigger } from "./sidebar";
+
+describe("Sidebar", () => {
+  it("scrolls the mounted sidebar content when wheeling over its resize rail", async () => {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <SidebarProvider defaultOpen>
+        <Sidebar>
+          <div data-slot="scroll-area-viewport" style={{ height: 100, overflowY: "auto" }}>
+            <div data-sidebar="content" style={{ height: 1200 }} />
+          </div>
+          <SidebarRail />
+        </Sidebar>
+      </SidebarProvider>,
+      { router: false /* no routes involved */ },
+    );
+    const rail = screen.container.querySelector<HTMLElement>('[data-sidebar="rail"]')!;
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    )!;
+    const event = new WheelEvent("wheel", {
+      cancelable: true,
+      deltaY: 120,
+      clientY: viewport.getBoundingClientRect().top + 50,
+    });
+
+    rail.dispatchEvent(event);
+
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(viewport.scrollTop).toBe(120));
+  });
+});
 
 it("restores collapsed and expanded desktop state after remounting", async () => {
   await page.viewport(1280, 800);

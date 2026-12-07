@@ -1,0 +1,65 @@
+import { describe, expect, it } from "@effect/vitest";
+import { CommandId, type Project, ProjectId } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+
+import type { ProjectDeleteInput } from "./ProjectService.ts";
+import { mutateProjectWithClone } from "./ProjectMutation.ts";
+
+const projectId = ProjectId.make("project-1");
+const deletedProject: Project = {
+  id: projectId,
+  title: "kh-frontend",
+  workspaceRoot: "/workspace/kh-frontend",
+  repositoryIdentity: null,
+  faviconPath: null,
+  defaultModelSelection: null,
+  defaultThreadEnvMode: null,
+  autoPull: false,
+  projectIcon: null,
+  scripts: [],
+  createdAt: "2026-01-01T00:00:00.000Z",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  deletedAt: "2026-01-01T00:00:00.000Z",
+};
+
+describe("mutateProjectWithClone", () => {
+  it.effect("discards the clone record even when the caller disconnects mid-delete", () =>
+    Effect.gen(function* () {
+      const committed = yield* Deferred.make<void>();
+      const continueAfterCommit = yield* Deferred.make<void>();
+      const discarded: Array<ProjectId> = [];
+      const discardedBeforeSettingsCleanup: Array<ProjectId> = [];
+      const projects = {
+        create: () => Effect.die("unused"),
+        update: () => Effect.die("unused"),
+        reconcileScripts: () => Effect.die("unused"),
+        delete: (_input: ProjectDeleteInput, onCommitted = Effect.void) =>
+          Deferred.succeed(committed, undefined).pipe(
+            Effect.andThen(Deferred.await(continueAfterCommit)),
+            Effect.andThen(onCommitted),
+            Effect.tap(() => Effect.sync(() => discardedBeforeSettingsCleanup.push(...discarded))),
+            Effect.as(deletedProject),
+          ),
+      };
+      const clones = {
+        discard: (id: ProjectId) => Effect.sync(() => void discarded.push(id)),
+      };
+
+      const request = yield* mutateProjectWithClone(projects, clones, {
+        type: "project.delete",
+        commandId: CommandId.make("command-1"),
+        projectId,
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(committed);
+      // Delivered synchronously so it lands before the delete can finish.
+      request.interruptUnsafe();
+      yield* Deferred.succeed(continueAfterCommit, undefined);
+      yield* Fiber.await(request);
+
+      expect(discarded).toEqual([projectId]);
+      expect(discardedBeforeSettingsCleanup).toEqual([projectId]);
+    }),
+  );
+});

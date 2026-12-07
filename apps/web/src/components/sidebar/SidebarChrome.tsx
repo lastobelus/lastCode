@@ -1,3 +1,4 @@
+import { TagFilterButton } from "../../lastcode/thread-tags/TagFilterButton";
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -16,7 +17,7 @@ import {
 import { primaryServerKeybindingsAtom } from "../../state/server";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
-import { T3Wordmark } from "../T3Wordmark";
+import { LastCodeWordmark } from "../branding/LastCodeWordmark";
 import {
   resolveEnvironmentIdentificationPillLabel,
   resolveSidebarStageBackdropVariant,
@@ -40,6 +41,8 @@ import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarModeToggle } from "./SidebarModeToggle";
+import { EnvironmentPauseControl } from "./EnvironmentPauseControl";
+import { SidebarBrandCheckpoint } from "./SidebarBrandCheckpoint";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
@@ -79,8 +82,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         />
         <SidebarModeToggle onBackdrop={backdropVariant !== null} />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
-        <div className="flex shrink-0 items-center gap-1">
+      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden">
+        <div className="flex h-full shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
             <div className="hidden items-center md:flex">
@@ -97,6 +100,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      <TagFilterButton onBackdrop={backdropVariant !== null} />
+      <EnvironmentPauseControl onBackdrop={backdropVariant !== null} />
     </div>
   );
 });
@@ -121,7 +126,7 @@ export function SidebarBrandWidthProbe({
       ref={observeWidth}
     >
       <div className="ml-[calc(var(--workspace-controls-left)+2*var(--workspace-titlebar-control-size)+var(--workspace-titlebar-control-gap))] flex gap-1">
-        <SidebarBrandMark onBackdrop={false} />
+        <LastCodeWordmark onBackdrop={false} />
         {isElectron ? <div className="w-[calc(2*var(--workspace-titlebar-control-size))]" /> : null}
       </div>
     </div>
@@ -175,33 +180,19 @@ function HistoryNavigationButton({
 function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
-    <Link
-      aria-label={gt`T3 Code home`}
-      className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
-        onBackdrop ? "text-white" : "text-foreground",
-      )}
-      to="/"
-    >
-      <SidebarBrandMark onBackdrop={onBackdrop} />
-    </Link>
-  );
-}
-
-function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
-  return (
-    <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
-      <span
+    <div className="relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden shrink-0 has-[button]:self-end md:block">
+      <Link
+        aria-label={gt`T3 Code home`}
         className={cn(
-          "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
-          onBackdrop ? "text-white/70" : "text-muted-foreground",
+          "flex h-7 items-center rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset",
+          onBackdrop ? "text-white" : "text-foreground",
         )}
+        to="/"
       >
-        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product wordmark */}
-        {"Code"}
-      </span>
-    </span>
+        <LastCodeWordmark onBackdrop={onBackdrop} />
+      </Link>
+      <SidebarBrandCheckpoint onBackdrop={onBackdrop} />
+    </div>
   );
 }
 

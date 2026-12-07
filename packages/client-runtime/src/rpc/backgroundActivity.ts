@@ -15,10 +15,13 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
+  currentSession,
   EnvironmentRpcSubscriptionObserver,
   type EnvironmentRpcSubscriptionObservation,
   request,
+  requestInSession,
 } from "./client.ts";
+import { makeOwnerActivityCollection } from "./ownerActivityCollection.ts";
 
 const REPORT_INTERVAL_MS = 25_000;
 // Shorter than the interval, so a report that never settles cannot hold up the next one.
@@ -80,6 +83,8 @@ export function makeBackgroundActivity<R>(options: {
   readonly clientKind: ClientActivityReportInput["clientKind"];
   readonly clientId: Effect.Effect<string, never, R>;
   readonly appState: AppStateSource;
+  readonly instanceId?: string;
+  readonly onInteraction?: (listener: () => void) => () => void;
 }) {
   interface RetainedScope {
     readonly environmentId: EnvironmentId;
@@ -150,36 +155,102 @@ export function makeBackgroundActivity<R>(options: {
       // next foreground, and hosts would keep treating this device as visible until its lease ends.
       const backgroundReports = yield* Queue.sliding<void>(1);
       let appState = options.appState.current();
+      const clock = yield* Clock.Clock;
+      const collection = makeOwnerActivityCollection();
+      let interactionSequence = 0;
+      let lastInteractionAtMs: number | undefined;
+      let closedForegroundIntervals = 0;
+      const acknowledgedIntervals = new Map<EnvironmentId, { generation: number; count: number }>();
 
       const report = Effect.gen(function* () {
         const entries = yield* SubscriptionRef.get(registry.entries);
         if (entries.size === 0) return;
         const clientId = yield* getClientId;
-        const observedAtMs = yield* Clock.currentTimeMillis;
-        const foreground = isForeground(appState);
+        const activityInput = (environmentId: EnvironmentId): ClientActivityReportInput => {
+          const foreground = isForeground(appState);
+          return {
+            environmentId,
+            clientId,
+            clientKind: options.clientKind,
+            visible: foreground,
+            focused: foreground,
+            recentlyInteracted: foreground,
+            appState: normalizeAppState(appState),
+            scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId)],
+            ttlMs: LEASE_TTL_MS,
+            observedAt: DateTime.makeUnsafe(clock.currentTimeMillisUnsafe()),
+          };
+        };
+        const instanceId = options.instanceId;
         yield* Effect.forEach(
           entries.keys(),
-          (environmentId) =>
-            registry
-              .run(
-                environmentId,
-                request(WS_METHODS.serverReportClientActivity, {
-                  environmentId: environmentId as EnvironmentId,
-                  clientId,
-                  clientKind: options.clientKind,
-                  visible: foreground,
-                  focused: foreground,
-                  recentlyInteracted: foreground,
-                  appState: normalizeAppState(appState),
-                  scopes: [...BASELINE_SCOPES, ...retainedScopes(environmentId as EnvironmentId)],
-                  ttlMs: LEASE_TTL_MS,
-                  observedAt: DateTime.makeUnsafe(observedAtMs),
-                }),
-              )
-              // Not `ignore`: tearing down an environment mid-request interrupts its report,
-              // and an interrupt leaking out here would end the reporting loop for good.
-              // The timeout covers a live connection that never answers, which would stall it.
-              .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause),
+          (id) => {
+            const environmentId = id as EnvironmentId;
+            return (
+              registry
+                .run(
+                  environmentId,
+                  instanceId === undefined
+                    ? request(WS_METHODS.serverReportClientActivity, activityInput(environmentId))
+                    : Effect.gen(function* () {
+                        const session = yield* currentSession();
+                        const marker = yield* collection.marker(
+                          environmentId,
+                          session,
+                          requestInSession(
+                            session,
+                            WS_METHODS.serverGetOwnerActivityCollection,
+                            {},
+                          ),
+                          () => interactionSequence,
+                        );
+                        const input = activityInput(environmentId);
+                        const count = closedForegroundIntervals;
+                        const prior = acknowledgedIntervals.get(environmentId);
+                        if (marker && prior?.generation !== marker.generation) {
+                          acknowledgedIntervals.set(environmentId, {
+                            generation: marker.generation,
+                            count,
+                          });
+                        }
+                        const unreportedGap =
+                          !input.visible &&
+                          prior !== undefined &&
+                          prior.generation === marker?.generation &&
+                          prior.count < count;
+                        yield* requestInSession(session, WS_METHODS.serverReportClientActivity, {
+                          ...input,
+                          ...(marker
+                            ? {
+                                // Some native input, including terminal keystrokes, bypasses the listener.
+                                ownerActivity: {
+                                  instanceId,
+                                  ...marker,
+                                  coverageUnknown: true,
+                                  ...(unreportedGap ? { coverageUnknownWhileHidden: true } : {}),
+                                },
+                              }
+                            : {}),
+                        });
+                        const latest = acknowledgedIntervals.get(environmentId);
+                        if (
+                          marker &&
+                          latest?.generation === marker.generation &&
+                          latest.count < count
+                        ) {
+                          acknowledgedIntervals.set(environmentId, {
+                            generation: marker.generation,
+                            count,
+                          });
+                        }
+                      }),
+                )
+                // Not `ignore`: tearing down an environment mid-request interrupts its report,
+                // and an interrupt leaking out here would end the reporting loop for good.
+                // The timeout covers a live connection that never answers, which would stall it.
+                .pipe(Effect.timeout(`${REPORT_TIMEOUT_MS} millis`), Effect.ignoreCause)
+            );
+          },
           { concurrency: "unbounded", discard: true },
         );
       }).pipe(Effect.withSpan("client.backgroundActivity.report"));
@@ -187,11 +258,24 @@ export function makeBackgroundActivity<R>(options: {
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const removeScopeListener = onRetainedScopesChange(requestReport);
+          const removeInteractionListener = options.onInteraction?.(() => {
+            if (!isForeground(appState)) return;
+            const now = clock.currentTimeMillisUnsafe();
+            const wasIdle =
+              lastInteractionAtMs === undefined ||
+              now < lastInteractionAtMs ||
+              now - lastInteractionAtMs > LEASE_TTL_MS;
+            lastInteractionAtMs = now;
+            interactionSequence += 1;
+            if (wasIdle) requestReport();
+          });
           const removeAppStateListener = options.appState.onChange((nextState) => {
-            const changed = isForeground(appState) !== isForeground(nextState);
+            const wasForeground = isForeground(appState);
+            const foreground = isForeground(nextState);
             appState = nextState;
-            if (!changed) return;
-            if (nextState === "background") {
+            if (wasForeground === foreground) return;
+            if (!foreground) {
+              closedForegroundIntervals += 1;
               Queue.offerUnsafe(backgroundReports, undefined);
             } else {
               requestReport();
@@ -199,6 +283,7 @@ export function makeBackgroundActivity<R>(options: {
           });
           return () => {
             removeScopeListener();
+            removeInteractionListener?.();
             removeAppStateListener();
           };
         }),

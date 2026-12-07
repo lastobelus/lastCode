@@ -4,7 +4,8 @@ import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
-  threadRuntimeCanArchive,
+  threadRuntimeBlocksMarkUnread,
+  threadRuntimeIsActive,
 } from "@t3tools/client-runtime/state/models";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import type {
@@ -1509,7 +1510,7 @@ function threadRowMenu(input: {
             id: "move-workspace",
             title: m(msg("Move to project…")),
             image: "folder",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
+            disabled: threadRuntimeBlocksMarkUnread(thread.runtime),
           },
         ]
       : []),
@@ -1519,7 +1520,7 @@ function threadRowMenu(input: {
             id: "continue-elsewhere",
             title: m(msg("Continue on another machine")),
             image: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
+            disabled: threadRuntimeBlocksMarkUnread(thread.runtime),
           },
         ]
       : []),
@@ -1591,7 +1592,7 @@ function threadRowMenu(input: {
           },
         ]
       : []),
-    ...(thread.latestRun?.completedAt != null && threadRuntimeCanArchive(thread.runtime)
+    ...(thread.latestRun?.completedAt != null && !threadRuntimeBlocksMarkUnread(thread.runtime)
       ? [{ id: "mark-unread", title: m(msg("Mark unread")), image: "envelope.badge" }]
       : []),
     ...(input.canTurnIntoProject
@@ -1600,7 +1601,7 @@ function threadRowMenu(input: {
             id: "turn-into-project",
             title: m(msg("Turn into project")),
             image: "folder.badge.plus",
-            disabled: !threadRuntimeCanArchive(thread.runtime),
+            disabled: threadRuntimeIsActive(thread.runtime),
           },
         ]
       : []),

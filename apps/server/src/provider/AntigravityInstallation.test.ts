@@ -19,6 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -648,6 +649,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // The runtime's own abort is a real process; Windows has no POSIX sh.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "explains that the linux-arm64 runtime needs 4 KiB pages when it aborts on a 16 KiB kernel",
+    () =>
+      Effect.gen(function* () {
+        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // Google's linux-arm64 build aborts like this on Asahi and Raspberry Pi 5 kernels.
+        // Read initialize before aborting so the fixture exercises exit handling, not a broken pipe.
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          String(command.command).endsWith(executableName)
+            ? realSpawner.spawn(
+                ChildProcess.make(
+                  "sh",
+                  [
+                    "-c",
+                    "IFS= read -r request; echo 'F1111 11:50:12.383176 page-size.cc:19] Check failed: sysconf(_SC_PAGE_SIZE) == kPageSize (16384 vs. 4096) Compile-time page size does not match runtime page size' >&2; kill -ABRT $$",
+                  ],
+                  { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+                ),
+              )
+            : realSpawner.spawn(command),
+        );
+        const { installation } = yield* makeHarness({
+          arch: "arm64",
+          useDefaultValidation: true,
+          spawner,
+        });
+        yield* installation.start;
+        const state = yield* terminalState(installation);
+        expect(state.phase).toBe("failed");
+        expect(state.message).toMatch(/4 KiB memory pages/i);
+      }).pipe(TestClock.withLive),
+  );
+
   it.effect.each(["downloaded", "existing", "concurrent"] as const)(
     "reports a verification timeout for a %s runtime without changing the active release",
     (source) =>
@@ -888,8 +924,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           source: "managed",
           version: previousVersion,
         });
+        const canonicalExternalExecutable = yield* fs.realPath(externalExecutable);
         expect(yield* installation.resolve(externalExecutable)).toMatchObject({
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
           source: "override",
           managedVersionDirectory: null,
         });
@@ -908,7 +945,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.remove();
         expect(yield* installation.resolve()).toMatchObject({
           source: "path",
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
         });
         const isolated = yield* makeHarness({ baseDir });
         expect(yield* isolated.installation.resolve().pipe(Effect.flip)).toMatchObject({
@@ -918,11 +955,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           yield* isolated.installation.resolve(undefined, { PATH: externalDirectory }),
         ).toMatchObject({
           source: "path",
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
         });
         expect(
           yield* isolated.installation.resolve("agy", { PATH: externalDirectory }),
-        ).toMatchObject({ source: "override", executablePath: externalExecutable });
+        ).toMatchObject({ source: "override", executablePath: canonicalExternalExecutable });
+
+        const nonExecutableDirectory = path.join(baseDir, "non-executable");
+        yield* fs.makeDirectory(nonExecutableDirectory);
+        yield* fs.writeFileString(path.join(nonExecutableDirectory, "agy"), "not executable", {
+          mode: 0o644,
+        });
+        const shadowedPath = { PATH: `${nonExecutableDirectory}:${externalDirectory}` };
+        expect(yield* isolated.installation.resolve(undefined, shadowedPath)).toMatchObject({
+          source: "path",
+          executablePath: canonicalExternalExecutable,
+        });
+        expect(yield* isolated.installation.resolve("agy", shadowedPath)).toMatchObject({
+          source: "override",
+          executablePath: canonicalExternalExecutable,
+        });
       }),
   );
 
