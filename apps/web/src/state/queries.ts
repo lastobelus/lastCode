@@ -127,6 +127,21 @@ interface ThreadSearchView {
   readonly mentionsTruncated?: boolean;
 }
 
+function threadSearchAnswer(query: string | null, result: ThreadSearchResultsState) {
+  if (query === null) return { ready: null, failed: false };
+  // What fast environments returned shows without waiting for a slow one;
+  // callers keep shown rows in place with `nextShownOrder`.
+  const hasAnswer =
+    !result.isLoading ||
+    result.matches.length > 0 ||
+    result.rows.length > 0 ||
+    (result.mentionCandidates?.length ?? 0) > 0;
+  return {
+    ready: hasAnswer ? { query, matches: result.matches } : null,
+    failed: !result.isLoading && result.failed,
+  };
+}
+
 function useVisibleThreadSearch(
   query: string | null,
   ready: SettledThreadSearch | null,
@@ -239,17 +254,7 @@ export function useThreadSearch(
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
-  const failed = settledQuery !== null && !result.isLoading && result.failed;
-  // What fast environments returned shows without waiting for a slow one;
-  // callers keep shown rows in place with `nextShownOrder`.
-  const ready =
-    settledQuery !== null &&
-    (!result.isLoading ||
-      result.matches.length > 0 ||
-      result.rows.length > 0 ||
-      (result.mentionCandidates?.length ?? 0) > 0)
-      ? { query: settledQuery, matches: result.matches }
-      : null;
+  const { ready, failed } = threadSearchAnswer(settledQuery, result);
   const visible = useVisibleThreadSearch(canSearch ? normalizedQuery : null, ready);
   const shownKey =
     scope.mode === "thread-mention" || visible.query === "" ? null : searchKeyOf(visible.query);
