@@ -637,11 +637,12 @@ function parsedLinkSource(markdown: string) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
+    const hasSourceOffsets = start !== undefined && end !== undefined;
     if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
-      if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
+      if (hasSourceOffsets) skippedRanges?.push({ start, end });
       continue;
     }
-    if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
+    if (node.type === "html" && skippedRanges && hasSourceOffsets) {
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       findSpanEnd ??= createCodeSpanFinder(text);
       // Keep document offsets while limiting the scan to the end of this block.
