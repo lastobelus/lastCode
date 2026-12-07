@@ -418,6 +418,29 @@ function areProjectPathSearchTargetsEqual(
   );
 }
 
+function projectPathSearchRequest(
+  target: ProjectPathSearchTarget,
+  limit: number,
+  allowEmptyQuery: boolean,
+) {
+  const { environmentId, cwd, query, kind, imageOnly } = target;
+  const hasLocation = environmentId !== null && cwd !== null;
+  if (!hasLocation || query === null) return null;
+  if (!allowEmptyQuery && query.length === 0) return null;
+
+  const filters = {
+    ...(kind ? { kind } : {}),
+    ...(imageOnly ? { imageOnly: true } : {}),
+  };
+  return {
+    target: {
+      environmentId,
+      input: { cwd, query: query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""), limit, ...filters },
+    },
+    sourceKey: JSON.stringify([environmentId, cwd, filters]),
+  };
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -435,37 +458,14 @@ export function useProjectPathSearch(
   const debouncedTarget = useDebouncedValue(normalizedTarget, PROJECT_PATH_SEARCH_DEBOUNCE_MS);
   const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
   const { canReadFiles } = fileAccess;
-  const searchTarget =
-    debouncedTarget.environmentId !== null &&
-    debouncedTarget.cwd !== null &&
-    debouncedTarget.query !== null &&
-    (allowEmptyQuery || debouncedTarget.query.length > 0)
-      ? {
-          environmentId: debouncedTarget.environmentId,
-          input: {
-            cwd: debouncedTarget.cwd,
-            query: debouncedTarget.query.slice(0, 256).replace(/[\uD800-\uDBFF]$/, ""),
-            limit,
-            ...(debouncedTarget.kind ? { kind: debouncedTarget.kind } : {}),
-            ...(debouncedTarget.imageOnly ? { imageOnly: true } : {}),
-          },
-        }
-      : null;
+  const request = projectPathSearchRequest(debouncedTarget, limit, allowEmptyQuery);
   const result = useEnvironmentQuery(
-    canReadFiles && searchTarget !== null ? projectEnvironment.searchEntries(searchTarget) : null,
+    canReadFiles && request !== null ? projectEnvironment.searchEntries(request.target) : null,
     resolve,
   );
-  const hasTarget = searchTarget !== null;
-  // A new query keeps showing the last entries from the same folder until its answer arrives.
-  const sourceKey =
-    searchTarget === null
-      ? null
-      : JSON.stringify([
-          searchTarget.environmentId,
-          searchTarget.input.cwd,
-          debouncedTarget.kind ?? null,
-          debouncedTarget.imageOnly === true,
-        ]);
+  const hasTarget = request !== null;
+  // Keep the last entries until the new query answers if the folder and filters still match.
+  const sourceKey = request?.sourceKey ?? null;
   const [settled, setSettled] = useState<{
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
