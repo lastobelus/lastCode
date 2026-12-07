@@ -20,6 +20,18 @@ describe("splitMarkdownDetails", () => {
     ]);
   });
 
+  it("keeps nested folds in the body and honours the open attribute", () => {
+    const markdown =
+      "<details open>\n<summary>Outer &amp; <code>more</code> &copy;</summary>\n\n<details>\n<summary>Inner</summary>\n\nx\n\n</details>\n\n</details>";
+    const [fold] = splitMarkdownDetails(markdown);
+    expect(fold).toMatchObject({ kind: "details", summary: "Outer & more ©", open: true });
+    expect(fold?.kind === "details" && splitMarkdownDetails(fold.body)).toMatchObject([
+      { kind: "markdown" },
+      { kind: "details", summary: "Inner", body: "\n\nx\n\n" },
+      { kind: "markdown" },
+    ]);
+  });
+
   it("leaves folds in code and inline tags as markdown", () => {
     for (const markdown of [
       "```html\n<details>\n<summary>Code</summary>\n</details>\n```",

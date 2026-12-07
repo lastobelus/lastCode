@@ -4,12 +4,15 @@ import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   type Project,
   ProjectId,
   type ProjectTrackedFolder,
+  type ServerSettings as ServerSettingsValue,
   ProviderInstanceId,
   ServerSettingsError,
 } from "@t3tools/contracts";
@@ -865,4 +868,49 @@ it.effect("serializes two projects claiming the same workspace root", () =>
     assert.equal((yield* Fiber.join(first)).id, "project:race:first");
     assert.equal((yield* Fiber.join(second))._tag, "ProjectConflictError");
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
+it.effect("project deletion removes its override and repairs settings on receipt replay", () =>
+  Effect.gen(function* () {
+    const deletedId = ProjectId.make("deleted-grant-project");
+    const activeId = ProjectId.make("active-grant-project");
+    const initial = {
+      ...DEFAULT_SERVER_SETTINGS,
+      enableAgentDeviceAccess: false,
+      projectSettingsOverrides: {
+        [deletedId]: { enableAgentDeviceAccess: true },
+        [activeId]: { enableAgentDeviceAccess: true },
+      },
+    };
+    const current = yield* Ref.make<ServerSettingsValue>(initial);
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ServerSettings.ServerSettingsService, {
+        ...settings,
+        getSettings: Ref.get(current),
+        updateSettings: (patch) =>
+          Ref.updateAndGet(current, (value) => applyServerSettingsPatch(value, patch)),
+      }),
+    );
+    yield* service.create({
+      commandId: CommandId.make("grant-project-create"),
+      projectId: deletedId,
+      title: "Deleted grant",
+      workspaceRoot: "/work/deleted-grant",
+    });
+    const input = { commandId: CommandId.make("grant-project-delete"), projectId: deletedId };
+    yield* service.delete(input);
+    assert.isUndefined((yield* Ref.get(current)).projectSettingsOverrides[deletedId]);
+    assert.deepEqual(
+      (yield* Ref.get(current)).projectSettingsOverrides[activeId],
+      initial.projectSettingsOverrides[activeId],
+    );
+    yield* Ref.set(current, initial);
+    yield* service.delete(input);
+    assert.isUndefined((yield* Ref.get(current)).projectSettingsOverrides[deletedId]);
+    assert.deepEqual(
+      (yield* Ref.get(current)).projectSettingsOverrides[activeId],
+      initial.projectSettingsOverrides[activeId],
+    );
+  }).pipe(Effect.provide(layerProjectServiceDependencies), Effect.scoped),
 );
