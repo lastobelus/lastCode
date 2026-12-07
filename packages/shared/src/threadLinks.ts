@@ -758,6 +758,16 @@ function createSkippedRangeCursor(ranges: readonly SourceRange[]) {
   };
 }
 
+function readThreadLinkLabel(
+  markdown: string,
+  match: RegExpExecArray,
+  parsed: ComplexLabelLink | undefined,
+) {
+  if (parsed) return parsed.label;
+  const label = match.groups?.label;
+  return label && markdown.slice(match.index + 1, match.index + 1 + label.length);
+}
+
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
@@ -793,11 +803,8 @@ export function replaceThreadLinks(
     const parsed = links.get(match.index);
     const href = consumeThreadLinkHref(markdown, pattern, match, parsed);
     const link = href === undefined ? null : parseThreadLinkHref(href);
-    const flatLabel = match.groups?.label;
-    const label =
-      parsed?.label ??
-      (flatLabel && markdown.slice(match.index + 1, match.index + 1 + flatLabel.length));
-    const rewritten = link === null ? undefined : replace(link, label);
+    if (link === null) continue;
+    const rewritten = replace(link, readThreadLinkLabel(markdown, match, parsed));
     if (rewritten === undefined) continue;
     result += markdown.slice(cursor, match.index) + rewritten;
     cursor = pattern.lastIndex;
