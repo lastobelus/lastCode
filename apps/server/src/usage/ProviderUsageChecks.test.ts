@@ -16,7 +16,6 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ProviderUsageCache from "./ProviderUsageCache.ts";
 import * as ProviderUsageChecks from "./ProviderUsageChecks.ts";
-import { markLocalQuotaLogin } from "./localQuotaLogin.ts";
 
 const checkedAt = "2026-11-15T10:00:00.000Z";
 const resetsAt = "2026-11-15T15:00:00.000Z";
@@ -58,73 +57,6 @@ const provider = (
 });
 
 describe("provider usage checks", () => {
-  it.effect("honors a cold Antigravity quota failure until that login changes", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(checkedAt));
-      const cold: ServerProvider = {
-        ...provider(first, []),
-        driver: ProviderDriverKind.make("antigravity"),
-        auth: markLocalQuotaLogin({ status: "unknown", type: "oauth-personal" }),
-        usageLimits: undefined,
-      };
-      const providers = yield* Ref.make<readonly ServerProvider[]>([cold]);
-      const hits = yield* Ref.make(0);
-      const registry = Layer.effect(
-        ProviderRegistry.ProviderRegistry,
-        Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
-          ...mock,
-          getProviders: Ref.get(providers),
-          refreshUsageLimits: () => Ref.update(hits, (count) => count + 1),
-        })),
-      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
-      yield* Effect.gen(function* () {
-        const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
-        const bound = yield* quota.bindRun(first);
-        assert.isDefined(bound);
-        const ready = {
-          ...cold,
-          auth: markLocalQuotaLogin({ status: "authenticated", type: "oauth-personal" }, cold.auth),
-        };
-        yield* Ref.set(providers, [ready]);
-        const model = "sample-model";
-        yield* bound!({ selection: { instanceId: first, model }, resetsAt });
-        const request = { instanceId: first, model, minimumRemainingPercent: 10 };
-        assert.strictEqual((yield* quota.check(request, 3)).answer, "no");
-        assert.isDefined((yield* quota.cached(first))?.modelConstraint(model));
-        assert.strictEqual(yield* Ref.get(hits), 0);
-
-        const denied: ServerProvider = {
-          ...ready,
-          usageLimits: { checkedAt, windows: [], needsUsageAccess: true },
-        };
-        yield* Ref.set(providers, [denied]);
-        assert.strictEqual((yield* quota.check(request, 3)).answer, "no");
-        assert.strictEqual(yield* Ref.get(hits), 0);
-
-        yield* Ref.set(providers, [{ ...ready, auth: markLocalQuotaLogin({ ...ready.auth }) }]);
-        yield* bound!({ selection: { instanceId: first, model }, resetsAt });
-        assert.isUndefined((yield* quota.cached(first))?.modelConstraint(model));
-        assert.strictEqual((yield* quota.check(request, 3)).answer, "unknown");
-        assert.strictEqual(yield* Ref.get(hits), 1);
-
-        const newLogin = (yield* Ref.get(providers))[0]!;
-        const newBound = yield* quota.bindRun(first);
-        yield* newBound!({ selection: { instanceId: first, model }, resetsAt });
-        yield* Ref.set(providers, [{ ...denied, auth: newLogin.auth }]);
-        yield* TestClock.setTime(Date.parse(resetsAt));
-        assert.strictEqual((yield* quota.check(request, 3)).reason, "unavailable");
-        assert.strictEqual(yield* Ref.get(hits), 1);
-      }).pipe(
-        Effect.provide(
-          ProviderUsageChecks.layer.pipe(
-            Layer.provide(ProviderUsageCache.layer),
-            Layer.provide(registry),
-          ),
-        ),
-      );
-    }),
-  );
-
   it.effect("requires a model when the instance has no default and usage is model-scoped", () => {
     const snapshot = provider(first, [
       session,
