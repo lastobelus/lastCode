@@ -113,15 +113,15 @@ function codeSpanLines(markdown: string) {
       const continuedIndent = indent >= containerIndent ? containerIndent : 0;
       if (prefix[2] === undefined || indent - continuedIndent > 3) break;
       offset = LINE_PREFIX.lastIndex;
-      if (prefix[2] === ">") {
-        depth++;
-        listOffset = 0;
-        if (line[offset] === " " || line[offset] === "\t") offset++;
-      } else {
+      if (prefix[2] !== ">") {
         listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
         listIndents[depth] = listOffset;
         hasList = true;
+        continue;
       }
+      depth++;
+      listOffset = 0;
+      if (line[offset] === " " || line[offset] === "\t") offset++;
     }
     const content = line.slice(offset);
     const text = content.trimStart();
