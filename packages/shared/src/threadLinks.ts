@@ -696,6 +696,29 @@ function readParsedThreadDestination(destination: string, decoded: string) {
   return match?.groups?.customHref ? readDestination(source, match).href : match?.groups?.angleHref;
 }
 
+function consumeThreadLinkHref(
+  markdown: string,
+  pattern: RegExp,
+  match: RegExpExecArray,
+  parsed: ComplexLabelLink | undefined,
+) {
+  if (parsed) {
+    pattern.lastIndex = parsed.end;
+    return parsed.href;
+  }
+  const groups = match.groups;
+  if (!groups) return undefined;
+  if (groups.customHref) {
+    const destination = readDestination(markdown, match);
+    pattern.lastIndex = destination.end;
+    return destination.href;
+  }
+  if (groups.siteHref !== undefined) {
+    pattern.lastIndex = readDestination(markdown, match).end;
+  }
+  return groups.angleHref ?? groups.href ?? groups.autolink ?? groups.bare;
+}
+
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
@@ -733,13 +756,7 @@ export function replaceThreadLinks(
       continue;
     }
     const parsed = links.get(match.index);
-    let href =
-      match.groups?.angleHref ?? match.groups?.href ?? match.groups?.autolink ?? match.groups?.bare;
-    if (parsed) ({ href, end: pattern.lastIndex } = parsed);
-    else if (match.groups?.customHref)
-      ({ href, end: pattern.lastIndex } = readDestination(markdown, match));
-    else if (match.groups?.siteHref !== undefined)
-      pattern.lastIndex = readDestination(markdown, match).end;
+    const href = consumeThreadLinkHref(markdown, pattern, match, parsed);
     const link = href === undefined ? null : parseThreadLinkHref(href);
     const flatLabel = match.groups?.label;
     const label =
