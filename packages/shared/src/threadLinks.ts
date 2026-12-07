@@ -768,15 +768,18 @@ function readThreadLinkLabel(
   return label && markdown.slice(match.index + 1, match.index + 1 + label.length);
 }
 
+type ThreadLinkReplacer = (link: ThreadLink, label: string | undefined) => string | undefined;
+
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
-export function replaceThreadLinks(
-  markdown: string,
-  replace: (link: ThreadLink, label: string | undefined) => string | undefined,
-): string {
+export function replaceThreadLinks(markdown: string, replace: ThreadLinkReplacer): string {
   if (!hasThreadLinks(markdown)) return markdown;
   // A leading BOM is not content: Markdown blocks such as fences start after it.
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
+  return replaceThreadLinksInMarkdown(markdown, replace);
+}
+
+function replaceThreadLinksInMarkdown(markdown: string, replace: ThreadLinkReplacer): string {
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
   const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
