@@ -521,6 +521,29 @@ interface ProjectContentSearchTarget {
   readonly useRegex: boolean;
 }
 
+function projectContentSearchRequest(
+  target: ProjectContentSearchTarget,
+  query: string,
+  enabled: boolean,
+) {
+  const { environmentId, cwd, caseSensitive, wholeWord, useRegex } = target;
+  const options = { caseSensitive, wholeWord, useRegex };
+  // Retained results must come from the same folder and use the same matching options.
+  const sourceKey = JSON.stringify([environmentId, cwd, options]);
+  const atom =
+    enabled &&
+    environmentId !== null &&
+    cwd !== null &&
+    query.trim().length > 0 &&
+    query.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
+      ? projectContentSearch({
+          environmentId,
+          input: { cwd, query, limit: PROJECT_CONTENT_SEARCH_LIMIT, ...options },
+        })
+      : null;
+  return { atom, sourceKey };
+}
+
 export function useProjectContentSearch(
   target: ProjectContentSearchTarget,
   resolve: MessageResolver = m,
@@ -533,37 +556,11 @@ export function useProjectContentSearch(
   const query = target.query;
   const hasQuery = query.trim().length > 0;
   const queryTooLong = query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
+  const canSearch = canReadFiles && hasQuery && !queryTooLong;
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
-  const result = useEnvironmentQuery(
-    canReadFiles &&
-      target.environmentId !== null &&
-      target.cwd !== null &&
-      hasQuery &&
-      !queryTooLong &&
-      debouncedQuery.trim().length > 0 &&
-      debouncedQuery.length <= PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH
-      ? projectContentSearch({
-          environmentId: target.environmentId,
-          input: {
-            cwd: target.cwd,
-            query: debouncedQuery,
-            limit: PROJECT_CONTENT_SEARCH_LIMIT,
-            caseSensitive: target.caseSensitive,
-            wholeWord: target.wholeWord,
-            useRegex: target.useRegex,
-          },
-        })
-      : null,
-    resolve,
-  );
+  const { atom, sourceKey } = projectContentSearchRequest(target, debouncedQuery, canSearch);
+  const result = useEnvironmentQuery(atom, resolve);
   // A longer query keeps showing the last matches for the same folder and options until it answers.
-  const sourceKey = JSON.stringify([
-    target.environmentId,
-    target.cwd,
-    target.caseSensitive,
-    target.wholeWord,
-    target.useRegex,
-  ]);
   const [settled, setSettled] = useState<{
     readonly sourceKey: string;
     readonly data: NonNullable<typeof result.data>;
@@ -605,9 +602,7 @@ export function useProjectContentSearch(
                 msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`,
               )
             : result.error,
-    isPending:
-      isCheckingAccess ||
-      (canReadFiles && hasQuery && !queryTooLong && (query !== debouncedQuery || result.isPending)),
+    isPending: isCheckingAccess || (canSearch && (query !== debouncedQuery || result.isPending)),
     hasQuery,
     truncated: shownData?.truncated ?? false,
     invalidRegex: target.useRegex && shownData?.regexFallbackError !== undefined,
