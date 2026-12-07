@@ -111,16 +111,7 @@ export function useDebouncedValue<A>(value: A, delayMs: number): A {
   return debounced;
 }
 
-/**
- * Server matches for a thread search: message hits, and on environments that leave older settled
- * threads out of the shell, the rows of the best older matches, mounted into the thread list while
- * they show so the caller's own ranking finds them.
- */
-export function useThreadSearch(
-  environmentIds: ReadonlyArray<EnvironmentId>,
-  query: string,
-  scope: ThreadSearchScope = {},
-): {
+interface ThreadSearchView {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly query: string;
   readonly isPending: boolean;
@@ -133,7 +124,81 @@ export function useThreadSearch(
   readonly mentionFailures?: ReadonlyArray<EnvironmentId>;
   readonly mentionResolvedEnvironments?: ReadonlyArray<EnvironmentId>;
   readonly mentionsTruncated?: boolean;
-} {
+}
+
+function useVisibleThreadSearch(
+  query: string | null,
+  ready: SettledThreadSearch | null,
+): SettledThreadSearch {
+  // Kept from earlier renders: React's pattern for information from previous renders.
+  const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
+  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
+  return query === null
+    ? { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES }
+    : visibleThreadSearch(query, ready, previous);
+}
+
+/** Keeps the shown results' rows mounted until newer results replace them. */
+function useMountedThreadSearchRows(shownKey: string | null): string | null {
+  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
+  useEffect(() => {
+    if (shownKey === null) return;
+    const environments = (JSON.parse(shownKey) as [ReadonlyArray<EnvironmentId>])[0];
+    const releases = environments.map((environmentId) =>
+      threadFamilies.mountRows(
+        appAtomRegistry,
+        environmentId,
+        `search:${shownKey}`,
+        threadSearch.rows(shownKey, environmentId),
+      ),
+    );
+    // oxlint-disable-next-line react/set-state-in-effect -- Records that the rows reached the registry, which the effect just did.
+    setMountedKey(shownKey);
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [shownKey]);
+  return mountedKey;
+}
+
+function useThreadSearchSettlement(
+  shownKey: string | null,
+  searchKey: string | null,
+  isLoading: boolean,
+): boolean {
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  const isSettled = shownKey !== null && settledKey === shownKey;
+  if (settledKey !== null && !isSettled) {
+    setSettledKey(null);
+  }
+  const keyToSettle = !isSettled && shownKey === searchKey ? shownKey : null;
+  // Lock lags by one macrotask after loading ends (so the final environment and
+  // any mounted older-settled rows rank unlocked first) or after the settle window.
+  const settleDelayMs = isLoading ? THREAD_SEARCH_SETTLE_MS : 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
+  useEffect(() => {
+    if (keyToSettle === null) return;
+    const timer = window.setTimeout(() => {
+      setSettledKey(keyToSettle);
+    }, settleDelayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [keyToSettle, settleDelayMs]);
+  return isSettled;
+}
+
+/**
+ * Server matches for a thread search: message hits, and on environments that leave older settled
+ * threads out of the shell, the rows of the best older matches, mounted into the thread list while
+ * they show so the caller's own ranking finds them.
+ */
+export function useThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string,
+  scope: ThreadSearchScope = {},
+): ThreadSearchView {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const scopedEnvironmentIds =
@@ -174,64 +239,17 @@ export function useThreadSearch(
       (result.mentionCandidates?.length ?? 0) > 0)
       ? { query: settledQuery, matches: result.matches }
       : null;
-  // Kept from earlier renders: React's pattern for information from previous renders.
-  const [previous, setPrevious] = useState<SettledThreadSearch | null>(null);
-  if (ready !== null && previous?.matches !== ready.matches) setPrevious(ready);
-  const visible = canSearch
-    ? visibleThreadSearch(normalizedQuery, ready, previous)
-    : { query: "", matches: EMPTY_THREAD_SEARCH_MATCHES };
-  // The shown results' rows stay mounted until newer results replace them.
+  const visible = useVisibleThreadSearch(canSearch ? normalizedQuery : null, ready);
   const shownKey =
     scope.mode === "thread-mention" || visible.query === "" ? null : searchKeyOf(visible.query);
-  const [mountedKey, setMountedKey] = useState<string | null>(null);
+  const mountedKey = useMountedThreadSearchRows(shownKey);
   // Rows reach callers' shells only once mounted, so the search stays pending until then.
   const isPending =
     canSearch &&
     (normalizedQuery !== debouncedQuery ||
       result.isLoading ||
       (scope.mode !== "thread-mention" && result.rows.length > 0 && mountedKey !== searchKey));
-  const [settledKey, setSettledKey] = useState<string | null>(null);
-  if (settledKey !== null && settledKey !== shownKey) {
-    setSettledKey(null);
-  }
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
-  useEffect(() => {
-    if (shownKey === null) return;
-    const environments = (JSON.parse(shownKey) as [ReadonlyArray<EnvironmentId>])[0];
-    const releases = environments.map((environmentId) =>
-      threadFamilies.mountRows(
-        appAtomRegistry,
-        environmentId,
-        `search:${shownKey}`,
-        threadSearch.rows(shownKey, environmentId),
-      ),
-    );
-    // oxlint-disable-next-line react/set-state-in-effect -- Records that the rows reached the registry, which the effect just did.
-    setMountedKey(shownKey);
-    return () => {
-      for (const release of releases) release();
-    };
-  }, [shownKey]);
-  const isShowingCurrentSearch = shownKey !== null && shownKey === searchKey;
-  // Lock lags by one macrotask after loading ends (so the final environment and
-  // any mounted older-settled rows rank unlocked first) or after the settle window.
-  const settleDelayMs =
-    !isShowingCurrentSearch || settledKey === shownKey
-      ? null
-      : result.isLoading
-        ? THREAD_SEARCH_SETTLE_MS
-        : 0;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- locks multi-environment result order after the final response renders or the settle window expires
-  useEffect(() => {
-    if (settleDelayMs === null || shownKey === null) return;
-    const timer = window.setTimeout(() => {
-      setSettledKey(shownKey);
-    }, settleDelayMs);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [settleDelayMs, shownKey]);
-  const isSettled = shownKey !== null && settledKey === shownKey;
+  const isSettled = useThreadSearchSettlement(shownKey, searchKey, result.isLoading);
   return {
     matches: visible.matches,
     query: visible.query,
