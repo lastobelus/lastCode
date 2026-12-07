@@ -6,6 +6,47 @@ import type {
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 
+const LocalUsageProbe = Symbol("LocalUsageProbe");
+type LocalUsageProbe = Pick<ServerProviderUsageLimits, "checkedAt" | "windows"> & {
+  readonly accountKey: string;
+};
+
+export function readLocalUsageProbe(
+  limits: ServerProviderUsageLimits | undefined,
+): LocalUsageProbe | undefined {
+  return (
+    limits as (ServerProviderUsageLimits & { [LocalUsageProbe]?: LocalUsageProbe }) | undefined
+  )?.[LocalUsageProbe];
+}
+
+function withLocalUsageProbe(
+  limits: ServerProviderUsageLimits,
+  probe: LocalUsageProbe | undefined,
+): ServerProviderUsageLimits {
+  // Only live probe results carry provenance. It must not survive serialization or projection.
+  return probe ? Object.defineProperty(limits, LocalUsageProbe, { value: probe }) : limits;
+}
+
+export function recordLocalUsageProbe(
+  limits: ServerProviderUsageLimits,
+  accountKey: string,
+): ServerProviderUsageLimits {
+  const { checkedAt, windows } = limits;
+  return withLocalUsageProbe(
+    { ...limits, accountKey },
+    limits.unavailable || limits.needsUsageAccess || windows.length === 0
+      ? undefined
+      : { accountKey, checkedAt, windows },
+  );
+}
+
+export function retainLocalUsageProbe(
+  limits: ServerProviderUsageLimits,
+  source: ServerProviderUsageLimits | undefined,
+): ServerProviderUsageLimits {
+  return withLocalUsageProbe(limits, readLocalUsageProbe(source));
+}
+
 export function usageAccountKey(
   driver: string,
   identity: { readonly email?: string | undefined; readonly workspaceId?: string | undefined },
@@ -28,7 +69,7 @@ export function bindUsageProbeAccount(
   if (provider.driver !== "codex" && provider.driver !== "claudeAgent") return usage;
   const expected = nativeUsageReportAccount(provider);
   const observed = observedIdentity && usageAccountKey(provider.driver, observedIdentity);
-  if (observed && observed === expected) return { ...usage, accountKey: observed };
+  if (observed && observed === expected) return recordLocalUsageProbe(usage, observed);
   const { accountKey: _unverified, ...snapshot } = usage;
   return snapshot;
 }
@@ -77,17 +118,20 @@ export function reconcileUsageProbe(
   }
   const newest =
     Date.parse(published.checkedAt) > probeTime ? published.checkedAt : probed.checkedAt;
-  return {
-    ...probed,
-    checkedAt: newest,
-    windows: [...windows.values()].map((window) =>
-      !window.observedAt && newest !== probed.checkedAt
-        ? { ...window, observedAt: probed.checkedAt }
-        : window,
-    ),
-    ...(newest !== probed.checkedAt ? { lastFullCheckedAt: probed.checkedAt } : {}),
-    ...(accountKey ? { accountKey } : {}),
-  };
+  return retainLocalUsageProbe(
+    {
+      ...probed,
+      checkedAt: newest,
+      windows: [...windows.values()].map((window) =>
+        !window.observedAt && newest !== probed.checkedAt
+          ? { ...window, observedAt: probed.checkedAt }
+          : window,
+      ),
+      ...(newest !== probed.checkedAt ? { lastFullCheckedAt: probed.checkedAt } : {}),
+      ...(accountKey ? { accountKey } : {}),
+    },
+    probed,
+  );
 }
 
 export function preserveUsageWindowReset(

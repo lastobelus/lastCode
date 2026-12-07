@@ -179,6 +179,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as ProviderUsageChecks from "./usage/ProviderUsageChecks.ts";
+import * as PeerUsageExchange from "./usage/PeerUsageExchange.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
@@ -895,7 +896,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         Keybindings.layer,
         UsageLimitSources.layer,
-        ProviderUsageChecks.layer.pipe(Layer.provideMerge(ProviderUsageLimitsIngestion.layer)),
+        ProviderUsageChecks.layer.pipe(
+          Layer.provide(PeerUsageExchange.layer),
+          Layer.provideMerge(ProviderUsageLimitsIngestion.layer),
+          Layer.provide(PeerLinks.layer),
+        ),
       ),
     ),
     Layer.provideMerge(ProviderRegistry.layer),
@@ -1023,6 +1028,7 @@ const layerRoutesWithServices = Layer.mergeAll(
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,
     LinkThreadHttp.layer,
+    PeerUsageExchange.routeLayer,
     DeviceHubProxy.layer,
     AgentDeviceProxy.layer,
     ServerBrowserStream.routeLayer,

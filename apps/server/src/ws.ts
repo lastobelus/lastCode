@@ -2207,6 +2207,9 @@ const layerCoreWsRpc = (
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
       const projectQuota = Option.isSome(quotaCache) ? quotaCache.value.project : Effect.succeed;
+      const providerChanges = Option.isSome(quotaCache)
+        ? quotaCache.value.streamChanges
+        : providerRegistry.streamChanges;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -4954,7 +4957,7 @@ const layerCoreWsRpc = (
                 // Seed the changes-only stream so early source refreshes pair with current providers.
                 Stream.concat(
                   Stream.fromEffect(providerRegistry.getProviders),
-                  providerRegistry.streamChanges,
+                  providerChanges,
                 ).pipe(Stream.mapEffect(projectQuota)),
                 usageLimitSources.streamChanges.pipe(
                   Stream.changesWith(

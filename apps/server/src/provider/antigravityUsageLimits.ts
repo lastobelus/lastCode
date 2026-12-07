@@ -23,7 +23,10 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
-import { usageAccountKey } from "@t3tools/provider-core/server/usageLimitObservations";
+import {
+  recordLocalUsageProbe,
+  usageAccountKey,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 
 import {
   antigravityUsageEnvironment,
@@ -204,7 +207,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         Effect.orElseSucceed(() => undefined),
       );
       const accountKey = email && usageAccountKey(`antigravity:${input.authMethod}`, { email });
-      return accountKey ? { ...limits, accountKey } : limits;
+      return accountKey ? recordLocalUsageProbe(limits, accountKey) : limits;
     }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
