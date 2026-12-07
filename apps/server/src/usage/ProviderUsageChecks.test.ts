@@ -108,7 +108,7 @@ describe("provider usage checks", () => {
       };
       const original = provider(first, [session, weekly, monthly]);
       const sibling = { ...original, instanceId: peerId };
-      const other = provider(second, [session]);
+      const other = provider(second, [weekly]);
       const providers = yield* Ref.make<readonly ServerProvider[]>([original, sibling, other]);
       const registry = Layer.effect(
         ProviderRegistry.ProviderRegistry,
@@ -150,6 +150,29 @@ describe("provider usage checks", () => {
         ]);
         assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
         assert.isUndefined((yield* quota.cached(peerId))?.modelConstraint(model));
+
+        const reportUnidentified = yield* quota.bindRun(second);
+        const unidentifiedReset = "2026-11-15T16:00:00.000Z";
+        yield* reportUnidentified!({
+          selection: { instanceId: second, model },
+          resetsAt: unidentifiedReset,
+        });
+        yield* TestClock.adjust("1 minute");
+        yield* Ref.update(providers, (current) => [
+          ...current.filter((entry) => entry.instanceId !== second),
+          {
+            ...other,
+            usageLimits: {
+              accountKey: second,
+              checkedAt: "2026-11-15T10:02:00.000Z",
+              windows: [{ ...weekly, usedPercent: 0, resetsAt: "2026-11-22T10:00:00.000Z" }],
+            },
+          },
+        ]);
+        assert.strictEqual(
+          (yield* quota.check({ ...ask, instanceId: second }, 3)).resetsAt,
+          unidentifiedReset,
+        );
       }).pipe(
         Effect.provide(
           ProviderUsageChecks.layer.pipe(
@@ -161,68 +184,79 @@ describe("provider usage checks", () => {
     }),
   );
 
-  it.effect("keeps passive reads and valid answers free, then shares one targeted refresh", () =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(Date.parse(checkedAt));
-      const starting = [
-        provider(first, [session]),
-        provider(second, [{ ...session, usedPercent: 100 }]),
-      ];
-      const providers = yield* Ref.make<readonly ServerProvider[]>(starting);
-      const hits = yield* Ref.make<readonly (ProviderInstanceId | undefined)[]>([]);
-      const started = yield* Deferred.make<void>();
-      const response = yield* Deferred.make<void>();
-      const registry = Layer.effect(
-        ProviderRegistry.ProviderRegistry,
-        Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
-          ...mock,
-          getProviders: Ref.get(providers),
-          refreshUsageLimits: (instanceId?: ProviderInstanceId) =>
-            Ref.update(hits, (current) => [...current, instanceId]).pipe(
-              Effect.andThen(Deferred.succeed(started, undefined)),
-              Effect.andThen(Deferred.await(response)),
-              Effect.andThen(
-                Ref.set(providers, [
-                  {
-                    ...starting[0]!,
-                    usageLimits: {
-                      accountKey: first,
-                      checkedAt: "2026-11-15T10:25:00.001Z",
-                      windows: [{ ...session, usedPercent: 70 }],
-                    },
-                  },
-                  starting[1]!,
-                ]),
-              ),
-            ),
-        })),
-      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
-      const layers = ProviderUsageChecks.layer.pipe(
-        Layer.provide(ProviderUsageCache.layer),
-        Layer.provide(registry),
-      );
-      yield* Effect.gen(function* () {
-        const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
-        const ask = { instanceId: first, minimumRemainingPercent: 25 };
-        assert.strictEqual((yield* quota.cached(first))?.usage.state, "fresh");
-        assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
-        assert.strictEqual(
-          (yield* quota.check({ ...ask, instanceId: second }, 3)).resetsAt,
-          resetsAt,
-        );
-        yield* TestClock.adjust("25 minutes");
-        assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
-        assert.deepStrictEqual(yield* Ref.get(hits), []);
+  for (const exhaustedDuringProbe of [false, true]) {
+    it.effect(
+      exhaustedDuringProbe
+        ? "reports an accepted failure that arrived during a targeted probe"
+        : "keeps passive reads and valid answers free, then shares one targeted refresh",
+      () =>
+        Effect.gen(function* () {
+          yield* TestClock.setTime(Date.parse(checkedAt));
+          const starting = [
+            provider(first, [session]),
+            provider(second, [{ ...session, usedPercent: 100 }]),
+          ];
+          const providers = yield* Ref.make<readonly ServerProvider[]>(starting);
+          const hits = yield* Ref.make<readonly (ProviderInstanceId | undefined)[]>([]);
+          const started = yield* Deferred.make<void>();
+          const response = yield* Deferred.make<void>();
+          const registry = Layer.effect(
+            ProviderRegistry.ProviderRegistry,
+            Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
+              ...mock,
+              getProviders: Ref.get(providers),
+              refreshUsageLimits: (instanceId?: ProviderInstanceId) =>
+                Ref.update(hits, (current) => [...current, instanceId]).pipe(
+                  Effect.andThen(Deferred.succeed(started, undefined)),
+                  Effect.andThen(Deferred.await(response)),
+                  Effect.andThen(
+                    Ref.set(providers, [
+                      {
+                        ...starting[0]!,
+                        usageLimits: {
+                          accountKey: first,
+                          checkedAt: "2026-11-15T10:25:00.001Z",
+                          windows: [{ ...session, usedPercent: 70 }],
+                        },
+                      },
+                      starting[1]!,
+                    ]),
+                  ),
+                ),
+            })),
+          ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+          const layers = ProviderUsageChecks.layer.pipe(
+            Layer.provide(ProviderUsageCache.layer),
+            Layer.provide(registry),
+          );
+          yield* Effect.gen(function* () {
+            const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
+            const ask = { instanceId: first, minimumRemainingPercent: 25 };
+            assert.strictEqual((yield* quota.cached(first))?.usage.state, "fresh");
+            assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
+            assert.strictEqual(
+              (yield* quota.check({ ...ask, instanceId: second }, 3)).resetsAt,
+              resetsAt,
+            );
+            yield* TestClock.adjust("25 minutes");
+            assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
+            assert.deepStrictEqual(yield* Ref.get(hits), []);
 
-        yield* TestClock.adjust("1 millis");
-        const one = yield* quota.check(ask, 3).pipe(Effect.forkChild);
-        yield* Deferred.await(started);
-        const other = yield* quota.check(ask, 3).pipe(Effect.forkChild);
-        yield* Deferred.succeed(response, undefined);
-        assert.strictEqual((yield* Fiber.join(one)).answer, "yes");
-        assert.strictEqual((yield* Fiber.join(other)).answer, "yes");
-        assert.deepStrictEqual(yield* Ref.get(hits), [first]);
-      }).pipe(Effect.provide(layers));
-    }),
-  );
+            yield* TestClock.adjust("1 millis");
+            const one = yield* quota.check(ask, 3).pipe(Effect.forkChild);
+            yield* Deferred.await(started);
+            const other = yield* quota.check(ask, 3).pipe(Effect.forkChild);
+            if (exhaustedDuringProbe) {
+              const report = yield* quota.bindRun(first);
+              yield* report!({ selection: { instanceId: first, model: "sample-model" }, resetsAt });
+            }
+            yield* Deferred.succeed(response, undefined);
+            const expected = exhaustedDuringProbe ? "no" : "yes";
+            assert.strictEqual((yield* Fiber.join(one)).answer, expected);
+            assert.strictEqual((yield* Fiber.join(other)).answer, expected);
+            assert.deepStrictEqual(yield* Ref.get(hits), [first]);
+          }).pipe(Effect.provide(layers));
+        }),
+    );
+  }
 });

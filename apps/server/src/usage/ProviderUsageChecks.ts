@@ -87,6 +87,15 @@ export function emptyAnswer(reason: NonNullable<UsageCheckResult["reason"]>): Us
   };
 }
 
+function exhaustedAnswer(
+  instanceId: ProviderInstanceId,
+  model: string,
+  resetsAt: string,
+): UsageCheckResult {
+  const { reason: _reason, ...empty } = emptyAnswer("noCurrentReading");
+  return { ...empty, answer: "no", instanceId, model, resetsAt, nextFetchAt: resetsAt };
+}
+
 const isoOrNull = (time: number | undefined) =>
   time !== undefined && Number.isFinite(time)
     ? DateTime.formatIso(DateTime.makeUnsafe(time))
@@ -203,14 +212,12 @@ const make = Effect.gen(function* () {
     const account = runAccount(provider);
     const failure = account && known.get(modelBlockKey(account, model));
     if (!failure || Date.parse(failure.resetsAt) <= now) return undefined;
-    if (!limits || limits.unavailable) return failure.resetsAt;
-    const windows = applicableUsageWindows(provider, limits, model);
-    const affected = failure.windowIds.length
-      ? windows.filter((window) => failure.windowIds.includes(window.id))
-      : windows;
+    if (!limits || limits.unavailable || failure.windowIds.length === 0) return failure.resetsAt;
+    const affected = applicableUsageWindows(provider, limits, model).filter((window) =>
+      failure.windowIds.includes(window.id),
+    );
     const confirmedReset =
-      affected.length > 0 &&
-      affected.length >= failure.windowIds.length &&
+      affected.length === failure.windowIds.length &&
       affected.every(
         (window) =>
           Date.parse(windowObservedAt(window, limits.checkedAt)) > failure.observedAt &&
@@ -330,17 +337,7 @@ const make = Effect.gen(function* () {
     }
     let now = yield* Clock.currentTimeMillis;
     const reset = model && modelReset(provider, state?.limits, model, now, yield* Ref.get(blocked));
-    if (reset) {
-      const { reason: _reason, ...result } = emptyAnswer("noCurrentReading");
-      return {
-        ...result,
-        answer: "no",
-        instanceId: provider.instanceId,
-        model,
-        resetsAt: reset,
-        nextFetchAt: reset,
-      } satisfies UsageCheckResult;
-    }
+    if (model && reset) return exhaustedAnswer(provider.instanceId, model, reset);
     const key =
       state?.limits?.accountKey ??
       runAccount(provider)?.accountKey ??
@@ -364,6 +361,9 @@ const make = Effect.gen(function* () {
       if (!state || !isNativeQuotaRefreshTarget(state.provider)) {
         return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
       }
+      const updatedReset =
+        model && modelReset(state.provider, state.limits, model, now, yield* Ref.get(blocked));
+      if (model && updatedReset) return exhaustedAnswer(provider.instanceId, model, updatedReset);
       const refreshedKey = state.limits?.accountKey;
       if (refreshedKey && refreshedKey !== key) {
         yield* Ref.update(attempts, (previous) => {
