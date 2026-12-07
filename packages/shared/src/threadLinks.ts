@@ -714,6 +714,18 @@ function consumeThreadLinkHref(
   return groups.angleHref ?? groups.href ?? groups.autolink ?? groups.bare;
 }
 
+function createSkippedRangeCursor(ranges: readonly SourceRange[]) {
+  let index = 0;
+  let range = ranges[index];
+  return (offset: number) => {
+    while (range && range.end <= offset) {
+      index++;
+      range = ranges[index];
+    }
+    return range && range.start <= offset ? range.end : undefined;
+  };
+}
+
 /** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
 export function replaceThreadLinks(
   markdown: string,
@@ -733,14 +745,11 @@ export function replaceThreadLinks(
   let result = "";
   let cursor = 0;
   let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
-  let rangeIndex = 0;
+  const findSkippedRangeEnd = skippedRanges && createSkippedRangeCursor(skippedRanges);
   for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
-    while (skippedRanges?.[rangeIndex] && skippedRanges[rangeIndex]!.end <= match.index) {
-      rangeIndex++;
-    }
-    const range = skippedRanges?.[rangeIndex];
-    if (range && range.start <= match.index) {
-      pattern.lastIndex = range.end;
+    const skippedRangeEnd = findSkippedRangeEnd?.(match.index);
+    if (skippedRangeEnd !== undefined) {
+      pattern.lastIndex = skippedRangeEnd;
       continue;
     }
     const spanTicks = match.groups?.spanTicks;
