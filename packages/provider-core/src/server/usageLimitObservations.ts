@@ -25,8 +25,27 @@ export function withNativeUsageAccount(
   provider: ServerProvider,
   usage: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
+  if (usage.windows.some((window) => window.instanceLocal)) return usage;
   const accountKey = nativeUsageReportAccount(provider);
   return accountKey && accountKey !== usage.accountKey ? { ...usage, accountKey } : usage;
+}
+
+export function bindUsageProbeAccount(
+  provider: ServerProvider,
+  usage: ServerProviderUsageLimits,
+  observedIdentity: Parameters<typeof usageAccountKey>[1] | undefined,
+): ServerProviderUsageLimits {
+  if (provider.driver !== "codex" && provider.driver !== "claudeAgent") return usage;
+  const expected = nativeUsageReportAccount(provider);
+  if (!expected) return usage;
+  const observed = observedIdentity && usageAccountKey(provider.driver, observedIdentity);
+  if (observed === expected) return { ...usage, accountKey: observed };
+  if (usage.unavailable || usage.needsUsageAccess) return usage;
+  const { accountKey: _unverified, ...snapshot } = usage;
+  return {
+    ...snapshot,
+    windows: usage.windows.map((window) => ({ ...window, instanceLocal: true })),
+  };
 }
 
 export function nativeUsageReportAccount(provider: ServerProvider): string | undefined {
@@ -48,6 +67,7 @@ export function reconcileUsageProbe(
   published: ServerProviderUsageLimits,
   probed: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
+  if (probed.windows.some((window) => window.instanceLocal)) return probed;
   if (published.accountKey && probed.accountKey && published.accountKey !== probed.accountKey) {
     // An email-only reading cannot prove it measured the newly reported workspace.
     return probed;

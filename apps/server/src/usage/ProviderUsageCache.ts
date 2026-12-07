@@ -109,6 +109,9 @@ const make = Effect.gen(function* () {
         limits: limits && {
           ...limits,
           windows: limits.windows.filter((window) => !window.instanceLocal),
+          ...(limits.windows.some((window) => window.instanceLocal)
+            ? { unavailable: { reason: "probeFailed" as const } }
+            : {}),
         },
       };
     }

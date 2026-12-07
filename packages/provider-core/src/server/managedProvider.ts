@@ -26,7 +26,11 @@ import {
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
 } from "./usageLimits.ts";
-import { nativeUsageReportAccount, withNativeUsageAccount } from "./usageLimitObservations.ts";
+import {
+  bindUsageProbeAccount,
+  nativeUsageReportAccount,
+  withNativeUsageAccount,
+} from "./usageLimitObservations.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
@@ -376,7 +380,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
               : probedSnapshot;
           const probedUsage =
             probedSnapshot.usageLimits &&
-            withNativeUsageAccount(scopedProbe, probedSnapshot.usageLimits);
+            bindUsageProbeAccount(scopedProbe, probedSnapshot.usageLimits, probedSnapshot.auth);
           const usageLimits = switchedAccount
             ? probedUsage
             : probedSnapshot.usageLimits === undefined &&
@@ -599,7 +603,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       const nextSnapshot =
         nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth };
-      const attempted = withNativeUsageAccount(nextSnapshot, probed);
+      const attempted = bindUsageProbeAccount(nextSnapshot, probed, probedAuth);
       const usageLimits = probedSwitched
         ? attempted
         : resolveUsageLimitsAfterProbe({

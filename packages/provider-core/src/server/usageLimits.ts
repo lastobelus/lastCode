@@ -96,8 +96,15 @@ export function applyUsageLimitsUpdate(input: {
   if (!changed && previous !== undefined) {
     return previous;
   }
-  const unavailable =
-    previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
+  const hasLocalMeasurement = update.windows.some((window) => window.instanceLocal);
+  const unavailable = hasLocalMeasurement
+    ? undefined
+    : previous === undefined
+      ? { reason: "probeFailed" as const }
+      : previous.unavailable;
+  const failure =
+    previous?.lastProbeFailedAt ??
+    (previous?.unavailable?.reason === "probeFailed" ? previous.checkedAt : undefined);
   return {
     ...makeUsageLimits({
       checkedAt:
@@ -106,11 +113,13 @@ export function applyUsageLimitsUpdate(input: {
           : input.checkedAt,
       windows: merged.values(),
     }),
-    ...(previous && !previous.unavailable
+    ...(previous &&
+    !previous.unavailable &&
+    !previous.windows.every((window) => window.instanceLocal)
       ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
       : {}),
     ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
-    ...(previous?.lastProbeFailedAt ? { lastProbeFailedAt: previous.lastProbeFailedAt } : {}),
+    ...(failure ? { lastProbeFailedAt: failure } : {}),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),

@@ -1159,10 +1159,17 @@ export function collectProviderUsageLimits(
         : (previousCredit ?? null);
     const winner = providerWins ? snapshot : previous.usage;
     const other = providerWins ? previous?.usage : snapshot;
+    const selectedLocal = [winner, other].find(
+      (entry) =>
+        entry?.provider.instanceId === selected.instanceId &&
+        entry.limits.windows.some((window) => window.instanceLocal),
+    );
     nativeByAccount.set(key, {
-      usage: other
-        ? { ...winner, limits: mergeAccountUsageWindows(winner.limits, other.limits) }
-        : winner,
+      usage:
+        selectedLocal ??
+        (other
+          ? { ...winner, limits: mergeAccountUsageWindows(winner.limits, other.limits) }
+          : winner),
       credits,
     });
   }

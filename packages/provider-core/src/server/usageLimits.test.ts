@@ -22,6 +22,17 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it("shows a local observation after the first probe fails", () => {
+    const update = applyUsageLimitsUpdate({
+      previous: { checkedAt, windows: [], unavailable: { reason: "probeFailed" } },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, instanceLocal: true }] },
+    });
+    expect(update?.windows[0]?.usedPercent).toBe(session.usedPercent);
+    expect(update?.unavailable).toBeUndefined();
+    expect(update?.lastProbeFailedAt).toBe(checkedAt);
+  });
+
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,
