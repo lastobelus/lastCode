@@ -85,6 +85,12 @@ const THREAD_LINK_OUTSIDE_CODE = new RegExp(
   "gm",
 );
 
+function isRuleOrSetextUnderline(text: string, indent: number, allowsSetext: boolean): boolean {
+  return (
+    indent <= 3 && (THEMATIC_BREAK.test(text) || (allowsSetext && SETEXT_UNDERLINE.test(text)))
+  );
+}
+
 function codeSpanLines(markdown: string) {
   const lines: Array<{ start: number; depth: number; breaksSpan: boolean }> = [];
   const listIndents: number[] = [];
@@ -128,12 +134,10 @@ function codeSpanLines(markdown: string) {
     const indent = content.slice(0, content.length - text.length).replace(/\t/g, "    ").length;
     const containerIndent = hasList ? 0 : (listIndents[depth] ?? 0);
     const lazy = indent < containerIndent || depth < (paragraphDepth ?? 0);
-    // Rules and setext underlines end a paragraph unless indented as code; a lazy line is never an underline.
-    const breaksSpan =
-      !hasList &&
-      (lazy ? indent : indent - containerIndent) <= 3 &&
-      (THEMATIC_BREAK.test(text) ||
-        (paragraphDepth !== undefined && !lazy && SETEXT_UNDERLINE.test(text)));
+    const effectiveIndent = lazy ? indent : indent - containerIndent;
+    // A lazy continuation cannot start a setext underline.
+    const allowsSetext = paragraphDepth !== undefined && !lazy;
+    const breaksSpan = !hasList && isRuleOrSetextUnderline(text, effectiveIndent, allowsSetext);
     const endsParagraph =
       breaksSpan ||
       /^(?:[ \t\r]*$|[ \t]*#{1,6}(?:[ \t]|$)|[ \t]*`{3,}[^`]*$|[ \t]*~{3,})/.test(content);
