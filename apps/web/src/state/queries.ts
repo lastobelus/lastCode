@@ -283,7 +283,7 @@ export function useThreadSearch(
     isPending,
     isSettled,
     failed,
-    ...(!isPending && searchKey !== null && result.partialFailure ? { partialFailure: true } : {}),
+    ...(!isPending && result.partialFailure ? { partialFailure: true } : {}),
     ...(scope.mode === "thread-mention"
       ? {
           mentionCandidates: result.mentionCandidates ?? [],
