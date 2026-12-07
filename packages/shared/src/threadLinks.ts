@@ -565,6 +565,10 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
+function shouldMaskHtmlTag(token: string): boolean {
+  return token.startsWith("<") && (token.includes("`") || hasThreadLinks(token));
+}
+
 // Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
 // bare URL touching a masked tag still matches.
 function maskHtmlTags(markdown: string) {
@@ -575,11 +579,12 @@ function maskHtmlTags(markdown: string) {
   let cursor = 0;
   for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
     const ticks = match.groups?.ticks;
+    const token = match[0];
     if (ticks !== undefined) {
       findSpanEnd ??= createCodeSpanFinder(markdown);
       advancePastCodeSpan(pattern, findSpanEnd, match.index, ticks.length);
-    } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
+    } else if (shouldMaskHtmlTag(token)) {
+      masked += markdown.slice(cursor, match.index) + token.replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
