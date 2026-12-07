@@ -281,9 +281,11 @@ function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
   });
 }
 
-const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<
-  ReadonlyArray<Atom.Type<ReturnType<typeof vcsRefPageAtom>>>
->([]).pipe(Atom.withLabel("web:vcs-ref-pages:empty"));
+type VcsRefPageResult = Atom.Type<ReturnType<typeof vcsRefPageAtom>>;
+
+const EMPTY_VCS_REF_PAGES_ATOM = Atom.make<ReadonlyArray<VcsRefPageResult>>([]).pipe(
+  Atom.withLabel("web:vcs-ref-pages:empty"),
+);
 
 const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
   const [targetKey, cursors] = JSON.parse(pagesKey) as [string, Array<number | null>];
@@ -292,6 +294,38 @@ const vcsRefPagesAtom = Atom.family((pagesKey: string) => {
     Atom.withLabel(`web:vcs-ref-pages:${pagesKey}`),
   );
 });
+
+function mergeVcsRefPageResults(
+  results: ReadonlyArray<VcsRefPageResult>,
+): VcsListRefsResult | null {
+  const pages = results.flatMap((result) => {
+    const page = AsyncResult.getOrElse(result, () => null);
+    return page === null ? [] : [page];
+  });
+  const first = pages[0];
+  const last = pages.at(-1);
+  if (first === undefined || last === undefined) return null;
+  return {
+    refs: mergeBranchRefPages(pages),
+    isRepo: first.isRepo,
+    hasPrimaryRemote: first.hasPrimaryRemote,
+    nextCursor: last.nextCursor,
+    totalCount: Math.max(...pages.map((page) => page.totalCount)),
+  };
+}
+
+function summarizeVcsRefPages(results: ReadonlyArray<VcsRefPageResult>) {
+  const data = mergeVcsRefPageResults(results);
+  const failed = results.find(AsyncResult.isFailure);
+  const isPending = results.some((result) => result.waiting);
+  return {
+    data,
+    failed,
+    isPending,
+    isLoadingFirstPage: data === null && isPending && failed === undefined,
+    isFetchingNextPage: isPaginatedBranchesNextPagePending(results),
+  };
+}
 
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
@@ -311,25 +345,8 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   const results = useAtomValue(
     pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
   );
-  const values = results.flatMap((result) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? [] : [value];
-  });
-  const first = values[0] ?? null;
-  const last = values.at(-1) ?? null;
-  const data: VcsListRefsResult | null =
-    first === null || last === null
-      ? null
-      : {
-          refs: mergeBranchRefPages(values),
-          isRepo: first.isRepo,
-          hasPrimaryRemote: first.hasPrimaryRemote,
-          nextCursor: last.nextCursor,
-          totalCount: Math.max(...values.map((value) => value.totalCount)),
-        };
-  const failed = results.find((result) => result._tag === "Failure");
-  const isPending = results.some((result) => result.waiting);
-  const isLoadingFirstPage = data === null && isPending && failed === undefined;
+  const { data, failed, isPending, isLoadingFirstPage, isFetchingNextPage } =
+    summarizeVcsRefPages(results);
   // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
   const [settled, setSettled] = useState<{
@@ -341,9 +358,8 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     setSettled({ sourceKey, results, data });
   }
   const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
-  const isFetchingNextPage = isPaginatedBranchesNextPagePending(results);
   const error =
-    failed?._tag === "Failure"
+    failed !== undefined
       ? (() => {
           const cause = Cause.squash(failed.cause);
           return (
