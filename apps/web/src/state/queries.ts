@@ -457,6 +457,12 @@ type ProjectPathSearchTarget = ComposerPathSearchTarget & {
   readonly imageOnly?: boolean | undefined;
 };
 
+function hasProjectSearchLocation(
+  target: Pick<ComposerPathSearchTarget, "environmentId" | "cwd">,
+): target is { readonly environmentId: EnvironmentId; readonly cwd: string } {
+  return target.environmentId !== null && target.cwd !== null;
+}
+
 function areProjectPathSearchTargetsEqual(
   left: ProjectPathSearchTarget,
   right: ProjectPathSearchTarget,
@@ -490,11 +496,11 @@ function projectPathSearchRequest(
   limit: number,
   allowEmptyQuery: boolean,
 ) {
-  const { environmentId, cwd, query, kind, imageOnly } = target;
-  const hasLocation = environmentId !== null && cwd !== null;
-  if (!hasLocation || query === null) return null;
+  const { query, kind, imageOnly } = target;
+  if (!hasProjectSearchLocation(target) || query === null) return null;
   if (!allowEmptyQuery && query.length === 0) return null;
 
+  const { environmentId, cwd } = target;
   const filters = {
     ...(kind ? { kind } : {}),
     ...(imageOnly ? { imageOnly: true } : {}),
@@ -606,18 +612,15 @@ function projectContentSearchRequest(
   query: string,
   enabled: boolean,
 ) {
-  const { environmentId, cwd, caseSensitive, wholeWord, useRegex } = target;
+  const { caseSensitive, wholeWord, useRegex } = target;
   const options = { caseSensitive, wholeWord, useRegex };
   // Retained results must come from the same folder and use the same matching options.
-  const sourceKey = JSON.stringify([environmentId, cwd, options]);
+  const sourceKey = JSON.stringify([target.environmentId, target.cwd, options]);
   const atom =
-    enabled &&
-    environmentId !== null &&
-    cwd !== null &&
-    checkProjectContentQuery(query).isSearchable
+    enabled && hasProjectSearchLocation(target) && checkProjectContentQuery(query).isSearchable
       ? projectContentSearch({
-          environmentId,
-          input: { cwd, query, limit: PROJECT_CONTENT_SEARCH_LIMIT, ...options },
+          environmentId: target.environmentId,
+          input: { cwd: target.cwd, query, limit: PROJECT_CONTENT_SEARCH_LIMIT, ...options },
         })
       : null;
   return { atom, sourceKey };
@@ -649,7 +652,7 @@ export function useProjectContentSearch(
   target: ProjectContentSearchTarget,
   resolve: MessageResolver = m,
 ) {
-  const hasTarget = target.environmentId !== null && target.cwd !== null;
+  const hasTarget = hasProjectSearchLocation(target);
   const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
   const canReadFiles = hasTarget && fileAccess.canReadFiles;
   const isCheckingAccess = hasTarget && fileAccess.isPending;
