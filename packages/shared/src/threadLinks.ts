@@ -169,6 +169,16 @@ function findCodeSpanEnd(
   return -1;
 }
 
+function createCodeSpanFinder(text: string) {
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
+  return (openIndex: number, tickCount: number, scanText = text) => {
+    lines ??= codeSpanLines(text);
+    while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= openIndex) lineIndex++;
+    return findCodeSpanEnd(scanText, openIndex, tickCount, lines, lineIndex);
+  };
+}
+
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -544,17 +554,14 @@ const HTML_TAG_SCAN = new RegExp(
 function maskHtmlTags(markdown: string) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
   let masked = "";
   let cursor = 0;
   for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
     const ticks = match.groups?.ticks;
     if (ticks !== undefined) {
-      lines ??= codeSpanLines(markdown);
-      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-        lineIndex++;
-      const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
+      findSpanEnd ??= createCodeSpanFinder(markdown);
+      const spanEnd = findSpanEnd(match.index, ticks.length);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
     } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
       masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
@@ -562,6 +569,25 @@ function maskHtmlTags(markdown: string) {
     }
   }
   return masked + markdown.slice(cursor);
+}
+
+type SourceRange = { start: number; end: number };
+
+function appendHtmlCodeSpanRanges(
+  block: string,
+  start: number,
+  findSpanEnd: ReturnType<typeof createCodeSpanFinder>,
+  ranges: SourceRange[],
+) {
+  const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
+  ticks.lastIndex = start;
+  for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
+    if (match[0][0] !== "`") continue;
+    const spanEnd = findSpanEnd(match.index, match[0].length, block);
+    if (spanEnd === -1) continue;
+    ranges.push({ start: match.index, end: spanEnd });
+    ticks.lastIndex = spanEnd;
+  }
 }
 
 function parsedLinkSource(markdown: string) {
@@ -581,9 +607,8 @@ function parsedLinkSource(markdown: string) {
   const root = parseMarkdown(markdown);
   if (!root) return { text, source, links, skippedRanges: undefined };
 
-  const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
+  const skippedRanges = scanCode ? new Array<SourceRange>() : undefined;
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
@@ -601,20 +626,9 @@ function parsedLinkSource(markdown: string) {
     }
     if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
-      lines ??= codeSpanLines(text);
-      // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
-      const block = text.slice(0, end);
-      const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
-      ticks.lastIndex = start;
-      for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
-        if (match[0][0] !== "`") continue;
-        while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-          lineIndex++;
-        const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
-        if (spanEnd === -1) continue;
-        skippedRanges.push({ start: match.index, end: spanEnd });
-        ticks.lastIndex = spanEnd;
-      }
+      findSpanEnd ??= createCodeSpanFinder(text);
+      // Keep document offsets while limiting the scan to the end of this block.
+      appendHtmlCodeSpanRanges(text.slice(0, end), start, findSpanEnd, skippedRanges);
       continue;
     }
     if (scanLabels && (node.type === "link" || node.type === "image")) {
@@ -692,8 +706,7 @@ export function replaceThreadLinks(
   );
   let result = "";
   let cursor = 0;
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
   let rangeIndex = 0;
   for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
     while (skippedRanges?.[rangeIndex] && skippedRanges[rangeIndex]!.end <= match.index) {
@@ -706,10 +719,8 @@ export function replaceThreadLinks(
     }
     const spanTicks = match.groups?.spanTicks;
     if (spanTicks !== undefined) {
-      lines ??= codeSpanLines(text);
-      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-        lineIndex++;
-      const spanEnd = findCodeSpanEnd(text, match.index, spanTicks.length, lines, lineIndex);
+      findSpanEnd ??= createCodeSpanFinder(text);
+      const spanEnd = findSpanEnd(match.index, spanTicks.length);
       if (spanEnd !== -1) pattern.lastIndex = spanEnd;
       continue;
     }
