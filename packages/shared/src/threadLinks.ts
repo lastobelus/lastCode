@@ -612,15 +612,17 @@ const SKIPPED_MARKDOWN_NODE_TYPES = new Set<Nodes["type"]>([
   "imageReference",
 ]);
 
-function parsedLinkSource(markdown: string) {
-  const text = maskHtmlTags(markdown);
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
-  const scanCode =
+function needsParsedSkipRanges(markdown: string, hasMaskedHtml: boolean): boolean {
+  return (
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
-    (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
-    (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
+    ((hasMaskedHtml || LIST_ITEM_LINE.test(markdown)) && FENCE_LIKE_LINE.test(markdown))
+  );
+}
+
+function parsedLinkSource(markdown: string) {
+  const text = maskHtmlTags(markdown);
+  const scanCode = needsParsedSkipRanges(markdown, text !== markdown);
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
   const links = new Map<number, ComplexLabelLink>();
