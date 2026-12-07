@@ -338,20 +338,45 @@ function summarizeVcsRefPages(results: ReadonlyArray<VcsRefPageResult>) {
   };
 }
 
-export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
-  // Leave unkeyed; mismatches already reset cursors, and a seeded key would break caching across the hook.
-  const [pagination, setPagination] = useState<{
-    readonly targetKey: string | null;
-    readonly cursors: ReadonlyArray<number | undefined>;
-  }>({
+interface VcsRefPagination {
+  readonly targetKey: string | null;
+  readonly cursors: ReadonlyArray<number | undefined>;
+}
+
+function vcsRefCursorsForTarget(pagination: VcsRefPagination, targetKey: string | null) {
+  return pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
+}
+
+function useVcsRefPagination(targetKey: string | null) {
+  const [pagination, setPagination] = useState<VcsRefPagination>({
     targetKey: null,
     cursors: INITIAL_BRANCH_CURSORS,
   });
+  const refresh = () => {
+    setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
+    if (targetKey !== null) {
+      appAtomRegistry.refresh(vcsRefPageAtom(targetKey, undefined));
+    }
+  };
+  const appendCursor = (nextCursor: number | null) => {
+    if (targetKey === null || nextCursor === null) return;
+    setPagination((current) => {
+      const cursors = vcsRefCursorsForTarget(current, targetKey);
+      return {
+        targetKey,
+        cursors: cursors.includes(nextCursor) ? cursors : [...cursors, nextCursor],
+      };
+    });
+  };
+  return { cursors: vcsRefCursorsForTarget(pagination, targetKey), refresh, appendCursor };
+}
+
+export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   const { environmentId, cwd } = target;
   const query = trimAsciiWhitespace(target.query ?? "");
   const targetKey =
     environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
-  const cursors = pagination.targetKey === targetKey ? pagination.cursors : INITIAL_BRANCH_CURSORS;
+  const { cursors, refresh, appendCursor } = useVcsRefPagination(targetKey);
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
   const results = useAtomValue(
     pagesKey === null ? EMPTY_VCS_REF_PAGES_ATOM : vcsRefPagesAtom(pagesKey),
@@ -379,25 +404,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
           );
         })()
       : null;
-  const refresh = () => {
-    setPagination({ targetKey, cursors: INITIAL_BRANCH_CURSORS });
-    if (targetKey !== null) {
-      appAtomRegistry.refresh(vcsRefPageAtom(targetKey, undefined));
-    }
-  };
-  const nextCursor = data?.nextCursor;
-  const loadNext = () => {
-    if (targetKey === null || nextCursor === null || nextCursor === undefined) {
-      return;
-    }
-    setPagination((current) => {
-      const currentCursors =
-        current.targetKey === targetKey ? current.cursors : INITIAL_BRANCH_CURSORS;
-      return currentCursors.includes(nextCursor)
-        ? { targetKey, cursors: currentCursors }
-        : { targetKey, cursors: [...currentCursors, nextCursor] };
-    });
-  };
+  const nextCursor = data?.nextCursor ?? null;
 
   return {
     data: shownData,
@@ -407,7 +414,7 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     isLoadingFirstPage,
     isFetchingNextPage,
     refresh,
-    loadNext,
+    loadNext: () => appendCursor(nextCursor),
   };
 }
 
