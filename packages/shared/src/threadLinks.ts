@@ -267,16 +267,16 @@ export function parseThreadLinkReference(href: string): ThreadLinkReference | nu
 function referenceCandidates(reference: ThreadLinkReference) {
   const primary = { threadId: reference.threadId, environmentId: reference.environmentId };
   const candidates = [primary];
-  if (reference.version === 1) {
-    const decoded = percentDecodedThreadLinkId(reference.threadId);
-    if (decoded !== null) candidates.push({ ...primary, threadId: decoded });
-    if (reference.legacyThreadId !== undefined) {
-      candidates.push({ threadId: reference.legacyThreadId, environmentId: undefined });
-      const decodedLegacy = percentDecodedThreadLinkId(reference.legacyThreadId);
-      if (decodedLegacy !== null)
-        candidates.push({ threadId: decodedLegacy, environmentId: undefined });
-    }
-  }
+  if (reference.version !== 1) return candidates;
+
+  const decoded = percentDecodedThreadLinkId(reference.threadId);
+  if (decoded !== null) candidates.push({ ...primary, threadId: decoded });
+  if (reference.legacyThreadId === undefined) return candidates;
+
+  candidates.push({ threadId: reference.legacyThreadId, environmentId: undefined });
+  const decodedLegacy = percentDecodedThreadLinkId(reference.legacyThreadId);
+  if (decodedLegacy !== null)
+    candidates.push({ threadId: decodedLegacy, environmentId: undefined });
   return candidates;
 }
 
