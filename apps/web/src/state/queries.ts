@@ -142,6 +142,19 @@ function threadSearchAnswer(query: string | null, result: ThreadSearchResultsSta
   };
 }
 
+function threadMentionSearchMetadata(
+  mode: ThreadSearchScope["mode"],
+  result: ThreadSearchResultsState,
+) {
+  if (mode !== "thread-mention") return undefined;
+  return {
+    mentionCandidates: result.mentionCandidates ?? [],
+    mentionFailures: result.mentionFailures ?? [],
+    mentionResolvedEnvironments: result.mentionResolvedEnvironments ?? [],
+    mentionsTruncated: result.mentionsTruncated ?? false,
+  };
+}
+
 function useVisibleThreadSearch(
   query: string | null,
   ready: SettledThreadSearch | null,
@@ -284,14 +297,7 @@ export function useThreadSearch(
     isSettled,
     failed,
     ...(!isPending && result.partialFailure ? { partialFailure: true } : {}),
-    ...(scope.mode === "thread-mention"
-      ? {
-          mentionCandidates: result.mentionCandidates ?? [],
-          mentionFailures: result.mentionFailures ?? [],
-          mentionResolvedEnvironments: result.mentionResolvedEnvironments ?? [],
-          mentionsTruncated: result.mentionsTruncated ?? false,
-        }
-      : {}),
+    ...threadMentionSearchMetadata(scope.mode, result),
   };
 }
 
