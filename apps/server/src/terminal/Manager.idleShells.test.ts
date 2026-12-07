@@ -201,8 +201,10 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
           }
         }
 
+        ptyAdapter.processes[0]!.exitOnKill = "SIGTERM";
         commandsStarted = true;
         yield* manager.closeIdle({ threadId: "thread-1" });
+        yield* manager.waitForThreadShutdown("thread-1");
 
         expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
           true,
