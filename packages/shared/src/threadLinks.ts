@@ -91,8 +91,10 @@ function isRuleOrSetextUnderline(text: string, indent: number, allowsSetext: boo
   );
 }
 
+type CodeSpanLine = { start: number; depth: number; breaksSpan: boolean };
+
 function codeSpanLines(markdown: string) {
-  const lines: Array<{ start: number; depth: number; breaksSpan: boolean }> = [];
+  const lines: CodeSpanLine[] = [];
   const listIndents: number[] = [];
   let paragraphDepth: number | undefined;
   let start = 0;
@@ -149,8 +151,13 @@ function codeSpanLines(markdown: string) {
   return lines;
 }
 
+function breaksCodeSpanAtLine(markdown: string, line: CodeSpanLine, openDepth: number): boolean {
+  SPAN_BREAK_LINE.lastIndex = line.start;
+  return SPAN_BREAK_LINE.test(markdown) || line.breaksSpan || line.depth > openDepth;
+}
+
 function createCodeSpanFinder(text: string) {
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lines: CodeSpanLine[] | undefined;
   let openerLineIndex = 0;
   return (openIndex: number, tickCount: number, scanText = text): number => {
     lines ??= codeSpanLines(text);
@@ -173,9 +180,7 @@ function createCodeSpanFinder(text: string) {
       const nextLine = lines[lineIndex + 1];
       if (nextLine?.start !== offset) continue;
       lineIndex++;
-      SPAN_BREAK_LINE.lastIndex = offset;
-      if (SPAN_BREAK_LINE.test(scanText) || nextLine.breaksSpan || nextLine.depth > openDepth)
-        return -1;
+      if (breaksCodeSpanAtLine(scanText, nextLine, openDepth)) return -1;
     }
     return -1;
   };
