@@ -182,6 +182,12 @@ export function getDesktopUpdateButtonTooltip(
       msg`This ${{ build: channelSwitchLabel(buildChannel, resolve) }} build ignores ${{ track: channelSwitchLabel(state.channel, resolve) }} releases. Review the update track in Settings to finish the switch.`,
     );
   }
+  if (state.source === "lastcode-local" && state.status === "idle" && state.message) {
+    const checkpointRequested = msg(
+      "Checkpoint requested. Check again later to pick up the result.",
+    );
+    return state.message === checkpointRequested ? resolve(checkpointRequested) : state.message;
+  }
   return resolve(msg("Up to date"));
 }
 
