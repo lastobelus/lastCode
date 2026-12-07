@@ -507,11 +507,13 @@ function useRetainedFileSearchAnswer<Data, Target = undefined>(
     readonly data: Data;
     readonly target: Target | undefined;
   } | null>(null);
-  const hasNewAnswer = data !== null && settled?.data !== data;
-  if (hasNewAnswer && sourceKey !== null) {
-    setSettled({ sourceKey, data, target });
+  if (data !== null) {
+    if (sourceKey !== null && settled?.data !== data) {
+      setSettled({ sourceKey, data, target });
+    }
+    return null;
   }
-  const awaitingAnswer = data === null && isPending && !error;
+  const awaitingAnswer = isPending && !error;
   return awaitingAnswer && settled?.sourceKey === sourceKey ? settled : null;
 }
 
