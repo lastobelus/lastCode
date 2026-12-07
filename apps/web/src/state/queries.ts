@@ -155,7 +155,7 @@ function useVisibleThreadSearch(
 }
 
 /** Keeps the shown results' rows mounted until newer results replace them. */
-function useMountedThreadSearchRows(shownKey: string | null): string | null {
+function useThreadSearchRows(shownKey: string | null, hasCurrentRows: boolean): boolean {
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
   useEffect(() => {
@@ -175,7 +175,8 @@ function useMountedThreadSearchRows(shownKey: string | null): string | null {
       for (const release of releases) release();
     };
   }, [shownKey]);
-  return mountedKey;
+  // Current rows make their query visible. Wait until that query's rows reach the registry.
+  return hasCurrentRows && shownKey !== null && mountedKey !== shownKey;
 }
 
 function useThreadSearchSettlement(
@@ -272,13 +273,9 @@ export function useThreadSearch(
   const visible = useVisibleThreadSearch(searchableQuery, ready);
   const shownKey =
     scope.mode === "thread-mention" || visible.query === "" ? null : searchKeyOf(visible.query);
-  const mountedKey = useMountedThreadSearchRows(shownKey);
-  // Rows reach callers' shells only once mounted, so the search stays pending until then.
+  const isMountingRows = useThreadSearchRows(shownKey, result.rows.length > 0);
   const isPending =
-    searchableQuery !== null &&
-    (isDebouncing ||
-      result.isLoading ||
-      (scope.mode !== "thread-mention" && result.rows.length > 0 && mountedKey !== searchKey));
+    searchableQuery !== null && (isDebouncing || result.isLoading || isMountingRows);
   const isSettled = useThreadSearchSettlement(shownKey, searchKey, result.isLoading);
   return {
     matches: visible.matches,
