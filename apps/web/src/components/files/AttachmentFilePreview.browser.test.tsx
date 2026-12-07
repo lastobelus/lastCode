@@ -878,6 +878,65 @@ it("keeps a workspace PDF's page, offset and zoom when a new revision reloads it
   }
 });
 
+it("keeps first-page PDF zoom on reload and resets a different file", async () => {
+  assetUrlState.mockReset();
+  pdfOpens.length = 0;
+  const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+  const original = URL.createObjectURL(planningPdf());
+  const preview = (src: string, mutation: string, path = "/repo/planning.pdf") => {
+    assetUrlState.mockReturnValue({
+      _tag: "Success",
+      url: `${src}#preview`,
+      expiresAt: Date.now() + 3_600_000,
+    });
+    return (
+      <div className="flex h-[600px] w-[320px]">
+        <WorkspaceBrowserPreview
+          environmentId={EnvironmentId.make("test")}
+          threadRef={{
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make(original),
+          }}
+          draft={false}
+          absolutePath={path}
+          workspaceRoot="/repo"
+          title="Planning PDF"
+          workspaceMutationId={mutation}
+        />
+      </div>
+    );
+  };
+  const reload = async (screen: Screen, element: ReactElement) => {
+    const loaded = nextPdfLoad();
+    await screen.rerender(element);
+    await loaded;
+  };
+  try {
+    const loaded = nextPdfLoad();
+    await using screen = await render(preview(original, "one"));
+    await loaded;
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
+    using workers = vi.spyOn(window, "Worker");
+    const region = () => screen.getByRole("region", { name: "Planning PDF" }).element();
+    await screen.getByRole("button", { name: "Zoom in", exact: true }).click();
+    const firstPageZoom = screen.container.textContent!.match(/\d+%/)![0];
+    await reload(screen, preview(original, "first-page"));
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).toContain(firstPageZoom);
+    await screen.getByRole("button", { name: "Next page", exact: true }).click();
+    await expect.element(screen.getByText("2 / 3 pages", { exact: true })).toBeVisible();
+    await reload(screen, preview(original, "one", "/repo/another.pdf"));
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
+    expect(screen.container.textContent).toContain("Fit width");
+    expect(region().scrollTop).toBe(0);
+    expect(region().scrollLeft).toBe(0);
+    expect(workers).not.toHaveBeenCalled();
+  } finally {
+    URL.revokeObjectURL(original);
+  }
+});
+
 function officeWorkerReply(
   worker: Worker,
   request: OfficeWorkerRequest,

@@ -14,7 +14,6 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2TurnItem,
-  type Project,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -43,7 +42,7 @@ import { HttpServer } from "effect/http";
 
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProjectService from "../project/ProjectService.ts";
+import * as ProjectStore from "./ProjectStore.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpGateway from "../mcp/McpGateway.ts";
@@ -744,9 +743,9 @@ function layerTest(input: {
     readonly resume: Deferred.Deferred<void>;
   };
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
-  readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   readonly installationGateLayer?: Layer.Layer<ProviderInstallationGate.ProviderInstallationGate>;
   readonly portDiscoveryLayer?: Layer.Layer<PortScanner.PortDiscovery>;
+  readonly layerProjectStore?: Layer.Layer<ProjectStore.ProjectStoreV2>;
 }) {
   const layerConfiguredEventSink =
     input.flakyReleaseWrites !== undefined
@@ -862,7 +861,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
-          ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
+          ...(input.layerProjectStore === undefined ? [] : [input.layerProjectStore]),
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
         ),
       ),
@@ -911,12 +910,11 @@ const layerPausingMcpRegistry = (pause: {
     }),
   ).pipe(Layer.provide(layerTestMcpRegistry));
 
-function makeBrowserAccessProject(projectId: ProjectId): Project {
+function makeBrowserAccessProject(projectId: ProjectId): ProjectStore.ProjectRow {
   return {
-    id: projectId,
+    projectId,
     title: "Browser access project",
     workspaceRoot: process.cwd(),
-    repositoryIdentity: null,
     faviconPath: null,
     projectIcon: null,
     defaultModelSelection: null,
@@ -965,8 +963,8 @@ function runBrowserAccessScenario(input: {
     >([]);
     const projectId = ProjectId.make("project-provider-session-manager-browser-access");
     const threadId = ThreadId.make("thread-provider-session-manager-browser-access");
-    const layerProjectService = Layer.mock(ProjectService.ProjectService)({
-      getById: (requestedProjectId) =>
+    const layerProjectStore = Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: (requestedProjectId) =>
         Effect.succeed(
           input.projectExists === false
             ? Option.none()
@@ -1006,7 +1004,7 @@ function runBrowserAccessScenario(input: {
           state,
           idleTimeoutMs: 1_000,
           mcpConfigs,
-          projectServiceLayer: layerProjectService,
+          layerProjectStore,
           serverSettingsLayer: (input.settingsUnreadable === true
             ? unreadableSettings
             : (layer: ReturnType<typeof ServerSettings.layerTest>) => layer)(

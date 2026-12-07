@@ -250,6 +250,10 @@ export function createCdpRelayConnection(
       case "Target.setAutoAttach": {
         if (attached) return {};
         attached = true;
+        // The real debugger survives relay reconnects. Runtime.enable is a
+        // no-op while its domain is already enabled, so reset old reporting
+        // before the new client can initialize its announced root session.
+        await target.send("Runtime.disable", {}, undefined);
         const info = await targetInfo();
         return {
           [ANNOUNCE]: {
@@ -262,8 +266,6 @@ export function createCdpRelayConnection(
         throw new Error(`Not supported for a desktop preview tab: ${command.method}`);
     }
   };
-
-  let runtimeReset: Promise<unknown> | undefined;
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
@@ -312,14 +314,6 @@ export function createCdpRelayConnection(
         { ...command.params, runImmediately: true },
         undefined,
         owner,
-      );
-    }
-    // The shared debugger keeps Runtime enabled after an earlier connection, and a repeated
-    // enable reports no existing contexts; Playwright waits for them, so reset once per connection.
-    if (command.method === "Runtime.enable" && child === undefined) {
-      runtimeReset ??= target.send("Runtime.disable", {}, undefined, owner).catch(() => undefined);
-      return runtimeReset.then(() =>
-        target.send(command.method, command.params ?? {}, undefined, owner),
       );
     }
     return received === undefined

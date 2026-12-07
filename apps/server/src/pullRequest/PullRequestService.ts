@@ -299,7 +299,11 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ProviderCheckLog>, PullRequestError>;
     /** Re-runs the failing checks, or only the named check. */
     readonly rerunChecks: (
-      input: PullRequestRef & { readonly check?: string },
+      input: PullRequestRef & {
+        readonly check?: string;
+        readonly runId?: number;
+        readonly jobId?: number;
+      },
     ) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, PullRequestError>;
     readonly update: (input: PullRequestUpdateInput) => Effect.Effect<void, PullRequestError>;
     readonly comment: (input: PullRequestCommentInput) => Effect.Effect<void, PullRequestError>;
@@ -2195,19 +2199,30 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const forgetProjectChangeRequestReads = (project: SupportedProject, number: number) =>
+    project.api.forgetChangeRequestReads?.({ repository: project.repository, number }) ??
+    Effect.void;
+
   const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
     requireProject(input).pipe(
       Effect.flatMap((project) =>
         Effect.all(
           [
-            project.api
-              .getChangeRequest({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-              })
-              .pipe(Effect.mapError(toPullRequestError("detail")), observeRead),
+            (input.allowStale === false
+              ? forgetProjectChangeRequestReads(project, input.number)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                project.api.getChangeRequest({
+                  cwd: project.project.workspaceRoot,
+                  repository: project.repository,
+                  host: project.host,
+                  number: input.number,
+                }),
+              ),
+              Effect.mapError(toPullRequestError("detail")),
+              observeRead,
+            ),
             viewerOf(project),
           ],
           { concurrency: 2 },
@@ -3966,7 +3981,11 @@ export const make = Effect.gen(function* () {
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = (
+      input.allowStale === false
+        ? detailUncached(input).pipe(Effect.tap((value) => Cache.set(detailCache, key, value)))
+        : Cache.get(detailCache, key)
+    ).pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4666,7 +4685,7 @@ export const make = Effect.gen(function* () {
         : project.api.getChangeRequestChecks(ref)
     ).pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
-    const matches =
+    let matches =
       named === undefined
         ? checks.filter((check) => check.status === "failure" || check.status === "cancelled")
         : checks.filter((check) => check.name.toLowerCase() === named);
@@ -4675,6 +4694,19 @@ export const make = Effect.gen(function* () {
         operation,
         detail: `No check is named ${input.check}. Checks: ${checks.map((check) => check.name).join(", ") || "none"}.`,
       });
+    }
+    if (operation === "rerunChecks" && named !== undefined && matches.length > 1) {
+      const failed = matches.filter(
+        (check) => check.status === "failure" || check.status === "cancelled",
+      );
+      if (failed.length !== 1) {
+        const idHint = project.api.kind === "github" ? " Specify runId or jobId." : "";
+        return yield* new PullRequestOperationError({
+          operation,
+          detail: `Several checks are named ${input.check}.${idHint} Candidates: ${matches.map((check) => `${check.name} (${check.status}): ${check.url ?? "no URL"}`).join(", ")}.`,
+        });
+      }
+      matches = failed;
     }
     return matches.map(({ name, url, nativeId }) => ({
       name,
@@ -4724,7 +4756,7 @@ export const make = Effect.gen(function* () {
   const rerunChecks: PullRequestService["Service"]["rerunChecks"] = Effect.fn(
     "PullRequestService.rerunChecks",
   )(function* (input) {
-    const project = yield* requireProject(input);
+    const { project, ref } = yield* resolveCanonicalRef(input);
     const rerun = project.api.rerunChecks;
     if (rerun === undefined) {
       return yield* new PullRequestOperationError({
@@ -4732,27 +4764,34 @@ export const make = Effect.gen(function* () {
         detail: "This host cannot re-run checks.",
       });
     }
+    const explicit = input.runId !== undefined || input.jobId !== undefined;
+    if ([input.check, input.runId, input.jobId].filter((value) => value !== undefined).length > 1) {
+      return yield* new PullRequestOperationError({
+        operation: "rerunChecks",
+        detail: "Choose only one of check, runId or jobId.",
+      });
+    }
+    if (explicit && project.api.kind !== "github") {
+      return yield* new PullRequestOperationError({
+        operation: "rerunChecks",
+        detail: "Run and job IDs are supported only for GitHub Actions.",
+      });
+    }
     // A cached failed job may have been retried or superseded since it was displayed.
-    yield* (
-      project.api.forgetChangeRequestReads?.({
-        repository: project.repository,
-        number: input.number,
-      }) ?? Effect.void
-    );
-    const checks = yield* selectChecks(project, input, "rerunChecks");
-    if (checks.length === 0) return [];
-    const ref = {
-      ...input,
-      projectId: project.project.id,
-      host: project.host,
-      repository: project.repository,
-    };
+    const checks = explicit
+      ? []
+      : yield* forgetProjectChangeRequestReads(project, input.number).pipe(
+          Effect.andThen(selectChecks(project, input, "rerunChecks")),
+        );
+    if (checks.length === 0 && !explicit) return [];
     // A failure can follow a run that already restarted, so readers refresh either way.
     return yield* rerun({
       cwd: project.project.workspaceRoot,
       repository: project.repository,
       host: project.host,
       checks,
+      ...(input.runId === undefined ? {} : { runId: input.runId }),
+      ...(input.jobId === undefined ? {} : { jobId: input.jobId }),
     }).pipe(
       Effect.mapError(toPullRequestError("rerunChecks")),
       Effect.ensuring(
