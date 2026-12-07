@@ -480,6 +480,13 @@ export function threadLinkRefs(
 const resourceStarts = new WeakMap<Link | Image, number>();
 const destinationRanges = new WeakMap<Link | Image, SourceRange>();
 
+function readSourceRange(position: Nodes["position"]): SourceRange | undefined {
+  if (!position) return undefined;
+  const start = position.start.offset;
+  const end = position.end.offset;
+  return start === undefined || end === undefined ? undefined : { start, end };
+}
+
 function isLinkOrImage(
   node: Nodes | { readonly type: "fragment" } | undefined,
 ): node is Link | Image {
@@ -491,10 +498,9 @@ function recordLinkPositions(this: Processor) {
     enter: {
       resourceDestination(token) {
         const node = this.stack.at(-1);
-        const { start, end } = token;
-        if (isLinkOrImage(node) && start.offset !== undefined && end.offset !== undefined) {
-          destinationRanges.set(node, { start: start.offset, end: end.offset });
-        }
+        if (!isLinkOrImage(node)) return;
+        const range = readSourceRange(token);
+        if (range) destinationRanges.set(node, range);
       },
       resource(token) {
         const node = this.stack.at(-1);
@@ -579,13 +585,12 @@ type SourceRange = { start: number; end: number };
 type ComplexLabelLink = SourceRange & { href: string | undefined; label: string };
 
 function readComplexLabelLink(markdown: string, node: Link | Image): ComplexLabelLink | undefined {
-  const start = node.position?.start.offset;
-  const end = node.position?.end.offset;
+  const position = readSourceRange(node.position);
   const resource = resourceStarts.get(node);
-  if (start === undefined || end === undefined || resource === undefined) return undefined;
+  if (!position || resource === undefined) return undefined;
 
   // Keep the image's leading !, matching the existing flat-label behavior.
-  const opening = node.type === "image" ? start + 1 : start;
+  const opening = node.type === "image" ? position.start + 1 : position.start;
   const label = markdown.slice(opening + 1, resource - 1);
   if (FLAT_LABEL.test(label)) return undefined;
 
@@ -594,7 +599,7 @@ function readComplexLabelLink(markdown: string, node: Link | Image): ComplexLabe
     node.title == null && range
       ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
       : undefined;
-  return { start: opening, end, href, label };
+  return { start: opening, end: position.end, href, label };
 }
 
 function appendHtmlCodeSpanRanges(
