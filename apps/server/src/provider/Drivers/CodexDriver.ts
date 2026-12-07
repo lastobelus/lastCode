@@ -438,7 +438,10 @@ export const CodexDriver: ProviderDriver<
             ResetCreditCoordinator.refreshAfterRedemption({
               outcome,
               getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refreshUsage().pipe(Effect.andThen(snapshot.getSnapshot)),
+              refresh: (snapshot.refreshUsage?.() ?? Effect.void).pipe(
+                Effect.ignore,
+                Effect.andThen(snapshot.getSnapshot),
+              ),
             }).pipe(
               Effect.filterOrFail(
                 (confirmed) => confirmed,

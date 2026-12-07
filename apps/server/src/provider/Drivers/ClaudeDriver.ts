@@ -516,7 +516,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
           outcome,
           getSnapshot: snapshot.getSnapshot,
           refresh: Cache.invalidateAll(capabilitiesProbeCache).pipe(
-            Effect.andThen(snapshot.refreshUsage()),
+            Effect.andThen(snapshot.refreshUsage?.() ?? Effect.void),
+            Effect.ignore,
             Effect.andThen(snapshot.getSnapshot),
           ),
         }).pipe(
