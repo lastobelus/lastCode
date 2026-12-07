@@ -298,6 +298,16 @@ export function useThreadSearch(
   };
 }
 
+function branchSearchKeys({ environmentId, cwd, query }: VcsRefTarget) {
+  if (environmentId === null || cwd === null) {
+    return { targetKey: null, sourceKey: null };
+  }
+  return {
+    targetKey: JSON.stringify([environmentId, cwd, trimAsciiWhitespace(query ?? "")]),
+    sourceKey: JSON.stringify([environmentId, cwd]),
+  };
+}
+
 function vcsRefPageAtom(targetKey: string, cursor: number | undefined) {
   const [environmentId, cwd, query] = JSON.parse(targetKey) as [EnvironmentId, string, string];
   return vcsEnvironment.listRefs({
@@ -416,10 +426,7 @@ function useVisibleBranchSearchResult(
 }
 
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
-  const { environmentId, cwd } = target;
-  const query = trimAsciiWhitespace(target.query ?? "");
-  const targetKey =
-    environmentId !== null && cwd !== null ? JSON.stringify([environmentId, cwd, query]) : null;
+  const { targetKey, sourceKey } = branchSearchKeys(target);
   const { cursors, refresh, appendCursor } = useVcsRefPagination(targetKey);
   const pagesKey = targetKey === null ? null : JSON.stringify([targetKey, cursors]);
   const results = useAtomValue(
@@ -427,7 +434,6 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   );
   const { data, failed, isPending, isLoadingFirstPage, isFetchingNextPage } =
     summarizeVcsRefPages(results);
-  const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
   const shownData = useVisibleBranchSearchResult(sourceKey, results, data, isLoadingFirstPage);
   const nextCursor = data?.nextCursor ?? null;
 
