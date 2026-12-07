@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Nodes } from "mdast";
+import type { Image, Link, Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
@@ -572,6 +572,26 @@ function maskHtmlTags(markdown: string) {
 }
 
 type SourceRange = { start: number; end: number };
+type ComplexLabelLink = SourceRange & { href: string | undefined; label: string };
+
+function readComplexLabelLink(markdown: string, node: Link | Image): ComplexLabelLink | undefined {
+  const start = node.position?.start.offset;
+  const end = node.position?.end.offset;
+  const resource = resourceStarts.get(node);
+  if (start === undefined || end === undefined || resource === undefined) return undefined;
+
+  // Keep the image's leading !, matching the existing flat-label behavior.
+  const opening = node.type === "image" ? start + 1 : start;
+  const label = markdown.slice(opening + 1, resource - 1);
+  if (FLAT_LABEL.test(label)) return undefined;
+
+  const range = destinationRanges.get(node);
+  const href =
+    node.title == null && range
+      ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
+      : undefined;
+  return { start: opening, end, href, label };
+}
 
 function appendHtmlCodeSpanRanges(
   block: string,
@@ -601,7 +621,7 @@ function parsedLinkSource(markdown: string) {
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
-  const links = new Map<number, { end: number; href: string | undefined; label: string }>();
+  const links = new Map<number, ComplexLabelLink>();
   if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
 
   const root = parseMarkdown(markdown);
@@ -631,22 +651,13 @@ function parsedLinkSource(markdown: string) {
       appendHtmlCodeSpanRanges(text.slice(0, end), start, findSpanEnd, skippedRanges);
       continue;
     }
-    if (scanLabels && (node.type === "link" || node.type === "image")) {
-      const resource = resourceStarts.get(node);
-      if (start !== undefined && end !== undefined && resource !== undefined) {
-        const opening = node.type === "image" ? start + 1 : start;
-        const label = markdown.slice(opening + 1, resource - 1);
-        if (!FLAT_LABEL.test(label)) {
-          // Keep the image's leading !, matching the existing flat-label behavior.
-          const range = destinationRanges.get(node);
-          const href =
-            node.title == null && range
-              ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
-              : undefined;
-          links.set(opening, { end, href, label });
-          continue;
-        }
-      }
+    const link =
+      scanLabels && (node.type === "link" || node.type === "image")
+        ? readComplexLabelLink(markdown, node)
+        : undefined;
+    if (link) {
+      links.set(link.start, link);
+      continue;
     }
     if ("children" in node) {
       for (let index = node.children.length - 1; index >= 0; index--) {
