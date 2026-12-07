@@ -352,7 +352,8 @@ const make = Effect.gen(function* () {
       return emptyAnswer(matches.length === 0 ? "targetNotFound" : "ambiguousTarget");
     }
     const provider = matches[0]!;
-    if (!isNativeQuotaRefreshTarget(provider))
+    const canProbe = isNativeQuotaRefreshTarget(provider);
+    if (!canProbe && !localRunAccount(provider))
       return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
 
     const model = resolveModel(provider, input.model);
@@ -369,6 +370,7 @@ const make = Effect.gen(function* () {
     let now = yield* Clock.currentTimeMillis;
     const reset = model && modelReset(provider, state?.limits, model, now, yield* Ref.get(blocked));
     if (model && reset) return exhaustedAnswer(provider.instanceId, model, reset);
+    if (!canProbe) return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
     const key =
       state?.limits?.accountKey ??
       runAccount(provider)?.accountKey ??

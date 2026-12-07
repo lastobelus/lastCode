@@ -93,10 +93,26 @@ describe("provider usage checks", () => {
         assert.isDefined((yield* quota.cached(first))?.modelConstraint(model));
         assert.strictEqual(yield* Ref.get(hits), 0);
 
+        const denied: ServerProvider = {
+          ...ready,
+          usageLimits: { checkedAt, windows: [], needsUsageAccess: true },
+        };
+        yield* Ref.set(providers, [denied]);
+        assert.strictEqual((yield* quota.check(request, 3)).answer, "no");
+        assert.strictEqual(yield* Ref.get(hits), 0);
+
         yield* Ref.set(providers, [{ ...ready, auth: markLocalQuotaLogin({ ...ready.auth }) }]);
         yield* bound!({ selection: { instanceId: first, model }, resetsAt });
         assert.isUndefined((yield* quota.cached(first))?.modelConstraint(model));
         assert.strictEqual((yield* quota.check(request, 3)).answer, "unknown");
+        assert.strictEqual(yield* Ref.get(hits), 1);
+
+        const newLogin = (yield* Ref.get(providers))[0]!;
+        const newBound = yield* quota.bindRun(first);
+        yield* newBound!({ selection: { instanceId: first, model }, resetsAt });
+        yield* Ref.set(providers, [{ ...denied, auth: newLogin.auth }]);
+        yield* TestClock.setTime(Date.parse(resetsAt));
+        assert.strictEqual((yield* quota.check(request, 3)).reason, "unavailable");
         assert.strictEqual(yield* Ref.get(hits), 1);
       }).pipe(
         Effect.provide(
