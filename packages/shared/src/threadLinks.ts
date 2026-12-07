@@ -206,12 +206,15 @@ export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_A
 
 const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
 
-function parseHostedThreadLink(href: string): ThreadLinkReference | null {
-  const match = HOSTED_PATH.exec(href.slice(HOSTED_PREFIX.length));
-  if (!match) return null;
+function parseV2ThreadLinkSegments(
+  encodedEnvironmentId: string,
+  encodedThreadId: string,
+): ThreadLinkReference | null {
   try {
-    const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(match[1]!)));
-    const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(match[2]!)));
+    const environmentId = Option.getOrNull(
+      decodeEnvironmentId(decodeURIComponent(encodedEnvironmentId)),
+    );
+    const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(encodedThreadId)));
     return environmentId === null || threadId === null
       ? null
       : { environmentId, threadId, version: 2 };
@@ -230,20 +233,12 @@ export interface ThreadLinkReference {
 /** V2 segments decode once. V1 ids preserve their literal percent escapes. */
 export function parseThreadLinkReference(href: string): ThreadLinkReference | null {
   if (href.startsWith(HOSTED_PREFIX)) {
-    return parseHostedThreadLink(href);
+    const match = HOSTED_PATH.exec(href.slice(HOSTED_PREFIX.length));
+    return match ? parseV2ThreadLinkSegments(match[1]!, match[2]!) : null;
   }
   if (href.startsWith(V2_PREFIX)) {
     const segments = href.slice(V2_PREFIX.length).split("/");
-    if (segments.length !== 2) return null;
-    try {
-      const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(segments[0]!)));
-      const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(segments[1]!)));
-      return environmentId === null || threadId === null
-        ? null
-        : { environmentId, threadId, version: 2 };
-    } catch {
-      return null;
-    }
+    return segments.length === 2 ? parseV2ThreadLinkSegments(segments[0]!, segments[1]!) : null;
   }
   if (!href.startsWith(V1_PREFIX)) return null;
   const path = href.slice(V1_PREFIX.length);
