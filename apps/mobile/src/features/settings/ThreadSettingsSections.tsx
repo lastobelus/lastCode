@@ -126,6 +126,7 @@ export function AutoSettleSettingsRows(props: {
     patch: Partial<AutoSettleSettings> & {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
+      usageLimitPaceMultiplier?: number;
     },
   ) => props.write(patch);
 
@@ -160,6 +161,45 @@ export function AutoSettleSettingsRows(props: {
             disabled={disabledFor("autoResumeLimitedThreads")}
             onValueChange={(value) => writeToAll({ autoResumeLimitedThreads: value })}
           />
+          <View className="flex-row flex-wrap items-center justify-between gap-3 px-4 py-3">
+            <View className="min-w-40 flex-1 gap-1">
+              <Text className="text-foreground">{gt`Assumed usage pace`}</Text>
+              <Text className="text-sm text-foreground-muted">
+                {gt`For agent quota checks, assume usage can run up to this multiple of an even pace through each window. Higher values check with the provider sooner.`}
+              </Text>
+            </View>
+            <View className="flex-row items-center gap-2">
+              <Button
+                label="−"
+                accessibilityLabel={gt`Decrease`}
+                size="compact"
+                disabled={
+                  disabledFor("usageLimitPaceMultiplier") ||
+                  referenceSettings.usageLimitPaceMultiplier <= 1
+                }
+                onPress={() =>
+                  writeToAll({
+                    usageLimitPaceMultiplier: referenceSettings.usageLimitPaceMultiplier - 1,
+                  })
+                }
+              />
+              <Text className="tabular-nums">{referenceSettings.usageLimitPaceMultiplier}×</Text>
+              <Button
+                label="+"
+                accessibilityLabel={gt`Increase`}
+                size="compact"
+                disabled={
+                  disabledFor("usageLimitPaceMultiplier") ||
+                  referenceSettings.usageLimitPaceMultiplier >= 20
+                }
+                onPress={() =>
+                  writeToAll({
+                    usageLimitPaceMultiplier: referenceSettings.usageLimitPaceMultiplier + 1,
+                  })
+                }
+              />
+            </View>
+          </View>
           <SettingsSwitchRow
             icon="clock"
             label={gt`Snooze until limits reset`}

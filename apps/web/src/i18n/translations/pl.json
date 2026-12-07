@@ -3895,6 +3895,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "Podczas sprawdzania limitu przez agenta zakłada się, że zużycie w każdym okresie może osiągnąć tę wielokrotność równomiernego tempa. Wyższa wartość oznacza wcześniejsze zapytanie do dostawcy.",
   "2a61b633ec5035a5": "Nie ma jeszcze agentów",
   "2a69e5a7c987613a": "Sterowanie komputerem",
   "2a6e1b1f209c3888": "Ten plik jest pusty.",
@@ -4681,6 +4682,7 @@
   "31188371d185c25a": "Nie znaleziono obsługiwanych przeglądarek",
   "311f529785cd0043": "Pokaż pliki testowe",
   "312240945c4480cd": "Nie udało się otworzyć menu multimediów",
+  "31228985da064155": "Zakładane tempo zużycia",
   "312bd60d71430ff8": "Zmień nazwę widoku…",
   "3131370acd047db2": "Wpisz powyżej adres URL lub uruchom skrypt deweloperski. Lokalne serwery uruchomione przez ten wątek pojawią się tutaj automatycznie.",
   "31325a7e80a9c84f": "Ten dokument nie ma stron lub ma ich zbyt dużo do podglądu.",
@@ -7175,6 +7177,7 @@
     ]
   ],
   "46807acd02a4ff72": "Zatwierdź i kontynuuj",
+  "4681def5021297d5": "zużycie limit limit częstotliwości",
   "46825d7858411a48": [["label"], " jest nieosiągalne z tego urządzenia"],
   "46869d51bf04342d": "Zablokuj proporcje",
   "4690880c8792aea8": "Local work is preserved",

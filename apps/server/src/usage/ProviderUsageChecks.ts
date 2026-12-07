@@ -1,0 +1,392 @@
+import type {
+  ProviderInstanceId,
+  ModelSelection,
+  RunId,
+  ServerProvider,
+  ServerProviderUsageLimits,
+  UsageAccountReading,
+  UsageCheckInput,
+  UsageCheckResult,
+} from "@t3tools/contracts";
+import { nativeUsageReportAccount } from "@t3tools/provider-core/server/usageLimitObservations";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Layer from "effect/Layer";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Ref from "effect/Ref";
+import { isNativeQuotaRefreshTarget } from "@t3tools/shared/usageLimits";
+
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderUsageCache from "./ProviderUsageCache.ts";
+import {
+  assessUsage,
+  nextQuotaDisplayRead,
+  USAGE_PROBE_FLOOR_MS,
+  usageWindowReading,
+} from "./providerUsagePolicy.ts";
+
+function cachedAccountUsage(
+  provider: ServerProvider,
+  limits: ServerProviderUsageLimits | undefined,
+  now: number,
+): UsageAccountReading {
+  if (
+    !provider.enabled ||
+    provider.auth.status === "unauthenticated" ||
+    limits?.needsUsageAccess ||
+    limits?.unavailable?.reason === "unsupported"
+  ) {
+    return { state: "unavailable", windows: [] };
+  }
+  const windows = limits?.windows.map((window) => usageWindowReading(window, limits, now)) ?? [];
+  return {
+    state:
+      windows.length === 0
+        ? limits?.unavailable
+          ? "unavailable"
+          : "missing"
+        : limits?.lastProbeFailedAt ||
+            limits?.unavailable ||
+            windows.some((window) => window.state === "stale")
+          ? "stale"
+          : "fresh",
+    windows,
+  };
+}
+
+function resolveModel(provider: ServerProvider, name: string | undefined) {
+  if (!name)
+    return (
+      provider.models.find((model) => model.isDefault)?.slug ??
+      (provider.models.length === 1 ? provider.models[0]?.slug : undefined)
+    );
+  const key = name.toLowerCase();
+  return provider.models.find(
+    (model) =>
+      model.slug.toLowerCase() === key ||
+      model.aliases?.some((alias) => alias.toLowerCase() === key),
+  )?.slug;
+}
+
+export function emptyAnswer(reason: NonNullable<UsageCheckResult["reason"]>): UsageCheckResult {
+  return {
+    answer: "unknown",
+    reason,
+    instanceId: null,
+    model: null,
+    window: null,
+    resetsAt: null,
+    boundUsedPercent: null,
+    checkedAt: null,
+    nextFetchAt: null,
+  };
+}
+
+const isoOrNull = (time: number | undefined) =>
+  time !== undefined && Number.isFinite(time)
+    ? DateTime.formatIso(DateTime.makeUnsafe(time))
+    : null;
+
+interface ProbeState {
+  readonly attemptedAt: number;
+  readonly pending?: Deferred.Deferred<void>;
+}
+
+interface ProbeClaim {
+  readonly pending: Deferred.Deferred<void>;
+  readonly run: boolean;
+}
+
+interface QuotaRunAccount {
+  readonly instanceId: ProviderInstanceId;
+  readonly accountKey: string;
+}
+
+const modelBlockKey = (account: QuotaRunAccount, model: string) =>
+  JSON.stringify([account.instanceId, account.accountKey, model]);
+
+function runAccount(provider: ServerProvider | undefined): QuotaRunAccount | undefined {
+  if (!provider || !isNativeQuotaRefreshTarget(provider)) return undefined;
+  const accountKey = provider.usageLimits?.accountKey ?? nativeUsageReportAccount(provider);
+  return accountKey ? { instanceId: provider.instanceId, accountKey } : undefined;
+}
+
+export class ProviderUsageChecks extends Context.Service<
+  ProviderUsageChecks,
+  {
+    readonly cached: (instanceId: ProviderInstanceId) => Effect.Effect<
+      | {
+          readonly usage: UsageAccountReading;
+          readonly modelConstraint: (model: string) => string | undefined;
+        }
+      | undefined
+    >;
+    readonly check: (input: UsageCheckInput, pace: number) => Effect.Effect<UsageCheckResult>;
+    readonly refresh: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly bindRun: (runId: RunId, instanceId: ProviderInstanceId) => Effect.Effect<void>;
+    readonly finishRun: (
+      runId: RunId,
+      failure?: {
+        readonly selection: ModelSelection;
+        readonly resetsAt: string;
+      },
+    ) => Effect.Effect<void>;
+  }
+>()("t3/usage/ProviderUsageChecks") {}
+
+const make = Effect.gen(function* () {
+  const registry = yield* ProviderRegistry.ProviderRegistry;
+  const cache = yield* ProviderUsageCache.ProviderUsageCache;
+  const scope = yield* Effect.scope;
+  const attempts = yield* Ref.make(new Map<string, ProbeState>());
+  const runAccounts = yield* Ref.make(new Map<RunId, QuotaRunAccount | undefined>());
+  const blocked = yield* Ref.make(new Map<string, string>());
+
+  const bindRun = Effect.fn("ProviderUsageCheck.bindRun")(function* (
+    runId: RunId,
+    instanceId: ProviderInstanceId,
+  ) {
+    if ((yield* Ref.get(runAccounts)).has(runId)) return;
+    const account = runAccount(
+      (yield* registry.getProviders).find((provider) => provider.instanceId === instanceId),
+    );
+    yield* Ref.update(runAccounts, (current) =>
+      current.has(runId) ? current : new Map(current).set(runId, account),
+    );
+  });
+
+  const finishRun = Effect.fn("ProviderUsageCheck.finishRun")(function* (
+    runId: RunId,
+    failure?: { readonly selection: ModelSelection; readonly resetsAt: string },
+  ) {
+    const account = yield* Ref.modify(runAccounts, (current) => {
+      if (!current.has(runId)) return [undefined, current] as const;
+      const updated = new Map(current);
+      updated.delete(runId);
+      return [current.get(runId), updated] as const;
+    });
+    if (!account || !failure || failure.selection.instanceId !== account.instanceId) return;
+    const provider = (yield* registry.getProviders).find(
+      (entry) => entry.instanceId === account.instanceId,
+    );
+    if (runAccount(provider)?.accountKey !== account.accountKey) return;
+    const now = yield* Clock.currentTimeMillis;
+    if (Date.parse(failure.resetsAt) <= now) return;
+    const model = provider
+      ? (resolveModel(provider, failure.selection.model) ?? failure.selection.model)
+      : failure.selection.model;
+    const key = modelBlockKey(account, model);
+    yield* Ref.update(blocked, (current) => {
+      const existing = current.get(key);
+      if (existing && Date.parse(existing) >= Date.parse(failure.resetsAt)) return current;
+      const updated = new Map([...current].filter(([, reset]) => Date.parse(reset) > now));
+      updated.set(key, failure.resetsAt);
+      return updated;
+    });
+  });
+
+  const modelReset = (
+    provider: ServerProvider,
+    model: string,
+    now: number,
+    known: ReadonlyMap<string, string>,
+  ) => {
+    const account = runAccount(provider);
+    const reset = account && known.get(modelBlockKey(account, model));
+    return reset && Date.parse(reset) > now ? reset : undefined;
+  };
+
+  const fetch = Effect.fn("ProviderUsageCheck.fetch")(function* (
+    key: string,
+    instanceId: ProviderInstanceId,
+    now: number,
+  ) {
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const claim = yield* Ref.modify(
+          attempts,
+          (current): readonly [ProbeClaim | undefined, Map<string, ProbeState>] => {
+            const existing = current.get(key);
+            if (existing?.pending)
+              return [{ pending: existing.pending, run: false }, current] as const;
+            if (existing && existing.attemptedAt + USAGE_PROBE_FLOOR_MS > now) {
+              return [undefined, current] as const;
+            }
+            const pending = Deferred.makeUnsafe<void>();
+            const updated = new Map(current);
+            updated.set(key, { attemptedAt: now, pending });
+            return [{ pending, run: true }, updated] as const;
+          },
+        );
+        if (!claim) return;
+        if (claim.run) {
+          yield* restore(registry.refreshUsageLimits(instanceId)).pipe(
+            Effect.onExit((exit) =>
+              Ref.update(attempts, (current) => {
+                const updated = new Map(current);
+                updated.set(key, { attemptedAt: now });
+                return updated;
+              }).pipe(Effect.andThen(Deferred.done(claim.pending, exit))),
+            ),
+            Effect.forkIn(scope, { startImmediately: true }),
+          );
+        }
+        yield* restore(Deferred.await(claim.pending));
+      }),
+    );
+  });
+
+  const cooldownAt = Effect.fn("ProviderUsageCheck.cooldownAt")(function* (
+    key: string,
+    limits: ServerProviderUsageLimits | undefined,
+  ) {
+    const attempt = (yield* Ref.get(attempts)).get(key);
+    const full = limits?.unavailable ? undefined : (limits?.lastFullCheckedAt ?? limits?.checkedAt);
+    return (
+      Math.max(
+        attempt?.attemptedAt ?? -Infinity,
+        full ? Date.parse(full) : -Infinity,
+        limits?.lastProbeFailedAt ? Date.parse(limits.lastProbeFailedAt) : -Infinity,
+      ) + USAGE_PROBE_FLOOR_MS
+    );
+  });
+
+  const cached = Effect.fn("ProviderUsageCheck.cached")(function* (instanceId: ProviderInstanceId) {
+    const reading = yield* cache.read(instanceId);
+    if (!reading) return undefined;
+    const now = yield* Clock.currentTimeMillis;
+    const known = yield* Ref.get(blocked);
+    return {
+      usage: cachedAccountUsage(reading.provider, reading.limits, now),
+      modelConstraint(model: string) {
+        const reset = modelReset(reading.provider, model, now, known);
+        if (reset) return `Usage limit reached until ${reset}`;
+        const window = assessUsage(reading.provider, reading.limits, model, 0.01, 1, now);
+        return window?.answer === "no" &&
+          window.window.usedPercent === 100 &&
+          window.window.resetsAt
+          ? `Usage limit reached until ${window.window.resetsAt}`
+          : undefined;
+      },
+    };
+  });
+
+  const check = Effect.fn("ProviderUsageCheck.check")(function* (
+    input: UsageCheckInput,
+    pace: number,
+  ) {
+    const providers = yield* registry.getProviders;
+    const matches = providers.filter((provider) =>
+      input.instanceId
+        ? provider.instanceId === input.instanceId
+        : provider.enabled &&
+          input.model !== undefined &&
+          resolveModel(provider, input.model) !== undefined,
+    );
+    if (matches.length !== 1) {
+      return emptyAnswer(matches.length === 0 ? "targetNotFound" : "ambiguousTarget");
+    }
+    const provider = matches[0]!;
+    const model = resolveModel(provider, input.model);
+    if ((input.model !== undefined || provider.driver === "antigravity") && model === undefined) {
+      return { ...emptyAnswer("modelRequired"), instanceId: provider.instanceId };
+    }
+    if (!isNativeQuotaRefreshTarget(provider))
+      return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
+
+    let state = yield* cache.read(provider.instanceId);
+    let now = yield* Clock.currentTimeMillis;
+    const reset = model && modelReset(provider, model, now, yield* Ref.get(blocked));
+    if (reset) {
+      const { reason: _reason, ...result } = emptyAnswer("noCurrentReading");
+      return {
+        ...result,
+        answer: "no",
+        instanceId: provider.instanceId,
+        model,
+        resetsAt: reset,
+        nextFetchAt: reset,
+      } satisfies UsageCheckResult;
+    }
+    const key =
+      state?.limits?.accountKey ??
+      runAccount(provider)?.accountKey ??
+      `instance:${provider.instanceId}`;
+    let result = assessUsage(
+      provider,
+      state?.limits,
+      model ?? null,
+      input.minimumRemainingPercent,
+      pace,
+      now,
+    );
+    const cooldown = yield* cooldownAt(key, state?.limits);
+    if (
+      (!result || result.answer === "unknown") &&
+      (now >= cooldown || (yield* Ref.get(attempts)).get(key)?.pending)
+    ) {
+      yield* fetch(key, provider.instanceId, now);
+      state = yield* cache.read(provider.instanceId);
+      now = yield* Clock.currentTimeMillis;
+      if (!state || !isNativeQuotaRefreshTarget(state.provider)) {
+        return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
+      }
+      const refreshedKey = state.limits?.accountKey;
+      if (refreshedKey && refreshedKey !== key) {
+        yield* Ref.update(attempts, (previous) => {
+          if (previous.has(refreshedKey)) return previous;
+          return new Map(previous).set(refreshedKey, { attemptedAt: now });
+        });
+      }
+      result = assessUsage(
+        state.provider,
+        state.limits,
+        model ?? null,
+        input.minimumRemainingPercent,
+        pace,
+        now,
+      );
+    }
+    return {
+      answer: result?.answer ?? "unknown",
+      ...(result?.answer !== "yes" && result?.answer !== "no"
+        ? {
+            reason: state?.limits?.lastProbeFailedAt
+              ? ("probeFailed" as const)
+              : ("noCurrentReading" as const),
+          }
+        : {}),
+      instanceId: provider.instanceId,
+      model: model ?? null,
+      window: result?.window ?? null,
+      resetsAt: result?.window.resetsAt ?? null,
+      boundUsedPercent: result?.bound ?? null,
+      checkedAt: result?.window.checkedAt ?? null,
+      nextFetchAt: isoOrNull(Math.max(result?.dueAt ?? now, yield* cooldownAt(key, state?.limits))),
+    } satisfies UsageCheckResult;
+  });
+
+  const refresh = Effect.fn("ProviderUsageCheck.refresh")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const state = yield* cache.read(instanceId);
+    if (!state || !isNativeQuotaRefreshTarget(state.provider)) return;
+    const now = yield* Clock.currentTimeMillis;
+    const key =
+      state.limits?.accountKey ??
+      runAccount(state.provider)?.accountKey ??
+      `instance:${instanceId}`;
+    const due = Math.max(
+      nextQuotaDisplayRead(state.limits, now),
+      yield* cooldownAt(key, state.limits),
+    );
+    if (now >= due || (yield* Ref.get(attempts)).get(key)?.pending)
+      yield* fetch(key, instanceId, now);
+  });
+
+  return ProviderUsageChecks.of({ cached, check, refresh, bindRun, finishRun });
+});
+
+export const layer = Layer.effect(ProviderUsageChecks, make);

@@ -1,0 +1,124 @@
+import { assert, describe, it } from "@effect/vitest";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as ProviderUsageCache from "./ProviderUsageCache.ts";
+import * as ProviderUsageChecks from "./ProviderUsageChecks.ts";
+
+const checkedAt = "2026-11-15T10:00:00.000Z";
+const resetsAt = "2026-11-15T15:00:00.000Z";
+const first = ProviderInstanceId.make("claude-first");
+const second = ProviderInstanceId.make("claude-second");
+const session: ServerProviderUsageWindow = {
+  id: "five_hour",
+  kind: "session",
+  label: "Session",
+  usedPercent: 50,
+  resetsAt,
+  windowDurationMins: 300,
+};
+
+const provider = (
+  instanceId: ProviderInstanceId,
+  windows: readonly ServerProviderUsageWindow[],
+): ServerProvider => ({
+  instanceId,
+  driver: ProviderDriverKind.make("claudeAgent"),
+  enabled: true,
+  installed: true,
+  version: "1.0.0",
+  status: "ready",
+  auth: { status: "authenticated", email: `${instanceId}@example.com` },
+  models: [
+    {
+      slug: "sample-model",
+      name: "Sample model",
+      isCustom: false,
+      isDefault: true,
+      capabilities: null,
+    },
+  ],
+  skills: [],
+  slashCommands: [],
+  checkedAt,
+  usageLimits: { accountKey: instanceId, checkedAt, windows },
+});
+
+describe("provider usage checks", () => {
+  it.effect("keeps passive reads and valid answers free, then shares one targeted refresh", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(checkedAt));
+      const starting = [
+        provider(first, [session]),
+        provider(second, [{ ...session, usedPercent: 100 }]),
+      ];
+      const providers = yield* Ref.make<readonly ServerProvider[]>(starting);
+      const hits = yield* Ref.make<readonly (ProviderInstanceId | undefined)[]>([]);
+      const started = yield* Deferred.make<void>();
+      const response = yield* Deferred.make<void>();
+      const registry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
+          ...mock,
+          getProviders: Ref.get(providers),
+          refreshUsageLimits: (instanceId?: ProviderInstanceId) =>
+            Ref.update(hits, (current) => [...current, instanceId]).pipe(
+              Effect.andThen(Deferred.succeed(started, undefined)),
+              Effect.andThen(Deferred.await(response)),
+              Effect.andThen(
+                Ref.set(providers, [
+                  {
+                    ...starting[0]!,
+                    usageLimits: {
+                      accountKey: first,
+                      checkedAt: "2026-11-15T10:25:00.001Z",
+                      windows: [{ ...session, usedPercent: 70 }],
+                    },
+                  },
+                  starting[1]!,
+                ]),
+              ),
+            ),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+      const layers = ProviderUsageChecks.layer.pipe(
+        Layer.provide(ProviderUsageCache.layer),
+        Layer.provide(registry),
+      );
+      yield* Effect.gen(function* () {
+        const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
+        const ask = { instanceId: first, minimumRemainingPercent: 25 };
+        assert.strictEqual((yield* quota.cached(first))?.usage.state, "fresh");
+        assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
+        assert.strictEqual(
+          (yield* quota.check({ ...ask, instanceId: second }, 3)).resetsAt,
+          resetsAt,
+        );
+        yield* TestClock.adjust("25 minutes");
+        assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
+        assert.deepStrictEqual(yield* Ref.get(hits), []);
+
+        yield* TestClock.adjust("1 millis");
+        const one = yield* quota.check(ask, 3).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        const other = yield* quota.check(ask, 3).pipe(Effect.forkChild);
+        yield* Deferred.succeed(response, undefined);
+        assert.strictEqual((yield* Fiber.join(one)).answer, "yes");
+        assert.strictEqual((yield* Fiber.join(other)).answer, "yes");
+        assert.deepStrictEqual(yield* Ref.get(hits), [first]);
+      }).pipe(Effect.provide(layers));
+    }),
+  );
+});

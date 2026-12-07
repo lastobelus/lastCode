@@ -138,6 +138,7 @@ import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderUsageChecks from "../usage/ProviderUsageChecks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { loadMcpCaller, type CapturedMcpCaller } from "./McpCallerAttribution.ts";
@@ -1557,6 +1558,7 @@ const make = Effect.gen(function* () {
   const actionResume = yield* ActionResume.ActionResume;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const usageChecks = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
@@ -3358,6 +3360,16 @@ const make = Effect.gen(function* () {
       );
       const inherited = parent?.thread.modelSelection;
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const quota = Option.isSome(usageChecks) ? usageChecks.value : undefined;
+      const usage = new Map(
+        quota
+          ? yield* Effect.forEach(providers, (provider) =>
+              quota
+                .cached(provider.instanceId)
+                .pipe(Effect.map((reading) => [provider.instanceId, reading] as const)),
+            )
+          : [],
+      );
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3385,6 +3397,7 @@ const make = Effect.gen(function* () {
             enabledForCaller ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
+          const cached = enabledForCaller ? usage.get(provider.instanceId) : undefined;
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3405,8 +3418,10 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
+              const exhausted = cached?.modelConstraint(model.slug);
               return {
                 id: model.slug,
+                ...(exhausted ? { constraints: [exhausted] } : {}),
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
@@ -3422,6 +3437,7 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...(cached ? { usage: cached.usage } : {}),
           };
         }),
         features: {

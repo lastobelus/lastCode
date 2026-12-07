@@ -24,6 +24,51 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+export function isNativeQuotaRefreshTarget(provider: ServerProvider): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status === "authenticated" &&
+    !provider.auth.endpoint &&
+    !provider.usageLimits?.needsUsageAccess &&
+    provider.usageLimits?.unavailable?.reason !== "unsupported" &&
+    (provider.driver === "codex" ||
+      provider.driver === "claudeAgent" ||
+      provider.driver === "antigravity")
+  );
+}
+
+export function nativeQuotaRefreshTargets(
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly connection: { readonly phase: string };
+      readonly entry: { readonly target: { readonly label: string } };
+      readonly serverConfig: { readonly providers: ReadonlyArray<ServerProvider> } | null;
+    }
+  >,
+  selected: ReadonlySet<EnvironmentId> | null,
+) {
+  return [...presentations].flatMap(([environmentId, presentation]) => {
+    if (
+      (selected && !selected.has(environmentId)) ||
+      presentation.connection.phase !== "connected"
+    ) {
+      return [];
+    }
+    return (presentation.serverConfig?.providers ?? [])
+      .filter(isNativeQuotaRefreshTarget)
+      .map((provider) => ({
+        id: JSON.stringify([environmentId, provider.instanceId]),
+        environmentId,
+        environmentLabel: presentation.entry.target.label,
+        instanceId: provider.instanceId,
+        label:
+          provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.instanceId,
+      }));
+  });
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,

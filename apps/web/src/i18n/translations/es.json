@@ -3703,6 +3703,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "En las consultas de cuota de los agentes, se supone que el uso puede alcanzar este múltiplo de un ritmo uniforme durante cada periodo. Con valores más altos, se consulta antes al proveedor.",
   "2a61b633ec5035a5": "Aún no hay agentes",
   "2a69e5a7c987613a": "Uso del ordenador",
   "2a6e1b1f209c3888": "Este archivo está vacío.",
@@ -4469,6 +4470,7 @@
   "31188371d185c25a": "No se encontraron navegadores compatibles",
   "311f529785cd0043": "Mostrar archivos de prueba",
   "312240945c4480cd": "No se pudo abrir el menú del contenido",
+  "31228985da064155": "Ritmo de uso estimado",
   "312bd60d71430ff8": "Cambiar nombre de la vista…",
   "3131370acd047db2": "Escribe una URL arriba o ejecuta un script de desarrollo. Los servidores locales que inicie este hilo aparecerán aquí automáticamente.",
   "31325a7e80a9c84f": "Este documento no tiene páginas o tiene demasiadas para previsualizarlo.",
@@ -6806,6 +6808,7 @@
     ]
   ],
   "46807acd02a4ff72": "Aprobar y continuar",
+  "4681def5021297d5": "uso cuota límite de frecuencia",
   "46825d7858411a48": ["No se puede acceder a ", ["label"], " desde este dispositivo"],
   "46869d51bf04342d": "Bloquear relación de aspecto",
   "4690880c8792aea8": "Local work is preserved",

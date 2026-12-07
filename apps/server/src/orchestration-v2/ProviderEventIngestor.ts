@@ -29,6 +29,7 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { quotaEventObserver } from "../provider/ProviderUsageLimitsIngestion.ts";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
@@ -262,6 +263,7 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const observeQuotaEvent = yield* quotaEventObserver;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -986,7 +988,23 @@ export const layer: Layer.Layer<
             effect.pipe(
               Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
+                  const runId = input.runId;
+                  const handled = yield* observeQuotaEvent({
+                    event: input.event,
+                    runId,
+                    providerInstanceId: input.providerInstanceId,
+                    loadModelSelection:
+                      runId === undefined
+                        ? Effect.undefined
+                        : projections
+                            .getThreadRecords(input.threadId, ["runs"], { runIds: [runId] })
+                            .pipe(
+                              Effect.map(({ runs }) => runs[0]?.modelSelection),
+                              Effect.orElseSucceed(() => undefined),
+                            ),
+                  });
                   if (
+                    handled ||
                     storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||

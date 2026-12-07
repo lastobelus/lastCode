@@ -41,6 +41,8 @@ import {
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
+  UsageCheckInput,
+  UsageCheckResult,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
@@ -90,6 +92,17 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
+
+const UsageCheckTool = Tool.make("usage_check", {
+  description:
+    "Check one provider account for enough quota. Supply an instance ID or an unambiguous model ID.",
+  parameters: UsageCheckInput,
+  success: UsageCheckResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+})
+  .annotate(Tool.Title, "Check provider quota")
+  .annotate(Tool.Readonly, true);
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
@@ -410,6 +423,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  UsageCheckTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,

@@ -267,10 +267,25 @@ function UsageScreen(props: {
     ],
   };
 
+  const quotaMenu = {
+    title: gt`Refresh limits`,
+    icon: "arrow.clockwise" as const,
+    items: limits.quotaTargets.map((target) => ({
+      id: target.id,
+      title: target.label,
+      subtitle: target.environmentLabel,
+      onPress: () => void limits.refresh(target),
+    })),
+  };
+  const menus = [
+    ...(showEnvironmentFilter ? [environmentMenu] : []),
+    ...(showingLimits && quotaMenu.items.length > 0 ? [quotaMenu] : []),
+  ];
+
   return (
     <SettingsScreen
       title={gt({ context: "screen title" })`Usage`}
-      menus={showEnvironmentFilter ? [environmentMenu] : undefined}
+      menus={menus.length ? menus : undefined}
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >

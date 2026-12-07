@@ -8,6 +8,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  nativeQuotaRefreshTargets,
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
@@ -78,6 +79,8 @@ export function useRefreshLimits(
   active: boolean,
 ) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const providers = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
   const now = useNowMinuteMs();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -94,18 +97,27 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = async () => {
+  const refresh = async (selectedTarget?: (typeof quotaTargets)[number]) => {
+    const target = selectedTarget ?? (quotaTargets.length === 1 ? quotaTargets[0] : undefined);
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+    await (
+      target
+        ? refreshEnvironmentLimits(appAtomRegistry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            connectedIds.map((environmentId) =>
+              refreshEnvironmentLimits(appAtomRegistry, environmentId),
+            ),
+          )
     ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
   };
-  return { now, refreshing, failedLabels, refresh };
+  return { now, refreshing, failedLabels, quotaTargets, refresh };
 }
 
 export function accountName(account: LimitAccount, resolve: MessageResolver): string {

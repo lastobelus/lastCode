@@ -118,6 +118,7 @@ function UsageLimitsSection() {
   const setting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const { scope } = useSettingsScope();
 
   return (
     <SettingsSection id="usage-limits" title={gt`Usage limits`}>
@@ -137,6 +138,29 @@ function UsageLimitsSection() {
           />
         }
       />
+      {scope.kind !== "project" && scope.kind !== "checkout" ? (
+        <SettingsRow
+          serverScoped
+          {...setting("usage-limit-pace-multiplier")}
+          description={gt`For agent quota checks, assume usage can run up to this multiple of an even pace through each window. Higher values check with the provider sooner.`}
+          settingKeys={["usageLimitPaceMultiplier"]}
+          control={
+            <DraftInput
+              size="sm"
+              className="w-20"
+              value={`${settings.usageLimitPaceMultiplier}×`}
+              onCommit={(next) => {
+                const pace = Number(next.replace(/×$/, "").trim());
+                if (Number.isInteger(pace) && pace >= 1 && pace <= 20) {
+                  updateSettings({ usageLimitPaceMultiplier: pace });
+                }
+              }}
+              inputMode="numeric"
+              aria-label={gt`Assumed usage pace`}
+            />
+          }
+        />
+      ) : null}
       <SettingsRow
         serverScoped
         {...setting("snooze-limited-threads")}

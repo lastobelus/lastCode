@@ -28,6 +28,7 @@ import { useUsage } from "../../state/usage.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { Button } from "../../ui/Button.tsx";
 import {
   ManageUsage,
   selectPresentations,
@@ -198,6 +199,22 @@ export function UsageScreen() {
   add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
 
   if (showingLimits) {
+    if (limits.quotaTargets.length > 1) {
+      add(
+        "quota-refresh",
+        <SectionCard title={m(msg("Refresh limits"))}>
+          {limits.quotaTargets.map((target) => (
+            <Button
+              key={target.id}
+              label={`${target.label} · ${target.environmentLabel}`}
+              tone="text"
+              disabled={limits.refreshing}
+              onPress={() => void limits.refresh(target)}
+            />
+          ))}
+        </SectionCard>,
+      );
+    }
     add(
       "limits",
       <UsageLimitsSection

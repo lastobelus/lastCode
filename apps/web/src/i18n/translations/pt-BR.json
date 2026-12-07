@@ -3714,6 +3714,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "Nas verificações de cota dos agentes, considera-se que o uso pode chegar a esse múltiplo de um ritmo uniforme em cada período. Valores mais altos antecipam a consulta ao provedor.",
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "2a69e5a7c987613a": "Uso do computador",
   "2a6e1b1f209c3888": "Este arquivo está vazio.",
@@ -4472,6 +4473,7 @@
   "31188371d185c25a": "Nenhum navegador compatível encontrado",
   "311f529785cd0043": "Mostrar arquivos de teste",
   "312240945c4480cd": "Não foi possível abrir o menu de mídia",
+  "31228985da064155": "Ritmo de uso estimado",
   "312bd60d71430ff8": "Renomear visualização…",
   "3131370acd047db2": "Digite uma URL acima ou execute um script de desenvolvimento. Os servidores locais iniciados por esta thread aparecem aqui automaticamente.",
   "31325a7e80a9c84f": "Este documento não tem páginas ou tem páginas demais para pré-visualizar.",
@@ -6793,6 +6795,7 @@
     ]
   ],
   "46807acd02a4ff72": "Aprovar e continuar",
+  "4681def5021297d5": "uso cota limite de taxa",
   "46825d7858411a48": [["label"], " não está acessível a partir deste dispositivo"],
   "46869d51bf04342d": "Travar proporção",
   "4690880c8792aea8": "Local work is preserved",

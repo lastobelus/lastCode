@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import {
   type ResetCreditChoice,
+  nativeQuotaRefreshTargets,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -337,6 +338,11 @@ export function useRefreshLimits(
     environmentPresentations.presentationsAtom,
     tabActive,
   );
+  const providers = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    tabActive,
+  );
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
   const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -358,12 +364,16 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = () =>
-    Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
-    );
-  // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
-  const refreshManually = async () => {
+  const refreshManually = async (selectedTarget?: (typeof quotaTargets)[number]) => {
+    const target = selectedTarget ?? (quotaTargets.length === 1 ? quotaTargets[0] : undefined);
+    const refresh = () =>
+      target
+        ? refreshEnvironmentLimits(registry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
+          );
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
@@ -376,6 +386,7 @@ export function useRefreshLimits(
     now,
     refreshing,
     failedLabels,
+    quotaTargets,
     refresh: refreshManually,
   };
 }
