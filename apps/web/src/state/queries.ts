@@ -357,6 +357,12 @@ function summarizeVcsRefPages(results: ReadonlyArray<VcsRefPageResult>) {
   };
 }
 
+function formatBranchSearchError(cause: Cause.Cause<unknown>, resolve: MessageResolver): string {
+  const error = Cause.squash(cause);
+  const detail = error instanceof Error ? errorDisplayMessage(error, resolve) : null;
+  return detail ?? resolve(msg("Failed to load refs."));
+}
+
 interface VcsRefPagination {
   readonly targetKey: string | null;
   readonly cursors: ReadonlyArray<number | undefined>;
@@ -423,22 +429,12 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
     summarizeVcsRefPages(results);
   const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
   const shownData = useVisibleBranchSearchResult(sourceKey, results, data, isLoadingFirstPage);
-  const error =
-    failed !== undefined
-      ? (() => {
-          const cause = Cause.squash(failed.cause);
-          return (
-            (cause instanceof Error ? errorDisplayMessage(cause, resolve) : null) ??
-            resolve(msg("Failed to load refs."))
-          );
-        })()
-      : null;
   const nextCursor = data?.nextCursor ?? null;
 
   return {
     data: shownData,
     refs: shownData?.refs ?? EMPTY_REFS,
-    error,
+    error: failed === undefined ? null : formatBranchSearchError(failed.cause, resolve),
     isPending,
     isLoadingFirstPage,
     isFetchingNextPage,
