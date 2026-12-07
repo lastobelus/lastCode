@@ -177,6 +177,16 @@ function createCodeSpanFinder(text: string) {
   };
 }
 
+function advancePastCodeSpan(
+  pattern: RegExp,
+  findSpanEnd: ReturnType<typeof createCodeSpanFinder>,
+  openIndex: number,
+  tickCount: number,
+) {
+  const spanEnd = findSpanEnd(openIndex, tickCount);
+  if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+}
+
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
@@ -547,8 +557,7 @@ function maskHtmlTags(markdown: string) {
     const ticks = match.groups?.ticks;
     if (ticks !== undefined) {
       findSpanEnd ??= createCodeSpanFinder(markdown);
-      const spanEnd = findSpanEnd(match.index, ticks.length);
-      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+      advancePastCodeSpan(pattern, findSpanEnd, match.index, ticks.length);
     } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
       masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
@@ -751,8 +760,7 @@ export function replaceThreadLinks(
     const spanTicks = match.groups?.spanTicks;
     if (spanTicks !== undefined) {
       findSpanEnd ??= createCodeSpanFinder(text);
-      const spanEnd = findSpanEnd(match.index, spanTicks.length);
-      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
+      advancePastCodeSpan(pattern, findSpanEnd, match.index, spanTicks.length);
       continue;
     }
     const parsed = links.get(match.index);
