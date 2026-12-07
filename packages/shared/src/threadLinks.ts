@@ -513,18 +513,15 @@ function mayHaveComplexLabel(markdown: string) {
   for (let match = markers.exec(markdown); match !== null; match = markers.exec(markdown)) {
     const marker = match[0];
     if (marker.length !== 1) continue;
-    if (marker === "[" || marker === "]") {
-      if (marker === previousBracket) return true;
-      if (marker === "]" && markdown[markers.lastIndex] === "(") {
-        if (complex) return true;
-        previousBracket = undefined;
-        continue;
-      }
-      previousBracket = marker;
-    } else if (previousBracket !== undefined) {
+    if (marker !== "[" && marker !== "]") {
       // Line breaks and inline HTML or code can make bracket order alone misleading.
-      complex = true;
+      complex ||= previousBracket !== undefined;
+      continue;
     }
+    if (marker === previousBracket) return true;
+    const closesLabel = marker === "]" && markdown[markers.lastIndex] === "(";
+    if (closesLabel && complex) return true;
+    previousBracket = closesLabel ? undefined : marker;
   }
   return false;
 }
