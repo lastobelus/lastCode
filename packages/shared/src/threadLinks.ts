@@ -466,8 +466,14 @@ export function threadLinkRefs(
   return [...refs.values()];
 }
 
-const resourceStarts = new WeakMap<Nodes, number>();
-const destinationRanges = new WeakMap<Nodes, { start: number; end: number }>();
+const resourceStarts = new WeakMap<Link | Image, number>();
+const destinationRanges = new WeakMap<Link | Image, SourceRange>();
+
+function isLinkOrImage(
+  node: Nodes | { readonly type: "fragment" } | undefined,
+): node is Link | Image {
+  return node?.type === "link" || node?.type === "image";
+}
 
 function recordLinkPositions(this: Processor) {
   (this.data().fromMarkdownExtensions ??= []).push({
@@ -475,17 +481,13 @@ function recordLinkPositions(this: Processor) {
       resourceDestination(token) {
         const node = this.stack.at(-1);
         const { start, end } = token;
-        if (
-          (node?.type === "link" || node?.type === "image") &&
-          start.offset !== undefined &&
-          end.offset !== undefined
-        ) {
+        if (isLinkOrImage(node) && start.offset !== undefined && end.offset !== undefined) {
           destinationRanges.set(node, { start: start.offset, end: end.offset });
         }
       },
       resource(token) {
         const node = this.stack.at(-1);
-        if ((node?.type === "link" || node?.type === "image") && token.start.offset !== undefined) {
+        if (isLinkOrImage(node) && token.start.offset !== undefined) {
           resourceStarts.set(node, token.start.offset);
         }
       },
@@ -644,9 +646,7 @@ function parsedLinkSource(markdown: string) {
       continue;
     }
     const link =
-      scanLabels && (node.type === "link" || node.type === "image")
-        ? readComplexLabelLink(markdown, node)
-        : undefined;
+      scanLabels && isLinkOrImage(node) ? readComplexLabelLink(markdown, node) : undefined;
     if (link) {
       links.set(link.start, link);
       continue;
