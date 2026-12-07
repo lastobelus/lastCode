@@ -190,6 +190,25 @@ function useThreadSearchSettlement(
   return isSettled;
 }
 
+function scopedThreadSearchEnvironments(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  { projectIdsByEnvironment }: ThreadSearchScope,
+): ReadonlyArray<EnvironmentId> {
+  if (projectIdsByEnvironment === undefined) return environmentIds;
+  return environmentIds.filter(
+    (environmentId) => (projectIdsByEnvironment[environmentId]?.length ?? 0) > 0,
+  );
+}
+
+function canSearchThreadQuery(query: string, scope: ThreadSearchScope, anyOlderSettled: boolean) {
+  if (scope.mode === "thread-mention") {
+    return query.length >= 2 || scope.threadIds !== undefined;
+  }
+  // Messages need a word of three or more letters; older settled titles match from two.
+  const canSearchMessages = scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
+  return canSearchMessages || (anyOlderSettled && query.length >= 2);
+}
+
 /**
  * Server matches for a thread search: message hits, and on environments that leave older settled
  * threads out of the shell, the rows of the best older matches, mounted into the thread list while
@@ -202,12 +221,7 @@ export function useThreadSearch(
 ): ThreadSearchView {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
-  const scopedEnvironmentIds =
-    scope.projectIdsByEnvironment === undefined
-      ? environmentIds
-      : environmentIds.filter(
-          (environmentId) => (scope.projectIdsByEnvironment?.[environmentId]?.length ?? 0) > 0,
-        );
+  const scopedEnvironmentIds = scopedThreadSearchEnvironments(environmentIds, scope);
   const debouncedQuery = useDebouncedValue(
     normalizedQuery,
     scopedEnvironmentIds.length > 1
@@ -215,13 +229,9 @@ export function useThreadSearch(
       : THREAD_SEARCH_DEBOUNCE_MS,
   );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
-  // Messages need a word of three or more letters; older settled titles match from two.
   const canSearch =
     scopedEnvironmentIds.length > 0 &&
-    (scope.mode === "thread-mention"
-      ? normalizedQuery.length >= 2 || scope.threadIds !== undefined
-      : (scope.titlesOnly !== true && messageSearchTokens(normalizedQuery).long.length > 0) ||
-        (anyOlderSettled && normalizedQuery.length >= 2));
+    canSearchThreadQuery(normalizedQuery, scope, anyOlderSettled);
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
