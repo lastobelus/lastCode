@@ -93,6 +93,10 @@ function isRuleOrSetextUnderline(text: string, indent: number, allowsSetext: boo
 
 type CodeSpanLine = { start: number; depth: number; breaksSpan: boolean };
 
+function isOutdentedListLine(line: string, indent: number, listIndent: number): boolean {
+  return indent < listIndent && line.trim().length > 0;
+}
+
 function codeSpanLines(markdown: string) {
   const lines: CodeSpanLine[] = [];
   const listIndents: number[] = [];
@@ -109,15 +113,15 @@ function codeSpanLines(markdown: string) {
       const prefix = LINE_PREFIX.exec(line);
       if (prefix === null) break;
       const indent = prefix[1]!.replace(/\t/g, "    ").length;
+      let containerIndent = listIndents[depth] ?? 0;
       if (
         listOffset === 0 &&
         paragraphDepth === undefined &&
-        indent < (listIndents[depth] ?? 0) &&
-        line.trim()
+        isOutdentedListLine(line, indent, containerIndent)
       ) {
         listIndents.length = depth;
+        containerIndent = 0;
       }
-      const containerIndent = listIndents[depth] ?? 0;
       const continuedIndent = indent >= containerIndent ? containerIndent : 0;
       if (prefix[2] === undefined || indent - continuedIndent > 3) break;
       offset = LINE_PREFIX.lastIndex;
