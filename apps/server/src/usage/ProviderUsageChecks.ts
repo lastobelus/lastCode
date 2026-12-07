@@ -22,6 +22,7 @@ import { isNativeQuotaRefreshTarget } from "@t3tools/shared/usageLimits";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderUsageCache from "./ProviderUsageCache.ts";
+import { localQuotaLogin } from "./localQuotaLogin.ts";
 import {
   applicableUsageWindows,
   assessUsage,
@@ -136,6 +137,22 @@ function runAccount(provider: ServerProvider | undefined): QuotaRunAccount | und
   return accountKey ? { instanceId: provider.instanceId, accountKey } : undefined;
 }
 
+function localRunAccount(provider: ServerProvider | undefined): QuotaRunAccount | undefined {
+  if (
+    provider?.driver !== "antigravity" ||
+    !provider.enabled ||
+    provider.auth.status === "unauthenticated" ||
+    provider.auth.endpoint ||
+    provider.auth.type === "gemini-api-key" ||
+    provider.auth.type === "agent-platform"
+  )
+    return undefined;
+  const generation = localQuotaLogin(provider.auth);
+  return generation === undefined
+    ? undefined
+    : { instanceId: provider.instanceId, accountKey: `local:${provider.instanceId}:${generation}` };
+}
+
 export class ProviderUsageChecks extends Context.Service<
   ProviderUsageChecks,
   {
@@ -167,7 +184,12 @@ const make = Effect.gen(function* () {
   ) {
     if (failure.selection.instanceId !== account.instanceId) return;
     const reading = yield* cache.read(account.instanceId);
-    if (!reading || runAccount(reading.provider)?.accountKey !== account.accountKey) return;
+    if (
+      !reading ||
+      (runAccount(reading.provider)?.accountKey !== account.accountKey &&
+        localRunAccount(reading.provider)?.accountKey !== account.accountKey)
+    )
+      return;
     const observedAt = yield* Clock.currentTimeMillis;
     const boundary = Date.parse(failure.resetsAt);
     if (!(boundary > observedAt)) return;
@@ -196,7 +218,7 @@ const make = Effect.gen(function* () {
     const provider = (yield* registry.getProviders).find(
       (entry) => entry.instanceId === instanceId,
     );
-    const account = runAccount(provider);
+    const account = runAccount(provider) ?? localRunAccount(provider);
     return account
       ? (failure: Parameters<RecordQuotaExhaustion>[0]) => recordExhaustion(account, failure)
       : undefined;
@@ -209,25 +231,34 @@ const make = Effect.gen(function* () {
     now: number,
     known: ReadonlyMap<string, QuotaExhaustion>,
   ) => {
-    const account = runAccount(provider);
-    const failure = account && known.get(modelBlockKey(account, model));
-    if (!failure || Date.parse(failure.resetsAt) <= now) return undefined;
-    if (!limits || limits.unavailable || failure.windowIds.length === 0) return failure.resetsAt;
-    const affected = applicableUsageWindows(provider, limits, model).filter((window) =>
-      failure.windowIds.includes(window.id),
-    );
-    const confirmedReset =
-      affected.length === failure.windowIds.length &&
-      affected.every(
-        (window) =>
-          Date.parse(windowObservedAt(window, limits.checkedAt)) > failure.observedAt &&
-          window.usedPercent < 100 &&
-          (window.notStarted === true ||
-            (window.resetsAt !== undefined &&
-              Date.parse(window.resetsAt) > now &&
-              Date.parse(window.resetsAt) !== Date.parse(failure.resetsAt))),
-      );
-    return confirmedReset ? undefined : failure.resetsAt;
+    let latest: string | undefined;
+    for (const account of [runAccount(provider), localRunAccount(provider)]) {
+      const failure = account && known.get(modelBlockKey(account, model));
+      if (!failure || Date.parse(failure.resetsAt) <= now) continue;
+      const affected =
+        limits && !limits.unavailable
+          ? applicableUsageWindows(provider, limits, model).filter((window) =>
+              failure.windowIds.includes(window.id),
+            )
+          : [];
+      const confirmedReset =
+        limits !== undefined &&
+        affected.length > 0 &&
+        affected.length === failure.windowIds.length &&
+        affected.every(
+          (window) =>
+            Date.parse(windowObservedAt(window, limits.checkedAt)) > failure.observedAt &&
+            window.usedPercent < 100 &&
+            (window.notStarted === true ||
+              (window.resetsAt !== undefined &&
+                Date.parse(window.resetsAt) > now &&
+                Date.parse(window.resetsAt) !== Date.parse(failure.resetsAt))),
+        );
+      if (!confirmedReset && (!latest || Date.parse(failure.resetsAt) > Date.parse(latest))) {
+        latest = failure.resetsAt;
+      }
+    }
+    return latest;
   };
 
   const fetch = Effect.fn("ProviderUsageCheck.fetch")(function* (

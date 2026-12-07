@@ -50,6 +50,7 @@ import {
 } from "@t3tools/provider-core/server/usageLimits";
 
 import { antigravityThinkingConfig } from "./acp/AntigravityAcpSupport.ts";
+import { markLocalQuotaLogin } from "../usage/localQuotaLogin.ts";
 
 const EMPTY_MODEL_CAPABILITIES = createModelCapabilities({ optionDescriptors: [] });
 const MAX_WORKSPACE_SNAPSHOTS = 32;
@@ -281,7 +282,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         installed: false,
         version: options.rememberedMetadata?.version ?? null,
         status: "warning",
-        auth: { status: "unknown", ...(options.auth ? { type: options.auth.type } : {}) },
+        auth: markLocalQuotaLogin({
+          status: "unknown",
+          ...(options.auth ? { type: options.auth.type } : {}),
+        }),
         message: settings.enabled
           ? "Checking Antigravity availability."
           : "Antigravity is disabled in T3 Code settings.",
@@ -360,16 +364,21 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       usageRead,
       withUsageAccess(usageAccess, options.probeUsage).pipe(
         Effect.flatMap((probed) =>
-          SubscriptionRef.update(metadata, (state) => ({
-            ...state,
-            draft: {
-              ...state.draft,
-              usageLimits: resolveUsageLimitsAfterProbe({
-                published: state.draft.usageLimits,
-                probed,
-              }),
-            },
-          })),
+          SubscriptionRef.update(metadata, (state) => {
+            const previousKey = state.draft.usageLimits?.accountKey;
+            const switched = previousKey && probed?.accountKey && previousKey !== probed.accountKey;
+            return {
+              ...state,
+              draft: {
+                ...state.draft,
+                auth: switched ? markLocalQuotaLogin({ ...state.draft.auth }) : state.draft.auth,
+                usageLimits: resolveUsageLimitsAfterProbe({
+                  published: state.draft.usageLimits,
+                  probed,
+                }),
+              },
+            };
+          }),
         ),
         // Enrichment cannot change published limits; a health check publishes them.
         Effect.andThen(
@@ -552,11 +561,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           installed: true,
           status: "ready",
           version: started.initializeResult.agentInfo?.version || draft.version,
-          auth: {
-            status: "authenticated",
-            type: options.auth?.type ?? "oauth-personal",
-            label: options.auth?.label ?? "Google account",
-          },
+          auth: markLocalQuotaLogin(
+            {
+              status: "authenticated",
+              type: options.auth?.type ?? "oauth-personal",
+              label: options.auth?.label ?? "Google account",
+            },
+            draft.auth,
+          ),
           checkedAt: updatedAt,
           models: buildAntigravityModelsFromSession(started.sessionSetupResult, thinkingLevels, {
             defaultModel: defaultModelSlug,
@@ -652,10 +664,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         authRevision: state.authRevision + 1,
         draft: {
           ...state.draft,
-          auth: {
+          auth: markLocalQuotaLogin({
             status: "unauthenticated",
             ...(usesCredentials ? options.auth : {}),
-          },
+          }),
           status: "warning",
           message: signInMessage,
           checkedAt: updatedAt,
@@ -730,13 +742,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
-    // The new sign-in may be another account. Clear and republish its limits so a failed read
-    // cannot fall back to them; the session start then reads the new account's limits.
+    // A new sign-in can belong to a different account, so clear its prior limits and login binding.
     onSignedIn: resetUsage.pipe(
       Effect.andThen(
         SubscriptionRef.update(metadata, (state) => {
           const { usageLimits: _previousAccount, ...draft } = state.draft;
-          return { ...state, draft };
+          return { ...state, draft: { ...draft, auth: markLocalQuotaLogin({ ...draft.auth }) } };
         }),
       ),
       Effect.andThen(

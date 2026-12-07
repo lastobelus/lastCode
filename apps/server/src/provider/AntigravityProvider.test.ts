@@ -24,6 +24,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { localQuotaLogin } from "../usage/localQuotaLogin.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -777,6 +778,10 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         });
         const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
         yield* harness.initialize;
+        const login = localQuotaLogin((yield* harness.provider.snapshot.getSnapshot).auth);
+        expect(login).toBeDefined();
+        yield* harness.provider.onSessionStarted(started);
+        expect(localQuotaLogin((yield* harness.provider.snapshot.getSnapshot).auth)).toBe(login);
         expect(yield* Ref.get(reads)).toBe(0);
         yield* harness.provider.snapshot.refreshUsage!();
         expect((yield* published)?.usageLimits).toEqual(limits);
@@ -801,6 +806,9 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         const cleared = yield* harness.nextPublish((snapshot) => !snapshot.usageLimits);
         yield* harness.provider.onSignedOut;
         expect((yield* harness.provider.snapshot.getSnapshot).usageLimits).toBeUndefined();
+        expect(localQuotaLogin((yield* harness.provider.snapshot.getSnapshot).auth)).not.toBe(
+          login,
+        );
         // Subscribers see the old account's limits removed too, not only getSnapshot.
         expect((yield* cleared)?.usageLimits).toBeUndefined();
         yield* Ref.set(usage, {
