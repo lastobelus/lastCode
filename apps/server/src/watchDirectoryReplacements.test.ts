@@ -1,4 +1,9 @@
+// @effect-diagnostics nodeBuiltinImport:off - the probe test controls native directory watch callbacks.
+import * as NodeEvents from "node:events";
+import * as NodeFS from "node:fs";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -48,6 +53,64 @@ vi.mock("node:fs", async (importOriginal) => {
   };
   return { ...actual, watch, realpath: Object.assign(actual.realpath.bind(undefined), { native }) };
 });
+
+// Waits on upstream https://redirect.github.com/pingdotgg/t3code/pull/42170.
+it.effect.each(["linked", "plain"] as const)(
+  "backs off stopped watches for an unchanged %s directory",
+  (kind) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped();
+      const entry = path.join(base, "linked");
+      const first = path.join(base, "first", "themes");
+      const second = path.join(base, "second", "themes");
+      yield* fs.makeDirectory(first, { recursive: true });
+      yield* fs.makeDirectory(second, { recursive: true });
+      if (kind === "linked" && !symlinksSupported) return;
+      yield* kind === "linked" ? fs.symlink(first, entry) : fs.makeDirectory(entry);
+      const firstIdentity = yield* fs.stat(first);
+      const secondIdentity = yield* fs.stat(second);
+      let identity = firstIdentity;
+      const events = yield* Queue.unbounded<"probe" | "refresh">();
+      const probe = Queue.offer(events, "probe").pipe(Effect.map(() => identity));
+
+      // Only the periodic probe drives this test. Native changes have their own cases.
+      using _watch = vi
+        .spyOn(NodeFS, "watch")
+        .mockImplementation(
+          () => Object.assign(new NodeEvents.EventEmitter(), { close() {} }) as NodeFS.FSWatcher,
+        );
+      // An ended child emits a final refresh, as it does when registration fails.
+      yield* watchDirectoryPath(entry, Stream.succeed(undefined), Effect.succeed(false)).pipe(
+        Stream.runForEach(() => Queue.offer(events, "refresh")),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.FileSystem.of({
+            ...fs,
+            lstat: (file) => (kind === "plain" && file === entry ? probe : fs.lstat(file)),
+            stat: (file) => (kind === "linked" && file === entry ? probe : fs.stat(file)),
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+
+      yield* TestClock.adjust("1 second");
+      assert.equal(yield* Queue.take(events), "probe");
+      assert.equal(yield* Queue.size(events), 0);
+
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+
+      identity = secondIdentity;
+      yield* TestClock.adjust("1 second");
+      assert.deepEqual(yield* Queue.takeN(events, 3), ["probe", "probe", "refresh"]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each([
   { name: "another directory", folder: "elsewhere", linkedStat: "other" },

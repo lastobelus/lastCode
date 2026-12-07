@@ -66,6 +66,7 @@ export function connectionDiagnosis(
   return presentConnectionDiagnosis(
     {
       hostLabel: presentation.entry.target.label,
+      entry: presentation.entry,
       state,
       via: relayOnly ? "relay" : "direct",
       clientVersion: undefined,

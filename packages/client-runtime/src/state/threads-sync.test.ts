@@ -1317,6 +1317,48 @@ describe("EnvironmentThreads", () => {
       }),
     );
 
+    it.effect.each(["unverified", "denied"] as const)(
+      "preserves %s conversation access when a delayed item lookup succeeds",
+      (access) =>
+        Effect.gen(function* () {
+          const asked = yield* Deferred.make<void>();
+          const answer = yield* Deferred.make<OrchestrationV2TurnItem>();
+          const harness = yield* makeHarness({
+            cached,
+            cachedHistory,
+            completionMarker: true,
+            getTurnItem: () =>
+              Deferred.succeed(asked, undefined).pipe(
+                Effect.andThen(Deferred.await(answer)),
+                Effect.map((item) => ({ item })),
+              ),
+          });
+          if (access === "denied") {
+            yield* Queue.offer(harness.inputs, synchronized());
+            yield* awaitThreadState(harness.observed, (value) => value.authorization === "allowed");
+          }
+          const reconciling = yield* harness.reconcilePendingWork.pipe(Effect.forkChild);
+          yield* Deferred.await(asked);
+          if (access === "denied") {
+            yield* Queue.offer(
+              harness.inputs,
+              new EnvironmentAuthorizationError({
+                message: "Not allowed",
+                requiredScope: "orchestration:read",
+              }),
+            );
+            yield* awaitThreadState(harness.observed, (value) => value.authorization === "denied");
+          }
+
+          yield* Deferred.succeed(answer, command("cached-command", "completed", 0));
+          yield* Fiber.join(reconciling);
+
+          const after = yield* SubscriptionRef.get(harness.threadState);
+          expect(statuses(after)).toEqual(settledStatuses);
+          expect(after.authorization).toBe(access === "denied" ? "denied" : undefined);
+        }),
+    );
+
     it.effect("keeps items the server still runs or does not return", () =>
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -2302,6 +2344,7 @@ describe("EnvironmentThreads", () => {
       yield* Queue.offer(harness.inputs, synchronized());
       const live = yield* Queue.take(harness.observed);
       expect(live.status).toBe("live");
+      expect(live.authorization).toBe("allowed");
       expect(Option.getOrThrow(live.data).thread.title).toBe("Title 20");
       expect(toServerClock(PREPARED.environmentId, 0)).toBe(0);
 

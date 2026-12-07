@@ -1316,7 +1316,7 @@ describe("asset conditional requests", () => {
           yield* assetFileResponse(asset, undefined, undefined, "GET", false, { ifNoneMatch: "*" }),
         );
         expect(response.status).toBe(200);
-        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
         expect(response.headers.get("etag")).toBeNull();
         expect(response.headers.get("last-modified")).toBeNull();
         expect(yield* Effect.promise(() => response.text())).toBe("video-bytes");

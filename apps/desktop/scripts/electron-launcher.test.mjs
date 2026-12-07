@@ -5,7 +5,16 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeVM from "node:vm";
 
-import { assert, it } from "vite-plus/test";
+import { assert, describe, it } from "vite-plus/test";
+
+import { resolveMacLauncherProtocolSchemes } from "./electron-launcher.mjs";
+
+describe("electron development launcher", () => {
+  it("registers LastCode return schemes in macOS development and production bundles", () => {
+    assert.deepEqual(resolveMacLauncherProtocolSchemes(true), ["t3code-dev", "lastcode-dev"]);
+    assert.deepEqual(resolveMacLauncherProtocolSchemes(false), ["t3code", "lastcode"]);
+  });
+});
 
 // Supply inert imports so the real startup runs without launching Electron or signalling processes.
 async function runDevElectronStartup({

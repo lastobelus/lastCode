@@ -40,6 +40,7 @@ import {
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
+import { OrchestrationV2ThreadCapabilities } from "./orchestrationV2.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -267,6 +268,7 @@ export const ServerProviderUpdateState = Schema.Struct({
 export type ServerProviderUpdateState = typeof ServerProviderUpdateState.Type;
 
 export const ServerProvider = Schema.Struct({
+  threadCapabilities: Schema.optional(OrchestrationV2ThreadCapabilities),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,

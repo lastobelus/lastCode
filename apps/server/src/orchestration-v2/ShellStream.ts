@@ -16,8 +16,10 @@ import {
   isListedThreadLineage,
   isLiveSubagentShell,
   isOlderSettledThreadShell,
+  isOwnedSubagentThread,
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
+  OrchestrationV2ThreadShellPatch as ThreadShellPatchSchema,
 } from "@t3tools/contracts";
 import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -160,6 +162,13 @@ export function resumeIdentityRoots(input: {
   return input.resolvedRepositoryIdentityRoots.filter((root) => withoutIdentity.has(root));
 }
 
+function hasRelatedThreadShells(item: OrchestrationV2ShellStreamItem): boolean {
+  return (
+    (item.kind === "thread.updated" || item.kind === "thread.removed") &&
+    ((item.relatedThreads?.length ?? 0) > 0 || (item.relatedRemovedThreadIds?.length ?? 0) > 0)
+  );
+}
+
 /** Snapshots, synchronization, and enrichment markers must bypass full-state coalescing. */
 export const bufferShellLiveStream = <E, R>(
   source: Stream.Stream<ShellDelta, E, R>,
@@ -168,6 +177,8 @@ export const bufferShellLiveStream = <E, R>(
   bufferLatestLiveStream(
     source,
     (item) => {
+      // Another update of the primary row cannot replace a multi-row event.
+      if (hasRelatedThreadShells(item)) return `related:${item.sequence}`;
       switch (item.kind) {
         case "cursor":
           return "cursor";
@@ -235,7 +246,8 @@ function shellTrimFacts(rows: ReadonlyArray<ShellTrimRow>): ShellTrimFacts {
     if (row.lineage.relationshipToParent === "subagent") {
       subagentThreadIds.add(row.id);
       if (row.lineage.parentThreadId) subagentParentIds.add(row.lineage.parentThreadId);
-    } else if (
+    }
+    if (
       isListedThreadLineage(row.lineage) &&
       row.settledOverride === "settled" &&
       row.settledAt !== null
@@ -280,9 +292,9 @@ function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "l
   const byId = new Map<string, Row>(rows.map((row) => [row.id, row]));
   const kept = new Set<string>();
   for (const row of rows) {
-    if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
+    if (!isOwnedSubagentThread(row) || !keep(row)) continue;
     let current: Row | undefined = row;
-    while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
+    while (current !== undefined && isOwnedSubagentThread(current) && !kept.has(current.id)) {
       kept.add(current.id);
       const parentId: string | null = current.lineage.parentThreadId;
       current = parentId === null ? undefined : byId.get(parentId);
@@ -309,11 +321,12 @@ function omitIdleSubagentShellsWith(
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
   const kept = subagentChainIds(
     threads,
-    (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+    (thread) =>
+      isLiveSubagentShell(thread) ||
+      thread.worktreeCleanup != null ||
+      facts.remoteTaskParentIds.has(thread.id),
   );
-  return threads.filter(
-    (thread) => thread.lineage.relationshipToParent !== "subagent" || kept.has(thread.id),
-  );
+  return threads.filter((thread) => !isOwnedSubagentThread(thread) || kept.has(thread.id));
 }
 
 function omitOlderSettledShellsWith(
@@ -423,7 +436,7 @@ function shellSubscriberThreadIds(
   );
   const beforeMs = facts.olderSettledBeforeMs;
   return index.flatMap((entry) =>
-    entry.lineage.relationshipToParent === "subagent"
+    isOwnedSubagentThread(entry)
       ? keptSubagentIds.has(entry.id)
         ? [entry.id]
         : []
@@ -565,6 +578,7 @@ export type ShellApplicationEvent =
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
       readonly acknowledgesCommand?: true;
+      readonly relatedThreadId?: OrchestrationV2ThreadShell["id"];
     };
 
 /** Optimistic client updates wait for these receipts, even when the command changed nothing. */
@@ -632,31 +646,75 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
       }
     : {
         sequence: stored.sequence,
-        event: { threadId: stored.event.threadId },
+        event: {
+          threadId: stored.event.threadId,
+        },
         ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
+        ...(stored.event.type === "subagent.updated" &&
+        stored.event.payload.origin === "provider_native" &&
+        stored.event.payload.childThreadId !== null &&
+        stored.event.payload.childThreadId !== stored.event.threadId
+          ? { relatedThreadId: stored.event.payload.childThreadId }
+          : {}),
       };
 }
 
-export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
-  events: ReadonlyArray<A>,
-): ReadonlyArray<A> {
-  const latestByAggregate = new Map<string, A>();
+export function coalesceShellApplicationEvents(
+  events: ReadonlyArray<ShellApplicationEvent>,
+): ReadonlyArray<ShellApplicationEvent> {
+  const latestByAggregate = new Map<string, ShellApplicationEvent>();
   for (const stored of events) {
-    const key =
-      "aggregateKind" in stored
-        ? `project:${stored.aggregateId}`
-        : `thread:${stored.event.threadId}`;
-    const previous = latestByAggregate.get(key);
-    latestByAggregate.set(
-      key,
-      previous && "acknowledgesCommand" in previous
-        ? { ...stored, acknowledgesCommand: true }
-        : stored,
-    );
+    if ("aggregateKind" in stored) {
+      latestByAggregate.set(`project:${stored.aggregateId}`, stored);
+    } else {
+      for (const threadId of [stored.event.threadId, stored.relatedThreadId]) {
+        if (threadId === undefined) continue;
+        // Reinsert newest targets so same-sequence native pairs retain parent-first order.
+        const key = `thread:${threadId}`;
+        const previous = latestByAggregate.get(key);
+        const acknowledgesCommand =
+          (threadId === stored.event.threadId && stored.acknowledgesCommand === true) ||
+          (previous !== undefined &&
+            "acknowledgesCommand" in previous &&
+            previous.acknowledgesCommand === true);
+        latestByAggregate.delete(key);
+        latestByAggregate.set(key, {
+          sequence: stored.sequence,
+          event: { threadId },
+          ...(acknowledgesCommand ? { acknowledgesCommand: true as const } : {}),
+        });
+      }
+    }
   }
   return Array.from(latestByAggregate.values()).sort(
     (left, right) => left.sequence - right.sequence,
   );
+}
+
+/** Refresh every target of one stored event before the client advances its cursor. */
+export function attachRelatedThreadShellItems(items: ReadonlyArray<ShellDelta>) {
+  const result: Array<(typeof items)[number]> = [];
+  for (const item of items) {
+    const previous = result.at(-1);
+    if (
+      previous !== undefined &&
+      previous.sequence === item.sequence &&
+      (previous.kind === "thread.updated" || previous.kind === "thread.removed") &&
+      (item.kind === "thread.updated" || item.kind === "thread.removed")
+    ) {
+      result[result.length - 1] = {
+        ...previous,
+        ...(item.kind === "thread.updated"
+          ? { relatedThreads: [...(previous.relatedThreads ?? []), item.thread] }
+          : {
+              relatedRemovedThreadIds: [...(previous.relatedRemovedThreadIds ?? []), item.threadId],
+            }),
+      };
+    } else {
+      result.push(item);
+    }
+  }
+  return result;
 }
 
 /** Emit the authoritative initial snapshot before marked enrichment. */
@@ -900,6 +958,7 @@ export function diffThreadShell(
     const nextValue = nextRecord[key];
     if (nextValue === undefined) continue;
     if (shellValuesEqual(prevRecord[key], nextValue)) continue;
+    if (!Object.hasOwn(ThreadShellPatchSchema.fields, key)) return null;
     changed++;
     if (changed > MAX_SHELL_PATCH_FIELDS) return null;
     patch[key] = nextValue;
@@ -952,6 +1011,18 @@ export function applyShellStreamWireOptions<E, R>(
         Effect.map(Clock.currentTimeMillis, (now) => {
           const sent: Array<OrchestrationV2ShellStreamItem> = [];
           for (const item of items) {
+            if (
+              acceptShellDeltas &&
+              (item.kind === "thread.updated" || item.kind === "thread.removed")
+            ) {
+              for (const relatedId of item.relatedRemovedThreadIds ?? []) {
+                lastSent.delete(relatedId);
+              }
+              for (const thread of item.relatedThreads ?? []) {
+                if (thread.archivedAt === null) rememberSentThread(lastSent, thread, now);
+                else lastSent.delete(thread.id);
+              }
+            }
             switch (item.kind) {
               case "snapshot": {
                 if (acceptShellDeltas && item.resolvedRepositoryIdentityRoots === undefined) {
@@ -979,10 +1050,7 @@ export function applyShellStreamWireOptions<E, R>(
                   "acknowledgesCommand" in item &&
                   (item as { readonly acknowledgesCommand?: true }).acknowledgesCommand === true;
                 const fullItem = {
-                  kind: "thread.updated" as const,
-                  sequence: item.sequence,
-                  location: item.location,
-                  thread: item.thread,
+                  ...item,
                   ...(compactShell ? { compactShell: true as const } : {}),
                 };
                 if (item.location !== "active") {
@@ -994,8 +1062,9 @@ export function applyShellStreamWireOptions<E, R>(
                   sent.push(fullItem);
                   break;
                 }
+                // Related rows share this sequence and must arrive before the client advances its cursor.
                 const previous = lastSent.get(item.thread.id);
-                if (previous !== undefined) {
+                if (previous !== undefined && !hasRelatedThreadShells(item)) {
                   if (
                     !acknowledgesCommand &&
                     now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
@@ -1055,6 +1124,11 @@ export function skipUnchangedThreadShells<E, R>(
             if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
             return true;
           }
+          if (item.kind === "thread.updated" || item.kind === "thread.removed") {
+            for (const threadId of item.relatedRemovedThreadIds ?? []) lastSent.delete(threadId);
+            for (const thread of item.relatedThreads ?? [])
+              lastSent.set(thread.id, { thread, sentAt: now });
+          }
           if (item.kind === "thread.removed") {
             lastSent.delete(item.threadId);
             return true;
@@ -1064,6 +1138,7 @@ export function skipUnchangedThreadShells<E, R>(
           if (
             previous !== undefined &&
             !("acknowledgesCommand" in item) &&
+            !hasRelatedThreadShells(item) &&
             now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
             sameThreadShell(
               { ...item.thread, updatedAt: previous.thread.updatedAt },
@@ -1080,6 +1155,10 @@ export function skipUnchangedThreadShells<E, R>(
   });
 }
 
+/**
+ * Converts a committed event and the affected thread's current shell into one
+ * delta. Deleted threads keep a shell while worktree cleanup is pending.
+ */
 export function shellStreamItemFromThreadShell(input: {
   readonly stored: Extract<ShellApplicationEvent, { readonly event: unknown }>;
   readonly shell: OrchestrationV2ThreadShell | null;
@@ -1088,7 +1167,10 @@ export function shellStreamItemFromThreadShell(input: {
   { readonly kind: "thread.updated" | "thread.removed" }
 > & { readonly acknowledgesCommand?: true } {
   if (input.shell !== null) {
-    if (input.shell.archivedAt !== null) {
+    if (
+      input.shell.archivedAt !== null &&
+      !(input.shell.deletedAt !== null && input.shell.worktreeCleanup != null)
+    ) {
       return {
         kind: "thread.removed",
         sequence: input.stored.sequence,

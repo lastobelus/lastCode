@@ -7,11 +7,32 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | Eval                                      | Measures                                                                                             |
 | ----------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | [mcp-tool-use](mcp-tool-use/)             | Whether agents use T3's MCP tools correctly, including device routing and recovery, in fake threads. |
+| [background-wait](background-wait/)       | How real threads handle wrapper waits and saved Project Actions.                                     |
 | [thread-titles](thread-titles/)           | Whether generated thread titles name the right subject.                                              |
 | [pr-content](pr-content/)                 | Whether PR generation describes the diff when project instructions try to redirect it.               |
 | [voice-cleanup](voice-cleanup/)           | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.             |
 | [test-signal](test-signal/)               | Whether a cheap model running the test-signal check flags low-signal tests.                          |
 | [workflow-authoring](workflow-authoring/) | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                  |
+
+## Choose the evidence
+
+Pick the evidence by what the question measures.
+
+**Real LastCode threads** show the product as it runs. Use them first when the question is about:
+
+- the guidance an installed build actually gives an agent
+- the running harness: its prompt, native tools and behavior
+- the live MCP tool surface and what its tools return at runtime
+- a child thread or subagent actually carrying out its brief
+- real context compaction
+
+Run the scenario in a LastCode thread on the build, provider and model the question names, then read that thread's transcript and tool calls.
+
+If that build, provider, model or tool is not available, report the blocker: what is missing and which question needed it. Then carry on with the work that does not depend on it, and leave that question open. For these checks, skip credential requests, remote credential lookups, and replay as a fallback.
+
+**Scripted evals** in this directory show how models respond to T3's text: whether a copy change fixes its cases without breaking the controls, across models and repeated samples, compared with a baseline. [mcp-tool-use](mcp-tool-use/) replays simulated threads, so it is the route for simulating agent behavior. The other evals in the table call their models on the code under test directly. Scripted evals call paid models, so run one only when the task authorizes it; [Run an eval](#run-an-eval) covers setup and credentials.
+
+**Offline checks** make no model calls and measure no model behavior. In mcp-tool-use, `--dry-run` builds each selected case's request and prints it unsent, which shows that the case builds. `--context` reports how large T3's text and tool schemas are.
 
 ## Run an eval
 
@@ -22,6 +43,15 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 Each eval's README lists its models, flags, and cost. Start with one case and one sample to check the setup.
 
 Evals call paid models, so CI does not run them. CI typechecks this package and runs the graders' unit tests.
+
+### When this machine can't pay for the run
+
+Use the linked-environment steps below only for an authorized external [MCP replay](mcp-tool-use/). A question that needs a real LastCode thread follows [Choose the evidence](#choose-the-evidence).
+
+The replay README names the credentials each model needs. If this machine lacks them, carry on with the rest of your work without asking for a key, a file path or a proxy.
+
+- If the task authorizes using existing credentials in a linked environment and the push needed to make your head fetchable, push the branch and run the replay there. Call `delegate_task` with `target.environmentId` and `isolation: "worktree"`, using a destination where `orchestrator_capabilities` reports `features.remoteWorktreeIsolationVersion: 1`. If the replay reads credentials from a gitignored `.env`, link or copy that environment's existing `.env` into the worktree root without printing or committing it. Run `vp i` there, then run the replay. The replay fails at startup if that environment lacks the credentials too.
+- Otherwise, report the eval as not run, with the exact command, and carry on.
 
 ## The shape of an eval
 

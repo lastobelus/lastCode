@@ -3,6 +3,7 @@ import { msg } from "gt-react";
 
 import { m } from "./i18n/messages";
 import { trackSafePolygon, type SafePolygonSide } from "./lib/safePolygon";
+import { renderWebContextMenuLabel } from "./lastcode/contextMenuLabel";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -86,6 +87,16 @@ const ICON_PATHS: Record<string, ReadonlyArray<{ tag: string; attrs: Record<stri
     },
     { tag: "path", attrs: { d: "M12 8v6" } },
     { tag: "path", attrs: { d: "M9 11h6" } },
+  ],
+  "message-square-lock": [
+    {
+      tag: "path",
+      attrs: {
+        d: "M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z",
+      },
+    },
+    { tag: "rect", attrs: { width: "8", height: "5", x: "8", y: "10", rx: "1" } },
+    { tag: "path", attrs: { d: "M10 10V8a2 2 0 0 1 4 0v2" } },
   ],
   pin: [
     { tag: "path", attrs: { d: "M12 17v5" } },
@@ -531,11 +542,12 @@ export function showContextMenuFallback<T extends string>(
         const label = document.createElement("span");
         label.className = "min-w-0 flex-1 truncate";
         label.textContent = item.label;
+        renderWebContextMenuLabel(label, item.webLabel, createIconElement);
         button.appendChild(label);
 
         if (item.detail) {
           // The comma gives screen readers a pause between label and detail.
-          button.setAttribute("aria-label", `${item.label}, ${item.detail}`);
+          button.setAttribute("aria-label", `${label.textContent}, ${item.detail}`);
           const detail = document.createElement("span");
           detail.className = "ms-auto shrink-0 ps-4 text-muted-foreground text-xs";
           detail.style.cssText =

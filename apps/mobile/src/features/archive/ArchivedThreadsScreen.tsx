@@ -1,5 +1,7 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
+import { IconButton } from "../../components/ui/IconButton";
+import { LINKED_ARCHIVE_STATUS_LABEL } from "@t3tools/client-runtime/state/thread-archive";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -15,7 +17,7 @@ import { useNavigation } from "@react-navigation/native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppBar } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -32,8 +34,10 @@ import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useServerConfigs } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
 import { ThreadSwipeable } from "../home/thread-swipe-actions";
+import { threadUnarchiveTargetId } from "../home/threadArchive";
 import type { ArchivedThreadGroup, ArchivedThreadSortOrder } from "./archivedThreadList";
 import { SettingsScreenContent } from "../settings/components/SettingsScreen";
+import { showLastCodeLinkedArchiveStatus } from "./lastCodeLinkedArchiveRecovery";
 
 export interface ArchivedThreadsHeaderEnvironment {
   readonly environmentId: EnvironmentId;
@@ -184,10 +188,13 @@ function ArchivedThreadRow(props: {
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
   readonly onUnarchive: () => void;
+  readonly restoresFamily: boolean;
+  readonly canShowLinkedArchive: boolean;
   readonly thread: EnvironmentThreadShell;
 }) {
   const { width: windowWidth } = useWindowDimensions();
   const gt = useGT();
+  const messages = useMessages();
   const cardColor = useUniwindTheme()["--color-grouped-card"];
   const canOperateThread = useEnvironmentScope(
     props.thread.environmentId,
@@ -238,6 +245,18 @@ function ArchivedThreadRow(props: {
           </View>
         ) : null}
       </View>
+      {canOperateThread && props.canShowLinkedArchive && !props.restoresFamily && (
+        <IconButton
+          accessibilityLabel={messages(LINKED_ARCHIVE_STATUS_LABEL)}
+          icon="point.3.connected.trianglepath.dotted"
+          onPress={() =>
+            void showLastCodeLinkedArchiveStatus({
+              environmentId: props.thread.environmentId,
+              threadId: props.thread.id,
+            })
+          }
+        />
+      )}
     </View>
   );
   const containerStyle = {
@@ -260,9 +279,13 @@ function ArchivedThreadRow(props: {
       onSwipeableClose={props.onSwipeableClose}
       onSwipeableWillOpen={props.onSwipeableWillOpen}
       primaryAction={{
-        accessibilityLabel: gt`Unarchive ${{ title: props.thread.title }}`,
+        accessibilityLabel: props.restoresFamily
+          ? gt`Restore ${{ title: props.thread.title }} and its archived thread family`
+          : gt`Unarchive ${{ title: props.thread.title }}`,
         icon: "arrow.uturn.backward",
-        label: gt({ context: "verb, swipe action" })`Unarchive`,
+        label: props.restoresFamily
+          ? gt`Restore family`
+          : gt({ context: "verb, swipe action" })`Unarchive`,
         onPress: props.onUnarchive,
       }}
       simultaneousWith={props.simultaneousSwipeGesture}
@@ -289,6 +312,7 @@ function ArchiveError(props: { readonly message: string; readonly onRetry: () =>
 }
 
 export function ArchivedThreadsScreen(props: {
+  readonly archivedThreads: readonly EnvironmentThreadShell[];
   readonly environments: ReadonlyArray<ArchivedThreadsHeaderEnvironment>;
   readonly error: string | null;
   readonly groups: ReadonlyArray<ArchivedThreadGroup>;
@@ -371,6 +395,10 @@ export function ArchivedThreadsScreen(props: {
 
     return (
       <ArchivedThreadRow
+        canShowLinkedArchive={
+          serverConfigs.get(item.thread.environmentId)?.environment.capabilities
+            .threadArchiveFamiliesV2 === true
+        }
         environmentLabel={item.environmentLabel}
         isFirst={item.isFirst}
         isLast={item.isLast}
@@ -378,6 +406,9 @@ export function ArchivedThreadsScreen(props: {
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         onUnarchive={() => onUnarchiveThread(item.thread)}
+        restoresFamily={
+          threadUnarchiveTargetId(item.thread, props.archivedThreads) !== item.thread.id
+        }
         simultaneousSwipeGesture={archiveScrollGesture}
         thread={item.thread}
       />

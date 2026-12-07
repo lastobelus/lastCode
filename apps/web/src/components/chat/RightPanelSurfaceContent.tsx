@@ -14,7 +14,7 @@ import type {
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { lazy, Suspense } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
-import SideThreadPane from "./SideThreadPane";
+import { LastCodeThreadPanelSurface } from "~/lastcode/LastCodeThreadPanelSurface";
 import type { ComposerImageAttachment, DraftId } from "../../composerDraftStore";
 import type { ShortcutMatchContext } from "../../keybindings";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
@@ -33,6 +33,7 @@ import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic"
 import { PullRequestDetailPanel } from "../pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
+import { HandoffsPanel } from "../handoffs/HandoffsPanel";
 import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel";
 
 const PreviewPanel = lazy(() =>
@@ -237,15 +238,18 @@ export function RightPanelSurfaceContent(props: {
           }}
         />
       );
+    case "handoffs":
+      return <HandoffsPanel threadRef={threadRef} />;
     case "pull-requests":
       return <ThreadPullRequestsPanel threadRef={threadRef} />;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
-        <SideThreadPane
+        <LastCodeThreadPanelSurface
           key={surface.id}
           parentRef={threadRef}
           surface={surface}
+          visible={visible && props.activeSurfaceId === surface.id}
           parentPanel={props.sideChatParentPanel}
           onClose={() => onCloseSurface(surface)}
         />

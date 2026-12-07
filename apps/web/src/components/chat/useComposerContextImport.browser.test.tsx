@@ -154,7 +154,6 @@ it.each([
   const settled = deferred<void>();
   const input = {
     environmentId: thread.environmentId,
-    linkedEnvironments: new Map(),
     activeThread: undefined,
     activeThreadId: isQuestion ? thread.threadId : null,
     composerDraftTarget: target,

@@ -1,6 +1,11 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveTerminalOpenLocation } from "./terminalLaunchContext";
+import {
+  resolveTerminalOpenLocation,
+  stagePendingTerminalLaunch,
+  takePendingTerminalLaunch,
+} from "./terminalLaunchContext";
 
 describe("resolveTerminalOpenLocation", () => {
   it("preserves the running terminal snapshot cwd when attaching to an existing session", () => {
@@ -48,4 +53,24 @@ describe("resolveTerminalOpenLocation", () => {
       }),
     ).toEqual(checkout);
   });
+});
+
+it("keeps profile intent on the staged Action terminal without transferring it to another shell", () => {
+  const target = {
+    environmentId: EnvironmentId.make("env-1"),
+    threadId: ThreadId.make("thread-1"),
+    terminalId: "term-action",
+  };
+  stagePendingTerminalLaunch({
+    target,
+    launch: {
+      cwd: "/workspace/example",
+      worktreePath: null,
+      terminalLinkProfileName: "Work account",
+      initialInput: "auth-tool login\r",
+    },
+  });
+  expect(takePendingTerminalLaunch({ ...target, terminalId: "term-1" })).toBeNull();
+  expect(takePendingTerminalLaunch(target)?.terminalLinkProfileName).toBe("Work account");
+  expect(takePendingTerminalLaunch(target)).toBeNull();
 });

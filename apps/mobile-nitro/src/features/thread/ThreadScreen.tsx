@@ -1,7 +1,7 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import {
   resolveThreadWorkingStartedAt,
-  threadRuntimeCanArchive,
+  threadRuntimeBlocksMarkUnread,
 } from "@t3tools/client-runtime/state/models";
 import {
   threadCanStartHandoff,
@@ -659,7 +659,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-move-workspace",
             title: m(msg("Move to project…")),
             icon: "folder",
-            disabled: !threadRuntimeCanArchive(shell.runtime),
+            disabled: threadRuntimeBlocksMarkUnread(shell.runtime),
             onPress: () => navigation.push("ThreadWorkspace", { ...threadRef, mode: "project" }),
           },
         ]
@@ -670,7 +670,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             id: "thread-handoff",
             title: m(msg("Continue on another machine")),
             icon: "arrow.up.right",
-            disabled: !threadRuntimeCanArchive(shell.runtime),
+            disabled: threadRuntimeBlocksMarkUnread(shell.runtime),
             onPress: () => navigation.push("ThreadHandoff", threadRef),
           },
         ]
