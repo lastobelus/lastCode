@@ -32,6 +32,7 @@ import type {
   ProjectEntry,
   ProjectEntryKind,
   ProjectSearchContentsResult,
+  ProjectSearchEntriesResult,
   ThreadId,
   TurnItemId,
   VcsListRefsResult,
@@ -548,6 +549,23 @@ function useRetainedFileSearchAnswer<Data, Target = undefined>(
   return awaitingAnswer && settled?.sourceKey === sourceKey ? settled : null;
 }
 
+function useVisiblePathSearchAnswer(
+  sourceKey: string | null,
+  result: EnvironmentQueryView<ProjectSearchEntriesResult>,
+  debouncedTarget: ReturnType<typeof useDebouncedProjectPathTarget>["debouncedTarget"],
+) {
+  const kept = useRetainedFileSearchAnswer(sourceKey, result, debouncedTarget);
+  const shownData = kept?.data ?? result.data;
+  // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
+  const searchedTarget = kept?.target ?? debouncedTarget;
+  return {
+    entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
+    searchedTarget,
+    searchedQuery: searchedTarget.query ?? "",
+    truncated: shownData?.truncated ?? false,
+  };
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -564,18 +582,19 @@ export function useProjectPathSearch(
     resolve,
   );
   const hasTarget = request !== null;
-  const kept = useRetainedFileSearchAnswer(request?.sourceKey ?? null, result, debouncedTarget);
-  const shownData = kept?.data ?? result.data;
-  // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
-  const shownTarget = kept?.target ?? debouncedTarget;
+  const { entries, searchedTarget, searchedQuery, truncated } = useVisiblePathSearchAnswer(
+    request?.sourceKey ?? null,
+    result,
+    debouncedTarget,
+  );
 
   return {
-    entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
+    entries,
     error: resolveFileSearchError(hasTarget, fileAccess, resolve, () => result.error),
     isPending: isDebouncing || (hasTarget && (fileAccess.isPending || result.isPending)),
-    searchedTarget: shownTarget,
-    searchedQuery: shownTarget.query ?? "",
-    truncated: shownData?.truncated ?? false,
+    searchedTarget,
+    searchedQuery,
+    truncated,
     refresh: result.refresh,
   };
 }
