@@ -69,6 +69,28 @@ export function nativeQuotaRefreshTargets(
   });
 }
 
+export function externalQuotaRefreshEnvironmentIds(
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly connection: { readonly phase: string };
+      readonly serverConfig: {
+        readonly settings: Pick<ServerSettings, "usageLimitSources">;
+      } | null;
+    }
+  >,
+  selected: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] {
+  return [...presentations].flatMap(([environmentId, { connection, serverConfig }]) =>
+    (selected === null || selected.has(environmentId)) &&
+    connection.phase === "connected" &&
+    serverConfig !== null &&
+    Object.values(serverConfig.settings.usageLimitSources).some((source) => source.enabled)
+      ? [environmentId]
+      : [],
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,

@@ -199,7 +199,7 @@ export function UsageScreen() {
   add("view", <SegmentedControl options={viewOptions} selected={view} onSelect={setView} />);
 
   if (showingLimits) {
-    if (limits.quotaTargets.length > 1) {
+    if (limits.hasExternalSources || limits.quotaTargets.length > 1) {
       add(
         "quota-refresh",
         <SectionCard title={m(msg("Refresh limits"))}>
@@ -212,6 +212,14 @@ export function UsageScreen() {
               onPress={() => void limits.refresh(target)}
             />
           ))}
+          {limits.hasExternalSources && (
+            <Button
+              label={m(msg("Refresh external sources"))}
+              tone="text"
+              disabled={limits.refreshing}
+              onPress={() => void limits.refresh()}
+            />
+          )}
         </SectionCard>,
       );
     }
@@ -316,6 +324,7 @@ export function UsageScreen() {
       blocks.map((block) => ({ type: "block", key: block.key, data: { node: block.node } })),
     );
   });
+  const canPullToRefresh = showingLimits ? limits.canPullToRefresh : canReadDiagnostics;
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
@@ -336,11 +345,11 @@ export function UsageScreen() {
           bottom: Platform.OS === "android" ? insets.bottom + 88 : 18,
         }}
         layout={{ flex: 1 }}
-        {...(showingLimits || canReadDiagnostics
+        {...(canPullToRefresh
           ? {
               refreshControl: {
                 refreshing: showingLimits ? limits.refreshing : refreshingUsage,
-                onRefresh: showingLimits ? () => void limits.refresh() : refreshWindow,
+                onRefresh: showingLimits ? () => limits.refreshOnPull() : refreshWindow,
               },
             }
           : {})}

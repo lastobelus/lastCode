@@ -857,8 +857,8 @@ export const layer: Layer.Layer<
               ),
             );
             const events = summaries.events;
-            if (events.length === 0) {
-              return [];
+            if (events.length === 0 && input.event.type !== "turn.terminal") {
+              return { committed: false, storedEvents: [] };
             }
             // A native child can become inactive before its provider identity
             // arrives. Later turns need fresh cleanup even after an earlier unload.
@@ -942,7 +942,7 @@ export const layer: Layer.Layer<
                 cause,
               });
             if (input.writeIfProviderThreadOwner !== undefined) {
-              const ownerResult = yield* eventSink
+              return yield* eventSink
                 .writeIfProviderThreadOwner({
                   guardPendingUserInputCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -951,9 +951,9 @@ export const layer: Layer.Layer<
                   effects,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
-              return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
+              if (events.length === 0) return { committed: true, storedEvents: [] };
               const update = events[0];
               const writeInput = {
                 guardPendingUserInputCancellations: true,
@@ -966,13 +966,14 @@ export const layer: Layer.Layer<
                   : {}),
                 events,
               };
-              return yield* (
+              const storedEvents = yield* (
                 effects.length === 0 && !backgroundRosterOnly
                   ? eventSink.write(writeInput)
                   : eventSink.writeWithEffects({ ...writeInput, effects, backgroundRosterOnly })
               ).pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+              return { committed: true, storedEvents };
             }
-            const result = yield* eventSink
+            return yield* eventSink
               .writeIfRunCurrent({
                 guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -982,12 +983,12 @@ export const layer: Layer.Layer<
                 effects,
               })
               .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
-            return result.storedEvents;
           },
           (effect, input) =>
             effect.pipe(
-              Effect.tap((storedEvents) =>
+              Effect.tap(({ committed, storedEvents }) =>
                 Effect.gen(function* () {
+                  if (!committed) return;
                   const runId = input.runId;
                   const handled = yield* observeQuotaEvent({
                     event: input.event,
@@ -1021,6 +1022,7 @@ export const layer: Layer.Layer<
                     );
                 }),
               ),
+              Effect.map(({ storedEvents }) => storedEvents),
               Effect.flatMap((storedEvents) =>
                 Effect.gen(function* () {
                   if (input.event.type !== "app_thread.created") return storedEvents;

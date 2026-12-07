@@ -18,7 +18,7 @@ function cadence(window: ServerProviderUsageWindow): number {
     : USAGE_PROBE_FLOOR_MS;
 }
 
-function applicableUsageWindows(
+export function applicableUsageWindows(
   provider: ServerProvider,
   limits: ServerProviderUsageLimits,
   model: string | null,

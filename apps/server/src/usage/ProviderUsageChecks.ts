@@ -8,7 +8,10 @@ import type {
   UsageCheckInput,
   UsageCheckResult,
 } from "@t3tools/contracts";
-import { nativeUsageReportAccount } from "@t3tools/provider-core/server/usageLimitObservations";
+import {
+  nativeUsageReportAccount,
+  windowObservedAt,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +24,7 @@ import { isNativeQuotaRefreshTarget } from "@t3tools/shared/usageLimits";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderUsageCache from "./ProviderUsageCache.ts";
 import {
+  applicableUsageWindows,
   assessUsage,
   nextQuotaDisplayRead,
   USAGE_PROBE_FLOOR_MS,
@@ -104,8 +108,13 @@ interface QuotaRunAccount {
   readonly accountKey: string;
 }
 
+interface QuotaExhaustion {
+  readonly resetsAt: string;
+  readonly observedAt: number;
+}
+
 const modelBlockKey = (account: QuotaRunAccount, model: string) =>
-  JSON.stringify([account.instanceId, account.accountKey, model]);
+  JSON.stringify([account.accountKey, model]);
 
 function runAccount(provider: ServerProvider | undefined): QuotaRunAccount | undefined {
   if (!provider || !isNativeQuotaRefreshTarget(provider)) return undefined;
@@ -142,7 +151,7 @@ const make = Effect.gen(function* () {
   const scope = yield* Effect.scope;
   const attempts = yield* Ref.make(new Map<string, ProbeState>());
   const runAccounts = yield* Ref.make(new Map<RunId, QuotaRunAccount | undefined>());
-  const blocked = yield* Ref.make(new Map<string, string>());
+  const blocked = yield* Ref.make(new Map<string, QuotaExhaustion>());
 
   const bindRun = Effect.fn("ProviderUsageCheck.bindRun")(function* (
     runId: RunId,
@@ -173,29 +182,44 @@ const make = Effect.gen(function* () {
     );
     if (runAccount(provider)?.accountKey !== account.accountKey) return;
     const now = yield* Clock.currentTimeMillis;
-    if (Date.parse(failure.resetsAt) <= now) return;
+    if (!(Date.parse(failure.resetsAt) > now)) return;
     const model = provider
       ? (resolveModel(provider, failure.selection.model) ?? failure.selection.model)
       : failure.selection.model;
     const key = modelBlockKey(account, model);
     yield* Ref.update(blocked, (current) => {
       const existing = current.get(key);
-      if (existing && Date.parse(existing) >= Date.parse(failure.resetsAt)) return current;
-      const updated = new Map([...current].filter(([, reset]) => Date.parse(reset) > now));
-      updated.set(key, failure.resetsAt);
+      if (existing && existing.observedAt > now) return current;
+      const updated = new Map([...current].filter(([, entry]) => Date.parse(entry.resetsAt) > now));
+      updated.set(key, { resetsAt: failure.resetsAt, observedAt: now });
       return updated;
     });
   });
 
   const modelReset = (
     provider: ServerProvider,
+    limits: ServerProviderUsageLimits | undefined,
     model: string,
     now: number,
-    known: ReadonlyMap<string, string>,
+    known: ReadonlyMap<string, QuotaExhaustion>,
   ) => {
     const account = runAccount(provider);
-    const reset = account && known.get(modelBlockKey(account, model));
-    return reset && Date.parse(reset) > now ? reset : undefined;
+    const failure = account && known.get(modelBlockKey(account, model));
+    if (!failure || Date.parse(failure.resetsAt) <= now) return undefined;
+    if (!limits || limits.unavailable) return failure.resetsAt;
+    const windows = applicableUsageWindows(provider, limits, model);
+    const confirmedReset =
+      windows.length > 0 &&
+      windows.every(
+        (window) =>
+          Date.parse(windowObservedAt(window, limits.checkedAt)) > failure.observedAt &&
+          window.usedPercent < 100 &&
+          (window.notStarted === true ||
+            (window.resetsAt !== undefined &&
+              Date.parse(window.resetsAt) > now &&
+              Date.parse(window.resetsAt) !== Date.parse(failure.resetsAt))),
+      );
+    return confirmedReset ? undefined : failure.resetsAt;
   };
 
   const fetch = Effect.fn("ProviderUsageCheck.fetch")(function* (
@@ -261,7 +285,7 @@ const make = Effect.gen(function* () {
     return {
       usage: cachedAccountUsage(reading.provider, reading.limits, now),
       modelConstraint(model: string) {
-        const reset = modelReset(reading.provider, model, now, known);
+        const reset = modelReset(reading.provider, reading.limits, model, now, known);
         if (reset) return `Usage limit reached until ${reset}`;
         const window = assessUsage(reading.provider, reading.limits, model, 0.01, 1, now);
         return window?.answer === "no" &&
@@ -289,16 +313,22 @@ const make = Effect.gen(function* () {
       return emptyAnswer(matches.length === 0 ? "targetNotFound" : "ambiguousTarget");
     }
     const provider = matches[0]!;
-    const model = resolveModel(provider, input.model);
-    if ((input.model !== undefined || provider.driver === "antigravity") && model === undefined) {
-      return { ...emptyAnswer("modelRequired"), instanceId: provider.instanceId };
-    }
     if (!isNativeQuotaRefreshTarget(provider))
       return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
 
+    const model = resolveModel(provider, input.model);
     let state = yield* cache.read(provider.instanceId);
+    if (
+      model === undefined &&
+      (input.model !== undefined ||
+        provider.driver === "antigravity" ||
+        provider.driver === "claudeAgent" ||
+        state?.limits?.windows.some((window) => window.modelIds || window.providerIds))
+    ) {
+      return { ...emptyAnswer("modelRequired"), instanceId: provider.instanceId };
+    }
     let now = yield* Clock.currentTimeMillis;
-    const reset = model && modelReset(provider, model, now, yield* Ref.get(blocked));
+    const reset = model && modelReset(provider, state?.limits, model, now, yield* Ref.get(blocked));
     if (reset) {
       const { reason: _reason, ...result } = emptyAnswer("noCurrentReading");
       return {

@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -57,6 +58,91 @@ const provider = (
 });
 
 describe("provider usage checks", () => {
+  it.effect("requires a model when the instance has no default and usage is model-scoped", () => {
+    const snapshot = provider(first, [
+      session,
+      { ...session, id: "seven_day_sample_model", kind: "weekly", usedPercent: 100 },
+    ]);
+    const registry = ProviderRegistryMock.layer([
+      {
+        ...snapshot,
+        models: [
+          { slug: "sample-model", name: "Sample", isCustom: false, capabilities: null },
+          { slug: "other-model", name: "Other", isCustom: false, capabilities: null },
+        ],
+      },
+    ]);
+    return Effect.gen(function* () {
+      const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
+      const ask = { instanceId: first, minimumRemainingPercent: 25 };
+      yield* TestClock.setTime(Date.parse(checkedAt));
+      assert.strictEqual((yield* quota.check(ask, 3)).reason, "modelRequired");
+      assert.strictEqual((yield* quota.check({ ...ask, model: "sample-model" }, 3)).answer, "no");
+      assert.strictEqual((yield* quota.check({ ...ask, model: "other-model" }, 3)).answer, "yes");
+    }).pipe(
+      Effect.provide(
+        ProviderUsageChecks.layer.pipe(
+          Layer.provide(ProviderUsageCache.layer),
+          Layer.provide(registry),
+        ),
+      ),
+    );
+  });
+
+  it.effect("shares exhaustion for the same account and clears it on an observed reset", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(checkedAt));
+      const runId = RunId.make("limited-run");
+      const peerId = ProviderInstanceId.make("claude-same-account");
+      const original = provider(first, [session]);
+      const sibling = { ...original, instanceId: peerId };
+      const other = provider(second, [session]);
+      const providers = yield* Ref.make<readonly ServerProvider[]>([original, sibling, other]);
+      const registry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
+          ...mock,
+          getProviders: Ref.get(providers),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer()));
+      yield* Effect.gen(function* () {
+        const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
+        const ask = { instanceId: peerId, minimumRemainingPercent: 25 };
+        const model = "sample-model";
+        yield* quota.bindRun(runId, first);
+        yield* quota.finishRun(runId, { selection: { instanceId: first, model }, resetsAt });
+        assert.strictEqual((yield* quota.check(ask, 3)).answer, "no");
+        assert.strictEqual(
+          (yield* quota.cached(peerId))?.modelConstraint(model),
+          `Usage limit reached until ${resetsAt}`,
+        );
+        assert.strictEqual((yield* quota.check({ ...ask, instanceId: second }, 3)).answer, "yes");
+        yield* TestClock.adjust("1 minute");
+        yield* Ref.set(providers, [
+          {
+            ...original,
+            usageLimits: {
+              accountKey: first,
+              checkedAt: "2026-11-15T10:01:00.000Z",
+              windows: [{ ...session, usedPercent: 0, notStarted: true, resetsAt: undefined }],
+            },
+          },
+          sibling,
+          other,
+        ]);
+        assert.strictEqual((yield* quota.check(ask, 3)).answer, "yes");
+        assert.isUndefined((yield* quota.cached(peerId))?.modelConstraint(model));
+      }).pipe(
+        Effect.provide(
+          ProviderUsageChecks.layer.pipe(
+            Layer.provide(ProviderUsageCache.layer),
+            Layer.provide(registry),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("keeps passive reads and valid answers free, then shares one targeted refresh", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(checkedAt));

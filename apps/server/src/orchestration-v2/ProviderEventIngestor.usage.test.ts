@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -177,6 +178,52 @@ const billedProviderTurn = (
     },
   };
 };
+
+it.effect("keeps quota tracking attached to a run when a stale terminal event is rejected", () => {
+  const finished: RunId[] = [];
+  const quota = Layer.mock(ProviderUsageChecks)({
+    finishRun: (runId) => Effect.sync(() => void finished.push(runId)),
+  });
+  return Effect.gen(function* () {
+    const { now, eventSink, ingestor, idAllocator, threadEvent, allocateSession } =
+      yield* makeIngestorFixture;
+    yield* eventSink.write({ events: [threadEvent] });
+    const turn = billedProviderTurn(now, idAllocator);
+    const runId = RunId.make("run-without-projection");
+    const input = {
+      runId,
+      providerSessionId: yield* allocateSession,
+      providerInstanceId: modelSelection.instanceId,
+      threadId: threadEvent.threadId,
+      writeIfRunCurrent: {
+        runId,
+        activeAttemptId: RunAttemptId.make("stale-attempt"),
+        expectedStatus: "running" as const,
+      },
+      event: {
+        type: "turn.terminal" as const,
+        driver: CODEX_DRIVER,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        runOrdinal: 1,
+        status: "failed" as const,
+        failureItemOrdinal: 1,
+        failure: makeProviderFailure({ class: "usage_limit", message: "Quota exhausted" }),
+        threadDisposition: "reusable" as const,
+      },
+    };
+    assert.isEmpty(yield* ingestor.ingestNormalized(input));
+    assert.isEmpty(finished);
+    const { writeIfRunCurrent: _obsolete, ...current } = input;
+    assert.isEmpty(
+      yield* ingestor.ingestNormalized({
+        ...current,
+        event: { ...current.event, status: "completed", failure: null },
+      }),
+    );
+    assert.deepStrictEqual(finished, [runId]);
+  }).pipe(Effect.provide(layerTest.pipe(Layer.provide(quota))));
+});
 
 it.effect("records accepted billed turn usage once without billing the context window", () => {
   const recorded: Array<ProviderUsageAnalytics.ProviderTurnReport> = [];
