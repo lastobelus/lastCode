@@ -674,18 +674,22 @@ function collectParsedLinkRanges(
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    const hasSourceOffsets = start !== undefined && end !== undefined;
     if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
-      if (hasSourceOffsets) skippedRanges?.push({ start, end });
+      const range = readSourceRange(node.position);
+      if (range) skippedRanges?.push(range);
       continue;
     }
-    if (node.type === "html" && skippedRanges && hasSourceOffsets) {
+    const htmlRange = node.type === "html" ? readSourceRange(node.position) : undefined;
+    if (skippedRanges && htmlRange) {
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       findSpanEnd ??= createCodeSpanFinder(text);
       // Keep document offsets while limiting the scan to the end of this block.
-      appendHtmlCodeSpanRanges(text.slice(0, end), start, findSpanEnd, skippedRanges);
+      appendHtmlCodeSpanRanges(
+        text.slice(0, htmlRange.end),
+        htmlRange.start,
+        findSpanEnd,
+        skippedRanges,
+      );
       continue;
     }
     const link =
