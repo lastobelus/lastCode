@@ -20,8 +20,6 @@ export const ServerProviderUsageWindow = Schema.Struct({
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
   /** Observation time when this window and the account snapshot were read separately. */
   observedAt: Schema.optional(IsoDateTime),
-  /** A session report that cannot prove its provider account can only update that instance. */
-  instanceLocal: Schema.optional(Schema.Literal(true)),
   resetsAt: Schema.optional(IsoDateTime),
   windowDurationMins: Schema.optional(NonNegativeInt),
   notStarted: Schema.optional(Schema.Literal(true)),

@@ -26,11 +26,7 @@ import {
   makeUsageLimits,
   resolveUsageLimitsAfterProbe,
 } from "./usageLimits.ts";
-import {
-  bindUsageProbeAccount,
-  nativeUsageReportAccount,
-  withNativeUsageAccount,
-} from "./usageLimitObservations.ts";
+import { bindUsageProbeAccount, nativeUsageReportAccount } from "./usageLimitObservations.ts";
 import type { ManagedServerProvider } from "./snapshot.ts";
 
 interface ProviderSnapshotState {
@@ -47,12 +43,11 @@ function withUsageLimits(
   snapshot: ServerProvider,
   usageLimits: ServerProvider["usageLimits"],
 ): ServerProvider {
-  const observed = usageLimits && withNativeUsageAccount(snapshot, usageLimits);
-  if (snapshot.usageLimits === observed) {
+  if (snapshot.usageLimits === usageLimits) {
     return snapshot;
   }
   const { usageLimits: _previous, ...rest } = snapshot;
-  return observed ? { ...rest, usageLimits: observed } : rest;
+  return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
 export const bindUsageLimitsReporter = Effect.fn("ManagedServerProvider.bindUsageLimitsReporter")(
@@ -469,15 +464,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ? makeUsageLimits(update)
             : applyUsageLimitsUpdate({
                 previous,
-                update:
-                  update.sessionAccountKey !== undefined
-                    ? {
-                        windows: update.windows.map((window) => ({
-                          ...window,
-                          instanceLocal: true,
-                        })),
-                      }
-                    : update,
+                update,
                 checkedAt: update.checkedAt,
                 measured: update.measured,
               });

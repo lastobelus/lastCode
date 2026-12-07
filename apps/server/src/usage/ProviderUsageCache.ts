@@ -3,8 +3,10 @@ import type {
   ServerProvider,
   ServerProviderUsageLimits,
 } from "@t3tools/contracts";
-import { usageAccountKey } from "@t3tools/provider-core/server/usageLimitObservations";
-import { mergeAccountUsageWindows } from "@t3tools/shared/usageLimits";
+import {
+  mergeAccountUsageWindows,
+  usageAccountKey,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -30,7 +32,8 @@ function verifiedUsageKey(provider: ServerProvider): string | undefined {
     provider.usageLimits?.needsUsageAccess !== true &&
     provider.usageLimits?.unavailable?.reason !== "unsupported"
     ? (provider.usageLimits?.accountKey ??
-        (provider.driver === "antigravity"
+        (provider.driver === "antigravity" ||
+        (provider.usageLimits && !provider.usageLimits.unavailable)
           ? undefined
           : usageAccountKey(provider.driver, provider.auth)))
     : undefined;
@@ -44,13 +47,7 @@ function observeAccounts(
   for (const provider of providers) {
     const key = verifiedUsageKey(provider);
     const reading = provider.usageLimits;
-    if (
-      !key ||
-      reading?.accountKey !== key ||
-      reading.windows.length === 0 ||
-      reading.windows.some((window) => window.instanceLocal)
-    )
-      continue;
+    if (!key || reading?.accountKey !== key || reading.windows.length === 0) continue;
     const last = next.get(key);
     const { resetCredits: _credits, lastProbeFailedAt: _failure, ...observation } = reading;
     if (!last) {
@@ -102,19 +99,7 @@ const make = Effect.gen(function* () {
     );
     const key = verifiedUsageKey(provider);
     const reading = key ? cached.get(key) : undefined;
-    if (!reading) {
-      const limits = provider.usageLimits;
-      return {
-        provider,
-        limits: limits && {
-          ...limits,
-          windows: limits.windows.filter((window) => !window.instanceLocal),
-          ...(limits.windows.some((window) => window.instanceLocal)
-            ? { unavailable: { reason: "probeFailed" as const } }
-            : {}),
-        },
-      };
-    }
+    if (!reading) return { provider, limits: provider.usageLimits };
     const local = provider.usageLimits;
     const failedAt =
       local?.lastProbeFailedAt ??

@@ -5,7 +5,6 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { preserveUsageWindowReset } from "@t3tools/shared/usageLimits";
 
 export function usageAccountKey(
   driver: string,
@@ -21,15 +20,6 @@ export function usageAccountKey(
     .digest("hex");
 }
 
-export function withNativeUsageAccount(
-  provider: ServerProvider,
-  usage: ServerProviderUsageLimits,
-): ServerProviderUsageLimits {
-  if (usage.windows.some((window) => window.instanceLocal)) return usage;
-  const accountKey = nativeUsageReportAccount(provider);
-  return accountKey && accountKey !== usage.accountKey ? { ...usage, accountKey } : usage;
-}
-
 export function bindUsageProbeAccount(
   provider: ServerProvider,
   usage: ServerProviderUsageLimits,
@@ -37,15 +27,10 @@ export function bindUsageProbeAccount(
 ): ServerProviderUsageLimits {
   if (provider.driver !== "codex" && provider.driver !== "claudeAgent") return usage;
   const expected = nativeUsageReportAccount(provider);
-  if (!expected) return usage;
   const observed = observedIdentity && usageAccountKey(provider.driver, observedIdentity);
-  if (observed === expected) return { ...usage, accountKey: observed };
-  if (usage.unavailable || usage.needsUsageAccess) return usage;
+  if (observed && observed === expected) return { ...usage, accountKey: observed };
   const { accountKey: _unverified, ...snapshot } = usage;
-  return {
-    ...snapshot,
-    windows: usage.windows.map((window) => ({ ...window, instanceLocal: true })),
-  };
+  return snapshot;
 }
 
 export function nativeUsageReportAccount(provider: ServerProvider): string | undefined {
@@ -67,12 +52,11 @@ export function reconcileUsageProbe(
   published: ServerProviderUsageLimits,
   probed: ServerProviderUsageLimits,
 ): ServerProviderUsageLimits {
-  if (probed.windows.some((window) => window.instanceLocal)) return probed;
-  if (published.accountKey && probed.accountKey && published.accountKey !== probed.accountKey) {
+  if (published.accountKey !== probed.accountKey) {
     // An email-only reading cannot prove it measured the newly reported workspace.
     return probed;
   }
-  const accountKey = probed.accountKey ?? published.accountKey;
+  const accountKey = probed.accountKey;
   const lastFullCheck = published.lastFullCheckedAt ?? published.checkedAt;
   if (!published.unavailable && Date.parse(lastFullCheck) > Date.parse(probed.checkedAt)) {
     return published;
@@ -87,7 +71,7 @@ export function reconcileUsageProbe(
   );
   for (const window of published.windows) {
     const observedAt = windowObservedAt(window, published.checkedAt);
-    if (!window.instanceLocal && Date.parse(observedAt) > probeTime) {
+    if (Date.parse(observedAt) > probeTime) {
       windows.set(window.id, { ...window, observedAt });
     }
   }
@@ -103,5 +87,66 @@ export function reconcileUsageProbe(
     ),
     ...(newest !== probed.checkedAt ? { lastFullCheckedAt: probed.checkedAt } : {}),
     ...(accountKey ? { accountKey } : {}),
+  };
+}
+
+export function preserveUsageWindowReset(
+  next: ServerProviderUsageWindow,
+  previous: ServerProviderUsageWindow | undefined,
+  observedAt: string,
+): ServerProviderUsageWindow {
+  return !next.notStarted &&
+    next.kind === previous?.kind &&
+    (next.windowDurationMins === undefined ||
+      previous.windowDurationMins === undefined ||
+      next.windowDurationMins === previous.windowDurationMins) &&
+    next.resetsAt === undefined &&
+    previous.resetsAt !== undefined &&
+    Date.parse(previous.resetsAt) > Date.parse(observedAt)
+    ? { ...next, resetsAt: previous.resetsAt }
+    : next;
+}
+
+export function mergeAccountUsageWindows(
+  preferred: ServerProviderUsageLimits,
+  other: ServerProviderUsageLimits,
+): ServerProviderUsageLimits {
+  if (!preferred.accountKey || preferred.accountKey !== other.accountKey) return preferred;
+  const fullCheck = (limits: ServerProviderUsageLimits) =>
+    limits.lastFullCheckedAt ?? limits.checkedAt;
+  const [baseline, secondary] =
+    !other.unavailable && Date.parse(fullCheck(other)) > Date.parse(fullCheck(preferred))
+      ? [other, preferred]
+      : [preferred, other];
+  const checkedAt =
+    Date.parse(baseline.checkedAt) > Date.parse(secondary.checkedAt)
+      ? baseline.checkedAt
+      : secondary.checkedAt;
+  const windows = new Map(
+    baseline.windows.map((window) => [
+      window.id,
+      { ...window, observedAt: window.observedAt ?? baseline.checkedAt },
+    ]),
+  );
+  for (const window of secondary.windows) {
+    const observedAt = window.observedAt ?? secondary.checkedAt;
+    const existing = windows.get(window.id);
+    if (Date.parse(observedAt) > Date.parse(existing?.observedAt ?? fullCheck(baseline))) {
+      windows.set(window.id, {
+        ...preserveUsageWindowReset(window, existing, observedAt),
+        observedAt,
+      });
+    } else if (existing) {
+      windows.set(window.id, {
+        ...preserveUsageWindowReset(existing, window, existing.observedAt),
+        observedAt: existing.observedAt,
+      });
+    }
+  }
+  return {
+    ...preferred,
+    checkedAt,
+    lastFullCheckedAt: fullCheck(baseline),
+    windows: Array.from(windows.values()),
   };
 }

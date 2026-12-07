@@ -3,11 +3,14 @@ import type {
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
 } from "@t3tools/contracts";
-import { preserveUsageWindowReset } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { reconcileUsageProbe, windowObservedAt } from "./usageLimitObservations.ts";
+import {
+  preserveUsageWindowReset,
+  reconcileUsageProbe,
+  windowObservedAt,
+} from "./usageLimitObservations.ts";
 
 const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   session: 0,
@@ -96,12 +99,8 @@ export function applyUsageLimitsUpdate(input: {
   if (!changed && previous !== undefined) {
     return previous;
   }
-  const hasLocalMeasurement = update.windows.some((window) => window.instanceLocal);
-  const unavailable = hasLocalMeasurement
-    ? undefined
-    : previous === undefined
-      ? { reason: "probeFailed" as const }
-      : previous.unavailable;
+  const unavailable =
+    previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
   const failure =
     previous?.lastProbeFailedAt ??
     (previous?.unavailable?.reason === "probeFailed" ? previous.checkedAt : undefined);
@@ -113,9 +112,7 @@ export function applyUsageLimitsUpdate(input: {
           : input.checkedAt,
       windows: merged.values(),
     }),
-    ...(previous &&
-    !previous.unavailable &&
-    !previous.windows.every((window) => window.instanceLocal)
+    ...(previous && !previous.unavailable
       ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
       : {}),
     ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
@@ -143,7 +140,6 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
         a.providerIds.length === b.providerIds.length &&
         a.providerIds.every((id, index) => id === b.providerIds?.[index]))) &&
     a.resetsAt === b.resetsAt &&
-    a.instanceLocal === b.instanceLocal &&
     a.notStarted === b.notStarted &&
     a.windowDurationMins === b.windowDurationMins
   );

@@ -365,10 +365,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
             draft: {
               ...state.draft,
               usageLimits: resolveUsageLimitsAfterProbe({
-                published:
-                  state.draft.usageLimits?.accountKey && !probed.accountKey
-                    ? undefined
-                    : state.draft.usageLimits,
+                published: state.draft.usageLimits,
                 probed,
               }),
             },
