@@ -48,7 +48,7 @@ import { orchestrationEnvironment } from "./orchestration";
 import { olderSettledThreads, threadFamilies } from "./threads";
 import { isPaginatedBranchesNextPagePending } from "./paginatedBranches";
 import { projectContentSearch, projectEnvironment } from "./projects";
-import { useEnvironmentQuery } from "./query";
+import { useEnvironmentQuery, type EnvironmentQueryView } from "./query";
 import { vcsEnvironment } from "./vcs";
 
 const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
@@ -472,6 +472,24 @@ function resolveFileSearchError(
   return getSearchError();
 }
 
+function useRetainedFileSearchAnswer<Data, Target = undefined>(
+  sourceKey: string | null,
+  { data, error, isPending }: Pick<EnvironmentQueryView<Data>, "data" | "error" | "isPending">,
+  target?: Target,
+) {
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly data: Data;
+    readonly target: Target | undefined;
+  } | null>(null);
+  const hasNewAnswer = data !== null && settled?.data !== data;
+  if (hasNewAnswer && sourceKey !== null) {
+    setSettled({ sourceKey, data, target });
+  }
+  const awaitingAnswer = data === null && isPending && !error;
+  return awaitingAnswer && settled?.sourceKey === sourceKey ? settled : null;
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -495,20 +513,7 @@ export function useProjectPathSearch(
     resolve,
   );
   const hasTarget = request !== null;
-  // Keep the last entries until the new query answers if the folder and filters still match.
-  const sourceKey = request?.sourceKey ?? null;
-  const [settled, setSettled] = useState<{
-    readonly sourceKey: string;
-    readonly data: NonNullable<typeof result.data>;
-    readonly target: typeof debouncedTarget;
-  } | null>(null);
-  if (result.data !== null && sourceKey !== null && settled?.data !== result.data) {
-    setSettled({ sourceKey, data: result.data, target: debouncedTarget });
-  }
-  const kept =
-    result.data === null && result.isPending && !result.error && settled?.sourceKey === sourceKey
-      ? settled
-      : null;
+  const kept = useRetainedFileSearchAnswer(request?.sourceKey ?? null, result, debouncedTarget);
   const shownData = kept?.data ?? result.data;
   // Kept entries answer the earlier query, so stale picks stay rejectable by their target.
   const shownTarget = kept?.target ?? debouncedTarget;
@@ -586,17 +591,8 @@ export function useProjectContentSearch(
   const debouncedQuery = useDebouncedValue(query, PROJECT_CONTENT_SEARCH_DEBOUNCE_MS);
   const { atom, sourceKey } = projectContentSearchRequest(target, debouncedQuery, canSearch);
   const result = useEnvironmentQuery(atom, resolve);
-  // A longer query keeps showing the last matches for the same folder and options until it answers.
-  const [settled, setSettled] = useState<{
-    readonly sourceKey: string;
-    readonly data: NonNullable<typeof result.data>;
-  } | null>(null);
-  if (result.data !== null && settled?.data !== result.data) {
-    setSettled({ sourceKey, data: result.data });
-  }
-  const shownData =
-    result.data ??
-    (result.isPending && !result.error && settled?.sourceKey === sourceKey ? settled.data : null);
+  const kept = useRetainedFileSearchAnswer(sourceKey, result);
+  const shownData = kept?.data ?? result.data;
   // Only once the timeout has come back: a refresh restarts a search still in flight.
   const settledScanTimeout =
     !result.isPending &&
