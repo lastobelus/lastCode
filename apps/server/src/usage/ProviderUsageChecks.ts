@@ -1,7 +1,6 @@
 import type {
   ProviderInstanceId,
   ModelSelection,
-  RunId,
   ServerProvider,
   ServerProviderUsageLimits,
   UsageAccountReading,
@@ -111,7 +110,13 @@ interface QuotaRunAccount {
 interface QuotaExhaustion {
   readonly resetsAt: string;
   readonly observedAt: number;
+  readonly windowIds: ReadonlyArray<string>;
 }
+
+type RecordQuotaExhaustion = (failure: {
+  readonly selection: ModelSelection;
+  readonly resetsAt: string;
+}) => Effect.Effect<void>;
 
 const modelBlockKey = (account: QuotaRunAccount, model: string) =>
   JSON.stringify([account.accountKey, model]);
@@ -134,14 +139,9 @@ export class ProviderUsageChecks extends Context.Service<
     >;
     readonly check: (input: UsageCheckInput, pace: number) => Effect.Effect<UsageCheckResult>;
     readonly refresh: (instanceId: ProviderInstanceId) => Effect.Effect<void>;
-    readonly bindRun: (runId: RunId, instanceId: ProviderInstanceId) => Effect.Effect<void>;
-    readonly finishRun: (
-      runId: RunId,
-      failure?: {
-        readonly selection: ModelSelection;
-        readonly resetsAt: string;
-      },
-    ) => Effect.Effect<void>;
+    readonly bindRun: (
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<RecordQuotaExhaustion | undefined>;
   }
 >()("t3/usage/ProviderUsageChecks") {}
 
@@ -150,50 +150,47 @@ const make = Effect.gen(function* () {
   const cache = yield* ProviderUsageCache.ProviderUsageCache;
   const scope = yield* Effect.scope;
   const attempts = yield* Ref.make(new Map<string, ProbeState>());
-  const runAccounts = yield* Ref.make(new Map<RunId, QuotaRunAccount | undefined>());
   const blocked = yield* Ref.make(new Map<string, QuotaExhaustion>());
 
-  const bindRun = Effect.fn("ProviderUsageCheck.bindRun")(function* (
-    runId: RunId,
-    instanceId: ProviderInstanceId,
+  const recordExhaustion = Effect.fn("ProviderUsageCheck.recordExhaustion")(function* (
+    account: QuotaRunAccount,
+    failure: Parameters<RecordQuotaExhaustion>[0],
   ) {
-    if ((yield* Ref.get(runAccounts)).has(runId)) return;
-    const account = runAccount(
-      (yield* registry.getProviders).find((provider) => provider.instanceId === instanceId),
-    );
-    yield* Ref.update(runAccounts, (current) =>
-      current.has(runId) ? current : new Map(current).set(runId, account),
-    );
-  });
-
-  const finishRun = Effect.fn("ProviderUsageCheck.finishRun")(function* (
-    runId: RunId,
-    failure?: { readonly selection: ModelSelection; readonly resetsAt: string },
-  ) {
-    const account = yield* Ref.modify(runAccounts, (current) => {
-      if (!current.has(runId)) return [undefined, current] as const;
-      const updated = new Map(current);
-      updated.delete(runId);
-      return [current.get(runId), updated] as const;
-    });
-    if (!account || !failure || failure.selection.instanceId !== account.instanceId) return;
-    const provider = (yield* registry.getProviders).find(
-      (entry) => entry.instanceId === account.instanceId,
-    );
-    if (runAccount(provider)?.accountKey !== account.accountKey) return;
-    const now = yield* Clock.currentTimeMillis;
-    if (!(Date.parse(failure.resetsAt) > now)) return;
-    const model = provider
-      ? (resolveModel(provider, failure.selection.model) ?? failure.selection.model)
-      : failure.selection.model;
+    if (failure.selection.instanceId !== account.instanceId) return;
+    const reading = yield* cache.read(account.instanceId);
+    if (!reading || runAccount(reading.provider)?.accountKey !== account.accountKey) return;
+    const observedAt = yield* Clock.currentTimeMillis;
+    const boundary = Date.parse(failure.resetsAt);
+    if (!(boundary > observedAt)) return;
+    const model =
+      resolveModel(reading.provider, failure.selection.model) ?? failure.selection.model;
+    const windowIds = reading.limits
+      ? applicableUsageWindows(reading.provider, reading.limits, model)
+          .filter((window) => window.resetsAt && Date.parse(window.resetsAt) === boundary)
+          .map((window) => window.id)
+      : [];
     const key = modelBlockKey(account, model);
     yield* Ref.update(blocked, (current) => {
       const existing = current.get(key);
-      if (existing && existing.observedAt > now) return current;
-      const updated = new Map([...current].filter(([, entry]) => Date.parse(entry.resetsAt) > now));
-      updated.set(key, { resetsAt: failure.resetsAt, observedAt: now });
+      if (existing && existing.observedAt > observedAt) return current;
+      const updated = new Map(
+        [...current].filter(([, entry]) => Date.parse(entry.resetsAt) > observedAt),
+      );
+      updated.set(key, { resetsAt: failure.resetsAt, observedAt, windowIds });
       return updated;
     });
+  });
+
+  const bindRun = Effect.fn("ProviderUsageCheck.bindRun")(function* (
+    instanceId: ProviderInstanceId,
+  ) {
+    const provider = (yield* registry.getProviders).find(
+      (entry) => entry.instanceId === instanceId,
+    );
+    const account = runAccount(provider);
+    return account
+      ? (failure: Parameters<RecordQuotaExhaustion>[0]) => recordExhaustion(account, failure)
+      : undefined;
   });
 
   const modelReset = (
@@ -208,9 +205,13 @@ const make = Effect.gen(function* () {
     if (!failure || Date.parse(failure.resetsAt) <= now) return undefined;
     if (!limits || limits.unavailable) return failure.resetsAt;
     const windows = applicableUsageWindows(provider, limits, model);
+    const affected = failure.windowIds.length
+      ? windows.filter((window) => failure.windowIds.includes(window.id))
+      : windows;
     const confirmedReset =
-      windows.length > 0 &&
-      windows.every(
+      affected.length > 0 &&
+      affected.length >= failure.windowIds.length &&
+      affected.every(
         (window) =>
           Date.parse(windowObservedAt(window, limits.checkedAt)) > failure.observedAt &&
           window.usedPercent < 100 &&
@@ -416,7 +417,7 @@ const make = Effect.gen(function* () {
       yield* fetch(key, instanceId, now);
   });
 
-  return ProviderUsageChecks.of({ cached, check, refresh, bindRun, finishRun });
+  return ProviderUsageChecks.of({ cached, check, refresh, bindRun });
 });
 
 export const layer = Layer.effect(ProviderUsageChecks, make);

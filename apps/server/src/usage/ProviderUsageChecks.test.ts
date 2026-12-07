@@ -2,7 +2,6 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
-  RunId,
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
@@ -92,9 +91,22 @@ describe("provider usage checks", () => {
   it.effect("shares exhaustion for the same account and clears it on an observed reset", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(checkedAt));
-      const runId = RunId.make("limited-run");
       const peerId = ProviderInstanceId.make("claude-same-account");
-      const original = provider(first, [session]);
+      const weekly: ServerProviderUsageWindow = {
+        ...session,
+        id: "seven_day",
+        kind: "weekly",
+        windowDurationMins: 10080,
+        resetsAt: "2026-11-21T10:00:00.000Z",
+      };
+      const monthly: ServerProviderUsageWindow = {
+        ...session,
+        id: "monthly_spend",
+        kind: "monthly",
+        windowDurationMins: 43200,
+        resetsAt: undefined,
+      };
+      const original = provider(first, [session, weekly, monthly]);
       const sibling = { ...original, instanceId: peerId };
       const other = provider(second, [session]);
       const providers = yield* Ref.make<readonly ServerProvider[]>([original, sibling, other]);
@@ -109,8 +121,9 @@ describe("provider usage checks", () => {
         const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
         const ask = { instanceId: peerId, minimumRemainingPercent: 25 };
         const model = "sample-model";
-        yield* quota.bindRun(runId, first);
-        yield* quota.finishRun(runId, { selection: { instanceId: first, model }, resetsAt });
+        const report = yield* quota.bindRun(first);
+        assert.isDefined(report);
+        yield* report!({ selection: { instanceId: first, model }, resetsAt });
         assert.strictEqual((yield* quota.check(ask, 3)).answer, "no");
         assert.strictEqual(
           (yield* quota.cached(peerId))?.modelConstraint(model),
@@ -124,7 +137,12 @@ describe("provider usage checks", () => {
             usageLimits: {
               accountKey: first,
               checkedAt: "2026-11-15T10:01:00.000Z",
-              windows: [{ ...session, usedPercent: 0, notStarted: true, resetsAt: undefined }],
+              lastFullCheckedAt: checkedAt,
+              windows: [
+                { ...session, usedPercent: 0, notStarted: true, resetsAt: undefined },
+                { ...weekly, observedAt: checkedAt },
+                { ...monthly, observedAt: checkedAt },
+              ],
             },
           },
           sibling,

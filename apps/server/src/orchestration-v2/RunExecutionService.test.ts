@@ -52,6 +52,8 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -3164,6 +3166,37 @@ it.effect("fails the run when its event stream ends without a root terminal", ()
       finalEvents.find((event) => event.type === "provider-thread.updated")?.payload.status,
       "idle",
     );
+  }),
+);
+
+it.effect("records a provider exhaustion only when the attempt's terminal commits", () =>
+  Effect.gen(function* () {
+    const resetAt = "2026-11-17T14:00:00.000Z";
+    const records: string[] = [];
+    const usage = Layer.mock(ProviderUsageChecks)({
+      bindRun: () =>
+        Effect.succeed(({ resetsAt }) => Effect.sync(() => void records.push(resetsAt))),
+    });
+    for (const rejected of [true, false]) {
+      const result = yield* captureRootRunTermination({
+        key: `quota-terminal:${String(rejected)}`,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        rejectTerminalWrite: rejected,
+        events: (ids) =>
+          Stream.make({
+            ...rootTerminalEvent(ids, "completed"),
+            status: "failed",
+            failureItemOrdinal: 1,
+            failure: makeProviderFailure({
+              class: "usage_limit",
+              message: "Quota exhausted",
+              resetAt,
+            }),
+          }),
+      }).pipe(Effect.provide(usage));
+      assert.strictEqual(result.observed.includes("run:failed"), !rejected);
+      assert.deepStrictEqual(records, rejected ? [] : [resetAt]);
+    }
   }),
 );
 

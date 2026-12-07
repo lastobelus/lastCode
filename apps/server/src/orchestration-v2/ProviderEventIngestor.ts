@@ -29,13 +29,13 @@ import * as SqlError from "effect/sql/SqlError";
 
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
-import { quotaEventObserver } from "../provider/ProviderUsageLimitsIngestion.ts";
 import {
   ProviderTurnAnalytics,
   type ProviderTurnAnalyticsContext,
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -263,7 +263,6 @@ export const layer: Layer.Layer<
     const analytics = yield* ProviderTurnAnalytics;
     const agentScope = yield* AgentScope;
     const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
-    const observeQuotaEvent = yield* quotaEventObserver;
     const usageLimitResets = yield* UsageLimitResetFallback;
     const scope = yield* Effect.scope;
     const completedTurnAnalytics = new Set<string>();
@@ -857,8 +856,8 @@ export const layer: Layer.Layer<
               ),
             );
             const events = summaries.events;
-            if (events.length === 0 && input.event.type !== "turn.terminal") {
-              return { committed: false, storedEvents: [] };
+            if (events.length === 0) {
+              return [];
             }
             // A native child can become inactive before its provider identity
             // arrives. Later turns need fresh cleanup even after an earlier unload.
@@ -942,7 +941,7 @@ export const layer: Layer.Layer<
                 cause,
               });
             if (input.writeIfProviderThreadOwner !== undefined) {
-              return yield* eventSink
+              const ownerResult = yield* eventSink
                 .writeIfProviderThreadOwner({
                   guardPendingUserInputCancellations: true,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -951,9 +950,9 @@ export const layer: Layer.Layer<
                   effects,
                 })
                 .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+              return ownerResult.storedEvents;
             }
             if (input.writeIfRunCurrent === undefined) {
-              if (events.length === 0) return { committed: true, storedEvents: [] };
               const update = events[0];
               const writeInput = {
                 guardPendingUserInputCancellations: true,
@@ -966,14 +965,13 @@ export const layer: Layer.Layer<
                   : {}),
                 events,
               };
-              const storedEvents = yield* (
+              return yield* (
                 effects.length === 0 && !backgroundRosterOnly
                   ? eventSink.write(writeInput)
                   : eventSink.writeWithEffects({ ...writeInput, effects, backgroundRosterOnly })
               ).pipe(retryLockTimeout, Effect.mapError(mapWriteError));
-              return { committed: true, storedEvents };
             }
-            return yield* eventSink
+            const result = yield* eventSink
               .writeIfRunCurrent({
                 guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
@@ -983,33 +981,24 @@ export const layer: Layer.Layer<
                 effects,
               })
               .pipe(retryLockTimeout, Effect.mapError(mapWriteError));
+            return result.storedEvents;
           },
           (effect, input) =>
             effect.pipe(
-              Effect.tap(({ committed, storedEvents }) =>
+              Effect.tap((storedEvents) =>
                 Effect.gen(function* () {
-                  if (!committed) return;
-                  const runId = input.runId;
-                  const handled = yield* observeQuotaEvent({
-                    event: input.event,
-                    runId,
-                    providerInstanceId: input.providerInstanceId,
-                    loadModelSelection:
-                      runId === undefined
-                        ? Effect.undefined
-                        : projections
-                            .getThreadRecords(input.threadId, ["runs"], { runIds: [runId] })
-                            .pipe(
-                              Effect.map(({ runs }) => runs[0]?.modelSelection),
-                              Effect.orElseSucceed(() => undefined),
-                            ),
-                  });
                   if (
-                    handled ||
                     storedEvents.length === 0 ||
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
+                  )
+                    return;
+                  if (
+                    (input.event.driver === "codex" ||
+                      input.event.driver === "claudeAgent" ||
+                      input.event.driver === "antigravity") &&
+                    (yield* Effect.serviceOption(ProviderUsageChecks))._tag === "Some"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
@@ -1022,7 +1011,6 @@ export const layer: Layer.Layer<
                     );
                 }),
               ),
-              Effect.map(({ storedEvents }) => storedEvents),
               Effect.flatMap((storedEvents) =>
                 Effect.gen(function* () {
                   if (input.event.type !== "app_thread.created") return storedEvents;

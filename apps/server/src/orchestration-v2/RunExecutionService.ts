@@ -65,6 +65,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadRecoveryService from "./ThreadRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
@@ -747,6 +748,7 @@ export const layer: Layer.Layer<
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const recovery = yield* Effect.serviceOption(ThreadRecoveryService.ThreadRecoveryService);
+    const usageChecks = yield* Effect.serviceOption(ProviderUsageChecks);
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -1279,6 +1281,9 @@ export const layer: Layer.Layer<
           if (responseStreamingMode === null) {
             return;
           }
+          const recordQuotaExhaustion = Option.isSome(usageChecks)
+            ? yield* usageChecks.value.bindRun(input.run.providerInstanceId)
+            : undefined;
           const recoveryIdentity = {
             threadId: input.run.threadId,
             runId: input.run.id,
@@ -1693,7 +1698,7 @@ export const layer: Layer.Layer<
                   input.loadDroppedInlineHandoffs !== undefined
                     ? yield* input.loadDroppedInlineHandoffs()
                     : undefined;
-                return yield* writeFinalRunEvents({
+                const accepted = yield* writeFinalRunEvents({
                   run: input.run,
                   rootNode: input.rootNode,
                   checkpointScope: input.checkpointScope,
@@ -1746,6 +1751,19 @@ export const layer: Layer.Layer<
                     : {}),
                   refreshAfterTurn,
                 });
+                if (
+                  accepted &&
+                  recordQuotaExhaustion !== undefined &&
+                  settledTerminal.status === "failed" &&
+                  settledTerminal.failure.class === "usage_limit" &&
+                  settledTerminal.failure.resetAt
+                ) {
+                  yield* recordQuotaExhaustion({
+                    selection: input.modelSelection,
+                    resetsAt: settledTerminal.failure.resetAt,
+                  });
+                }
+                return accepted;
               },
               (effect) =>
                 effect.pipe(
