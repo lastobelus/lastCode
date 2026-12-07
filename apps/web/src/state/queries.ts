@@ -376,6 +376,25 @@ function useVcsRefPagination(targetKey: string | null) {
   return { cursors: vcsRefCursorsForTarget(pagination, targetKey), refresh, appendCursor };
 }
 
+function useVisibleBranchSearchResult(
+  sourceKey: string | null,
+  results: ReadonlyArray<VcsRefPageResult>,
+  data: VcsListRefsResult | null,
+  isLoadingFirstPage: boolean,
+): VcsListRefsResult | null {
+  const [settled, setSettled] = useState<{
+    readonly sourceKey: string;
+    readonly results: ReadonlyArray<VcsRefPageResult>;
+    readonly data: VcsListRefsResult;
+  } | null>(null);
+  const hasNewAnswer = data !== null && settled?.results !== results;
+  if (sourceKey !== null && hasNewAnswer) {
+    setSettled({ sourceKey, results, data });
+  }
+  // A new search keeps showing the last refs from the same checkout until its first page arrives.
+  return isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
+}
+
 export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResolver = m) {
   const { environmentId, cwd } = target;
   const query = trimAsciiWhitespace(target.query ?? "");
@@ -388,17 +407,8 @@ export function usePaginatedBranches(target: VcsRefTarget, resolve: MessageResol
   );
   const { data, failed, isPending, isLoadingFirstPage, isFetchingNextPage } =
     summarizeVcsRefPages(results);
-  // A new search keeps showing the last refs from the same checkout until its first page arrives.
   const sourceKey = targetKey === null ? null : JSON.stringify([environmentId, cwd]);
-  const [settled, setSettled] = useState<{
-    readonly sourceKey: string;
-    readonly results: typeof results;
-    readonly data: VcsListRefsResult;
-  } | null>(null);
-  if (data !== null && sourceKey !== null && settled?.results !== results) {
-    setSettled({ sourceKey, results, data });
-  }
-  const shownData = isLoadingFirstPage && settled?.sourceKey === sourceKey ? settled.data : data;
+  const shownData = useVisibleBranchSearchResult(sourceKey, results, data, isLoadingFirstPage);
   const error =
     failed !== undefined
       ? (() => {
