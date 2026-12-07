@@ -604,6 +604,14 @@ function appendHtmlCodeSpanRanges(
   }
 }
 
+const SKIPPED_MARKDOWN_NODE_TYPES = new Set<Nodes["type"]>([
+  "code",
+  "inlineCode",
+  "definition",
+  "linkReference",
+  "imageReference",
+]);
+
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
   // Parse only when an indented line could be code, when a list could end an unclosed fence,
@@ -628,13 +636,7 @@ function parsedLinkSource(markdown: string) {
     const node = pending.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
-    if (
-      node.type === "code" ||
-      node.type === "inlineCode" ||
-      node.type === "definition" ||
-      node.type === "linkReference" ||
-      node.type === "imageReference"
-    ) {
+    if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
       continue;
     }
