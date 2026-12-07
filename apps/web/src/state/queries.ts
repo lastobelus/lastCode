@@ -224,16 +224,11 @@ function canSearchThreadQuery(query: string, scope: ThreadSearchScope, anyOlderS
   return canSearchMessages || (anyOlderSettled && query.length >= 2);
 }
 
-/**
- * Server matches for a thread search: message hits, and on environments that leave older settled
- * threads out of the shell, the rows of the best older matches, mounted into the thread list while
- * they show so the caller's own ranking finds them.
- */
-export function useThreadSearch(
+function useThreadSearchQuery(
   environmentIds: ReadonlyArray<EnvironmentId>,
   query: string,
-  scope: ThreadSearchScope = {},
-): ThreadSearchView {
+  scope: ThreadSearchScope,
+) {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
   const scopedEnvironmentIds = scopedThreadSearchEnvironments(environmentIds, scope);
@@ -244,25 +239,44 @@ export function useThreadSearch(
       : THREAD_SEARCH_DEBOUNCE_MS,
   );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
-  const canSearch =
-    scopedEnvironmentIds.length > 0 &&
-    canSearchThreadQuery(normalizedQuery, scope, anyOlderSettled);
-  const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
+  const searchableQuery =
+    scopedEnvironmentIds.length > 0 && canSearchThreadQuery(normalizedQuery, scope, anyOlderSettled)
+      ? normalizedQuery
+      : null;
+  const isDebouncing = normalizedQuery !== debouncedQuery;
+  return { searchableQuery, requestQuery: isDebouncing ? null : searchableQuery, isDebouncing };
+}
+
+/**
+ * Server matches for a thread search: message hits, and on environments that leave older settled
+ * threads out of the shell, the rows of the best older matches, mounted into the thread list while
+ * they show so the caller's own ranking finds them.
+ */
+export function useThreadSearch(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  query: string,
+  scope: ThreadSearchScope = {},
+): ThreadSearchView {
+  const { searchableQuery, requestQuery, isDebouncing } = useThreadSearchQuery(
+    environmentIds,
+    query,
+    scope,
+  );
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
-  const searchKey = settledQuery === null ? null : searchKeyOf(settledQuery);
+  const searchKey = requestQuery === null ? null : searchKeyOf(requestQuery);
   const result = useAtomValue(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearch.results(searchKey),
   );
-  const { ready, failed } = threadSearchAnswer(settledQuery, result);
-  const visible = useVisibleThreadSearch(canSearch ? normalizedQuery : null, ready);
+  const { ready, failed } = threadSearchAnswer(requestQuery, result);
+  const visible = useVisibleThreadSearch(searchableQuery, ready);
   const shownKey =
     scope.mode === "thread-mention" || visible.query === "" ? null : searchKeyOf(visible.query);
   const mountedKey = useMountedThreadSearchRows(shownKey);
   // Rows reach callers' shells only once mounted, so the search stays pending until then.
   const isPending =
-    canSearch &&
-    (normalizedQuery !== debouncedQuery ||
+    searchableQuery !== null &&
+    (isDebouncing ||
       result.isLoading ||
       (scope.mode !== "thread-mention" && result.rows.length > 0 && mountedKey !== searchKey));
   const isSettled = useThreadSearchSettlement(shownKey, searchKey, result.isLoading);
