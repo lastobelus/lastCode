@@ -568,6 +568,21 @@ function resolveFileSearchError(
   return getSearchError();
 }
 
+/** File access for a search that has a target to search, and the error the search shows. */
+function useFileSearchAccess(
+  environmentId: EnvironmentId | null,
+  hasTarget: boolean,
+  resolve: MessageResolver,
+) {
+  const fileAccess = useFilesystemReadAccess(environmentId, resolve);
+  return {
+    canReadFiles: hasTarget && fileAccess.canReadFiles,
+    isCheckingAccess: hasTarget && fileAccess.isPending,
+    resolveError: (getSearchError: () => string | null) =>
+      resolveFileSearchError(hasTarget, fileAccess, resolve, getSearchError),
+  };
+}
+
 function useRetainedFileSearchAnswer<Data, Target = undefined>(
   sourceKey: string | null,
   { data, error, isPending }: Pick<EnvironmentQueryView<Data>, "data" | "error" | "isPending">,
@@ -613,14 +628,15 @@ export function useProjectPathSearch(
 ) {
   const allowEmptyQuery = options?.allowEmptyQuery === true;
   const { debouncedTarget, isDebouncing } = useDebouncedProjectPathTarget(target);
-  const fileAccess = useFilesystemReadAccess(debouncedTarget.environmentId, resolve);
-  const { canReadFiles } = fileAccess;
   const request = projectPathSearchRequest(debouncedTarget, limit, allowEmptyQuery);
+  const hasTarget = request !== null;
+  const access = useFileSearchAccess(debouncedTarget.environmentId, hasTarget, resolve);
   const result = useEnvironmentQuery(
-    canReadFiles && request !== null ? projectEnvironment.searchEntries(request.target) : null,
+    access.canReadFiles && request !== null
+      ? projectEnvironment.searchEntries(request.target)
+      : null,
     resolve,
   );
-  const hasTarget = request !== null;
   const { entries, searchedTarget, searchedQuery, truncated } = useVisiblePathSearchAnswer(
     request?.sourceKey ?? null,
     result,
@@ -629,8 +645,8 @@ export function useProjectPathSearch(
 
   return {
     entries,
-    error: resolveFileSearchError(hasTarget, fileAccess, resolve, () => result.error),
-    isPending: isDebouncing || (hasTarget && (fileAccess.isPending || result.isPending)),
+    error: access.resolveError(() => result.error),
+    isPending: isDebouncing || access.isCheckingAccess || (hasTarget && result.isPending),
     searchedTarget,
     searchedQuery,
     truncated,
@@ -725,10 +741,11 @@ export function useProjectContentSearch(
   target: ProjectContentSearchTarget,
   resolve: MessageResolver = m,
 ) {
-  const hasTarget = hasProjectSearchLocation(target);
-  const fileAccess = useFilesystemReadAccess(target.environmentId, resolve);
-  const canReadFiles = hasTarget && fileAccess.canReadFiles;
-  const isCheckingAccess = hasTarget && fileAccess.isPending;
+  const { canReadFiles, isCheckingAccess, resolveError } = useFileSearchAccess(
+    target.environmentId,
+    hasProjectSearchLocation(target),
+    resolve,
+  );
   const query = target.query;
   const { hasQuery, queryTooLong, isSearchable } = checkProjectContentQuery(query);
   const canSearch = canReadFiles && isSearchable;
@@ -746,7 +763,7 @@ export function useProjectContentSearch(
     canReadFiles,
     isCheckingAccess,
     matches,
-    error: resolveFileSearchError(hasTarget, fileAccess, resolve, () =>
+    error: resolveError(() =>
       queryTooLong
         ? resolve(
             msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`,
