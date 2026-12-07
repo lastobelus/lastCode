@@ -79,7 +79,8 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { usePanelThreadTab } from "~/lastcode/panelThreadIdentity";
+import { isThreadRouteSurface, type ThreadRouteSurface } from "~/lastcode/connectedThreadSurface";
+import { usePanelThreadSurfaceTab, usePanelThreadTab } from "~/lastcode/panelThreadIdentity";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
@@ -162,9 +163,7 @@ export interface RightPanelTabsProps {
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   /** Moves a subagent, side chat or linked thread tab to the main screen. */
-  onOpenInMainView?: (
-    surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
-  ) => void;
+  onOpenInMainView?: (surface: ThreadRouteSurface) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -694,6 +693,7 @@ function surfaceTitle(
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
+    case "connected-thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
@@ -809,6 +809,7 @@ function SurfaceIcon({
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
+    case "connected-thread":
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
@@ -1131,10 +1132,9 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const { shell: sideChatShell, title: threadTitle } = usePanelThreadTab(
-    surface.kind === "thread" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
+  const { shell: sideChatShell, title: threadTitle } = usePanelThreadSurfaceTab(
+    surface,
+    props.environmentId,
   );
   const title = threadTitle ?? props.title;
   const sideChatState = sideChatTabState(sideChatShell);
@@ -1517,7 +1517,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (surfaceIndex < 0) return;
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
-    if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
+    if (isThreadRouteSurface(surface) && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
@@ -1576,7 +1576,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     );
     switch (action) {
       case "open-in-main-view":
-        if (surface.kind === "thread" || surface.kind === "linked-thread") {
+        if (isThreadRouteSurface(surface)) {
           props.onOpenInMainView?.(surface);
         }
         break;
