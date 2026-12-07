@@ -459,6 +459,19 @@ function projectPathSearchRequest(
   };
 }
 
+function resolveFileSearchError(
+  hasTarget: boolean,
+  fileAccess: ReturnType<typeof useFilesystemReadAccess>,
+  resolve: MessageResolver,
+  getSearchError: () => string | null,
+): string | null {
+  if (!hasTarget || fileAccess.isPending) return null;
+  if (!fileAccess.canReadFiles) {
+    return fileAccess.error ?? resolve(msg("This connection cannot search host files."));
+  }
+  return getSearchError();
+}
+
 export function useProjectPathSearch(
   target: ProjectPathSearchTarget,
   limit: number,
@@ -502,12 +515,7 @@ export function useProjectPathSearch(
 
   return {
     entries: shownData?.entries ?? EMPTY_PROJECT_ENTRIES,
-    error:
-      !hasTarget || fileAccess.isPending
-        ? null
-        : canReadFiles
-          ? result.error
-          : (fileAccess.error ?? resolve(msg("This connection cannot search host files."))),
+    error: resolveFileSearchError(hasTarget, fileAccess, resolve, () => result.error),
     isPending:
       !areProjectPathSearchTargetsEqual(normalizedTarget, debouncedTarget) ||
       (hasTarget && (fileAccess.isPending || result.isPending)),
@@ -610,16 +618,13 @@ export function useProjectContentSearch(
     canReadFiles,
     isCheckingAccess,
     matches: shownData?.matches ?? EMPTY_CONTENT_MATCHES,
-    error:
-      !hasTarget || isCheckingAccess
-        ? null
-        : !canReadFiles
-          ? (fileAccess.error ?? resolve(msg("This connection cannot search host files.")))
-          : queryTooLong
-            ? resolve(
-                msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`,
-              )
-            : result.error,
+    error: resolveFileSearchError(hasTarget, fileAccess, resolve, () =>
+      queryTooLong
+        ? resolve(
+            msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`,
+          )
+        : result.error,
+    ),
     isPending: isCheckingAccess || (canSearch && (query !== debouncedQuery || result.isPending)),
     hasQuery,
     truncated: shownData?.truncated ?? false,
