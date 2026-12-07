@@ -144,17 +144,44 @@ function threadSearchAnswer(query: string | null, result: ThreadSearchResultsSta
   };
 }
 
-function threadMentionSearchMetadata(
-  mode: ThreadSearchScope["mode"],
-  result: ThreadSearchResultsState,
-) {
-  if (mode !== "thread-mention") return undefined;
+function threadMentionViewFields(result: ThreadSearchResultsState) {
   return {
     mentionCandidates: result.mentionCandidates ?? [],
     mentionFailures: result.mentionFailures ?? [],
     mentionResolvedEnvironments: result.mentionResolvedEnvironments ?? [],
     mentionsTruncated: result.mentionsTruncated ?? false,
   };
+}
+
+/** How one kind of thread search decides what to send and what its view carries. */
+interface ThreadSearchMode {
+  readonly canSearch: (
+    query: string,
+    scope: ThreadSearchScope,
+    anyOlderSettled: boolean,
+  ) => boolean;
+  /** Whether shown results bring older settled rows the thread list must mount. */
+  readonly mountsRows: boolean;
+  readonly viewFields: (result: ThreadSearchResultsState) => Partial<ThreadSearchView>;
+}
+
+const THREAD_MESSAGE_SEARCH: ThreadSearchMode = {
+  // Messages need a word of three or more letters; older settled titles match from two.
+  canSearch: (query, scope, anyOlderSettled) =>
+    (scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0) ||
+    (anyOlderSettled && query.length >= 2),
+  mountsRows: true,
+  viewFields: () => ({}),
+};
+
+const THREAD_MENTION_SEARCH: ThreadSearchMode = {
+  canSearch: (query, scope) => query.length >= 2 || scope.threadIds !== undefined,
+  mountsRows: false,
+  viewFields: threadMentionViewFields,
+};
+
+function threadSearchModeOf({ mode }: ThreadSearchScope): ThreadSearchMode {
+  return mode === "thread-mention" ? THREAD_MENTION_SEARCH : THREAD_MESSAGE_SEARCH;
 }
 
 function useVisibleThreadSearch(
@@ -172,11 +199,11 @@ function useVisibleThreadSearch(
 /** Keeps the shown results' rows mounted until newer results replace them. */
 function useThreadSearchRows(
   query: string,
-  mode: ThreadSearchScope["mode"],
+  mountsRows: boolean,
   hasCurrentRows: boolean,
   searchKeyOf: (query: string) => string,
 ) {
-  const shownKey = mode === "thread-mention" || query === "" ? null : searchKeyOf(query);
+  const shownKey = !mountsRows || query === "" ? null : searchKeyOf(query);
   const [mountedKey, setMountedKey] = useState<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the shown search results' rows into the thread family registry until newer results replace them
   useEffect(() => {
@@ -238,19 +265,11 @@ function scopedThreadSearchEnvironments(
   );
 }
 
-function canSearchThreadQuery(query: string, scope: ThreadSearchScope, anyOlderSettled: boolean) {
-  if (scope.mode === "thread-mention") {
-    return query.length >= 2 || scope.threadIds !== undefined;
-  }
-  // Messages need a word of three or more letters; older settled titles match from two.
-  const canSearchMessages = scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
-  return canSearchMessages || (anyOlderSettled && query.length >= 2);
-}
-
 function useThreadSearchQuery(
   environmentIds: ReadonlyArray<EnvironmentId>,
   query: string,
   scope: ThreadSearchScope,
+  mode: ThreadSearchMode,
 ) {
   // A pasted wall of text searches by its start rather than failing the request.
   const normalizedQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
@@ -263,7 +282,7 @@ function useThreadSearchQuery(
   );
   const anyOlderSettled = useAtomValue(anyOlderSettledAtom(JSON.stringify(scopedEnvironmentIds)));
   const searchableQuery =
-    scopedEnvironmentIds.length > 0 && canSearchThreadQuery(normalizedQuery, scope, anyOlderSettled)
+    scopedEnvironmentIds.length > 0 && mode.canSearch(normalizedQuery, scope, anyOlderSettled)
       ? normalizedQuery
       : null;
   const isDebouncing = normalizedQuery !== debouncedQuery;
@@ -280,10 +299,12 @@ export function useThreadSearch(
   query: string,
   scope: ThreadSearchScope = {},
 ): ThreadSearchView {
+  const mode = threadSearchModeOf(scope);
   const { searchableQuery, requestQuery, isDebouncing } = useThreadSearchQuery(
     environmentIds,
     query,
     scope,
+    mode,
   );
   const searchKeyOf = (searchQuery: string) =>
     makeThreadSearchKey(environmentIds, searchQuery, scope);
@@ -295,7 +316,7 @@ export function useThreadSearch(
   const visible = useVisibleThreadSearch(searchableQuery, ready);
   const { shownKey, isMountingRows } = useThreadSearchRows(
     visible.query,
-    scope.mode,
+    mode.mountsRows,
     result.rows.length > 0,
     searchKeyOf,
   );
@@ -309,7 +330,7 @@ export function useThreadSearch(
     isSettled,
     failed,
     ...(!isPending && result.partialFailure ? { partialFailure: true } : {}),
-    ...threadMentionSearchMetadata(scope.mode, result),
+    ...mode.viewFields(result),
   };
 }
 
