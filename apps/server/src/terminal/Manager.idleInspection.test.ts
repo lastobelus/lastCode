@@ -310,6 +310,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         // permanently protect a shell from the next explicit idle cleanup.
         for (const process of ptyAdapter.processes) process.exitOnKill = "SIGTERM";
         yield* manager.closeIdle(terminal);
+        yield* manager.waitForThreadShutdown(terminal.threadId);
         const metadataAfterFreshInspection = yield* readIdleInspectionMetadata(manager);
         if (metadataAfterFreshInspection.some((terminal) => terminal.status === "running")) {
           yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
@@ -377,6 +378,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* Deferred.succeed(finishInspection, undefined);
         yield* Fiber.join(observing);
         yield* Fiber.join(closing);
+        yield* manager.waitForThreadShutdown(terminal.threadId);
         const metadataAfterInspection = yield* readIdleInspectionMetadata(manager);
         const killSignals = [...process.killSignals];
         if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
