@@ -630,6 +630,26 @@ export function writeCarryConflictDossier(
     new Set(stopped.contributions.map(({ sourceCommit }) => sourceCommit)),
   );
   const touched = changedPaths(input.worktree, commits, paths, remaining(1_000));
+  const repartitioned = new Set(
+    stopped.contributions.flatMap((contribution) => contribution.repartitionedPaths ?? []),
+  );
+  const movedPaths = paths.filter((path) => repartitioned.has(path));
+  const otherContributions = movedPaths.length
+    ? groups.filter((group) => group !== stopped).flatMap(({ contributions }) => contributions)
+    : [];
+  let movedTouches: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
+  if (otherContributions.length > 0) {
+    try {
+      movedTouches = changedPaths(
+        input.worktree,
+        otherContributions.map(({ sourceCommit }) => sourceCommit),
+        movedPaths,
+        remaining(1_000),
+      );
+    } catch (error) {
+      warn("Original sources for repartitioned paths unavailable.", error);
+    }
+  }
   let upstream: ReadonlyArray<UpstreamConflictCommit> = [];
   try {
     upstream = upstreamCommitsTouchingFiles(
@@ -643,20 +663,28 @@ export function writeCarryConflictDossier(
     warn("Upstream history unavailable.", error);
   }
   const observed: Array<CarryConflictDossier["stopped"]["files"][number]> = files.map((file) => {
-    const candidates = stopped.contributions
-      .filter(
+    const relevant = (
+      contributions: ReadonlyArray<CarryContributionMetadata>,
+      touches: ReadonlyMap<string, ReadonlyArray<string>>,
+    ) =>
+      contributions.filter(
         (contribution) =>
-          contribution.repartitionedPaths?.includes(file.path) ||
-          (touched.get(contribution.sourceCommit)?.includes(file.path) &&
-            ownsPath(contribution, file.path, groups)),
-      )
-      .map((contribution) => ({
-        sourceCommit: contribution.sourceCommit,
-        subject: contribution.subject,
-        sourceRefs: [],
-        observations: contribution.metadata["Carry-Observation"],
-        overlapLines: null,
-      }));
+          touches.get(contribution.sourceCommit)?.includes(file.path) &&
+          ownsPath(contribution, file.path, groups),
+      );
+    const owners = [
+      ...relevant(otherContributions, movedTouches),
+      ...relevant(stopped.contributions, touched),
+    ];
+    const candidates = Array.from(
+      new Map(owners.map((owner) => [owner.sourceCommit, owner])).values(),
+    ).map((contribution) => ({
+      sourceCommit: contribution.sourceCommit,
+      subject: contribution.subject,
+      sourceRefs: [],
+      observations: contribution.metadata["Carry-Observation"],
+      overlapLines: null,
+    }));
     return {
       ...file,
       ownership: {

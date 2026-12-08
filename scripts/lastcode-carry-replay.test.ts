@@ -739,12 +739,18 @@ describe("carry replay core", () => {
       try {
         const path = "shared.test.ts";
         const original = Array.from({ length: 20 }, (_, n) => `line ${n}\n`).join("");
+        const intended = original.replace("line 6\n", "retained fixture\n");
+        const observation = "Keep the fixture for the imported behavior.";
         write(repo, path, original);
         const base = commit(repo, "upstream A");
-        write(repo, path, original.replace("line 0\n", "first carry\n"));
+        write(repo, path, intended.replace("line 0\n", "first carry\n"));
         write(repo, "bugfix.txt", "unrelated bugfix\n");
-        commit(repo, "import test fix", "Carry-Group: upstream-bugfixes");
-        write(repo, path, original.replace("line 0\n", "build carry\n"));
+        const originalFix = commit(
+          repo,
+          "import test fix",
+          `Carry-Group: upstream-bugfixes\nCarry-Observation: ${observation}`,
+        );
+        write(repo, path, intended.replace("line 0\n", "build carry\n"));
         write(repo, "build.txt", "unrelated build fix\n");
         const partition = commit(repo, "adjust test fixtures", "Carry-Group: build-ci");
         const compact = compileCarrySetSameBase({
@@ -772,7 +778,6 @@ describe("carry replay core", () => {
         }
 
         checkout(repo, "repartition-pr", compact);
-        const intended = original.replace("line 6\n", "retained fixture\n");
         write(repo, path, intended);
         write(repo, "fork.test.ts", "preserved fork suite\n");
         commit(repo, "move test coverage", "Carry-Group: incubator");
@@ -849,6 +854,36 @@ describe("carry replay core", () => {
           NodeFS.readFileSync(NodePath.join(repo, path), "utf8"),
           checkpointText.replace("line 0\n", "upstream next\n"),
         );
+
+        if (!unpromoted) {
+          checkout(repo, "upstream-conflict", checkpointBase);
+          write(repo, path, upstreamText.replace("line 6\n", "upstream fixture\n"));
+          const conflict = commit(repo, "upstream fixture change");
+          checkout(repo, "replay-repartition-conflict", result.head);
+          assert.throws(() =>
+            replayCarrySetOnto({
+              repo,
+              worktree: repo,
+              sourceBase: checkpointBase,
+              compactHead: result.head,
+              onto: conflict,
+            }),
+          );
+          const dossier = dossierJson(
+            NodePath.join(repo, ".git", "lastcode-carry-conflict-dossier.txt"),
+          );
+          assert.equal(dossier.stopped.group, "incubator");
+          const candidates = dossier.stopped.files.find((file) => file.path === path)?.ownership
+            .candidates;
+          assert.deepEqual(
+            candidates?.find((candidate) => candidate.sourceCommit === originalFix)?.observations,
+            [observation],
+          );
+          assert.equal(
+            candidates?.some((candidate) => candidate.sourceCommit === head),
+            false,
+          );
+        }
       } finally {
         cleanup();
       }
