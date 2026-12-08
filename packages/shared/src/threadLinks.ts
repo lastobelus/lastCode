@@ -614,7 +614,8 @@ function maskHtmlTags(markdown: string) {
 type SourceRange = { start: number; end: number };
 type ComplexLabelLink = SourceRange & { href: string | undefined; label: string };
 
-function readComplexLabelLink(markdown: string, node: Link | Image): ComplexLabelLink | undefined {
+function readComplexLabelLink(markdown: string, node: Nodes): ComplexLabelLink | undefined {
+  if (!isLinkOrImage(node)) return undefined;
   const position = readSourceRange(node.position);
   const resource = resourceStarts.get(node);
   if (!position || resource === undefined) return undefined;
@@ -705,8 +706,7 @@ function collectParsedLinkRanges(
   while (pending.length > 0) {
     const node = pending.pop()!;
     if (collectSkippedNode(node)) continue;
-    const link =
-      scanLabels && isLinkOrImage(node) ? readComplexLabelLink(markdown, node) : undefined;
+    const link = scanLabels ? readComplexLabelLink(markdown, node) : undefined;
     if (link) {
       links.set(link.start, link);
       continue;
