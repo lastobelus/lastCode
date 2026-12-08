@@ -379,6 +379,8 @@ import {
 import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
+import * as ProviderUsageChecks from "./usage/ProviderUsageChecks.ts";
+import * as ProviderUsageCache from "./usage/ProviderUsageCache.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
@@ -2171,6 +2173,8 @@ const layerCoreWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+      const quota = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
+      const quotaCache = yield* Effect.serviceOption(ProviderUsageCache.ProviderUsageCache);
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2202,6 +2206,7 @@ const layerCoreWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const projectQuota = Option.isSome(quotaCache) ? quotaCache.value.project : Effect.succeed;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -2544,7 +2549,7 @@ const layerCoreWsRpc = (
             keybindingsConfig: options.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
-            currentProviders: providerRegistry.getProviders,
+            currentProviders: providerRegistry.getProviders.pipe(Effect.flatMap(projectQuota)),
             currentSettings: serverSettings.getSettings,
             environment: serverEnvironment.getDescriptor,
             auth: serverAuth.getDescriptor(),
@@ -3644,6 +3649,15 @@ const layerCoreWsRpc = (
               }),
             ),
           ),
+        [WS_METHODS.serverUsageCheck]: (input) =>
+          serverSettings.getSettings.pipe(
+            Effect.flatMap((settings) =>
+              Option.match(quota, {
+                onSome: (service) => service.check(input, settings.usageLimitPaceMultiplier),
+                onNone: () => Effect.succeed(ProviderUsageChecks.emptyAnswer("unavailable")),
+              }),
+            ),
+          ),
         [WS_METHODS.serverRefreshProviders]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
           Effect.fnUntraced(function* (input) {
@@ -3652,15 +3666,12 @@ const layerCoreWsRpc = (
               return { providers: [] };
             }
             if (input.limitsOnly === true) {
-              yield* Effect.all(
-                [
-                  input.instanceId === undefined ? usageLimitSources.refresh : Effect.void,
-                  providerRegistry.refreshUsageLimits(input.instanceId, {
-                    fresh: input.fresh === true,
-                  }),
-                ],
-                { concurrency: "unbounded", discard: true },
-              );
+              if (input.instanceId !== undefined) {
+                const instanceId = input.instanceId;
+                if (Option.isSome(quota)) yield* quota.value.refresh(instanceId);
+              } else if (input.fresh === true) {
+                yield* usageLimitSources.refresh;
+              }
               return { providers: [] };
             }
             if (input.refreshModels) {
@@ -4944,7 +4955,7 @@ const layerCoreWsRpc = (
                 Stream.concat(
                   Stream.fromEffect(providerRegistry.getProviders),
                   providerRegistry.streamChanges,
-                ),
+                ).pipe(Stream.mapEffect(projectQuota)),
                 usageLimitSources.streamChanges.pipe(
                   Stream.changesWith(
                     usageLimitsCommand ? sameUsageLimitCommandCoverage : () => true,

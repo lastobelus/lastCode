@@ -375,7 +375,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const usageLimits = switchedAccount
             ? probedUsage
             : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== usageBeforeProbe
+                (state.snapshot.usageLimits !== usageBeforeProbe ||
+                  (input.checkUsageLimits !== undefined &&
+                    nativeUsageReportAccount(scopedProbe) !== undefined &&
+                    nativeUsageReportAccount(scopedProbe) ===
+                      nativeUsageReportAccount(state.snapshot)))
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
                   published: state.snapshot.usageLimits,

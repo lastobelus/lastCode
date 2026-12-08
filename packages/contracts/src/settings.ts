@@ -1665,6 +1665,8 @@ export const LastCodeLocalCiSettings = Schema.Struct({
 export type LastCodeLocalCiSettings = typeof LastCodeLocalCiSettings.Type;
 export const DEFAULT_LASTCODE_LOCAL_CI_SETTINGS = Schema.decodeSync(LastCodeLocalCiSettings)({});
 
+const UsageLimitPaceMultiplier = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }));
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1794,6 +1796,9 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  usageLimitPaceMultiplier: UsageLimitPaceMultiplier.pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2521,6 +2526,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  usageLimitPaceMultiplier: Schema.optionalKey(UsageLimitPaceMultiplier),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),

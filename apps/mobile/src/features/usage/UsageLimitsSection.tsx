@@ -13,6 +13,8 @@ import {
 } from "@t3tools/contracts";
 import {
   type ResetCreditChoice,
+  externalQuotaRefreshEnvironmentIds,
+  nativeQuotaRefreshTargets,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -337,6 +339,17 @@ export function useRefreshLimits(
     environmentPresentations.presentationsAtom,
     tabActive,
   );
+  const providers = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    tabActive,
+  );
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
+  const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
+    providers,
+    selectedEnvironmentIds,
+  );
+  const hasExternalSources = externalEnvironmentIds.length > 0;
+  const pullTarget = !hasExternalSources && quotaTargets.length === 1 ? quotaTargets[0] : undefined;
   const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -358,16 +371,21 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = () =>
-    Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
-    );
-  // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
-  const refreshManually = async () => {
+  const refresh = async (target?: (typeof quotaTargets)[number]) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await refresh().finally(() => {
+    await (
+      target
+        ? refreshEnvironmentLimits(registry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            externalEnvironmentIds.map((environmentId) =>
+              refreshEnvironmentLimits(registry, environmentId),
+            ),
+          )
+    ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
@@ -376,7 +394,11 @@ export function useRefreshLimits(
     now,
     refreshing,
     failedLabels,
-    refresh: refreshManually,
+    quotaTargets,
+    hasExternalSources,
+    refresh,
+    canPullToRefresh: hasExternalSources || pullTarget !== undefined,
+    refreshOnPull: () => void refresh(pullTarget),
   };
 }
 

@@ -8,6 +8,8 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  externalQuotaRefreshEnvironmentIds,
+  nativeQuotaRefreshTargets,
   paceRemainingPercent,
   remainingPercent,
   type LimitAccount,
@@ -72,12 +74,20 @@ export function selectPresentations<Value>(
     : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
 }
 
-/** While `active`, refreshes the selected environments' limits on a throttle; `refresh` forces it. */
+/** While `active`, refreshes the selected environments' limits on a throttle. */
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   active: boolean,
 ) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const providers = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
+  const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
+    providers,
+    selectedEnvironmentIds,
+  );
+  const hasExternalSources = externalEnvironmentIds.length > 0;
+  const pullTarget = !hasExternalSources && quotaTargets.length === 1 ? quotaTargets[0] : undefined;
   const now = useNowMinuteMs();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -94,18 +104,35 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = async () => {
+  const refresh = async (target?: (typeof quotaTargets)[number]) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+    await (
+      target
+        ? refreshEnvironmentLimits(appAtomRegistry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            externalEnvironmentIds.map((environmentId) =>
+              refreshEnvironmentLimits(appAtomRegistry, environmentId),
+            ),
+          )
     ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
   };
-  return { now, refreshing, failedLabels, refresh };
+  return {
+    now,
+    refreshing,
+    failedLabels,
+    quotaTargets,
+    hasExternalSources,
+    refresh,
+    canPullToRefresh: hasExternalSources || pullTarget !== undefined,
+    refreshOnPull: () => void refresh(pullTarget),
+  };
 }
 
 export function accountName(account: LimitAccount, resolve: MessageResolver): string {

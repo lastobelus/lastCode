@@ -676,6 +676,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset recover continue")],
   },
   {
+    id: "usage-limit-pace-multiplier",
+    title: msg("Assumed usage pace"),
+    to: "/settings/threads",
+    searchTerms: [msg("usage quota rate limit")],
+    environmentOnly: true,
+    scope: "environment-defaults",
+  },
+  {
     id: "working-shelf",
     title: msg("Working section"),
     to: "/settings/general",

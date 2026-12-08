@@ -35,6 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -991,6 +992,13 @@ export const layer: Layer.Layer<
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
+                  )
+                    return;
+                  if (
+                    (input.event.driver === "codex" ||
+                      input.event.driver === "claudeAgent" ||
+                      input.event.driver === "antigravity") &&
+                    (yield* Effect.serviceOption(ProviderUsageChecks))._tag === "Some"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);

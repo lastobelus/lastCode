@@ -3698,6 +3698,7 @@
     },
     " verwaltet."
   ],
+  "2a5e05dfe0c2ebc0": "Bei Kontingentprüfungen durch Agenten wird angenommen, dass die Nutzung pro Zeitfenster bis zum angegebenen Vielfachen eines gleichmäßigen Tempos ansteigen kann. Höhere Werte führen zu einer früheren Abfrage beim Anbieter.",
   "2a61b633ec5035a5": "Noch keine Agenten",
   "2a69e5a7c987613a": "Computersteuerung",
   "2a6e1b1f209c3888": "Diese Datei ist leer.",
@@ -4461,6 +4462,7 @@
   "31188371d185c25a": "Keine unterstützten Browser gefunden",
   "311f529785cd0043": "Testdateien anzeigen",
   "312240945c4480cd": "Medienmenü konnte nicht geöffnet werden",
+  "31228985da064155": "Angenommenes Nutzungstempo",
   "312bd60d71430ff8": "Ansicht umbenennen…",
   "3131370acd047db2": "Gib oben eine URL ein oder führe ein Dev-Skript aus. Lokale Server, die dieser Thread startet, erscheinen hier automatisch.",
   "31325a7e80a9c84f": "Dieses Dokument hat keine oder zu viele Seiten für die Vorschau.",
@@ -6821,6 +6823,7 @@
     ]
   ],
   "46807acd02a4ff72": "Genehmigen und fortfahren",
+  "4681def5021297d5": "Nutzung Kontingent Ratenlimit",
   "46825d7858411a48": [["label"], " ist von diesem Gerät aus nicht erreichbar"],
   "46869d51bf04342d": "Seitenverhältnis sperren",
   "4690880c8792aea8": "Local work is preserved",
@@ -8114,6 +8117,7 @@
   "52fe31800606ec22": "Zu einem anderen Rechner hinzufügen",
   "5305bbc5e369b63b": ["Richte deine Agenten auf ", ["computer"], " ein."],
   "530b136a993dd25b": "Backend konnte nicht entfernt werden",
+  "530bd619b6afeced": "Externe Quellen aktualisieren",
   "5310e4732b9b10c4": [
     "Diese App und ",
     [

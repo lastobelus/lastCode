@@ -1497,6 +1497,7 @@
   "1d97fd51ea7cfe62": "Odczyt plików",
   "1d9e702fc079d8e7": [["names"], " zareagował emoji zakłopotania"],
   "1da0581ed9634ac7": "To połączenie nie może odpowiadać na zatwierdzenia.",
+  "1da5390b7fc0b145": "Zmniejsz",
   "1dababaacd5f2de7": "Pull requesty są niedostępne dla tego projektu.",
   "1dd41005f49e42f4": "Połącz ponownie, aby scalić",
   "1dd993097b000338": "Nie udało się wyświetlić diffu",
@@ -2251,6 +2252,7 @@
   "2a29fb41bba03127": ["Matematyka: ", ["speech"]],
   "2a2f509dc02395c0": "Kliknij w przeglądarce podglądu",
   "2a2fa55f8a6965af": "Cel",
+  "2a5e05dfe0c2ebc0": "Podczas sprawdzania limitu przez agenta zakłada się, że zużycie w każdym okresie może osiągnąć tę wielokrotność równomiernego tempa. Wyższa wartość oznacza wcześniejsze zapytanie do dostawcy.",
   "2a61b633ec5035a5": "Brak agentów",
   "2a69e5a7c987613a": "Korzystanie z komputera",
   "2a81ada236077479": "Przenieść ten wątek na inny komputer?",
@@ -2655,6 +2657,7 @@
   "30fce0881e60f363": ["Zatrzymaj agenta ", ["label"]],
   "310c9ef4ac807a6c": "Prompt title",
   "311f529785cd0043": "Pokaż pliki testowe",
+  "31228985da064155": "Zakładane tempo zużycia",
   "31339673e5f0d894": "Pokaż więcej",
   "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
   "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
@@ -4596,6 +4599,7 @@
       }
     ]
   ],
+  "5261e23d30fab800": "Odśwież limity",
   "5266106ddeaa19ff": [
     [
       "count",
@@ -4657,6 +4661,7 @@
     ]
   ],
   "52faf41995975ee3": "Gotowe",
+  "530bd619b6afeced": "Odśwież źródła zewnętrzne",
   "531e92cd18322177": "Wyrejestrowywanie…",
   "53207498f814efe0": "Mieszane · Wyłączone",
   "5339ba60011cc1f8": "Opis zgłoszenia",
@@ -15266,6 +15271,7 @@
   "fb66d39aaa1fec32": ["Otwórz czat boczny ", ["title"], ", wymaga zatwierdzenia"],
   "fb761922741fe1c4": "Przekroczono limit czasu wyrejestrowania urządzenia mobilnego z relaya.",
   "fb7f161a96a63695": "Wczytywanie diffu…",
+  "fb81ab8ccef840ae": "Zwiększ",
   "fb8cee9666e6d0f8": "Grupuj według ścieżki repozytorium",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "fb9c21fffbf9a7a4": ["Otwórz agentów, ", ["agents"]],

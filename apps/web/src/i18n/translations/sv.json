@@ -3691,6 +3691,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "Vid agenters kvotkontroller antas användningen kunna nå upp till denna multipel av en jämn takt under varje period. Högre värden gör att leverantören tillfrågas tidigare.",
   "2a61b633ec5035a5": "Inga agenter än",
   "2a69e5a7c987613a": "Datoranvändning",
   "2a6e1b1f209c3888": "Den här filen är tom.",
@@ -4454,6 +4455,7 @@
   "31188371d185c25a": "Inga webbläsare som stöds hittades",
   "311f529785cd0043": "Visa testfiler",
   "312240945c4480cd": "Kunde inte öppna mediemenyn",
+  "31228985da064155": "Antagen användningstakt",
   "312bd60d71430ff8": "Byt namn på vy…",
   "3131370acd047db2": "Skriv en URL ovan eller kör ett utvecklingsskript. Lokala servrar som den här tråden startar visas här automatiskt.",
   "31325a7e80a9c84f": "Det här dokumentet har inga sidor eller för många sidor för att förhandsvisas.",
@@ -6762,6 +6764,7 @@
     ]
   ],
   "46807acd02a4ff72": "Godkänn och fortsätt",
+  "4681def5021297d5": "användning kvot hastighetsgräns",
   "46825d7858411a48": [["label"], " kan inte nås från den här enheten"],
   "46869d51bf04342d": "Lås proportioner",
   "4690880c8792aea8": "Local work is preserved",
@@ -8043,6 +8046,7 @@
   "52fe31800606ec22": "Lägg till på en annan dator",
   "5305bbc5e369b63b": ["Konfigurera dina agenter på ", ["computer"], "."],
   "530b136a993dd25b": "Kunde inte ta bort backenden",
+  "530bd619b6afeced": "Uppdatera externa källor",
   "5310e4732b9b10c4": [
     "Uppdaterade den här appen och ",
     [

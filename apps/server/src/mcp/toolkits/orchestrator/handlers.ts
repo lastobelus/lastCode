@@ -15,6 +15,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import * as ProviderUsageChecks from "../../../usage/ProviderUsageChecks.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 
 const handlers = {
   t3_owner_activity: McpToolAccess.readsAsCaller(() =>
@@ -63,6 +65,25 @@ const handlers = {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       return yield* service.capabilities(scope, input);
+    }),
+  ),
+  usage_check: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const quota = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
+      const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      if (Option.isNone(quota) || Option.isNone(settings)) {
+        return ProviderUsageChecks.emptyAnswer("unavailable");
+      }
+      const { usageLimitPaceMultiplier } = yield* settings.value.getSettings.pipe(
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Unable to read server settings.",
+            }),
+        ),
+      );
+      return yield* quota.value.check(input, usageLimitPaceMultiplier);
     }),
   ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>

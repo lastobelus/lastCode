@@ -26,6 +26,56 @@ export const ServerProviderUsageWindow = Schema.Struct({
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
+export const UsageWindowReading = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: ServerProviderUsageWindow.fields.kind,
+  state: Schema.Literals(["fresh", "stale"]),
+  usedPercent: ServerProviderUsageWindow.fields.usedPercent,
+  resetsAt: Schema.NullOr(IsoDateTime),
+  checkedAt: IsoDateTime,
+  durationMins: Schema.optional(NonNegativeInt),
+  notStarted: Schema.optional(Schema.Literal(true)),
+  modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type UsageWindowReading = typeof UsageWindowReading.Type;
+
+export const UsageAccountReading = Schema.Struct({
+  state: Schema.Literals(["fresh", "stale", "missing", "unavailable"]),
+  windows: Schema.Array(UsageWindowReading),
+});
+export type UsageAccountReading = typeof UsageAccountReading.Type;
+
+export const UsageCheckInput = Schema.Struct({
+  instanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+  minimumRemainingPercent: Schema.Number.pipe(
+    Schema.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(100)),
+  ).annotate({ description: "Minimum percentage that must remain in every applicable window." }),
+});
+export type UsageCheckInput = typeof UsageCheckInput.Type;
+
+export const UsageCheckResult = Schema.Struct({
+  answer: Schema.Literals(["yes", "no", "unknown"]),
+  reason: Schema.optional(
+    Schema.Literals([
+      "targetNotFound",
+      "ambiguousTarget",
+      "modelRequired",
+      "unavailable",
+      "probeFailed",
+      "noCurrentReading",
+    ]),
+  ),
+  instanceId: Schema.NullOr(ProviderInstanceId),
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  window: Schema.NullOr(UsageWindowReading),
+  resetsAt: Schema.NullOr(IsoDateTime),
+  boundUsedPercent: Schema.NullOr(ServerProviderUsageWindow.fields.usedPercent),
+  checkedAt: Schema.NullOr(IsoDateTime),
+  nextFetchAt: Schema.NullOr(IsoDateTime),
+});
+export type UsageCheckResult = typeof UsageCheckResult.Type;
+
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,

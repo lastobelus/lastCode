@@ -67,6 +67,26 @@ function observeAccounts(
   return next;
 }
 
+function displayLimits(
+  provider: ServerProvider,
+  accounts: ReadonlyMap<string, ServerProviderUsageLimits>,
+): ServerProviderUsageLimits | undefined {
+  const key = verifiedUsageKey(provider);
+  const reading = key ? accounts.get(key) : undefined;
+  if (!reading) return provider.usageLimits;
+  const local = provider.usageLimits;
+  const failedAt =
+    local?.lastProbeFailedAt ??
+    (local?.unavailable?.reason === "probeFailed" && local.windows.length === 0
+      ? local.checkedAt
+      : undefined);
+  return {
+    ...reading,
+    ...(failedAt ? { lastProbeFailedAt: failedAt } : {}),
+    ...(local?.resetCredits ? { resetCredits: local.resetCredits } : {}),
+  };
+}
+
 export class ProviderUsageCache extends Context.Service<
   ProviderUsageCache,
   {
@@ -77,6 +97,9 @@ export class ProviderUsageCache extends Context.Service<
         }
       | undefined
     >;
+    readonly project: (
+      providers: ReadonlyArray<ServerProvider>,
+    ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
   }
 >()("t3/usage/ProviderUsageCache") {}
 
@@ -90,6 +113,17 @@ const make = Effect.gen(function* () {
     Effect.forkScoped({ startImmediately: true }),
   );
   yield* registry.getProviders.pipe(Effect.flatMap(ingest));
+  const project = Effect.fn("ProviderUsageCache.project")(function* (
+    providers: ReadonlyArray<ServerProvider>,
+  ) {
+    const cached = yield* Ref.updateAndGet(accounts, (previous) =>
+      observeAccounts(previous, providers),
+    );
+    return providers.map((provider) => {
+      const usageLimits = displayLimits(provider, cached);
+      return usageLimits === provider.usageLimits ? provider : { ...provider, usageLimits };
+    });
+  });
   const read = Effect.fn("ProviderUsageCache.read")(function* (instanceId: ProviderInstanceId) {
     const providers = yield* registry.getProviders;
     const provider = providers.find((entry) => entry.instanceId === instanceId);
@@ -97,25 +131,9 @@ const make = Effect.gen(function* () {
     const cached = yield* Ref.updateAndGet(accounts, (previous) =>
       observeAccounts(previous, providers),
     );
-    const key = verifiedUsageKey(provider);
-    const reading = key ? cached.get(key) : undefined;
-    if (!reading) return { provider, limits: provider.usageLimits };
-    const local = provider.usageLimits;
-    const failedAt =
-      local?.lastProbeFailedAt ??
-      (local?.unavailable?.reason === "probeFailed" && local.windows.length === 0
-        ? local.checkedAt
-        : undefined);
-    return {
-      provider,
-      limits: {
-        ...reading,
-        ...(failedAt ? { lastProbeFailedAt: failedAt } : {}),
-        ...(local?.resetCredits ? { resetCredits: local.resetCredits } : {}),
-      },
-    };
+    return { provider, limits: displayLimits(provider, cached) };
   });
-  return ProviderUsageCache.of({ read });
+  return ProviderUsageCache.of({ read, project });
 });
 
 export const layer = Layer.effect(ProviderUsageCache, make);

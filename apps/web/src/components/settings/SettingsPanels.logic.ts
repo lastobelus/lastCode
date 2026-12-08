@@ -129,6 +129,7 @@ const restorableSettings = [
   [msg("Keep threads with a PR"), ["sidebarAutoSettleKeepPullRequests"]],
   [msg("Auto-settle merged threads"), ["sidebarAutoSettleOnMerge"]],
   [msg("Resume after usage limits"), ["autoResumeLimitedThreads"]],
+  [msg("Assumed usage pace"), ["usageLimitPaceMultiplier"]],
   [msg("Snooze until limits reset"), ["snoozeLimitedThreads"]],
   [
     msg("Snooze options"),

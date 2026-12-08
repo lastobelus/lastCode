@@ -1468,6 +1468,7 @@
   "1d97fd51ea7cfe62": "Ler arquivos",
   "1d9e702fc079d8e7": [["names"], " reagiu com o emoji de confuso"],
   "1da0581ed9634ac7": "Esta conexão não pode responder a aprovações.",
+  "1da5390b7fc0b145": "Diminuir",
   "1dababaacd5f2de7": "Os pull requests não estão disponíveis para este projeto.",
   "1dd41005f49e42f4": "Reconecte para mesclar",
   "1dd993097b000338": "Não foi possível exibir o diff",
@@ -2186,6 +2187,7 @@
   "2a29fb41bba03127": ["Fórmula: ", ["speech"]],
   "2a2f509dc02395c0": "Clicar no navegador de pré-visualização",
   "2a2fa55f8a6965af": "Objetivo",
+  "2a5e05dfe0c2ebc0": "Nas verificações de cota dos agentes, considera-se que o uso pode chegar a esse múltiplo de um ritmo uniforme em cada período. Valores mais altos antecipam a consulta ao provedor.",
   "2a61b633ec5035a5": "Nenhum agente ainda",
   "2a69e5a7c987613a": "Uso do computador",
   "2a81ada236077479": "Mover esta conversa para outra máquina?",
@@ -2569,6 +2571,7 @@
   "30fce0881e60f363": ["Parar o agente ", ["label"]],
   "310c9ef4ac807a6c": "Prompt title",
   "311f529785cd0043": "Mostrar arquivos de teste",
+  "31228985da064155": "Ritmo de uso estimado",
   "31339673e5f0d894": "Mostrar mais",
   "3148c58704cd8838": "Tap any item to move it between lines, reorder it, or change its style.",
   "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
@@ -4405,6 +4408,7 @@
       }
     ]
   ],
+  "5261e23d30fab800": "Atualizar limites",
   "5266106ddeaa19ff": [
     [
       "count",
@@ -4460,6 +4464,7 @@
     ]
   ],
   "52faf41995975ee3": "Pronta",
+  "530bd619b6afeced": "Atualizar fontes externas",
   "531e92cd18322177": "Cancelando o registro…",
   "53207498f814efe0": "Misto · Desativar",
   "5339ba60011cc1f8": "Descrição da issue",
@@ -14195,6 +14200,7 @@
   "fb66d39aaa1fec32": ["Abrir chat paralelo ", ["title"], ", precisa de aprovação"],
   "fb761922741fe1c4": "O cancelamento do registro de dispositivo móvel no relay atingiu o tempo limite.",
   "fb7f161a96a63695": "Carregando o diff…",
+  "fb81ab8ccef840ae": "Aumentar",
   "fb8cee9666e6d0f8": "Agrupar por caminho do repositório",
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "fb9c21fffbf9a7a4": ["Abrir agentes, ", ["agents"]],

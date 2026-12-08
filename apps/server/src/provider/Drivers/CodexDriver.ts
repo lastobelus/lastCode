@@ -299,7 +299,7 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv),
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv, undefined, true),
           currentCatalog,
           (draft, catalog) => stampIdentity(applyCodexModelCatalog(draft, catalog)),
           { concurrent: true },
@@ -438,7 +438,10 @@ export const CodexDriver: ProviderDriver<
             ResetCreditCoordinator.refreshAfterRedemption({
               outcome,
               getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
+              refresh: (snapshot.refreshUsage?.() ?? Effect.void).pipe(
+                Effect.ignore,
+                Effect.andThen(snapshot.getSnapshot),
+              ),
             }).pipe(
               Effect.filterOrFail(
                 (confirmed) => confirmed,

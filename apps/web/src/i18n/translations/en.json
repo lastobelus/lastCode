@@ -3679,6 +3679,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "For agent quota checks, assume usage can run up to this multiple of an even pace through each window. Higher values check with the provider sooner.",
   "2a61b633ec5035a5": "No agents yet",
   "2a69e5a7c987613a": "Computer use",
   "2a6e1b1f209c3888": "This file is empty.",
@@ -4439,6 +4440,7 @@
   "31188371d185c25a": "No supported browsers found",
   "311f529785cd0043": "Show test files",
   "312240945c4480cd": "Could not open media menu",
+  "31228985da064155": "Assumed usage pace",
   "312bd60d71430ff8": "Rename view…",
   "3131370acd047db2": "Type a URL above, or run a dev script. Local servers this thread starts will show up here automatically.",
   "31325a7e80a9c84f": "This document has no pages or too many pages to preview.",
@@ -6742,6 +6744,7 @@
     ]
   ],
   "46807acd02a4ff72": "Approve and continue",
+  "4681def5021297d5": "usage quota rate limit",
   "46825d7858411a48": [["label"], " is not reachable from this device"],
   "46869d51bf04342d": "Lock aspect ratio",
   "4690880c8792aea8": "Local work is preserved",
@@ -8027,6 +8030,7 @@
   "52fe31800606ec22": "Add to another machine",
   "5305bbc5e369b63b": ["Set up your agents on ", ["computer"], "."],
   "530b136a993dd25b": "Could not remove backend",
+  "530bd619b6afeced": "Refresh external sources",
   "5310e4732b9b10c4": [
     "Updated this app and ",
     [

@@ -3723,6 +3723,7 @@
     },
     "."
   ],
+  "2a5e05dfe0c2ebc0": "Pour les vérifications de quota des agents, l’utilisation peut atteindre ce multiple d’un rythme uniforme sur chaque période. Plus la valeur est élevée, plus le fournisseur est consulté tôt.",
   "2a61b633ec5035a5": "Pas encore d’agent",
   "2a69e5a7c987613a": "Contrôle de l’ordinateur",
   "2a6e1b1f209c3888": "Ce fichier est vide.",
@@ -4487,6 +4488,7 @@
   "31188371d185c25a": "Aucun navigateur pris en charge trouvé",
   "311f529785cd0043": "Afficher les fichiers de test",
   "312240945c4480cd": "Impossible d’ouvrir le menu du média",
+  "31228985da064155": "Rythme d’utilisation supposé",
   "312bd60d71430ff8": "Renommer la vue…",
   "3131370acd047db2": "Saisissez une URL ci-dessus, ou lancez un script de dev. Les serveurs locaux démarrés par ce fil apparaîtront ici automatiquement.",
   "31325a7e80a9c84f": "Ce document n’a aucune page ou en a trop pour l’aperçu.",
@@ -6826,6 +6828,7 @@
     ]
   ],
   "46807acd02a4ff72": "Approuver et continuer",
+  "4681def5021297d5": "utilisation quota limite de débit",
   "46825d7858411a48": [["label"], " n’est pas accessible depuis cet appareil"],
   "46869d51bf04342d": "Verrouiller le format",
   "4690880c8792aea8": "Local work is preserved",
@@ -8127,6 +8130,7 @@
   "52fe31800606ec22": "Ajouter à une autre machine",
   "5305bbc5e369b63b": ["Configurez vos agents sur ", ["computer"], "."],
   "530b136a993dd25b": "Impossible de supprimer le backend",
+  "530bd619b6afeced": "Actualiser les sources externes",
   "5310e4732b9b10c4": [
     "Cette app et ",
     [
