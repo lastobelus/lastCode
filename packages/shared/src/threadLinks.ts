@@ -52,7 +52,7 @@ const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 // Earlier alternatives claim text so later ones cannot match inside it: an escaped character opens
 // nothing, code is literal, and a link to anywhere else keeps a thread URL in its label or href.
 const ESCAPED_CHARACTER = String.raw`\\[!-/:-@[-\`{-~]`;
-const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|([[\]])|[\n<\`]`, "g");
+const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|(\[|\]\(?)|[\n<\`]`, "g");
 // A labeled link's destination may be angle-bracketed, as CommonMark allows: [label](<href>).
 const DESTINATION_PADDING = String.raw`[ \t]*(?:(?:\r\n?|\n)[ \t]*)?`;
 const DESTINATION_END = String.raw`${DESTINATION_PADDING}\)`;
@@ -549,15 +549,16 @@ function hasComplexLabelMarkers(markdown: string) {
   let previousBracket: string | undefined;
   let complex = false;
   for (let match = markers.exec(markdown); match !== null; match = markers.exec(markdown)) {
-    if (match[0].length !== 1) continue;
-    const bracket = match[1];
-    if (bracket === undefined) {
+    if (match[0].startsWith("\\")) continue;
+    const bracketMarker = match[1];
+    if (bracketMarker === undefined) {
       // Line breaks and inline HTML or code can make bracket order alone misleading.
       complex ||= previousBracket !== undefined;
       continue;
     }
+    const bracket = bracketMarker[0]!;
     if (bracket === previousBracket) return true;
-    const closesLabel = bracket === "]" && markdown[markers.lastIndex] === "(";
+    const closesLabel = bracketMarker === "](";
     if (closesLabel && complex) return true;
     previousBracket = closesLabel ? undefined : bracket;
   }
