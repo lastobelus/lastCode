@@ -571,9 +571,12 @@ function hasComplexLabelMarkers(markdown: string) {
     }
     const bracket = bracketMarker[0]!;
     if (bracket === previousBracket) return true;
-    const closesLabel = bracketMarker === "](";
-    if (closesLabel && complex) return true;
-    previousBracket = closesLabel ? undefined : bracket;
+    if (bracketMarker !== "](") {
+      previousBracket = bracket;
+      continue;
+    }
+    if (complex) return true;
+    previousBracket = undefined;
   }
   return false;
 }
