@@ -873,7 +873,7 @@ function replaceThreadLinksInMarkdown(markdown: string, replace: ThreadLinkRepla
     result += markdown.slice(cursor, match.index) + rewritten;
     cursor = pattern.lastIndex;
   }
-  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+  return result + markdown.slice(cursor);
 }
 
 /** Browser links keep explicit destinations so the app can show unavailable or missing threads. */
