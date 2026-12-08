@@ -177,6 +177,58 @@ const signalOnTerminalOutput = Effect.fnUntraced(function* (
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 });
 
+const activeInspectionCases = (["open", "attach"] as const).flatMap((operation) =>
+  inspectionSources.map((source) => ({ source, operation })),
+);
+
+const checkActiveOpenOrAttach = Effect.fnUntraced(
+  function* ({ source, operation }: (typeof activeInspectionCases)[number]) {
+    const inspection = yield* makeInspectionGate;
+    const activeOpenFileSystem = yield* fileSystemWithCachedCwdStat;
+    const { manager, ptyAdapter } = yield* createIdleInspectionManager(
+      source,
+      inspection.pauseIfArmed,
+      "fixed-shell",
+    ).pipe(Effect.provideService(FileSystem.FileSystem, activeOpenFileSystem));
+    const { terminal, process: originalProcess } = yield* openIdleTestTerminal(manager, ptyAdapter);
+    yield* manager.write({ ...terminal, data: "prepare\r" });
+    const originalMetadata = yield* readIdleInspectionMetadata(manager);
+    const closing = yield* inspection.startPausedCleanup(manager, terminal);
+    let returnedPid: number | null = null;
+    const activeOpening = yield* openOrAttachTestTerminal(manager, terminal, operation, (pid) => {
+      returnedPid = pid;
+    }).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("100 millis");
+    const completedBeforeInspection = activeOpening.pollUnsafe() !== undefined;
+    const pidBeforeInspection = returnedPid;
+    const spawnCountBeforeInspection = ptyAdapter.processes.length;
+    const cleanupStillPending = closing.pollUnsafe() === undefined;
+    yield* inspection.release;
+    yield* Fiber.join(activeOpening);
+    yield* Fiber.join(closing);
+    const staleKillSignals = [...originalProcess.killSignals];
+    const metadataAfterStaleInspection = yield* readIdleInspectionMetadata(manager);
+    // A successful open/attach invalidates this scan only; it must not
+    // permanently protect a shell from the next explicit idle cleanup.
+    for (const process of ptyAdapter.processes) process.exitOnKill = "SIGTERM";
+    yield* manager.closeIdle(terminal);
+    yield* manager.waitForThreadShutdown(terminal.threadId);
+    const metadataAfterFreshInspection = yield* readIdleInspectionMetadata(manager);
+    if (metadataAfterFreshInspection.some((terminal) => terminal.status === "running")) {
+      yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+    }
+    expect(completedBeforeInspection).toBe(true);
+    expect(pidBeforeInspection).toBe(originalProcess.pid);
+    expect(spawnCountBeforeInspection).toBe(1);
+    expect(cleanupStillPending).toBe(true);
+    expect(staleKillSignals).toEqual([]);
+    expect(metadataAfterStaleInspection).toEqual(originalMetadata);
+    expect(originalProcess.killSignals).toEqual(yield* expectedKillSignals("SIGTERM"));
+    expect(metadataAfterFreshInspection).toEqual([]);
+  },
+  (effect) => effect.pipe(Effect.provide(TestClock.layer())),
+);
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -284,65 +336,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(
-    (["open", "attach"] as const).flatMap((operation) =>
-      inspectionSources.map((source) => ({ source, operation })),
-    ),
-  )(
+  it.effect.each(activeInspectionCases)(
     "keeps the existing PTY after active $operation during a same-thread $source idle inspection",
-    ({ source, operation }) =>
-      Effect.gen(function* () {
-        const inspection = yield* makeInspectionGate;
-        const activeOpenFileSystem = yield* fileSystemWithCachedCwdStat;
-        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
-          source,
-          inspection.pauseIfArmed,
-          "fixed-shell",
-        ).pipe(Effect.provideService(FileSystem.FileSystem, activeOpenFileSystem));
-        const { terminal, process: originalProcess } = yield* openIdleTestTerminal(
-          manager,
-          ptyAdapter,
-        );
-        yield* manager.write({ ...terminal, data: "prepare\r" });
-        const originalMetadata = yield* readIdleInspectionMetadata(manager);
-        const closing = yield* inspection.startPausedCleanup(manager, terminal);
-        let returnedPid: number | null = null;
-        const activeOpening = yield* openOrAttachTestTerminal(
-          manager,
-          terminal,
-          operation,
-          (pid) => {
-            returnedPid = pid;
-          },
-        ).pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* TestClock.adjust("100 millis");
-        const completedBeforeInspection = activeOpening.pollUnsafe() !== undefined;
-        const pidBeforeInspection = returnedPid;
-        const spawnCountBeforeInspection = ptyAdapter.processes.length;
-        const cleanupStillPending = closing.pollUnsafe() === undefined;
-        yield* inspection.release;
-        yield* Fiber.join(activeOpening);
-        yield* Fiber.join(closing);
-        const staleKillSignals = [...originalProcess.killSignals];
-        const metadataAfterStaleInspection = yield* readIdleInspectionMetadata(manager);
-        // A successful open/attach invalidates this scan only; it must not
-        // permanently protect a shell from the next explicit idle cleanup.
-        for (const process of ptyAdapter.processes) process.exitOnKill = "SIGTERM";
-        yield* manager.closeIdle(terminal);
-        yield* manager.waitForThreadShutdown(terminal.threadId);
-        const metadataAfterFreshInspection = yield* readIdleInspectionMetadata(manager);
-        if (metadataAfterFreshInspection.some((terminal) => terminal.status === "running")) {
-          yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
-        }
-        expect(completedBeforeInspection).toBe(true);
-        expect(pidBeforeInspection).toBe(originalProcess.pid);
-        expect(spawnCountBeforeInspection).toBe(1);
-        expect(cleanupStillPending).toBe(true);
-        expect(staleKillSignals).toEqual([]);
-        expect(metadataAfterStaleInspection).toEqual(originalMetadata);
-        expect(originalProcess.killSignals).toEqual(yield* expectedKillSignals("SIGTERM"));
-        expect(metadataAfterFreshInspection).toEqual([]);
-      }).pipe(Effect.provide(TestClock.layer())),
+    checkActiveOpenOrAttach,
   );
 
   it.effect.each(inspectionSources)(
