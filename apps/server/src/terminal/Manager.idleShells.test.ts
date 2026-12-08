@@ -339,6 +339,60 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
   );
 });
 
+const simulateWrapperCapture = Effect.fnUntraced(function* ({
+  capture,
+  priorObservation,
+  observedName,
+}: {
+  capture: "timeout" | "error" | "missing";
+  priorObservation: boolean;
+  observedName: string;
+}) {
+  const captureEntered = yield* Deferred.make<void>();
+  const releaseCapture = yield* Deferred.make<void>();
+  const recoveredPollCompleted = yield* Deferred.make<void>();
+  const releaseCompletionWitness = yield* Deferred.make<void>();
+  let phase: "pre-input" | "capture" | "recovered" = priorObservation ? "pre-input" : "capture";
+  let preInputSnapshots = 0;
+  let recoveredSnapshots = 0;
+  const readSnapshot = Effect.gen(function* () {
+    if (phase === "pre-input") {
+      preInputSnapshots += 1;
+      if (preInputSnapshots <= 2) {
+        return { entries: [{ pid: 9000, ppid: 1, name: "zsh" }], failed: false };
+      }
+      // Beginning the next background scan proves the earlier startup
+      // observation was applied before first input can be forwarded.
+      phase = "capture";
+    }
+    if (phase === "capture") {
+      const entries = capture === "missing" ? [] : [{ pid: 9000, ppid: 1, name: "zsh" }];
+      yield* Deferred.succeed(captureEntered, undefined);
+      yield* Deferred.await(releaseCapture);
+      return { entries, failed: capture === "error" };
+    }
+    recoveredSnapshots += 1;
+    if (recoveredSnapshots === 2) {
+      yield* Deferred.succeed(recoveredPollCompleted, undefined);
+      yield* Deferred.await(releaseCompletionWitness);
+    }
+    return {
+      entries: observedName ? [{ pid: 9000, ppid: 1, name: observedName }] : [],
+      failed: false,
+    };
+  });
+  return {
+    readSnapshot,
+    captureEntered,
+    releaseCapture,
+    recoveredPollCompleted,
+    releaseCompletionWitness,
+    beginRecovery() {
+      phase = "recovered";
+    },
+  };
+});
+
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(
     (["native", "fallback"] as const).flatMap((source) =>
@@ -393,43 +447,16 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
     "uses only pre-input wrapper identity after $source capture $scenario",
     ({ source, capture, priorObservation, observedName, active }) =>
       Effect.gen(function* () {
-        const captureEntered = yield* Deferred.make<void>();
-        const releaseCapture = yield* Deferred.make<void>();
-        const recoveredPollCompleted = yield* Deferred.make<void>();
-        const releaseCompletionWitness = yield* Deferred.make<void>();
+        const {
+          readSnapshot,
+          captureEntered,
+          releaseCapture,
+          recoveredPollCompleted,
+          releaseCompletionWitness,
+          beginRecovery,
+        } = yield* simulateWrapperCapture({ capture, priorObservation, observedName });
         const ptyAdapter = new FakePtyAdapter();
-        let phase: "pre-input" | "capture" | "recovered" = priorObservation
-          ? "pre-input"
-          : "capture";
-        let preInputSnapshots = 0;
-        let recoveredSnapshots = 0;
         let ownedProcessIds: ReadonlyArray<number> = [];
-        const readSnapshot = Effect.gen(function* () {
-          if (phase === "pre-input") {
-            preInputSnapshots += 1;
-            if (preInputSnapshots <= 2) {
-              return { entries: [{ pid: 9000, ppid: 1, name: "zsh" }], failed: false };
-            }
-            // Beginning the next background scan proves the earlier startup
-            // observation was applied before first input can be forwarded.
-            phase = "capture";
-          }
-          if (phase === "capture") {
-            const entries = capture === "missing" ? [] : [{ pid: 9000, ppid: 1, name: "zsh" }];
-            yield* Deferred.succeed(captureEntered, undefined);
-            yield* Deferred.await(releaseCapture);
-            return { entries, failed: capture === "error" };
-          }
-          recoveredSnapshots += 1;
-          if (recoveredSnapshots === 2) {
-            yield* Deferred.succeed(recoveredPollCompleted, undefined);
-            yield* Deferred.await(releaseCompletionWitness);
-          }
-          return {
-            entries: observedName ? [{ pid: 9000, ppid: 1, name: observedName }] : [],
-            failed: false,
-          };
-        });
         const processTable = readSnapshot.pipe(
           Effect.flatMap(({ entries, failed }) =>
             failed
@@ -486,7 +513,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         else yield* Deferred.succeed(releaseCapture, undefined);
         if (capture === "missing") yield* TestClock.adjust("100 millis");
         yield* Fiber.join(writing);
-        phase = "recovered";
+        beginRecovery();
         yield* Deferred.succeed(releaseCapture, undefined);
         yield* TestClock.adjust("3 minutes");
         // Hold a second recovered scan so the metadata and ownership below
