@@ -387,14 +387,14 @@ describe("startAgentOpenedPreviews", () => {
       openerTabId: "tab_b",
     };
     const popup: PreviewSessionSnapshot = popupWithOpener;
-    const popupClosed = () =>
+    const popupClosed = (revision = 2) =>
       applyPreviewServerEvent(ref, {
         type: "closed",
         threadId: "thread-1",
         tabId: popup.tabId,
         createdAt: "2026-01-01T00:00:03.000Z",
         serverEpoch,
-        revision: 2,
+        revision,
       });
 
     it("returns the right panel and the active preview to its opener tab", () => {
@@ -415,6 +415,46 @@ describe("startAgentOpenedPreviews", () => {
         "browser:tab_b",
       );
       expect(readThreadPreviewState(ref).activeTabId).toBe("tab_b");
+    });
+
+    it("preserves pending creation focus when returning to the opener", () => {
+      using _following = following();
+      const panel = useRightPanelStore.getState();
+      reconcilePreviewServerSessions(ref, {
+        sessions: [tabA, tabB, popup],
+        serverEpoch,
+        revision: 1,
+      });
+      panel.openBrowser(ref, popup.tabId);
+      const nextTab = serverTab({ tabId: "tab_next" });
+      reconcilePreviewServerSessions(ref, {
+        sessions: [tabA, tabB, popup, nextTab],
+        serverEpoch,
+        revision: 2,
+      });
+      popupClosed(3);
+      expect(readThreadPreviewState(ref).activeTabId).toBe(tabB.tabId);
+
+      const opened = {
+        type: "opened",
+        threadId: "thread-1",
+        tabId: nextTab.tabId,
+        snapshot: nextTab,
+        createdAt: nextTab.updatedAt,
+        serverEpoch,
+        revision: 2,
+      } as const;
+      applyPreviewServerEvent(ref, opened);
+      expect(readThreadPreviewState(ref).activeTabId).toBe(nextTab.tabId);
+      expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+        "browser:tab_next",
+      );
+
+      panel.openBrowser(ref, tabA.tabId);
+      applyPreviewServerEvent(ref, opened);
+      expect(useRightPanelStore.getState().byThreadKey[threadKey]?.activeSurfaceId).toBe(
+        "browser:tab_a",
+      );
     });
 
     it("keeps the floating preview open on its opener tab", () => {
