@@ -433,16 +433,33 @@ const simulateWrapperCapture = Effect.fnUntraced(function* ({
         }),
       ),
   };
+  const observeStartup = Effect.gen(function* () {
+    if (priorObservation) {
+      // Two idle startup observations put the third scan on the quiet cadence.
+      yield* TestClock.adjust("32 minutes");
+      yield* Deferred.await(captureEntered);
+    }
+  });
+  const finishCapture = Effect.gen(function* () {
+    yield* Deferred.await(captureEntered);
+    if (capture === "timeout") yield* TestClock.adjust("100 millis");
+    else yield* Deferred.succeed(releaseCapture, undefined);
+    if (capture === "missing") yield* TestClock.adjust("100 millis");
+  });
+  const observeRecovery = Effect.gen(function* () {
+    phase = "recovered";
+    yield* Deferred.succeed(releaseCapture, undefined);
+    yield* TestClock.adjust("3 minutes");
+    // Block the second recovered scan so callers can inspect the first poll's results.
+    yield* Deferred.await(recoveredPollCompleted);
+  });
   return {
     processTable,
     processRunner,
-    captureEntered,
-    releaseCapture,
-    recoveredPollCompleted,
-    releaseCompletionWitness,
-    beginRecovery() {
-      phase = "recovered";
-    },
+    observeStartup,
+    finishCapture,
+    observeRecovery,
+    releaseRecoveryPoll: Deferred.succeed(releaseCompletionWitness, undefined),
   };
 });
 
@@ -534,11 +551,10 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         const {
           processTable,
           processRunner,
-          captureEntered,
-          releaseCapture,
-          recoveredPollCompleted,
-          releaseCompletionWitness,
-          beginRecovery,
+          observeStartup,
+          finishCapture,
+          observeRecovery,
+          releaseRecoveryPoll,
         } = yield* simulateWrapperCapture({ capture, priorObservation, observedName });
         const ptyAdapter = new FakePtyAdapter();
         let ownedProcessIds: ReadonlyArray<number> = [];
@@ -560,28 +576,16 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         yield* manager.open(terminal);
         const process = ptyAdapter.processes[0]!;
         process.exitOnKill = "SIGTERM";
-        if (priorObservation) {
-          // Two idle startup observations put the third scan on the quiet cadence.
-          yield* TestClock.adjust("32 minutes");
-          yield* Deferred.await(captureEntered);
-        }
+        yield* observeStartup;
         const writing = yield* manager
           .write({ ...terminal, data: "noop\r" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(captureEntered);
-        if (capture === "timeout") yield* TestClock.adjust("100 millis");
-        else yield* Deferred.succeed(releaseCapture, undefined);
-        if (capture === "missing") yield* TestClock.adjust("100 millis");
+        yield* finishCapture;
         yield* Fiber.join(writing);
-        beginRecovery();
-        yield* Deferred.succeed(releaseCapture, undefined);
-        yield* TestClock.adjust("3 minutes");
-        // Hold a second recovered scan so the metadata and ownership below
-        // can only have come from the completed first recovered poll.
-        yield* Deferred.await(recoveredPollCompleted);
+        yield* observeRecovery;
         const metadataBeforeCleanup = yield* readIdleInspectionMetadata(manager);
         const processIdsBeforeCleanup = [...ownedProcessIds];
-        yield* Deferred.succeed(releaseCompletionWitness, undefined);
+        yield* releaseRecoveryPoll;
         yield* manager.closeIdle(terminal);
         yield* TestClock.adjust("1 millis");
         const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
