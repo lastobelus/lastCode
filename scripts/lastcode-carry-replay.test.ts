@@ -732,6 +732,129 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
 });
 
 describe("carry replay core", () => {
+  it.each([false, true])(
+    "consolidates an existing path from retained sources (unpromoted checkpoint=%s)",
+    (unpromoted) => {
+      const { repo, cleanup } = initRepo();
+      try {
+        const path = "shared.test.ts";
+        const original = Array.from({ length: 20 }, (_, n) => `line ${n}\n`).join("");
+        write(repo, path, original);
+        const base = commit(repo, "upstream A");
+        write(repo, path, original.replace("line 0\n", "first carry\n"));
+        write(repo, "bugfix.txt", "unrelated bugfix\n");
+        commit(repo, "import test fix", "Carry-Group: upstream-bugfixes");
+        write(repo, path, original.replace("line 0\n", "build carry\n"));
+        write(repo, "build.txt", "unrelated build fix\n");
+        const partition = commit(repo, "adjust test fixtures", "Carry-Group: build-ci");
+        const compact = compileCarrySetSameBase({
+          repo,
+          worktree: repo,
+          base,
+          source: partition,
+          preparedPartition: { base, source: partition, head: partition },
+        }).head;
+
+        let checkpointBase = base;
+        let checkpoint = compact;
+        if (unpromoted) {
+          checkout(repo, "upstream-b", base);
+          write(repo, path, original.replace("line 19\n", "upstream B\n"));
+          checkpointBase = commit(repo, "upstream B");
+          checkout(repo, "compact-b", compact);
+          checkpoint = replayCarrySetOnto({
+            repo,
+            worktree: repo,
+            sourceBase: base,
+            compactHead: compact,
+            onto: checkpointBase,
+          }).head;
+        }
+
+        checkout(repo, "repartition-pr", compact);
+        const intended = original.replace("line 6\n", "retained fixture\n");
+        write(repo, path, intended);
+        write(repo, "fork.test.ts", "preserved fork suite\n");
+        commit(repo, "move test coverage", "Carry-Group: incubator");
+        const head = commitTree(
+          repo,
+          git(repo, ["rev-parse", "HEAD^{tree}"]),
+          git(repo, ["rev-parse", "HEAD"]),
+          `repartition test history\n\nCarry-Group: incubator\nCarry-Repartition: ${path}\n`,
+        );
+        const ref = `refs/lastcode/carry-sources/pr-3/${head}`;
+        git(repo, ["update-ref", ref, head]);
+        const source = commitTree(
+          repo,
+          git(repo, ["rev-parse", `${head}^{tree}`]),
+          compact,
+          `reviewed source\n\nCarry-Source-Ref: ${ref}\nCarry-Source-Base: ${compact}\nCarry-Source-Head: ${head}\n`,
+        );
+        checkout(repo, "compile-repartition", source);
+        const result = compileCarrySetSameBase({
+          repo,
+          worktree: repo,
+          base: checkpointBase,
+          source,
+          previousCompactHead: checkpoint,
+          representedSource: compact,
+        });
+
+        const groups = readCarryGroupChain(repo, result.head, checkpointBase);
+        assert.deepEqual(
+          groups
+            .filter(({ commit }) =>
+              git(repo, ["diff", "--name-only", `${commit}^`, commit, "--", path]),
+            )
+            .map(({ group }) => group),
+          ["incubator"],
+        );
+        for (const [group, otherPath] of [
+          ["upstream-bugfixes", "bugfix.txt"],
+          ["build-ci", "build.txt"],
+        ]) {
+          const entry = groups.find((item) => item.group === group)!;
+          assert.equal(
+            git(repo, ["diff", "--name-only", `${entry.commit}^`, entry.commit]),
+            otherPath,
+          );
+          assert.equal(entry.contributions.length, 1);
+        }
+        assert.equal(git(repo, ["show", `${result.head}:fork.test.ts`]), "preserved fork suite");
+        assert.deepEqual(groups.at(-1)?.contributions.at(-1)?.repartitionedPaths, [path]);
+        if (!unpromoted) {
+          assert.equal(
+            git(repo, ["rev-parse", `${result.head}^{tree}`]),
+            git(repo, ["rev-parse", `${source}^{tree}`]),
+          );
+        }
+        const checkpointText = unpromoted
+          ? intended.replace("line 19\n", "upstream B\n")
+          : intended;
+        assert.equal(NodeFS.readFileSync(NodePath.join(repo, path), "utf8"), checkpointText);
+
+        checkout(repo, "upstream-next", checkpointBase);
+        const upstreamText = NodeFS.readFileSync(NodePath.join(repo, path), "utf8");
+        write(repo, path, upstreamText.replace("line 0\n", "upstream next\n"));
+        const onto = commit(repo, "change line where the old carry conflicted");
+        checkout(repo, "replay-repartition", result.head);
+        replayCarrySetOnto({
+          repo,
+          worktree: repo,
+          sourceBase: checkpointBase,
+          compactHead: result.head,
+          onto,
+        });
+        assert.equal(
+          NodeFS.readFileSync(NodePath.join(repo, path), "utf8"),
+          checkpointText.replace("line 0\n", "upstream next\n"),
+        );
+      } finally {
+        cleanup();
+      }
+    },
+  );
+
   it("compiles large provenance without passing commit messages as process arguments", () => {
     const { repo, cleanup } = initRepo();
     try {

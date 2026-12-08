@@ -646,8 +646,9 @@ export function writeCarryConflictDossier(
     const candidates = stopped.contributions
       .filter(
         (contribution) =>
-          touched.get(contribution.sourceCommit)?.includes(file.path) &&
-          ownsPath(contribution, file.path, groups),
+          contribution.repartitionedPaths?.includes(file.path) ||
+          (touched.get(contribution.sourceCommit)?.includes(file.path) &&
+            ownsPath(contribution, file.path, groups)),
       )
       .map((contribution) => ({
         sourceCommit: contribution.sourceCommit,
