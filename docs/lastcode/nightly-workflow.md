@@ -251,6 +251,18 @@ matching active provenance from that group. Remove any remaining patch in the
 reviewed diff. Historical checkpoints and retained source history stay
 available.
 
+After you move fork tests out of an upstream-owned file, the fork's remaining
+patch to that file can still be split across carry groups. To consolidate it,
+add `Carry-Repartition: <repository-relative-file>` to a reviewed source commit;
+that commit's `Carry-Group` becomes the file's group. The commit can be empty if
+the repartition is its only purpose. The path must name a regular file that
+exists in both the upstream base and the reviewed source; repeat the trailer for
+each file. The repartition acts once, when its source range is compiled: edits
+to the file from the previous checkpoint's compacted groups and from pending
+source commits move into the destination group in their original order. They
+keep their older provenance, and the same-base compilation must still equal the
+reviewed tree. Afterward the trailer stays in the group's provenance.
+
 When upstream adopts a fix exactly, replay can reconcile its now-empty delta.
 A repair agent may adapt a different upstream implementation after checking the
 intended behavior and focused validation. A change to deliberately chosen behavior
