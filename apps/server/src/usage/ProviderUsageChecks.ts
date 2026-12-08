@@ -21,7 +21,9 @@ import * as Ref from "effect/Ref";
 import { isNativeQuotaRefreshTarget } from "@t3tools/shared/usageLimits";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as PeerUsageExchange from "./PeerUsageExchange.ts";
 import * as ProviderUsageCache from "./ProviderUsageCache.ts";
+import { shareableUsageAccount } from "./peerUsageObservation.ts";
 import {
   applicableUsageWindows,
   assessUsage,
@@ -136,6 +138,9 @@ function runAccount(provider: ServerProvider | undefined): QuotaRunAccount | und
   return accountKey ? { instanceId: provider.instanceId, accountKey } : undefined;
 }
 
+const probeKey = (provider: ServerProvider, localLimits: ServerProviderUsageLimits | undefined) =>
+  localLimits?.accountKey ?? runAccount(provider)?.accountKey ?? `instance:${provider.instanceId}`;
+
 export class ProviderUsageChecks extends Context.Service<
   ProviderUsageChecks,
   {
@@ -157,6 +162,7 @@ export class ProviderUsageChecks extends Context.Service<
 const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const cache = yield* ProviderUsageCache.ProviderUsageCache;
+  const peers = yield* PeerUsageExchange.PeerUsageExchange;
   const scope = yield* Effect.scope;
   const attempts = yield* Ref.make(new Map<string, ProbeState>());
   const blocked = yield* Ref.make(new Map<string, QuotaExhaustion>());
@@ -285,6 +291,28 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const synchronize = Effect.fn("ProviderUsageCheck.synchronize")(function* (
+    provider: ServerProvider,
+    key: string,
+  ) {
+    const account = shareableUsageAccount(provider);
+    if (account && !(yield* Ref.get(attempts)).get(key)?.pending) {
+      yield* peers.synchronize(account);
+    }
+    return yield* cache.read(provider.instanceId);
+  });
+
+  const canFetch = Effect.fn("ProviderUsageCheck.canFetch")(function* (
+    key: string,
+    localLimits: ServerProviderUsageLimits | undefined,
+    now: number,
+  ) {
+    return (
+      now >= (yield* cooldownAt(key, localLimits)) ||
+      (yield* Ref.get(attempts)).get(key)?.pending !== undefined
+    );
+  });
+
   const cached = Effect.fn("ProviderUsageCheck.cached")(function* (instanceId: ProviderInstanceId) {
     const reading = yield* cache.read(instanceId);
     if (!reading) return undefined;
@@ -336,24 +364,41 @@ const make = Effect.gen(function* () {
       return { ...emptyAnswer("modelRequired"), instanceId: provider.instanceId };
     }
     let now = yield* Clock.currentTimeMillis;
-    const reset = model && modelReset(provider, state?.limits, model, now, yield* Ref.get(blocked));
-    if (model && reset) return exhaustedAnswer(provider.instanceId, model, reset);
-    const key =
-      state?.limits?.accountKey ??
-      runAccount(provider)?.accountKey ??
-      `instance:${provider.instanceId}`;
-    let result = assessUsage(
-      provider,
-      state?.limits,
-      model ?? null,
-      input.minimumRemainingPercent,
-      pace,
-      now,
-    );
-    const cooldown = yield* cooldownAt(key, state?.limits);
+    const runExhaustion = Effect.fnUntraced(function* (
+      target: ServerProvider,
+      limits: ServerProviderUsageLimits | undefined,
+      time: number,
+    ) {
+      if (!model) return undefined;
+      const reset = modelReset(target, limits, model, time, yield* Ref.get(blocked));
+      return reset ? exhaustedAnswer(target.instanceId, model, reset) : undefined;
+    });
+    const assess = (
+      target: ServerProvider,
+      limits: ServerProviderUsageLimits | undefined,
+      time: number,
+    ) => assessUsage(target, limits, model ?? null, input.minimumRemainingPercent, pace, time);
+    const exhausted = yield* runExhaustion(state?.provider ?? provider, state?.limits, now);
+    if (exhausted) return exhausted;
+    let key = probeKey(provider, state?.localLimits);
+    let result = assess(provider, state?.limits, now);
     if (
       (!result || result.answer === "unknown") &&
-      (now >= cooldown || (yield* Ref.get(attempts)).get(key)?.pending)
+      (yield* canFetch(key, state?.localLimits, now))
+    ) {
+      state = yield* synchronize(state?.provider ?? provider, key);
+      now = yield* Clock.currentTimeMillis;
+      if (!state || !isNativeQuotaRefreshTarget(state.provider)) {
+        return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
+      }
+      const exhausted = yield* runExhaustion(state.provider, state.limits, now);
+      if (exhausted) return exhausted;
+      key = probeKey(state.provider, state.localLimits);
+      result = assess(state.provider, state.limits, now);
+    }
+    if (
+      (!result || result.answer === "unknown") &&
+      (yield* canFetch(key, state?.localLimits, now))
     ) {
       yield* fetch(key, provider.instanceId, now);
       state = yield* cache.read(provider.instanceId);
@@ -361,24 +406,16 @@ const make = Effect.gen(function* () {
       if (!state || !isNativeQuotaRefreshTarget(state.provider)) {
         return { ...emptyAnswer("unavailable"), instanceId: provider.instanceId };
       }
-      const updatedReset =
-        model && modelReset(state.provider, state.limits, model, now, yield* Ref.get(blocked));
-      if (model && updatedReset) return exhaustedAnswer(provider.instanceId, model, updatedReset);
-      const refreshedKey = state.limits?.accountKey;
+      const exhausted = yield* runExhaustion(state.provider, state.limits, now);
+      if (exhausted) return exhausted;
+      const refreshedKey = state.localLimits?.accountKey;
       if (refreshedKey && refreshedKey !== key) {
         yield* Ref.update(attempts, (previous) => {
           if (previous.has(refreshedKey)) return previous;
           return new Map(previous).set(refreshedKey, { attemptedAt: now });
         });
       }
-      result = assessUsage(
-        state.provider,
-        state.limits,
-        model ?? null,
-        input.minimumRemainingPercent,
-        pace,
-        now,
-      );
+      result = assess(state.provider, state.limits, now);
     }
     return {
       answer: result?.answer ?? "unknown",
@@ -395,7 +432,9 @@ const make = Effect.gen(function* () {
       resetsAt: result?.window.resetsAt ?? null,
       boundUsedPercent: result?.bound ?? null,
       checkedAt: result?.window.checkedAt ?? null,
-      nextFetchAt: isoOrNull(Math.max(result?.dueAt ?? now, yield* cooldownAt(key, state?.limits))),
+      nextFetchAt: isoOrNull(
+        Math.max(result?.dueAt ?? now, yield* cooldownAt(key, state?.localLimits)),
+      ),
     } satisfies UsageCheckResult;
   });
 
@@ -404,17 +443,21 @@ const make = Effect.gen(function* () {
   ) {
     const state = yield* cache.read(instanceId);
     if (!state || !isNativeQuotaRefreshTarget(state.provider)) return;
+    const dueKey = Effect.fnUntraced(function* (reading: typeof state, now: number) {
+      const key = probeKey(reading.provider, reading.localLimits);
+      return (yield* Ref.get(attempts)).get(key)?.pending ||
+        (now >= nextQuotaDisplayRead(reading.limits, now) &&
+          (yield* canFetch(key, reading.localLimits, now)))
+        ? key
+        : undefined;
+    });
+    const initialKey = yield* dueKey(state, yield* Clock.currentTimeMillis);
+    if (!initialKey) return;
+    const shared = yield* synchronize(state.provider, initialKey);
+    if (!shared || !isNativeQuotaRefreshTarget(shared.provider)) return;
     const now = yield* Clock.currentTimeMillis;
-    const key =
-      state.limits?.accountKey ??
-      runAccount(state.provider)?.accountKey ??
-      `instance:${instanceId}`;
-    const due = Math.max(
-      nextQuotaDisplayRead(state.limits, now),
-      yield* cooldownAt(key, state.limits),
-    );
-    if (now >= due || (yield* Ref.get(attempts)).get(key)?.pending)
-      yield* fetch(key, instanceId, now);
+    const key = yield* dueKey(shared, now);
+    if (key) yield* fetch(key, instanceId, now);
   });
 
   return ProviderUsageChecks.of({ cached, check, refresh, bindRun });

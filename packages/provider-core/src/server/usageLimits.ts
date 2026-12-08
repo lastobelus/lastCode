@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import {
   preserveUsageWindowReset,
   reconcileUsageProbe,
+  retainLocalUsageProbe,
   windowObservedAt,
 } from "./usageLimitObservations.ts";
 
@@ -104,23 +105,26 @@ export function applyUsageLimitsUpdate(input: {
   const failure =
     previous?.lastProbeFailedAt ??
     (previous?.unavailable?.reason === "probeFailed" ? previous.checkedAt : undefined);
-  return {
-    ...makeUsageLimits({
-      checkedAt:
-        previous && Date.parse(previous.checkedAt) > Date.parse(input.checkedAt)
-          ? previous.checkedAt
-          : input.checkedAt,
-      windows: merged.values(),
-    }),
-    ...(previous && !previous.unavailable
-      ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
-      : {}),
-    ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
-    ...(failure ? { lastProbeFailedAt: failure } : {}),
-    ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
-    ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
-    ...(unavailable !== undefined ? { unavailable } : {}),
-  };
+  return retainLocalUsageProbe(
+    {
+      ...makeUsageLimits({
+        checkedAt:
+          previous && Date.parse(previous.checkedAt) > Date.parse(input.checkedAt)
+            ? previous.checkedAt
+            : input.checkedAt,
+        windows: merged.values(),
+      }),
+      ...(previous && !previous.unavailable
+        ? { lastFullCheckedAt: previous.lastFullCheckedAt ?? previous.checkedAt }
+        : {}),
+      ...(previous?.accountKey ? { accountKey: previous.accountKey } : {}),
+      ...(failure ? { lastProbeFailedAt: failure } : {}),
+      ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
+      ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+      ...(unavailable !== undefined ? { unavailable } : {}),
+    },
+    previous,
+  );
 }
 
 function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageWindow): boolean {
@@ -159,7 +163,7 @@ export function resolveUsageLimitsAfterProbe(input: {
     ) {
       return published;
     }
-    return { ...published, lastProbeFailedAt: probed.checkedAt };
+    return retainLocalUsageProbe({ ...published, lastProbeFailedAt: probed.checkedAt }, published);
   }
   if (
     published &&

@@ -1,19 +1,32 @@
-import type {
-  ProviderInstanceId,
-  ServerProvider,
-  ServerProviderUsageLimits,
+import {
+  PEER_USAGE_VERSION,
+  type PeerUsageAccount,
+  type PeerUsageObservation,
+  type PeerUsageReading,
+  type ProviderInstanceId,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
 import {
   mergeAccountUsageWindows,
   usageAccountKey,
 } from "@t3tools/provider-core/server/usageLimitObservations";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import {
+  fullUsageTime,
+  localPeerObservation,
+  peerUsageLimits,
+  sameUsageAccount,
+  shareableUsageAccount,
+} from "./peerUsageObservation.ts";
 
 function hasNativeUsage(provider: ServerProvider): boolean {
   return (
@@ -87,6 +100,34 @@ function displayLimits(
   };
 }
 
+function withPeerUsage(
+  provider: ServerProvider,
+  local: ServerProviderUsageLimits | undefined,
+  peers: ReadonlyMap<string, PeerUsageObservation>,
+): ServerProviderUsageLimits | undefined {
+  const account = shareableUsageAccount(provider);
+  if (!account) return local;
+  const peer = peers.get(account.accountKey);
+  const matchingLocal = local?.accountKey === account.accountKey ? local : undefined;
+  if (
+    !peer ||
+    !sameUsageAccount(account, peer.account) ||
+    Date.parse(peer.checkedAt) <= fullUsageTime(matchingLocal)
+  ) {
+    return local;
+  }
+  const shared = peerUsageLimits(peer);
+  const merged = matchingLocal ? mergeAccountUsageWindows(shared, matchingLocal) : shared;
+  return {
+    ...merged,
+    ...(matchingLocal?.resetCredits ? { resetCredits: matchingLocal.resetCredits } : {}),
+    ...(matchingLocal?.zeroSpendCap ? { zeroSpendCap: true } : {}),
+    ...(local?.lastProbeFailedAt && Date.parse(local.lastProbeFailedAt) > Date.parse(peer.checkedAt)
+      ? { lastProbeFailedAt: local.lastProbeFailedAt }
+      : {}),
+  };
+}
+
 export class ProviderUsageCache extends Context.Service<
   ProviderUsageCache,
   {
@@ -94,18 +135,25 @@ export class ProviderUsageCache extends Context.Service<
       | {
           readonly provider: ServerProvider;
           readonly limits: ServerProviderUsageLimits | undefined;
+          /** A peer's probe does not start this server's provider cooldown. */
+          readonly localLimits: ServerProviderUsageLimits | undefined;
         }
       | undefined
     >;
     readonly project: (
       providers: ReadonlyArray<ServerProvider>,
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
+    readonly streamChanges: Stream.Stream<ReadonlyArray<ServerProvider>>;
+    readonly readForPeer: (account: PeerUsageAccount) => Effect.Effect<PeerUsageReading | null>;
+    readonly receive: (observation: PeerUsageObservation) => Effect.Effect<void>;
   }
 >()("t3/usage/ProviderUsageCache") {}
 
 const make = Effect.gen(function* () {
   const registry = yield* ProviderRegistry.ProviderRegistry;
   const accounts = yield* Ref.make<ReadonlyMap<string, ServerProviderUsageLimits>>(new Map());
+  const peers = yield* Ref.make<ReadonlyMap<string, PeerUsageObservation>>(new Map());
+  const sharedChanges = yield* PubSub.sliding<void>(1);
   const ingest = (providers: ReadonlyArray<ServerProvider>) =>
     Ref.update(accounts, (previous) => observeAccounts(previous, providers));
   yield* registry.streamChanges.pipe(
@@ -119,8 +167,9 @@ const make = Effect.gen(function* () {
     const cached = yield* Ref.updateAndGet(accounts, (previous) =>
       observeAccounts(previous, providers),
     );
+    const shared = yield* Ref.get(peers);
     return providers.map((provider) => {
-      const usageLimits = displayLimits(provider, cached);
+      const usageLimits = withPeerUsage(provider, displayLimits(provider, cached), shared);
       return usageLimits === provider.usageLimits ? provider : { ...provider, usageLimits };
     });
   });
@@ -131,9 +180,64 @@ const make = Effect.gen(function* () {
     const cached = yield* Ref.updateAndGet(accounts, (previous) =>
       observeAccounts(previous, providers),
     );
-    return { provider, limits: displayLimits(provider, cached) };
+    const localLimits = displayLimits(provider, cached);
+    return {
+      provider,
+      localLimits,
+      limits: withPeerUsage(provider, localLimits, yield* Ref.get(peers)),
+    };
   });
-  return ProviderUsageCache.of({ read, project });
+  const readForPeer = Effect.fn("ProviderUsageCache.readForPeer")(function* (
+    account: PeerUsageAccount,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const providers = yield* registry.getProviders;
+    let matched = false;
+    let newest: PeerUsageObservation | null = null;
+    for (const provider of providers) {
+      const local = shareableUsageAccount(provider);
+      if (!local || !sameUsageAccount(account, local)) continue;
+      matched = true;
+      const observation = localPeerObservation(provider, now);
+      if (
+        observation &&
+        (!newest || Date.parse(observation.checkedAt) > Date.parse(newest.checkedAt))
+      ) {
+        newest = observation;
+      }
+    }
+    return matched
+      ? ({ version: PEER_USAGE_VERSION, account, observation: newest } satisfies PeerUsageReading)
+      : null;
+  });
+  const receive = Effect.fn("ProviderUsageCache.receive")(function* (
+    observation: PeerUsageObservation,
+  ) {
+    const observedAt = Date.parse(observation.checkedAt);
+    if (!Number.isFinite(observedAt) || observedAt > (yield* Clock.currentTimeMillis)) return;
+    const { account } = observation;
+    const providers = yield* registry.getProviders;
+    const eligible = providers.some((provider) => {
+      const local = shareableUsageAccount(provider);
+      return local !== undefined && sameUsageAccount(local, account);
+    });
+    if (!eligible) return;
+    const cached = yield* Ref.updateAndGet(accounts, (previous) =>
+      observeAccounts(previous, providers),
+    );
+    if (observedAt <= fullUsageTime(cached.get(account.accountKey))) return;
+    const changed = yield* Ref.modify(peers, (previous) => {
+      const last = previous.get(account.accountKey);
+      if (last && observedAt <= Date.parse(last.checkedAt)) return [false, previous] as const;
+      return [true, new Map(previous).set(account.accountKey, observation)] as const;
+    });
+    if (changed) yield* PubSub.publish(sharedChanges, undefined);
+  });
+  const streamChanges = Stream.merge(
+    registry.streamChanges,
+    Stream.fromPubSub(sharedChanges).pipe(Stream.mapEffect(() => registry.getProviders)),
+  );
+  return ProviderUsageCache.of({ read, project, readForPeer, receive, streamChanges });
 });
 
 export const layer = Layer.effect(ProviderUsageCache, make);

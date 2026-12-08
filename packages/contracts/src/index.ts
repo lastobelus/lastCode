@@ -59,6 +59,7 @@ export * from "./applicationEvent.ts";
 export * from "./lastcodeQueueWait.ts";
 export * from "./orchestratorMcp.ts";
 export * from "./peerLink.ts";
+export * from "./peerUsage.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadPullRequest.ts";
 export * from "./threadSearch.ts";

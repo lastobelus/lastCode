@@ -14,8 +14,13 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
+import * as PeerUsageExchange from "./PeerUsageExchange.ts";
 import * as ProviderUsageCache from "./ProviderUsageCache.ts";
 import * as ProviderUsageChecks from "./ProviderUsageChecks.ts";
+
+const withoutPeers = Layer.succeed(PeerUsageExchange.PeerUsageExchange, {
+  synchronize: () => Effect.void,
+});
 
 const checkedAt = "2026-11-15T10:00:00.000Z";
 const resetsAt = "2026-11-15T15:00:00.000Z";
@@ -83,6 +88,7 @@ describe("provider usage checks", () => {
         ProviderUsageChecks.layer.pipe(
           Layer.provide(ProviderUsageCache.layer),
           Layer.provide(registry),
+          Layer.provide(withoutPeers),
         ),
       ),
     );
@@ -178,6 +184,7 @@ describe("provider usage checks", () => {
           ProviderUsageChecks.layer.pipe(
             Layer.provide(ProviderUsageCache.layer),
             Layer.provide(registry),
+            Layer.provide(withoutPeers),
           ),
         ),
       );
@@ -232,6 +239,7 @@ describe("provider usage checks", () => {
       const layers = ProviderUsageChecks.layer.pipe(
         Layer.provide(ProviderUsageCache.layer),
         Layer.provide(registry),
+        Layer.provide(withoutPeers),
       );
       yield* Effect.gen(function* () {
         const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
