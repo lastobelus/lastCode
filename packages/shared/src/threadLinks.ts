@@ -85,9 +85,21 @@ const THREAD_LINK_OUTSIDE_CODE = new RegExp(
   "gm",
 );
 
-function isRuleOrSetextUnderline(text: string, indent: number, allowsSetext: boolean): boolean {
+function breaksSpanAsRuleOrUnderline(
+  content: string,
+  containerIndent: number,
+  depth: number,
+  paragraphDepth: number | undefined,
+): boolean {
+  const text = content.trimStart();
+  const indent = content.slice(0, content.length - text.length).replace(/\t/g, "    ").length;
+  const lazy = indent < containerIndent || depth < (paragraphDepth ?? 0);
+  const effectiveIndent = lazy ? indent : indent - containerIndent;
+  // A lazy continuation cannot start a setext underline.
+  const allowsSetext = paragraphDepth !== undefined && !lazy;
   return (
-    indent <= 3 && (THEMATIC_BREAK.test(text) || (allowsSetext && SETEXT_UNDERLINE.test(text)))
+    effectiveIndent <= 3 &&
+    (THEMATIC_BREAK.test(text) || (allowsSetext && SETEXT_UNDERLINE.test(text)))
   );
 }
 
@@ -136,14 +148,9 @@ function codeSpanLines(markdown: string) {
       if (line[offset] === " " || line[offset] === "\t") offset++;
     }
     const content = line.slice(offset);
-    const text = content.trimStart();
-    const indent = content.slice(0, content.length - text.length).replace(/\t/g, "    ").length;
-    const containerIndent = hasList ? 0 : (listIndents[depth] ?? 0);
-    const lazy = indent < containerIndent || depth < (paragraphDepth ?? 0);
-    const effectiveIndent = lazy ? indent : indent - containerIndent;
-    // A lazy continuation cannot start a setext underline.
-    const allowsSetext = paragraphDepth !== undefined && !lazy;
-    const breaksSpan = !hasList && isRuleOrSetextUnderline(text, effectiveIndent, allowsSetext);
+    const breaksSpan =
+      !hasList &&
+      breaksSpanAsRuleOrUnderline(content, listIndents[depth] ?? 0, depth, paragraphDepth);
     const endsParagraph =
       breaksSpan ||
       /^(?:[ \t\r]*$|[ \t]*#{1,6}(?:[ \t]|$)|[ \t]*`{3,}[^`]*$|[ \t]*~{3,})/.test(content);
