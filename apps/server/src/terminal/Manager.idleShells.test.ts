@@ -61,6 +61,19 @@ const settlementTerminals = [
   },
 ];
 
+const foregroundGroupSettlementScenarios = [
+  { label: "idle prompt", platform: "linux", foregroundProcessGroup: 9000, killed: true },
+  { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: false },
+  {
+    label: "unknown foreground group",
+    platform: "linux",
+    foregroundProcessGroup: null,
+    killed: false,
+  },
+  { label: "idle prompt", platform: "darwin", foregroundProcessGroup: 9000, killed: true },
+  { label: "foreground job", platform: "darwin", foregroundProcessGroup: 100, killed: false },
+] as const;
+
 terminalManagerTests("TerminalManager thread settlement", (it) => {
   it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
@@ -125,18 +138,7 @@ terminalManagerTests("TerminalManager thread settlement", (it) => {
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each([
-    { label: "idle prompt", platform: "linux", foregroundProcessGroup: 9000, killed: true },
-    { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: false },
-    {
-      label: "unknown foreground group",
-      platform: "linux",
-      foregroundProcessGroup: null,
-      killed: false,
-    },
-    { label: "idle prompt", platform: "darwin", foregroundProcessGroup: 9000, killed: true },
-    { label: "foreground job", platform: "darwin", foregroundProcessGroup: 100, killed: false },
-  ] as const)(
+  it.effect.each(foregroundGroupSettlementScenarios)(
     "settles a shell with a childless shell-named child by its foreground group: $label ($platform)",
     ({ platform, foregroundProcessGroup, killed }) =>
       Effect.gen(function* () {
