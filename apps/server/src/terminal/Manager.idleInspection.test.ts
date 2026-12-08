@@ -536,6 +536,58 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
   );
 });
 
+const startObservedProjectSetup = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  baseDir: string,
+  written: Deferred.Deferred<void>,
+) {
+  const runner = yield* ProjectSetupScriptRunner.make.pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(
+          TerminalManager.TerminalManager,
+          TerminalManager.TerminalManager.of({
+            ...manager,
+            write: (input) =>
+              manager.write(input).pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
+          }),
+        ),
+        WorkspaceAcquisitionTestkit.layer,
+        Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
+          admit: (_kind, effect) => effect,
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
+        }),
+        ServerSettings.layerTest(),
+      ),
+    ),
+  );
+  const result = yield* runner.runForThread({
+    threadId: "thread-1",
+    worktreePath: baseDir,
+    project: {
+      id: ProjectId.make("project-setup"),
+      workspaceRoot: baseDir,
+      scripts: [
+        {
+          id: "setup",
+          name: "Setup",
+          command: "echo setup-ready",
+          icon: "play",
+          runOnWorktreeCreate: true,
+        },
+      ],
+    },
+    observeCompletion: {},
+  });
+  if (result.status !== "started" || !result.completion) {
+    return yield* Effect.die("setup did not start an observed run");
+  }
+  return result.completion;
+});
+
 terminalManagerTests("TerminalManager idle cleanup", (it) => {
   it.effect("batches idle checks while excluding managed preview terminals", () =>
     Effect.gen(function* () {
@@ -642,52 +694,7 @@ terminalManagerTests("TerminalManager idle cleanup", (it) => {
             : Effect.void,
         );
         yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-        const runner = yield* ProjectSetupScriptRunner.make.pipe(
-          Effect.provide(
-            Layer.mergeAll(
-              Layer.succeed(
-                TerminalManager.TerminalManager,
-                TerminalManager.TerminalManager.of({
-                  ...manager,
-                  write: (input) =>
-                    manager
-                      .write(input)
-                      .pipe(Effect.tap(() => Deferred.succeed(written, undefined))),
-                }),
-              ),
-              WorkspaceAcquisitionTestkit.layer,
-              Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
-                admit: (_kind, effect) => effect,
-              }),
-              Layer.mock(ProjectService.ProjectService)({}),
-              Layer.mock(ProjectionStore.ProjectionStoreV2)({
-                getThreadShell: () => Effect.succeed(null),
-              }),
-              ServerSettings.layerTest(),
-            ),
-          ),
-        );
-        const result = yield* runner.runForThread({
-          threadId: "thread-1",
-          worktreePath: baseDir,
-          project: {
-            id: ProjectId.make("project-setup"),
-            workspaceRoot: baseDir,
-            scripts: [
-              {
-                id: "setup",
-                name: "Setup",
-                command: "echo setup-ready",
-                icon: "play",
-                runOnWorktreeCreate: true,
-              },
-            ],
-          },
-          observeCompletion: {},
-        });
-        if (result.status !== "started" || !result.completion) {
-          return yield* Effect.die("setup did not start an observed run");
-        }
+        const completion = yield* startObservedProjectSetup(manager, baseDir, written);
         const shell = ptyAdapter.processes[0]!;
         shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
         shell.emitData(`${firstWrite}${lastWrite}`);
@@ -703,7 +710,7 @@ terminalManagerTests("TerminalManager idle cleanup", (it) => {
         duringCheck = endRedraw;
         shell.emitData(`\x1b[?2004l\r\n\r\n${sentinel}0\r\n`);
         shell.emitData(firstWrite);
-        const done = yield* result.completion.pipe(Effect.forkChild({ startImmediately: true }));
+        const done = yield* completion.pipe(Effect.forkChild({ startImmediately: true }));
         yield* TestClock.adjust("500 millis");
         yield* endRedraw;
         // Closing flushes history, which waits out its debounce; this stays inside the 1 s prompt wait.
