@@ -1,4 +1,4 @@
-import { DEFAULT_TERMINAL_ID } from "@t3tools/contracts";
+import { DEFAULT_TERMINAL_ID, type TerminalSummary } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -394,6 +394,17 @@ const simulateWrapperCapture = Effect.fnUntraced(function* ({
   };
 });
 
+const expectWrapperIdleCleanup = (
+  active: boolean,
+  before: ReadonlyArray<TerminalSummary>,
+  after: ReadonlyArray<TerminalSummary>,
+  killSignals: ReadonlyArray<string | undefined>,
+) => {
+  expect(after).toEqual(active ? before : []);
+  if (active) expect(killSignals).toEqual([]);
+  else expect(killSignals).toContain("SIGTERM");
+};
+
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(
     withSnapshotSources([
@@ -534,9 +545,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
             ...(active && observedName ? { label: observedName } : {}),
           }),
         ]);
-        expect(metadataAfterCleanup).toEqual(active ? metadataBeforeCleanup : []);
-        if (active) expect(killSignals).toEqual([]);
-        else expect(killSignals).toContain("SIGTERM");
+        expectWrapperIdleCleanup(active, metadataBeforeCleanup, metadataAfterCleanup, killSignals);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -647,9 +656,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
             ...(active ? { label: nextName } : {}),
           }),
         ]);
-        expect(metadataAfterCleanup).toEqual(active ? metadata : []);
-        if (active) expect(killSignals).toEqual([]);
-        else expect(killSignals).toContain("SIGTERM");
+        expectWrapperIdleCleanup(active, metadata, metadataAfterCleanup, killSignals);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
