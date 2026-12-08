@@ -486,25 +486,22 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         const freshSnapshot = yield* makeSnapshotLatch;
         const outputProcessed = yield* Deferred.make<void>();
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextStaleSnapshot = false;
-        let holdNextFreshSnapshot = false;
+        let pauseSnapshot: Effect.Effect<void> = Effect.void;
         let commandStarted = false;
         let snapshotCalls = 0;
         const processTable = Effect.gen(function* () {
           snapshotCalls += 1;
           const entries = [{ pid: 9000, ppid: 1, name: commandStarted ? "node" : "zsh" }];
-          if (holdNextStaleSnapshot) {
-            holdNextStaleSnapshot = false;
-            yield* staleSnapshot.hold;
-          } else if (holdNextFreshSnapshot) {
-            yield* freshSnapshot.hold;
-          }
+          yield* pauseSnapshot;
           return entries;
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "exec node\r" });
-        holdNextStaleSnapshot = true;
+        pauseSnapshot = Effect.suspend(() => {
+          pauseSnapshot = Effect.void;
+          return staleSnapshot.hold;
+        });
         yield* TestClock.adjust("60 seconds");
         yield* staleSnapshot.awaitStarted;
         const callsBeforeOutput = snapshotCalls;
@@ -512,7 +509,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         commandStarted = true;
         process.emitData("command started\n");
         yield* Deferred.await(outputProcessed);
-        holdNextFreshSnapshot = true;
+        pauseSnapshot = freshSnapshot.hold;
         const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust("100 millis");
         const freshStarted = yield* freshSnapshot.hasStarted;
