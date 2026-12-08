@@ -1684,6 +1684,7 @@ const LIVE_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running"]
 export function deriveThreadPendingBackgroundTasks(
   projection: ThreadStructure | null,
   shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null = null,
+  includeWhileActive = false,
 ) {
   // The shell tracks work outside the history window but suppresses the roster during a live run.
   if (shell !== null && shell.runtime?.activeRunId == null && shell.runtime?.status !== "queued") {
@@ -1706,6 +1707,7 @@ export function deriveThreadPendingBackgroundTasks(
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
   return derivePendingBackgroundWork({
+    includeWhileActive,
     latestRun,
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
