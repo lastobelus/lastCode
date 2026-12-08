@@ -28,6 +28,9 @@ import {
   readIdleInspectionMetadata,
 } from "./Manager.processes.testkit.ts";
 
+const snapshotSources = ["native", "fallback"] as const;
+const inspectionSources = [...snapshotSources, "custom"] as const;
+
 const makeInspectionGate = Effect.gen(function* () {
   const entered = yield* Deferred.make<void>();
   const released = yield* Deferred.make<void>();
@@ -55,7 +58,7 @@ const makeInspectionGate = Effect.gen(function* () {
 });
 
 const createIdleInspectionManager = (
-  source: "native" | "fallback" | "custom",
+  source: (typeof inspectionSources)[number],
   ptyAdapter: FakePtyAdapter,
   processTable: NonNullable<CreateManagerOptions["processTable"]>,
   pauseInspection: Effect.Effect<void>,
@@ -84,7 +87,7 @@ const openIdleTestTerminal = Effect.fnUntraced(function* (
 });
 
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
-  it.effect.each(["native", "fallback"] as const)(
+  it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
     (source) =>
       Effect.gen(function* () {
@@ -127,7 +130,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["native", "fallback", "custom"] as const)(
+  it.effect.each(inspectionSources)(
     "keeps newly active input after a same-thread %s idle inspection returns its stale result",
     (source) =>
       Effect.gen(function* () {
@@ -163,14 +166,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each([
-    { source: "native", replacement: "context-changing open" },
-    { source: "fallback", replacement: "context-changing open" },
-    { source: "custom", replacement: "context-changing open" },
-    { source: "native", replacement: "close and reopen" },
-    { source: "fallback", replacement: "close and reopen" },
-    { source: "custom", replacement: "close and reopen" },
-  ] as const)(
+  it.effect.each(
+    (["context-changing open", "close and reopen"] as const).flatMap((replacement) =>
+      inspectionSources.map((source) => ({ source, replacement })),
+    ),
+  )(
     "keeps the replacement PTY after $replacement during a same-thread $source idle inspection",
     ({ source, replacement }) =>
       Effect.gen(function* () {
@@ -226,14 +226,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each([
-    { source: "native", operation: "open" },
-    { source: "fallback", operation: "open" },
-    { source: "custom", operation: "open" },
-    { source: "native", operation: "attach" },
-    { source: "fallback", operation: "attach" },
-    { source: "custom", operation: "attach" },
-  ] as const)(
+  it.effect.each(
+    (["open", "attach"] as const).flatMap((operation) =>
+      inspectionSources.map((source) => ({ source, operation })),
+    ),
+  )(
     "keeps the existing PTY after active $operation during a same-thread $source idle inspection",
     ({ source, operation }) =>
       Effect.gen(function* () {
@@ -315,7 +312,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["native", "fallback", "custom"] as const)(
+  it.effect.each(inspectionSources)(
     "closes an idle PTY after passive observation and metadata reads during its %s inspection",
     (source) =>
       Effect.gen(function* () {
@@ -371,7 +368,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
 
 terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
   it.effect.each(
-    (["native", "fallback"] as const).flatMap((source) =>
+    snapshotSources.flatMap((source) =>
       (["quiet exec", "idle shell"] as const).map((state) => ({ source, state })),
     ),
   )(
@@ -449,7 +446,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(["native", "fallback"] as const)(
+  it.effect.each(snapshotSources)(
     "gives overlapping cleanup callers independent fresh %s snapshots after drained output invalidates a held poll",
     (source) =>
       Effect.gen(function* () {
