@@ -409,8 +409,33 @@ const simulateWrapperCapture = Effect.fnUntraced(function* ({
       failed: false,
     };
   });
+  const processTable = readSnapshot.pipe(
+    // Inject a failed native read through the process table's infallible type.
+    Effect.flatMap(({ entries, failed }) =>
+      failed ? Effect.fail("sidecar unavailable" as never) : Effect.succeed(entries),
+    ),
+  );
+  const processRunner: ProcessRunner.ProcessRunner["Service"] = {
+    run: (input) =>
+      readSnapshot.pipe(
+        Effect.map(({ entries, failed }) => {
+          expect(input.args).toEqual(["-eo", "pid=,ppid=,comm="]);
+          return {
+            stdout: entries.map(({ pid, ppid, name }) => `${pid} ${ppid} ${name}`).join("\n"),
+            stderr: "",
+            code: ChildProcessSpawner.ExitCode(failed ? 1 : 0),
+            timedOut: false,
+            stdoutTruncated: false,
+            stderrTruncated: false,
+            stdoutInvalidUtf8: false,
+            stderrInvalidUtf8: false,
+          };
+        }),
+      ),
+  };
   return {
-    readSnapshot,
+    processTable,
+    processRunner,
     captureEntered,
     releaseCapture,
     recoveredPollCompleted,
@@ -507,7 +532,8 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
     ({ source, capture, priorObservation, observedName, active }) =>
       Effect.gen(function* () {
         const {
-          readSnapshot,
+          processTable,
+          processRunner,
           captureEntered,
           releaseCapture,
           recoveredPollCompleted,
@@ -516,30 +542,6 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         } = yield* simulateWrapperCapture({ capture, priorObservation, observedName });
         const ptyAdapter = new FakePtyAdapter();
         let ownedProcessIds: ReadonlyArray<number> = [];
-        const processTable = readSnapshot.pipe(
-          // Inject a failed native read through the process table's infallible type.
-          Effect.flatMap(({ entries, failed }) =>
-            failed ? Effect.fail("sidecar unavailable" as never) : Effect.succeed(entries),
-          ),
-        );
-        const processRunner: ProcessRunner.ProcessRunner["Service"] = {
-          run: (input) =>
-            readSnapshot.pipe(
-              Effect.map(({ entries, failed }) => {
-                expect(input.args).toEqual(["-eo", "pid=,ppid=,comm="]);
-                return {
-                  stdout: entries.map(({ pid, ppid, name }) => `${pid} ${ppid} ${name}`).join("\n"),
-                  stderr: "",
-                  code: ChildProcessSpawner.ExitCode(failed ? 1 : 0),
-                  timedOut: false,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                  stdoutInvalidUtf8: false,
-                  stderrInvalidUtf8: false,
-                };
-              }),
-            ),
-        };
         const { manager } = yield* createManager(5, {
           ptyAdapter,
           shellResolver: () => "/opt/tools/my-shell",
