@@ -109,6 +109,37 @@ function isOutdentedListLine(line: string, indent: number, listIndent: number): 
   return indent < listIndent && line.trim().length > 0;
 }
 
+function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOpen: boolean) {
+  let offset = 0;
+  let depth = 0;
+  let hasList = false;
+  let listOffset = 0;
+  while (offset < line.length) {
+    LINE_PREFIX.lastIndex = offset;
+    const prefix = LINE_PREFIX.exec(line);
+    if (prefix === null) break;
+    const indent = prefix[1]!.replace(/\t/g, "    ").length;
+    let containerIndent = listIndents[depth] ?? 0;
+    if (listOffset === 0 && !paragraphOpen && isOutdentedListLine(line, indent, containerIndent)) {
+      listIndents.length = depth;
+      containerIndent = 0;
+    }
+    const continuedIndent = indent >= containerIndent ? containerIndent : 0;
+    if (prefix[2] === undefined || indent - continuedIndent > 3) break;
+    offset = LINE_PREFIX.lastIndex;
+    if (prefix[2] !== ">") {
+      listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
+      listIndents[depth] = listOffset;
+      hasList = true;
+      continue;
+    }
+    depth++;
+    listOffset = 0;
+    if (line[offset] === " " || line[offset] === "\t") offset++;
+  }
+  return { content: line.slice(offset), depth, hasList };
+}
+
 function codeSpanLines(markdown: string) {
   const lines: CodeSpanLine[] = [];
   const listIndents: number[] = [];
@@ -116,38 +147,11 @@ function codeSpanLines(markdown: string) {
   let start = 0;
   for (const rawLine of markdown.split(/(?<=\n)|(?<=\r)(?!\n)/u)) {
     const line = rawLine.replace(/[\r\n]+$/u, "");
-    let offset = 0;
-    let depth = 0;
-    let hasList = false;
-    let listOffset = 0;
-    while (offset < line.length) {
-      LINE_PREFIX.lastIndex = offset;
-      const prefix = LINE_PREFIX.exec(line);
-      if (prefix === null) break;
-      const indent = prefix[1]!.replace(/\t/g, "    ").length;
-      let containerIndent = listIndents[depth] ?? 0;
-      if (
-        listOffset === 0 &&
-        paragraphDepth === undefined &&
-        isOutdentedListLine(line, indent, containerIndent)
-      ) {
-        listIndents.length = depth;
-        containerIndent = 0;
-      }
-      const continuedIndent = indent >= containerIndent ? containerIndent : 0;
-      if (prefix[2] === undefined || indent - continuedIndent > 3) break;
-      offset = LINE_PREFIX.lastIndex;
-      if (prefix[2] !== ">") {
-        listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
-        listIndents[depth] = listOffset;
-        hasList = true;
-        continue;
-      }
-      depth++;
-      listOffset = 0;
-      if (line[offset] === " " || line[offset] === "\t") offset++;
-    }
-    const content = line.slice(offset);
+    const { content, depth, hasList } = readCodeSpanLinePrefix(
+      line,
+      listIndents,
+      paragraphDepth !== undefined,
+    );
     const breaksSpan =
       !hasList &&
       breaksSpanAsRuleOrUnderline(content, listIndents[depth] ?? 0, depth, paragraphDepth);
