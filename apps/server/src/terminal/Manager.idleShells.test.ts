@@ -297,6 +297,32 @@ const verifyCustomShellRootNames = Effect.fnUntraced(function* ({
   ]);
 });
 
+const matchingPrefixShellNames = ["custom-login-shell", "my-shell", "custom-login-sh"];
+
+const verifyMatchingPrefixOwnership = Effect.fnUntraced(function* (shellName: string) {
+  const ownedProcessIds = yield* Deferred.make<ReadonlyArray<number>>();
+  const { manager, ptyAdapter } = yield* createManager(5, {
+    shellResolver: () => `/opt/tools/${shellName}`,
+    // custom-login-shell-worker has the same 15-byte comm as the shell.
+    processTable: Effect.succeed([{ pid: 9000, ppid: 1, name: "custom-login-sh" }]),
+    registerTerminalProcesses: ({ processIds }) =>
+      processIds.length > 0
+        ? Deferred.succeed(ownedProcessIds, processIds).pipe(Effect.asVoid)
+        : Effect.void,
+  }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+  yield* manager.open(openInput());
+
+  expect(yield* Deferred.await(ownedProcessIds)).toEqual([9000]);
+  yield* manager.write({
+    threadId: "thread-1",
+    terminalId: DEFAULT_TERMINAL_ID,
+    data: "exec custom-login-shell-worker\r",
+  });
+  yield* manager.closeIdle({ threadId: "thread-1" });
+
+  expect(ptyAdapter.processes[0]?.killed).toBe(false);
+});
+
 terminalManagerTests("TerminalManager configured and fallback shell identity", (it) => {
   it.effect("uses the successful fallback shell identity when checking idle terminals", () =>
     Effect.gen(function* () {
@@ -351,32 +377,9 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
     verifyLinuxLoginShell,
   );
 
-  it.effect.each(["custom-login-shell", "my-shell", "custom-login-sh"])(
+  it.effect.each(matchingPrefixShellNames)(
     "retains a childless matching-prefix exec and ownership when configured shell is %s",
-    (shellName) =>
-      Effect.gen(function* () {
-        const ownedProcessIds = yield* Deferred.make<ReadonlyArray<number>>();
-        const { manager, ptyAdapter } = yield* createManager(5, {
-          shellResolver: () => `/opt/tools/${shellName}`,
-          // custom-login-shell-worker has the same 15-byte comm as the shell.
-          processTable: Effect.succeed([{ pid: 9000, ppid: 1, name: "custom-login-sh" }]),
-          registerTerminalProcesses: ({ processIds }) =>
-            processIds.length > 0
-              ? Deferred.succeed(ownedProcessIds, processIds).pipe(Effect.asVoid)
-              : Effect.void,
-        }).pipe(Effect.provide(layerWithHostPlatform("linux")));
-        yield* manager.open(openInput());
-
-        expect(yield* Deferred.await(ownedProcessIds)).toEqual([9000]);
-        yield* manager.write({
-          threadId: "thread-1",
-          terminalId: DEFAULT_TERMINAL_ID,
-          data: "exec custom-login-shell-worker\r",
-        });
-        yield* manager.closeIdle({ threadId: "thread-1" });
-
-        expect(ptyAdapter.processes[0]?.killed).toBe(false);
-      }),
+    verifyMatchingPrefixOwnership,
   );
 });
 
