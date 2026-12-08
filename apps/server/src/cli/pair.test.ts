@@ -22,7 +22,8 @@ import { FetchHttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
+import { CliError, Command } from "effect/cli";
+import type { QuitError } from "effect/Terminal";
 
 import { cli } from "../binCli.ts";
 import {
@@ -53,7 +54,20 @@ const baseState = {
   startedAt: "2026-06-20T00:00:00.000Z",
 } as const satisfies PersistedServerRuntimeState;
 
-const runCli = (args: ReadonlyArray<string>) => Command.runWith(cli, { version: "0.0.0" })(args);
+const runCommand: (
+  args: ReadonlyArray<string>,
+) => Effect.Effect<
+  void,
+  Exclude<Command.Error<typeof cli>, QuitError> | CliError.CliError,
+  NodeServices.NodeServices | NetService.NetService
+> = Command.runWith(cli, { version: "0.0.0" });
+const runCli = (
+  args: ReadonlyArray<string>,
+): Effect.Effect<
+  void,
+  Effect.Error<ReturnType<typeof runCommand>>,
+  NodeServices.NodeServices | NetService.NetService
+> => runCommand(args);
 
 const provideCliTestLayers = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.provide(effect, Layer.mergeAll(layerCliRuntime, TestConsole.layer));
