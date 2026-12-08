@@ -19,6 +19,11 @@ import {
   readIdleInspectionMetadata,
 } from "./Manager.processes.testkit.ts";
 
+const withSnapshotSources = <const Scenario extends object>(scenarios: ReadonlyArray<Scenario>) =>
+  (["native", "fallback"] as const).flatMap((source) =>
+    scenarios.map((scenario) => ({ source, ...scenario })),
+  );
+
 terminalManagerTests("TerminalManager thread settlement", (it) => {
   it.effect(
     "closes idle shells and opted-in actions on settlement without stopping other commands",
@@ -217,33 +222,29 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
   );
 
   it.effect.each(
-    (["native", "fallback"] as const).flatMap((source) =>
-      (
-        [
-          {
-            scenario: "truncated ASCII name",
-            shellName: "custom-login-shell",
-            startupName: "-custom-login-s",
-            commandName: "custom-login-s",
-            active: true,
-          },
-          {
-            scenario: "truncated UTF-8 name",
-            shellName: "custom-é-login-shell",
-            startupName: "-custom-é-logi",
-            commandName: "custom-é-logi",
-            active: true,
-          },
-          {
-            scenario: "full short name",
-            shellName: "zsh",
-            startupName: "-zsh",
-            commandName: "-zsh",
-            active: false,
-          },
-        ] as const
-      ).map((scenario) => ({ source, ...scenario })),
-    ),
+    withSnapshotSources([
+      {
+        scenario: "truncated ASCII name",
+        shellName: "custom-login-shell",
+        startupName: "-custom-login-s",
+        commandName: "custom-login-s",
+        active: true,
+      },
+      {
+        scenario: "truncated UTF-8 name",
+        shellName: "custom-é-login-shell",
+        startupName: "-custom-é-logi",
+        commandName: "custom-é-logi",
+        active: true,
+      },
+      {
+        scenario: "full short name",
+        shellName: "zsh",
+        startupName: "-zsh",
+        commandName: "-zsh",
+        active: false,
+      },
+    ]),
   )(
     "Linux login-shell $scenario stays safe through $source first input and cleanup",
     ({ source, shellName, startupName, commandName, active }) =>
@@ -395,54 +396,50 @@ const simulateWrapperCapture = Effect.fnUntraced(function* ({
 
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(
-    (["native", "fallback"] as const).flatMap((source) =>
-      (
-        [
-          {
-            scenario: "timeout after an idle startup observation",
-            capture: "timeout",
-            priorObservation: true,
-            observedName: "zsh",
-            active: false,
-          },
-          {
-            scenario: "error after an idle startup observation",
-            capture: "error",
-            priorObservation: true,
-            observedName: "zsh",
-            active: false,
-          },
-          {
-            scenario: "error before an exec matching the configured wrapper",
-            capture: "error",
-            priorObservation: true,
-            observedName: "my-shell",
-            active: true,
-          },
-          {
-            scenario: "error before an unobserved childless exec",
-            capture: "error",
-            priorObservation: false,
-            observedName: "node",
-            active: true,
-          },
-          {
-            scenario: "error before a later snapshot missing the root",
-            capture: "error",
-            priorObservation: false,
-            observedName: "",
-            active: true,
-          },
-          {
-            scenario: "missing root before an unobserved idle wrapper",
-            capture: "missing",
-            priorObservation: false,
-            observedName: "zsh",
-            active: true,
-          },
-        ] as const
-      ).map((scenario) => ({ source, ...scenario })),
-    ),
+    withSnapshotSources([
+      {
+        scenario: "timeout after an idle startup observation",
+        capture: "timeout",
+        priorObservation: true,
+        observedName: "zsh",
+        active: false,
+      },
+      {
+        scenario: "error after an idle startup observation",
+        capture: "error",
+        priorObservation: true,
+        observedName: "zsh",
+        active: false,
+      },
+      {
+        scenario: "error before an exec matching the configured wrapper",
+        capture: "error",
+        priorObservation: true,
+        observedName: "my-shell",
+        active: true,
+      },
+      {
+        scenario: "error before an unobserved childless exec",
+        capture: "error",
+        priorObservation: false,
+        observedName: "node",
+        active: true,
+      },
+      {
+        scenario: "error before a later snapshot missing the root",
+        capture: "error",
+        priorObservation: false,
+        observedName: "",
+        active: true,
+      },
+      {
+        scenario: "missing root before an unobserved idle wrapper",
+        capture: "missing",
+        priorObservation: false,
+        observedName: "zsh",
+        active: true,
+      },
+    ]),
   )(
     "uses only pre-input wrapper identity after $source capture $scenario",
     ({ source, capture, priorObservation, observedName, active }) =>
@@ -544,17 +541,15 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   );
 
   it.effect.each(
-    (["native", "fallback"] as const).flatMap((source) =>
-      [
-        { scenario: "complete idle shell", startupName: "zsh", nextName: "zsh", active: false },
-        {
-          scenario: "ambiguous truncated login shell",
-          startupName: "-custom-login-s",
-          nextName: "custom-login-s",
-          active: true,
-        },
-      ].map((scenario) => ({ source, ...scenario })),
-    ),
+    withSnapshotSources([
+      { scenario: "complete idle shell", startupName: "zsh", nextName: "zsh", active: false },
+      {
+        scenario: "ambiguous truncated login shell",
+        startupName: "-custom-login-s",
+        nextName: "custom-login-s",
+        active: true,
+      },
+    ]),
   )(
     "uses a late pre-input $source observation while the first writer queues: $scenario",
     ({ source, startupName, nextName, active }) =>
@@ -659,14 +654,13 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   );
 
   it.effect.each(
-    (["native", "fallback"] as const).flatMap((source) =>
+    withSnapshotSources(
       [
         { startupName: "my-shell", configuredName: "my-shell" },
         { startupName: "bash", configuredName: "my-shell" },
         { startupName: "bash", configuredName: "bash" },
       ].flatMap(({ startupName, configuredName }) =>
         ([true, false] as const).map((resolves) => ({
-          source,
           startupName,
           configuredName,
           resolves,
