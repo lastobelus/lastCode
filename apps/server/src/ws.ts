@@ -3299,6 +3299,11 @@ const layerCoreWsRpc = (
             ),
           ),
         ),
+        ServerWsRpcGroup.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.settleThreadLaunch, (input) =>
+          serverEnvironment.getEnvironmentId.pipe(
+            Effect.flatMap((environmentId) => threadLaunch.settleLaunch(input, environmentId)),
+          ),
+        ),
         ServerWsRpcGroup.toLayerHandler(ORCHESTRATION_V2_WS_METHODS.subscribeShell, (input) =>
           Stream.unwrap(subscribeOrchestrationV2Shell(input)),
         ),
