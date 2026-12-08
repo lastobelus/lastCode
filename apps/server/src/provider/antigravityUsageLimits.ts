@@ -23,6 +23,7 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import { usageAccountKey } from "@t3tools/provider-core/server/usageLimitObservations";
 
 import {
   antigravityUsageEnvironment,
@@ -60,6 +61,9 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
+const decodeSignInIdentity = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
+);
 
 const WINDOWS: Record<
   string,
@@ -190,7 +194,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      if (limits.unavailable) return limits;
+      const email = yield* fs.readFileString(usageTokenPath).pipe(
+        Effect.map(
+          (contents) => Option.getOrUndefined(decodeSignInIdentity(contents))?.id_token_email,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const accountKey = email && usageAccountKey(`antigravity:${input.authMethod}`, { email });
+      return accountKey ? { ...limits, accountKey } : limits;
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,

@@ -6520,7 +6520,7 @@ export interface ClaudeAdapterV2Options {
   readonly idAllocator: IdAllocator.IdAllocatorV2["Service"];
   readonly queryRunner: ClaudeAgentSdkQueryRunnerShape;
   readonly scopedLimitNames?: Ref.Ref<ClaudeScopedLimitNames>;
-  readonly onUsageLimits?: ManagedServerProvider["applyUsageLimits"];
+  readonly onUsageLimits?: Effect.Effect<ManagedServerProvider["applyUsageLimits"] | undefined>;
   /**
    * Called with the requested cwd on a process's first init message, after its synchronous
    * SessionStart hooks have run, so cwd-keyed workspace scans can be refreshed.
@@ -6815,6 +6815,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     }),
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
+        const reportUsageLimits = yield* adapterOptions.onUsageLimits ?? Effect.undefined;
         const backgroundWaitEnabled = yield* claudeBackgroundWaitForNewSession(
           (yield* mcpSessions.read(input.threadId))?.capabilities,
           readBackgroundWait,
@@ -12904,10 +12905,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : { overageIncluded: undefined };
             const update = claudeRateLimitEventToUpdate(rateLimitInfo, names);
             const now = yield* DateTime.now;
-            if (update && adapterOptions.onUsageLimits) {
-              yield* adapterOptions.onUsageLimits({
+            if (update && reportUsageLimits) {
+              yield* reportUsageLimits({
                 ...update,
                 checkedAt: DateTime.formatIso(now),
+                measured: true,
               });
             }
             const context = yield* Ref.get(activeTurn);
