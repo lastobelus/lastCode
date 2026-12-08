@@ -15,6 +15,7 @@ import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import {
   FakePtyAdapter,
+  type FakePtyProcess,
   type CreateManagerOptions,
   openInput,
   createManager,
@@ -57,6 +58,20 @@ const makeInspectionGate = Effect.gen(function* () {
   };
 });
 
+const snapshotPtyProcessTable = Effect.fnUntraced(function* (
+  ptyAdapter: FakePtyAdapter,
+  pauseInspection: Effect.Effect<void>,
+  processName: (process: FakePtyProcess) => string,
+) {
+  const entries = ptyAdapter.processes.map((process) => ({
+    pid: process.pid,
+    ppid: 1,
+    name: processName(process),
+  }));
+  yield* pauseInspection;
+  return entries;
+});
+
 const createIdleInspectionManager = (
   source: (typeof inspectionSources)[number],
   ptyAdapter: FakePtyAdapter,
@@ -93,15 +108,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        const processTable = Effect.gen(function* () {
-          const entries = ptyAdapter.processes.map((process) => ({
-            pid: process.pid,
-            ppid: 1,
-            name: process.writes.includes("exec node\r") ? "node" : "zsh",
-          }));
-          yield* inspection.pauseIfArmed;
-          return entries;
-        });
+        const processTable = snapshotPtyProcessTable(
+          ptyAdapter,
+          inspection.pauseIfArmed,
+          (process) => (process.writes.includes("exec node\r") ? "node" : "zsh"),
+        );
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         const closing = yield* inspection.startPausedCleanup(manager, terminal);
@@ -136,15 +147,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        const processTable = Effect.gen(function* () {
-          const entries = ptyAdapter.processes.map((process) => ({
-            pid: process.pid,
-            ppid: 1,
-            name: process.writes.includes("exec node\r") ? "node" : "zsh",
-          }));
-          yield* inspection.pauseIfArmed;
-          return entries;
-        });
+        const processTable = snapshotPtyProcessTable(
+          ptyAdapter,
+          inspection.pauseIfArmed,
+          (process) => (process.writes.includes("exec node\r") ? "node" : "zsh"),
+        );
         const { manager } = yield* createIdleInspectionManager(
           source,
           ptyAdapter,
@@ -176,15 +183,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        const processTable = Effect.gen(function* () {
-          const entries = ptyAdapter.processes.map((process) => ({
-            pid: process.pid,
-            ppid: 1,
-            name: "zsh",
-          }));
-          yield* inspection.pauseIfArmed;
-          return entries;
-        });
+        const processTable = snapshotPtyProcessTable(
+          ptyAdapter,
+          inspection.pauseIfArmed,
+          () => "zsh",
+        );
         const fs = yield* FileSystem.FileSystem;
         const cwdStat = yield* fs.stat(process.cwd());
         // Replacement should suspend only on the held inspection, rather
