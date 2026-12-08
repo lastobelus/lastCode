@@ -113,6 +113,15 @@ const openIdleTestTerminal = Effect.fnUntraced(function* (
   return { terminal, process };
 });
 
+const fileSystemWithCachedCwdStat = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const cwdStat = yield* fs.stat(process.cwd());
+  return {
+    ...fs,
+    stat: (path: string) => (path === process.cwd() ? Effect.succeed(cwdStat) : fs.stat(path)),
+  };
+});
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -200,14 +209,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           inspection.pauseIfArmed,
           () => "zsh",
         );
-        const fs = yield* FileSystem.FileSystem;
-        const cwdStat = yield* fs.stat(process.cwd());
+        const fs = yield* fileSystemWithCachedCwdStat;
         // Replacement should suspend only on the held inspection, rather
         // than real filesystem promises outside TestClock's scheduler.
         const replacementFileSystem = {
           ...fs,
-          stat: (path: string) =>
-            path === process.cwd() ? Effect.succeed(cwdStat) : fs.stat(path),
           exists: () => Effect.succeed(false),
           remove: () => Effect.void,
           writeFileString: () => Effect.void,
@@ -254,13 +260,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const processTable = inspection.pauseIfArmed.pipe(
           Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
         );
-        const fs = yield* FileSystem.FileSystem;
-        const cwdStat = yield* fs.stat(process.cwd());
-        const activeOpenFileSystem = {
-          ...fs,
-          stat: (path: string) =>
-            path === process.cwd() ? Effect.succeed(cwdStat) : fs.stat(path),
-        };
+        const activeOpenFileSystem = yield* fileSystemWithCachedCwdStat;
         const { manager } = yield* createIdleInspectionManager(
           source,
           ptyAdapter,
