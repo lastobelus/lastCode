@@ -229,6 +229,53 @@ const checkActiveOpenOrAttach = Effect.fnUntraced(
   (effect) => effect.pipe(Effect.provide(TestClock.layer())),
 );
 
+const checkPassiveObservation = Effect.fnUntraced(
+  function* (source: (typeof inspectionSources)[number]) {
+    const inspection = yield* makeInspectionGate;
+    const { manager, ptyAdapter } = yield* createIdleInspectionManager(
+      source,
+      inspection.pauseIfArmed,
+      "fixed-shell",
+    );
+    const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
+    yield* manager.write({ ...terminal, data: "prepare\r" });
+    const closing = yield* inspection.startPausedCleanup(manager, terminal);
+    const observedEvents: TerminalAttachStreamEvent[] = [];
+    const observing = yield* manager
+      .observeStream(terminal, (event) =>
+        Effect.sync(() => {
+          observedEvents.push(event);
+        }),
+      )
+      .pipe(
+        Effect.flatMap((unsubscribe) => Effect.addFinalizer(() => Effect.sync(unsubscribe))),
+        Effect.result,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+    yield* TestClock.adjust("100 millis");
+    const metadataDuringInspection = yield* readIdleInspectionMetadata(manager);
+    yield* inspection.release;
+    yield* Fiber.join(observing);
+    yield* Fiber.join(closing);
+    yield* manager.waitForThreadShutdown(terminal.threadId);
+    const metadataAfterInspection = yield* readIdleInspectionMetadata(manager);
+    const killSignals = [...process.killSignals];
+    yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
+    expect(metadataDuringInspection).toEqual([
+      expect.objectContaining({ pid: process.pid, status: "running" }),
+    ]);
+    expect(observedEvents[0]).toEqual(
+      expect.objectContaining({
+        type: "snapshot",
+        snapshot: expect.objectContaining({ pid: process.pid }),
+      }),
+    );
+    expect(killSignals).toEqual(yield* expectedKillSignals("SIGTERM"));
+    expect(metadataAfterInspection).toEqual([]);
+  },
+  (effect) => effect.pipe(Effect.provide(TestClock.layer())),
+);
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -343,50 +390,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
 
   it.effect.each(inspectionSources)(
     "closes an idle PTY after passive observation and metadata reads during its %s inspection",
-    (source) =>
-      Effect.gen(function* () {
-        const inspection = yield* makeInspectionGate;
-        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
-          source,
-          inspection.pauseIfArmed,
-          "fixed-shell",
-        );
-        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
-        yield* manager.write({ ...terminal, data: "prepare\r" });
-        const closing = yield* inspection.startPausedCleanup(manager, terminal);
-        const observedEvents: TerminalAttachStreamEvent[] = [];
-        const observing = yield* manager
-          .observeStream(terminal, (event) =>
-            Effect.sync(() => {
-              observedEvents.push(event);
-            }),
-          )
-          .pipe(
-            Effect.flatMap((unsubscribe) => Effect.addFinalizer(() => Effect.sync(unsubscribe))),
-            Effect.result,
-            Effect.forkScoped({ startImmediately: true }),
-          );
-        yield* TestClock.adjust("100 millis");
-        const metadataDuringInspection = yield* readIdleInspectionMetadata(manager);
-        yield* inspection.release;
-        yield* Fiber.join(observing);
-        yield* Fiber.join(closing);
-        yield* manager.waitForThreadShutdown(terminal.threadId);
-        const metadataAfterInspection = yield* readIdleInspectionMetadata(manager);
-        const killSignals = [...process.killSignals];
-        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
-        expect(metadataDuringInspection).toEqual([
-          expect.objectContaining({ pid: process.pid, status: "running" }),
-        ]);
-        expect(observedEvents[0]).toEqual(
-          expect.objectContaining({
-            type: "snapshot",
-            snapshot: expect.objectContaining({ pid: process.pid }),
-          }),
-        );
-        expect(killSignals).toEqual(yield* expectedKillSignals("SIGTERM"));
-        expect(metadataAfterInspection).toEqual([]);
-      }).pipe(Effect.provide(TestClock.layer())),
+    checkPassiveObservation,
   );
 });
 
