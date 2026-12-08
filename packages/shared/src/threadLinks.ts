@@ -121,8 +121,8 @@ function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOp
   let listOffset = 0;
   while (offset < line.length) {
     LINE_PREFIX.lastIndex = offset;
-    const prefix = LINE_PREFIX.exec(line);
-    if (prefix === null) break;
+    // The sticky pattern can match an empty prefix at any valid offset.
+    const prefix = LINE_PREFIX.exec(line)!;
     const indent = prefix[1]!.replace(/\t/g, "    ").length;
     let containerIndent = listIndents[depth] ?? 0;
     const canEndList = listOffset === 0 && !paragraphOpen;
