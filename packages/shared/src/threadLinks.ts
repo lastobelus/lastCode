@@ -544,8 +544,7 @@ const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
 
-function mayHaveComplexLabel(markdown: string) {
-  if (!markdown.includes("](")) return false;
+function hasComplexLabelMarkers(markdown: string) {
   const markers = new RegExp(LABEL_MARKER);
   let previousBracket: string | undefined;
   let complex = false;
@@ -668,7 +667,7 @@ function needsParsedSkipRanges(markdown: string, hasMaskedHtml: boolean): boolea
 function parsedLinkSource(markdown: string) {
   const text = maskHtmlTags(markdown);
   const scanCode = needsParsedSkipRanges(markdown, text !== markdown);
-  const scanLabels = mayHaveComplexLabel(markdown);
+  const scanLabels = markdown.includes("](") && hasComplexLabelMarkers(markdown);
   const source = threadLinkSource(text);
   const root = scanCode || scanLabels ? parseMarkdown(markdown) : undefined;
   if (!root) {
