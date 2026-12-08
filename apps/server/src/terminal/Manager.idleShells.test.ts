@@ -475,6 +475,30 @@ const wrapperCaptureScenarios = withSnapshotSources([
   },
 ]);
 
+const queuedWrapperObservationScenarios = withSnapshotSources([
+  { scenario: "complete idle shell", startupName: "zsh", nextName: "zsh", active: false },
+  {
+    scenario: "ambiguous truncated login shell",
+    startupName: "-custom-login-s",
+    nextName: "custom-login-s",
+    active: true,
+  },
+]);
+
+const wrapperResolutionScenarios = withSnapshotSources(
+  [
+    { startupName: "my-shell", configuredName: "my-shell" },
+    { startupName: "bash", configuredName: "my-shell" },
+    { startupName: "bash", configuredName: "bash" },
+  ].flatMap(({ startupName, configuredName }) =>
+    ([true, false] as const).map((resolves) => ({
+      startupName,
+      configuredName,
+      resolves,
+    })),
+  ),
+);
+
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(wrapperCaptureScenarios)(
     "uses only pre-input wrapper identity after $source capture $scenario",
@@ -573,17 +597,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(
-    withSnapshotSources([
-      { scenario: "complete idle shell", startupName: "zsh", nextName: "zsh", active: false },
-      {
-        scenario: "ambiguous truncated login shell",
-        startupName: "-custom-login-s",
-        nextName: "custom-login-s",
-        active: true,
-      },
-    ]),
-  )(
+  it.effect.each(queuedWrapperObservationScenarios)(
     "uses a late pre-input $source observation while the first writer queues: $scenario",
     ({ source, startupName, nextName, active }) =>
       Effect.gen(function* () {
@@ -684,21 +698,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(
-    withSnapshotSources(
-      [
-        { startupName: "my-shell", configuredName: "my-shell" },
-        { startupName: "bash", configuredName: "my-shell" },
-        { startupName: "bash", configuredName: "bash" },
-      ].flatMap(({ startupName, configuredName }) =>
-        ([true, false] as const).map((resolves) => ({
-          startupName,
-          configuredName,
-          resolves,
-        })),
-      ),
-    ),
-  )(
+  it.effect.each(wrapperResolutionScenarios)(
     "settles $source wrapper identity from $startupName configured as $configuredName before forwarding when resolved=$resolves",
     ({ source, startupName, configuredName, resolves }) =>
       Effect.gen(function* () {
