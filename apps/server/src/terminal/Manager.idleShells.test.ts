@@ -430,53 +430,53 @@ const expectWrapperIdleCleanup = (
   else expect(killSignals).toContain("SIGTERM");
 };
 
+const wrapperCaptureScenarios = withSnapshotSources([
+  {
+    scenario: "timeout after an idle startup observation",
+    capture: "timeout",
+    priorObservation: true,
+    observedName: "zsh",
+    active: false,
+  },
+  {
+    scenario: "error after an idle startup observation",
+    capture: "error",
+    priorObservation: true,
+    observedName: "zsh",
+    active: false,
+  },
+  {
+    scenario: "error before an exec matching the configured wrapper",
+    capture: "error",
+    priorObservation: true,
+    observedName: "my-shell",
+    active: true,
+  },
+  {
+    scenario: "error before an unobserved childless exec",
+    capture: "error",
+    priorObservation: false,
+    observedName: "node",
+    active: true,
+  },
+  {
+    scenario: "error before a later snapshot missing the root",
+    capture: "error",
+    priorObservation: false,
+    observedName: "",
+    active: true,
+  },
+  {
+    scenario: "missing root before an unobserved idle wrapper",
+    capture: "missing",
+    priorObservation: false,
+    observedName: "zsh",
+    active: true,
+  },
+]);
+
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
-  it.effect.each(
-    withSnapshotSources([
-      {
-        scenario: "timeout after an idle startup observation",
-        capture: "timeout",
-        priorObservation: true,
-        observedName: "zsh",
-        active: false,
-      },
-      {
-        scenario: "error after an idle startup observation",
-        capture: "error",
-        priorObservation: true,
-        observedName: "zsh",
-        active: false,
-      },
-      {
-        scenario: "error before an exec matching the configured wrapper",
-        capture: "error",
-        priorObservation: true,
-        observedName: "my-shell",
-        active: true,
-      },
-      {
-        scenario: "error before an unobserved childless exec",
-        capture: "error",
-        priorObservation: false,
-        observedName: "node",
-        active: true,
-      },
-      {
-        scenario: "error before a later snapshot missing the root",
-        capture: "error",
-        priorObservation: false,
-        observedName: "",
-        active: true,
-      },
-      {
-        scenario: "missing root before an unobserved idle wrapper",
-        capture: "missing",
-        priorObservation: false,
-        observedName: "zsh",
-        active: true,
-      },
-    ]),
-  )(
+  it.effect.each(wrapperCaptureScenarios)(
     "uses only pre-input wrapper identity after $source capture $scenario",
     ({ source, capture, priorObservation, observedName, active }) =>
       Effect.gen(function* () {
