@@ -19,7 +19,12 @@ export function useFocusComposerOnThreadOpen(
       focusComposer: () => {
         // Keep focus on a sidebar rename input or the draft project picker trigger.
         const active = root.ownerDocument.activeElement;
-        if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+        if (
+          active?.matches(
+            '[data-sidebar-row] input, [data-sidebar="menu-sub-button"] input, [data-draft-project-trigger]',
+          )
+        )
+          return;
         focusComposer();
       },
     });
