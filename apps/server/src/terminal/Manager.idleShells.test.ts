@@ -61,6 +61,15 @@ const settlementTerminals = [
   },
 ];
 
+const settlementProcessTable = settlementTerminals.flatMap(({ children }, index) => {
+  // Fake PTYs are assigned sequential PIDs in terminal open order.
+  const shellPid = 9000 + index;
+  return [
+    { pid: shellPid, ppid: 1, name: "zsh" },
+    ...children.map((child) => ({ ppid: shellPid, ...child })),
+  ];
+});
+
 const foregroundGroupSettlementScenarios = [
   { label: "idle prompt", platform: "linux", foregroundProcessGroup: 9000, killed: true },
   { label: "foreground job", platform: "linux", foregroundProcessGroup: 100, killed: false },
@@ -81,16 +90,7 @@ terminalManagerTests("TerminalManager thread settlement", (it) => {
       Effect.gen(function* () {
         const { manager, ptyAdapter } = yield* createManager(5, {
           shellResolver: () => "/bin/zsh",
-          processTable: Effect.succeed(
-            settlementTerminals.flatMap(({ children }, index) => {
-              // Fake PTYs are assigned sequential PIDs in terminal open order.
-              const shellPid = 9000 + index;
-              return [
-                { pid: shellPid, ppid: 1, name: "zsh" },
-                ...children.map((child) => ({ ppid: shellPid, ...child })),
-              ];
-            }),
-          ),
+          processTable: Effect.succeed(settlementProcessTable),
         }).pipe(Effect.provide(layerWithHostPlatform("linux")));
         yield* Effect.forEach(settlementTerminals, ({ input }) => manager.open(openInput(input)), {
           discard: true,
