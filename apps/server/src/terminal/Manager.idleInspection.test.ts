@@ -133,6 +133,28 @@ const fileSystemWithCachedCwdStat = Effect.gen(function* () {
   };
 });
 
+const openOrAttachTestTerminal = (
+  manager: TerminalManager.TerminalManager["Service"],
+  terminal: ReturnType<typeof openInput>,
+  operation: "open" | "attach",
+  recordPid: (pid: number | null) => void,
+) => {
+  if (operation === "open") {
+    return manager.open(terminal).pipe(
+      Effect.tap((snapshot) => Effect.sync(() => recordPid(snapshot.pid))),
+      Effect.asVoid,
+    );
+  }
+
+  return manager
+    .attachStream(terminal, (event) =>
+      Effect.sync(() => {
+        if (event.type === "snapshot") recordPid(event.snapshot.pid);
+      }),
+    )
+    .pipe(Effect.flatMap((unsubscribe) => Effect.addFinalizer(() => Effect.sync(unsubscribe))));
+};
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -284,27 +306,13 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const originalMetadata = yield* readIdleInspectionMetadata(manager);
         const closing = yield* inspection.startPausedCleanup(manager, terminal);
         let returnedPid: number | null = null;
-        const listener = (event: TerminalAttachStreamEvent) =>
-          Effect.sync(() => {
-            if (event.type === "snapshot") returnedPid = event.snapshot.pid;
-          });
-        const activeOpening = yield* (
-          operation === "open"
-            ? manager.open(terminal).pipe(
-                Effect.tap((snapshot) =>
-                  Effect.sync(() => {
-                    returnedPid = snapshot.pid;
-                  }),
-                ),
-                Effect.asVoid,
-              )
-            : manager
-                .attachStream(terminal, listener)
-                .pipe(
-                  Effect.flatMap((unsubscribe) =>
-                    Effect.addFinalizer(() => Effect.sync(unsubscribe)),
-                  ),
-                )
+        const activeOpening = yield* openOrAttachTestTerminal(
+          manager,
+          terminal,
+          operation,
+          (pid) => {
+            returnedPid = pid;
+          },
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* TestClock.adjust("100 millis");
         const completedBeforeInspection = activeOpening.pollUnsafe() !== undefined;
