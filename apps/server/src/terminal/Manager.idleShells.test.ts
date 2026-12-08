@@ -209,23 +209,20 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
     ({ shellName, commName }) =>
       Effect.gen(function* () {
         let commandsStarted = false;
+        const observedRootName = (afterInput: string) => (commandsStarted ? afterInput : shellName);
         const { manager, ptyAdapter } = yield* createManager(5, {
           shellResolver: () => `/opt/tools/${shellName}`,
           subprocessPollIntervalMs: 60_000,
-          processTable: Effect.sync(() =>
-            [
-              { pid: 9000, ppid: 1, name: `-${shellName}` },
-              { pid: 100, ppid: 9000, name: shellName },
-              { pid: 9001, ppid: 1, name: commName },
-              { pid: 200, ppid: 9001, name: commName },
-              { pid: 9002, ppid: 1, name: "node" },
-              // Neither a shorter prefix nor a different full name is the shell.
-              { pid: 9003, ppid: 1, name: "custom" },
-              { pid: 9004, ppid: 1, name: `${shellName}-worker` },
-            ].map((entry) =>
-              entry.ppid === 1 && !commandsStarted ? { ...entry, name: shellName } : entry,
-            ),
-          ),
+          processTable: Effect.sync(() => [
+            { pid: 9000, ppid: 1, name: observedRootName(`-${shellName}`) },
+            { pid: 100, ppid: 9000, name: shellName },
+            { pid: 9001, ppid: 1, name: observedRootName(commName) },
+            { pid: 200, ppid: 9001, name: commName },
+            { pid: 9002, ppid: 1, name: observedRootName("node") },
+            // Neither a shorter prefix nor a different full name is the shell.
+            { pid: 9003, ppid: 1, name: observedRootName("custom") },
+            { pid: 9004, ppid: 1, name: observedRootName(`${shellName}-worker`) },
+          ]),
         }).pipe(Effect.provide(layerWithHostPlatform("linux")));
         for (const terminalId of ["full", "comm", "exec", "short-prefix", "different-full"]) {
           yield* manager.open(openInput({ terminalId }));
