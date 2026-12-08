@@ -109,6 +109,11 @@ function isOutdentedListLine(line: string, indent: number, listIndent: number): 
   return indent < listIndent && line.trim().length > 0;
 }
 
+function canStartContainerMarker(indent: number, containerIndent: number): boolean {
+  const continuedIndent = indent >= containerIndent ? containerIndent : 0;
+  return indent - continuedIndent <= 3;
+}
+
 function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOpen: boolean) {
   let offset = 0;
   let depth = 0;
@@ -124,8 +129,7 @@ function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOp
       listIndents.length = depth;
       containerIndent = 0;
     }
-    const continuedIndent = indent >= containerIndent ? containerIndent : 0;
-    if (prefix[2] === undefined || indent - continuedIndent > 3) break;
+    if (prefix[2] === undefined || !canStartContainerMarker(indent, containerIndent)) break;
     offset = LINE_PREFIX.lastIndex;
     if (prefix[2] !== ">") {
       listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
