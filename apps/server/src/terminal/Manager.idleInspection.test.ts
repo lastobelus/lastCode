@@ -15,6 +15,7 @@ import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import {
   FakePtyAdapter,
+  type CreateManagerOptions,
   openInput,
   createManager,
   layerWithHostPlatform,
@@ -47,6 +48,23 @@ const makeInspectionGate = Effect.gen(function* () {
     release: Deferred.succeed(released, undefined),
   };
 });
+
+const createIdleInspectionManager = (
+  source: "native" | "fallback" | "custom",
+  ptyAdapter: FakePtyAdapter,
+  processTable: NonNullable<CreateManagerOptions["processTable"]>,
+  pauseInspection: Effect.Effect<void>,
+) =>
+  source === "custom"
+    ? createManager(5, {
+        ptyAdapter,
+        subprocessPollIntervalMs: 60_000,
+        subprocessInspector: () =>
+          pauseInspection.pipe(
+            Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+          ),
+      })
+    : createSnapshotBoundaryManager(source, ptyAdapter, processTable);
 
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(["native", "fallback"] as const)(
@@ -113,16 +131,12 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           yield* inspection.pauseIfArmed;
           return entries;
         });
-        const { manager } = yield* source === "custom"
-          ? createManager(5, {
-              ptyAdapter,
-              subprocessPollIntervalMs: 60_000,
-              subprocessInspector: () =>
-                inspection.pauseIfArmed.pipe(
-                  Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-                ),
-            })
-          : createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+        const { manager } = yield* createIdleInspectionManager(
+          source,
+          ptyAdapter,
+          processTable,
+          inspection.pauseIfArmed,
+        );
         yield* TestClock.adjust(0);
         const terminal = openInput();
         yield* manager.open(terminal);
@@ -178,17 +192,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           remove: () => Effect.void,
           writeFileString: () => Effect.void,
         };
-        const { manager } = yield* (
-          source === "custom"
-            ? createManager(5, {
-                ptyAdapter,
-                subprocessPollIntervalMs: 60_000,
-                subprocessInspector: () =>
-                  inspection.pauseIfArmed.pipe(
-                    Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-                  ),
-              })
-            : createSnapshotBoundaryManager(source, ptyAdapter, processTable)
+        const { manager } = yield* createIdleInspectionManager(
+          source,
+          ptyAdapter,
+          processTable,
+          inspection.pauseIfArmed,
         ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
         yield* TestClock.adjust(0);
         const terminal = openInput();
@@ -241,17 +249,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           stat: (path: string) =>
             path === process.cwd() ? Effect.succeed(cwdStat) : fs.stat(path),
         };
-        const { manager } = yield* (
-          source === "custom"
-            ? createManager(5, {
-                ptyAdapter,
-                subprocessPollIntervalMs: 60_000,
-                subprocessInspector: () =>
-                  inspection.pauseIfArmed.pipe(
-                    Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-                  ),
-              })
-            : createSnapshotBoundaryManager(source, ptyAdapter, processTable)
+        const { manager } = yield* createIdleInspectionManager(
+          source,
+          ptyAdapter,
+          processTable,
+          inspection.pauseIfArmed,
         ).pipe(Effect.provideService(FileSystem.FileSystem, activeOpenFileSystem));
         yield* TestClock.adjust(0);
         const terminal = openInput();
@@ -325,16 +327,12 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const processTable = inspection.pauseIfArmed.pipe(
           Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
         );
-        const { manager } = yield* source === "custom"
-          ? createManager(5, {
-              ptyAdapter,
-              subprocessPollIntervalMs: 60_000,
-              subprocessInspector: () =>
-                inspection.pauseIfArmed.pipe(
-                  Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-                ),
-            })
-          : createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+        const { manager } = yield* createIdleInspectionManager(
+          source,
+          ptyAdapter,
+          processTable,
+          inspection.pauseIfArmed,
+        );
         yield* TestClock.adjust(0);
         const terminal = openInput();
         yield* manager.open(terminal);
