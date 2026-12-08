@@ -27,26 +27,41 @@ import {
   readIdleInspectionMetadata,
 } from "./Manager.processes.testkit.ts";
 
+const makeInspectionGate = Effect.gen(function* () {
+  const entered = yield* Deferred.make<void>();
+  const released = yield* Deferred.make<void>();
+  let armed = false;
+
+  return {
+    arm() {
+      armed = true;
+    },
+    pauseIfArmed: Effect.gen(function* () {
+      if (armed) {
+        armed = false;
+        yield* Deferred.succeed(entered, undefined);
+        yield* Deferred.await(released);
+      }
+    }),
+    waitUntilPaused: Deferred.await(entered),
+    release: Deferred.succeed(released, undefined),
+  };
+});
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(["native", "fallback"] as const)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
     (source) =>
       Effect.gen(function* () {
-        const inspectionEntered = yield* Deferred.make<void>();
-        const finishInspection = yield* Deferred.make<void>();
+        const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextSnapshot = false;
         const processTable = Effect.gen(function* () {
           const entries = ptyAdapter.processes.map((process) => ({
             pid: process.pid,
             ppid: 1,
             name: process.writes.includes("exec node\r") ? "node" : "zsh",
           }));
-          if (holdNextSnapshot) {
-            holdNextSnapshot = false;
-            yield* Deferred.succeed(inspectionEntered, undefined);
-            yield* Deferred.await(finishInspection);
-          }
+          yield* inspection.pauseIfArmed;
           return entries;
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
@@ -55,9 +70,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* manager.open(terminal);
         const process = ptyAdapter.processes[0]!;
         process.exitOnKill = "SIGTERM";
-        holdNextSnapshot = true;
+        inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(inspectionEntered);
+        yield* inspection.waitUntilPaused;
         const writing = yield* manager
           .write({ ...terminal, data: "exec node\r" })
           .pipe(Effect.forkScoped);
@@ -67,7 +82,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const cleanupStillPending = closing.pollUnsafe() === undefined;
         // Release and retire every fake before assertions, including when the
         // old locking behavior prevents input from reaching the PTY on time.
-        yield* Deferred.succeed(finishInspection, undefined);
+        yield* inspection.release;
         yield* Fiber.join(writing);
         yield* Fiber.join(closing);
         const killedByStaleCleanup = process.killed;
@@ -87,24 +102,15 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     "keeps newly active input after a same-thread %s idle inspection returns its stale result",
     (source) =>
       Effect.gen(function* () {
-        const inspectionEntered = yield* Deferred.make<void>();
-        const finishInspection = yield* Deferred.make<void>();
+        const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextInspection = false;
-        const gateInspection = Effect.gen(function* () {
-          if (holdNextInspection) {
-            holdNextInspection = false;
-            yield* Deferred.succeed(inspectionEntered, undefined);
-            yield* Deferred.await(finishInspection);
-          }
-        });
         const processTable = Effect.gen(function* () {
           const entries = ptyAdapter.processes.map((process) => ({
             pid: process.pid,
             ppid: 1,
             name: process.writes.includes("exec node\r") ? "node" : "zsh",
           }));
-          yield* gateInspection;
+          yield* inspection.pauseIfArmed;
           return entries;
         });
         const { manager } = yield* source === "custom"
@@ -112,7 +118,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
               ptyAdapter,
               subprocessPollIntervalMs: 60_000,
               subprocessInspector: () =>
-                gateInspection.pipe(
+                inspection.pauseIfArmed.pipe(
                   Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
                 ),
             })
@@ -125,11 +131,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         // Capture the actual shell before the scan, so its stale idle result
         // really would close this PTY unless successful input invalidates it.
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        holdNextInspection = true;
+        inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(inspectionEntered);
+        yield* inspection.waitUntilPaused;
         yield* manager.write({ ...terminal, data: "exec node\r" });
-        yield* Deferred.succeed(finishInspection, undefined);
+        yield* inspection.release;
         yield* Fiber.join(closing);
         const killSignals = [...process.killSignals];
         if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
@@ -149,24 +155,15 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     "keeps the replacement PTY after $replacement during a same-thread $source idle inspection",
     ({ source, replacement }) =>
       Effect.gen(function* () {
-        const inspectionEntered = yield* Deferred.make<void>();
-        const finishInspection = yield* Deferred.make<void>();
+        const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextInspection = false;
-        const gateInspection = Effect.gen(function* () {
-          if (holdNextInspection) {
-            holdNextInspection = false;
-            yield* Deferred.succeed(inspectionEntered, undefined);
-            yield* Deferred.await(finishInspection);
-          }
-        });
         const processTable = Effect.gen(function* () {
           const entries = ptyAdapter.processes.map((process) => ({
             pid: process.pid,
             ppid: 1,
             name: "zsh",
           }));
-          yield* gateInspection;
+          yield* inspection.pauseIfArmed;
           return entries;
         });
         const fs = yield* FileSystem.FileSystem;
@@ -187,7 +184,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
                 ptyAdapter,
                 subprocessPollIntervalMs: 60_000,
                 subprocessInspector: () =>
-                  gateInspection.pipe(
+                  inspection.pauseIfArmed.pipe(
                     Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
                   ),
               })
@@ -198,9 +195,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* manager.open(terminal);
         ptyAdapter.processes[0]!.exitOnKill = "SIGTERM";
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        holdNextInspection = true;
+        inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(inspectionEntered);
+        yield* inspection.waitUntilPaused;
         const replacing = yield* (
           replacement === "context-changing open"
             ? manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
@@ -208,7 +205,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* TestClock.adjust("100 millis");
         const replacedWhileInspectionPending = ptyAdapter.processes.length === 2;
-        yield* Deferred.succeed(finishInspection, undefined);
+        yield* inspection.release;
         yield* Fiber.join(replacing);
         yield* Fiber.join(closing);
         const replacementProcess = ptyAdapter.processes[1]!;
@@ -232,18 +229,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     "keeps the existing PTY after active $operation during a same-thread $source idle inspection",
     ({ source, operation }) =>
       Effect.gen(function* () {
-        const inspectionEntered = yield* Deferred.make<void>();
-        const finishInspection = yield* Deferred.make<void>();
+        const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextInspection = false;
-        const gateInspection = Effect.gen(function* () {
-          if (holdNextInspection) {
-            holdNextInspection = false;
-            yield* Deferred.succeed(inspectionEntered, undefined);
-            yield* Deferred.await(finishInspection);
-          }
-        });
-        const processTable = gateInspection.pipe(Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]));
+        const processTable = inspection.pauseIfArmed.pipe(
+          Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
+        );
         const fs = yield* FileSystem.FileSystem;
         const cwdStat = yield* fs.stat(process.cwd());
         const activeOpenFileSystem = {
@@ -257,7 +247,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
                 ptyAdapter,
                 subprocessPollIntervalMs: 60_000,
                 subprocessInspector: () =>
-                  gateInspection.pipe(
+                  inspection.pauseIfArmed.pipe(
                     Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
                   ),
               })
@@ -270,9 +260,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         originalProcess.exitOnKill = "SIGTERM";
         yield* manager.write({ ...terminal, data: "prepare\r" });
         const originalMetadata = yield* readIdleInspectionMetadata(manager);
-        holdNextInspection = true;
+        inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(inspectionEntered);
+        yield* inspection.waitUntilPaused;
         let returnedPid: number | null = null;
         const listener = (event: TerminalAttachStreamEvent) =>
           Effect.sync(() => {
@@ -301,7 +291,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const pidBeforeInspection = returnedPid;
         const spawnCountBeforeInspection = ptyAdapter.processes.length;
         const cleanupStillPending = closing.pollUnsafe() === undefined;
-        yield* Deferred.succeed(finishInspection, undefined);
+        yield* inspection.release;
         yield* Fiber.join(activeOpening);
         yield* Fiber.join(closing);
         const staleKillSignals = [...originalProcess.killSignals];
@@ -330,24 +320,17 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     "closes an idle PTY after passive observation and metadata reads during its %s inspection",
     (source) =>
       Effect.gen(function* () {
-        const inspectionEntered = yield* Deferred.make<void>();
-        const finishInspection = yield* Deferred.make<void>();
+        const inspection = yield* makeInspectionGate;
         const ptyAdapter = new FakePtyAdapter();
-        let holdNextInspection = false;
-        const gateInspection = Effect.gen(function* () {
-          if (holdNextInspection) {
-            holdNextInspection = false;
-            yield* Deferred.succeed(inspectionEntered, undefined);
-            yield* Deferred.await(finishInspection);
-          }
-        });
-        const processTable = gateInspection.pipe(Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]));
+        const processTable = inspection.pauseIfArmed.pipe(
+          Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
+        );
         const { manager } = yield* source === "custom"
           ? createManager(5, {
               ptyAdapter,
               subprocessPollIntervalMs: 60_000,
               subprocessInspector: () =>
-                gateInspection.pipe(
+                inspection.pauseIfArmed.pipe(
                   Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
                 ),
             })
@@ -358,9 +341,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const process = ptyAdapter.processes[0]!;
         process.exitOnKill = "SIGTERM";
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        holdNextInspection = true;
+        inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(inspectionEntered);
+        yield* inspection.waitUntilPaused;
         const observedEvents: TerminalAttachStreamEvent[] = [];
         const observing = yield* manager
           .observeStream(terminal, (event) =>
@@ -375,7 +358,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           );
         yield* TestClock.adjust("100 millis");
         const metadataDuringInspection = yield* readIdleInspectionMetadata(manager);
-        yield* Deferred.succeed(finishInspection, undefined);
+        yield* inspection.release;
         yield* Fiber.join(observing);
         yield* Fiber.join(closing);
         yield* manager.waitForThreadShutdown(terminal.threadId);
