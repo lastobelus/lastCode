@@ -157,6 +157,30 @@ terminalManagerTests("TerminalManager thread settlement", (it) => {
   );
 });
 
+const linuxLoginShellScenarios = withSnapshotSources([
+  {
+    scenario: "truncated ASCII name",
+    shellName: "custom-login-shell",
+    startupName: "-custom-login-s",
+    commandName: "custom-login-s",
+    active: true,
+  },
+  {
+    scenario: "truncated UTF-8 name",
+    shellName: "custom-é-login-shell",
+    startupName: "-custom-é-logi",
+    commandName: "custom-é-logi",
+    active: true,
+  },
+  {
+    scenario: "full short name",
+    shellName: "zsh",
+    startupName: "-zsh",
+    commandName: "-zsh",
+    active: false,
+  },
+]);
+
 terminalManagerTests("TerminalManager configured and fallback shell identity", (it) => {
   it.effect("uses the successful fallback shell identity when checking idle terminals", () =>
     Effect.gen(function* () {
@@ -246,31 +270,7 @@ terminalManagerTests("TerminalManager configured and fallback shell identity", (
       }),
   );
 
-  it.effect.each(
-    withSnapshotSources([
-      {
-        scenario: "truncated ASCII name",
-        shellName: "custom-login-shell",
-        startupName: "-custom-login-s",
-        commandName: "custom-login-s",
-        active: true,
-      },
-      {
-        scenario: "truncated UTF-8 name",
-        shellName: "custom-é-login-shell",
-        startupName: "-custom-é-logi",
-        commandName: "custom-é-logi",
-        active: true,
-      },
-      {
-        scenario: "full short name",
-        shellName: "zsh",
-        startupName: "-zsh",
-        commandName: "-zsh",
-        active: false,
-      },
-    ]),
-  )(
+  it.effect.each(linuxLoginShellScenarios)(
     "Linux login-shell $scenario stays safe through $source first input and cleanup",
     ({ source, shellName, startupName, commandName, active }) =>
       Effect.gen(function* () {
