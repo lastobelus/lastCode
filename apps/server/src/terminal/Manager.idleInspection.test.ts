@@ -369,6 +369,16 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   );
 });
 
+const overlappingCleanupCount = 3;
+
+const startOverlappingCleanups = (
+  manager: TerminalManager.TerminalManager["Service"],
+  terminal: ReturnType<typeof openInput>,
+) =>
+  Effect.forEach(Array.from({ length: overlappingCleanupCount }), () =>
+    manager.closeIdle(terminal).pipe(Effect.forkScoped({ startImmediately: true })),
+  );
+
 terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
   it.effect.each(
     snapshotSources.flatMap((source) =>
@@ -413,9 +423,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         // No further input or PTY output invalidates the idle table. Cleanup
         // must inspect after its own candidates were collected nevertheless.
         commandStarted = state === "quiet exec";
-        const callers = yield* Effect.forEach([1, 2, 3], () =>
-          manager.closeIdle(terminal).pipe(Effect.forkScoped({ startImmediately: true })),
-        );
+        const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust(0);
         const freshStarted = yield* Deferred.isDone(freshScanStarted);
         const freshCalls = snapshotCalls - callsBeforeCleanup;
@@ -440,9 +448,9 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
           expect(metadata).toEqual([]);
         }
         expect(freshStarted).toBe(true);
-        expect(freshCalls).toBe(3);
+        expect(freshCalls).toBe(overlappingCleanupCount);
         expect(freshNames).toEqual(
-          Array.from({ length: 3 }, () => (commandStarted ? "sleep" : "zsh")),
+          Array.from({ length: overlappingCleanupCount }, () => (commandStarted ? "sleep" : "zsh")),
         );
         expect(callersPending).toBe(true);
         expect(ptyAdapter.spawnInputs).toHaveLength(1);
@@ -493,9 +501,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         process.emitData("command started\n");
         yield* Deferred.await(outputProcessed);
         holdNextFreshSnapshot = true;
-        const callers = yield* Effect.forEach([1, 2, 3], () =>
-          manager.closeIdle(terminal).pipe(Effect.forkScoped({ startImmediately: true })),
-        );
+        const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust("100 millis");
         const freshStarted = yield* Deferred.isDone(freshSnapshotStarted);
         const callsWhileBothSnapshotsPending = snapshotCalls;
@@ -508,8 +514,8 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         const killSignals = [...process.killSignals];
         if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
         expect(freshStarted).toBe(true);
-        expect(callsWhileBothSnapshotsPending).toBe(callsBeforeOutput + 3);
-        expect(snapshotCalls).toBe(callsBeforeOutput + 3);
+        expect(callsWhileBothSnapshotsPending).toBe(callsBeforeOutput + overlappingCleanupCount);
+        expect(snapshotCalls).toBe(callsBeforeOutput + overlappingCleanupCount);
         expect(callersStillPending).toBe(true);
         expect(killSignals).toEqual([]);
         expect(ptyAdapter.spawnInputs).toHaveLength(1);
