@@ -16,7 +16,6 @@ import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.
 import {
   FakePtyAdapter,
   type FakePtyProcess,
-  type CreateManagerOptions,
   openInput,
   createManager,
   layerWithHostPlatform,
@@ -86,20 +85,30 @@ const snapshotPtyProcessTable = Effect.fnUntraced(function* (
 
 const createIdleInspectionManager = (
   source: (typeof inspectionSources)[number],
-  ptyAdapter: FakePtyAdapter,
-  processTable: NonNullable<CreateManagerOptions["processTable"]>,
   pauseInspection: Effect.Effect<void>,
-) =>
-  source === "custom"
-    ? createManager(5, {
-        ptyAdapter,
-        subprocessPollIntervalMs: 60_000,
-        subprocessInspector: () =>
-          pauseInspection.pipe(
-            Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
-          ),
-      })
-    : createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+  snapshot: "fixed-shell" | ((process: FakePtyProcess) => string),
+) => {
+  const ptyAdapter = new FakePtyAdapter();
+  if (source === "custom") {
+    return createManager(5, {
+      ptyAdapter,
+      subprocessPollIntervalMs: 60_000,
+      subprocessInspector: () =>
+        pauseInspection.pipe(
+          Effect.as({ hasRunningSubprocess: false, childCommand: null, processIds: [] }),
+        ),
+    });
+  }
+
+  const processTable =
+    snapshot === "fixed-shell"
+      ? pauseInspection.pipe(Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]))
+      : snapshotPtyProcessTable(ptyAdapter, pauseInspection, snapshot);
+  return createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+};
+
+const execOrShellName = (process: FakePtyProcess) =>
+  process.writes.includes("exec node\r") ? "node" : "zsh";
 
 const openIdleTestTerminal = Effect.fnUntraced(function* (
   manager: TerminalManager.TerminalManager["Service"],
@@ -174,13 +183,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     (source) =>
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
-        const ptyAdapter = new FakePtyAdapter();
-        const processTable = snapshotPtyProcessTable(
-          ptyAdapter,
+        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
+          source,
           inspection.pauseIfArmed,
-          (process) => (process.writes.includes("exec node\r") ? "node" : "zsh"),
+          execOrShellName,
         );
-        const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         const closing = yield* inspection.startPausedCleanup(manager, terminal);
         const writing = yield* manager
@@ -213,17 +220,10 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     (source) =>
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
-        const ptyAdapter = new FakePtyAdapter();
-        const processTable = snapshotPtyProcessTable(
-          ptyAdapter,
-          inspection.pauseIfArmed,
-          (process) => (process.writes.includes("exec node\r") ? "node" : "zsh"),
-        );
-        const { manager } = yield* createIdleInspectionManager(
+        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
           source,
-          ptyAdapter,
-          processTable,
           inspection.pauseIfArmed,
+          execOrShellName,
         );
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         // Capture the actual shell before the scan, so its stale idle result
@@ -249,12 +249,6 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     ({ source, replacement }) =>
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
-        const ptyAdapter = new FakePtyAdapter();
-        const processTable = snapshotPtyProcessTable(
-          ptyAdapter,
-          inspection.pauseIfArmed,
-          () => "zsh",
-        );
         const fs = yield* fileSystemWithCachedCwdStat;
         // Replacement should suspend only on the held inspection, rather
         // than real filesystem promises outside TestClock's scheduler.
@@ -264,11 +258,10 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           remove: () => Effect.void,
           writeFileString: () => Effect.void,
         };
-        const { manager } = yield* createIdleInspectionManager(
+        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
           source,
-          ptyAdapter,
-          processTable,
           inspection.pauseIfArmed,
+          () => "zsh",
         ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
         const { terminal } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
@@ -300,16 +293,11 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     ({ source, operation }) =>
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
-        const ptyAdapter = new FakePtyAdapter();
-        const processTable = inspection.pauseIfArmed.pipe(
-          Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
-        );
         const activeOpenFileSystem = yield* fileSystemWithCachedCwdStat;
-        const { manager } = yield* createIdleInspectionManager(
+        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
           source,
-          ptyAdapter,
-          processTable,
           inspection.pauseIfArmed,
+          "fixed-shell",
         ).pipe(Effect.provideService(FileSystem.FileSystem, activeOpenFileSystem));
         const { terminal, process: originalProcess } = yield* openIdleTestTerminal(
           manager,
@@ -362,15 +350,10 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
     (source) =>
       Effect.gen(function* () {
         const inspection = yield* makeInspectionGate;
-        const ptyAdapter = new FakePtyAdapter();
-        const processTable = inspection.pauseIfArmed.pipe(
-          Effect.as([{ pid: 9000, ppid: 1, name: "zsh" }]),
-        );
-        const { manager } = yield* createIdleInspectionManager(
+        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
           source,
-          ptyAdapter,
-          processTable,
           inspection.pauseIfArmed,
+          "fixed-shell",
         );
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
