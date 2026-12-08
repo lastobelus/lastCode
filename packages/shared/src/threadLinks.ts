@@ -46,7 +46,7 @@ const fencedCode = (char: "`" | "~", name: string) => {
 // setext underline, or deeper blockquote.
 const SPAN_BREAK_LINE =
   /[ \t>]*(?:\r?$|#{1,6}(?:[ \t]|\r?$)|(?:[-*+]|\d{1,9}[.)])[ \t]|`{3,}[^`\r\n]*\r?$|~{3,})/my;
-const LINE_PREFIX = /([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])[ \t]+)?/y;
+const LINE_PREFIX = /([ \t]*)(>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)?/y;
 const THEMATIC_BREAK = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
 const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 // Earlier alternatives claim text so later ones cannot match inside it: an escaped character opens
@@ -130,17 +130,17 @@ function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOp
       listIndents.length = depth;
       containerIndent = 0;
     }
-    if (prefix[2] === undefined || !canStartContainerMarker(indent, containerIndent)) break;
+    const marker = prefix[2];
+    if (marker === undefined || !canStartContainerMarker(indent, containerIndent)) break;
     offset = LINE_PREFIX.lastIndex;
-    if (prefix[2] !== ">") {
-      listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
+    if (marker[0] !== ">") {
+      listOffset += indent + marker.replace(/\t/g, "    ").length;
       listIndents[depth] = listOffset;
       hasList = true;
       continue;
     }
     depth++;
     listOffset = 0;
-    if (line[offset] === " " || line[offset] === "\t") offset++;
   }
   return { content: line.slice(offset), depth, hasList };
 }
