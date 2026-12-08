@@ -491,10 +491,9 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         const ptyAdapter = new FakePtyAdapter();
         let ownedProcessIds: ReadonlyArray<number> = [];
         const processTable = readSnapshot.pipe(
+          // Inject a failed native read through the process table's infallible type.
           Effect.flatMap(({ entries, failed }) =>
-            failed
-              ? Effect.fail("sidecar unavailable").pipe(Effect.mapError((cause) => cause as never))
-              : Effect.succeed(entries),
+            failed ? Effect.fail("sidecar unavailable" as never) : Effect.succeed(entries),
           ),
         );
         const processRunner: ProcessRunner.ProcessRunner["Service"] = {
