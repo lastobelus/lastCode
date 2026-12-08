@@ -23,6 +23,7 @@ import {
   DeleteThreadsResult,
 } from "./workspaceLifecycle.ts";
 import { EnvironmentPauseStatus, EnvironmentPauseError } from "./environmentPause.ts";
+import { SettleThreadLaunchError } from "./threadLaunchSettlement.ts";
 import {
   BuildReviewError,
   BuildReviewTarget,
@@ -2907,6 +2908,12 @@ const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.la
   error: Schema.Union([OrchestrationV2ThreadLaunchError, EnvironmentAuthorizationError]),
 });
 
+const WsSettleThreadLaunchRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.settleThreadLaunch, {
+  payload: OrchestrationV2RpcSchemas.settleThreadLaunch.input,
+  success: OrchestrationV2RpcSchemas.settleThreadLaunch.output,
+  error: Schema.Union([SettleThreadLaunchError, EnvironmentAuthorizationError]),
+});
+
 export const WsOrchestrationV2SubscribeShellRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   {
@@ -3504,6 +3511,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetThreadArchiveFamilyRpc,
   WsOrchestrationV2GetThreadOwnershipAvailabilityRpc,
   WsOrchestrationV2LaunchThreadRpc,
+  WsSettleThreadLaunchRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,

@@ -14,7 +14,10 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { runDatabaseMigrations } from "../persistence/DatabaseMigrations.ts";
-import { runLastCodeMigrations } from "../persistence/LastCodeMigrations.ts";
+import {
+  lastcodeMigrationManifest,
+  runLastCodeMigrations,
+} from "../persistence/LastCodeMigrations.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { authorityTables, verifyAuthorityFence } from "./Schema.ts";
@@ -124,15 +127,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           yield* runLastCodeMigrations({ toMigrationInclusive: 20 });
           yield* sql`INSERT INTO auth_sessions(session_id, subject, scopes, method, issued_at, expires_at)
         VALUES ('existing', 'paired', '["orchestration:read"]', 'browser-session-cookie', '1970-01-01T00:00:00.000Z', '2099-01-01T00:00:00.000Z')`;
-          assert.deepEqual(yield* runDatabaseMigrations(), [
-            [21, "ThreadReadAuthority"],
-            [22, "ProjectRegistration"],
-            [23, "OrchestrationV2ArchiveRecordedOwnerIndexes"],
-            [24, "LastCodeArchiveJournal"],
-            [25, "OwnerActivity"],
-            [26, "OwnerRestarts"],
-            [27, "OrchestrationV2LastUserMessageTargetIndex"],
-          ]);
+          const applied = yield* runDatabaseMigrations();
+          assert.deepEqual(applied[0], [21, "ThreadReadAuthority"]);
+          assert.deepEqual(
+            applied,
+            lastcodeMigrationManifest.filter(([id]) => id > 20),
+          );
           const store = yield* Store.make;
           assert.isDefined(yield* store.captureAuthenticatedSessionAuthority("existing"));
           assert.deepEqual(yield* sql`SELECT * FROM lastcode_thread_read_grants`, []);

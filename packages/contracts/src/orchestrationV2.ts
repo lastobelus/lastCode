@@ -20,6 +20,7 @@ export {
 } from "./threadArchive.ts";
 import { ActionResumeState, ActionResumeOwner, ActionResumeObligation } from "./actionResume.ts";
 import { ThreadOwnershipAvailability, ThreadOwnershipChange } from "./lastCodeThreadOwnership.ts";
+import { SettleThreadLaunchInput, SettleThreadLaunchResult } from "./threadLaunchSettlement.ts";
 import {
   WorktreeSuspensionSummary,
   WorktreeSuspensionTransitionInput,
@@ -5147,6 +5148,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
+  settleThreadLaunch: "orchestration.settleThreadLaunch",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
@@ -6068,6 +6070,10 @@ export const OrchestrationV2RpcSchemas = {
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,
     output: OrchestrationV2ThreadLaunchResult,
+  },
+  settleThreadLaunch: {
+    input: SettleThreadLaunchInput,
+    output: SettleThreadLaunchResult,
   },
   subscribeShell: {
     input: OrchestrationV2SubscribeShellInput,

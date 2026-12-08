@@ -42,6 +42,10 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import { mergeProviderBackgroundRoster } from "./LastCodeProviderBackgroundRoster.ts";
+import {
+  makeSettleThreadLaunch,
+  type SettleThreadLaunch,
+} from "./LastCodeThreadLaunchSettlement.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
@@ -109,6 +113,7 @@ interface RecoveredBackgroundGuard {
  * SERVICE DEFINITION
  */
 export interface EventSinkV2Shape {
+  readonly settleThreadLaunch: SettleThreadLaunch;
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
@@ -1614,6 +1619,13 @@ const layerBase: Layer.Layer<
             (cause) => new EventSinkWriteError({ eventCount: input.events.length, cause }),
           ),
         ),
+      settleThreadLaunch: makeSettleThreadLaunch({
+        sql,
+        commandReceipts,
+        eventStore,
+        projectionStore,
+        projectStore,
+      }),
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
           Effect.mapError(

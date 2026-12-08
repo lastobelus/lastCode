@@ -36,6 +36,7 @@ const RPC_AGGREGATES = {
   [ORCHESTRATION_V2_WS_METHODS.getThreadArchiveFamily]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.getThreadOwnershipAvailability]: "orchestrationV2",
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: "orchestration",
+  [ORCHESTRATION_V2_WS_METHODS.settleThreadLaunch]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.recoverThread]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.repairThread]: "orchestration",
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: "orchestrationV2",

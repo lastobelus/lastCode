@@ -263,6 +263,7 @@ export class ThreadLaunchRepositoryUnusableError extends Schema.TaggedError<Thre
 export class ThreadLaunchService extends Context.Service<
   ThreadLaunchService,
   {
+    readonly settleLaunch: EventSink.EventSinkV2Shape["settleThreadLaunch"];
     readonly launch: (
       input: ThreadLaunchInput,
     ) => Effect.Effect<
@@ -2635,6 +2636,7 @@ const make = Effect.gen(function* () {
 
   return ThreadLaunchService.of({
     launch,
+    settleLaunch: eventSink.settleThreadLaunch,
     checkWorktreeBase,
     isNonGitProject,
     childWorktreeRepositories,
