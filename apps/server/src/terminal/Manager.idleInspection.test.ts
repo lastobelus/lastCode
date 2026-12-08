@@ -32,9 +32,22 @@ import {
 const snapshotSources = ["native", "fallback"] as const;
 const inspectionSources = [...snapshotSources, "custom"] as const;
 
-const makeInspectionGate = Effect.gen(function* () {
-  const entered = yield* Deferred.make<void>();
+const makeSnapshotLatch = Effect.gen(function* () {
+  const started = yield* Deferred.make<void>();
   const released = yield* Deferred.make<void>();
+  return {
+    hold: Effect.gen(function* () {
+      yield* Deferred.succeed(started, undefined);
+      yield* Deferred.await(released);
+    }),
+    awaitStarted: Deferred.await(started),
+    hasStarted: Deferred.isDone(started),
+    release: Deferred.succeed(released, undefined),
+  };
+});
+
+const makeInspectionGate = Effect.gen(function* () {
+  const snapshot = yield* makeSnapshotLatch;
   let armed = false;
 
   return {
@@ -44,17 +57,16 @@ const makeInspectionGate = Effect.gen(function* () {
     ) {
       armed = true;
       const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-      yield* Deferred.await(entered);
+      yield* snapshot.awaitStarted;
       return closing;
     }),
     pauseIfArmed: Effect.gen(function* () {
       if (armed) {
         armed = false;
-        yield* Deferred.succeed(entered, undefined);
-        yield* Deferred.await(released);
+        yield* snapshot.hold;
       }
     }),
-    release: Deferred.succeed(released, undefined),
+    release: snapshot.release,
   };
 });
 
@@ -388,10 +400,8 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
     "takes independent fresh $source cleanup snapshots after an older idle poll before $state",
     ({ source, state }) =>
       Effect.gen(function* () {
-        const oldPollStarted = yield* Deferred.make<void>();
-        const releaseOldPoll = yield* Deferred.make<void>();
-        const freshScanStarted = yield* Deferred.make<void>();
-        const releaseFreshScans = yield* Deferred.make<void>();
+        const oldPoll = yield* makeSnapshotLatch;
+        const freshScan = yield* makeSnapshotLatch;
         const ptyAdapter = new FakePtyAdapter();
         let nextScan: "startup" | "old poll" | "cleanup" = "startup";
         let commandStarted = false;
@@ -404,12 +414,10 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
           const entries = [{ pid: 9000, ppid: 1, name }];
           if (nextScan === "old poll") {
             nextScan = "cleanup";
-            yield* Deferred.succeed(oldPollStarted, undefined);
-            yield* Deferred.await(releaseOldPoll);
+            yield* oldPoll.hold;
           } else if (nextScan === "cleanup") {
             freshNames.push(name);
-            yield* Deferred.succeed(freshScanStarted, undefined);
-            yield* Deferred.await(releaseFreshScans);
+            yield* freshScan.hold;
           }
           return entries;
         });
@@ -418,20 +426,20 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* manager.write({ ...terminal, data: "exec sleep 60\r" });
         nextScan = "old poll";
         yield* TestClock.adjust("60 seconds");
-        yield* Deferred.await(oldPollStarted);
+        yield* oldPoll.awaitStarted;
         const callsBeforeCleanup = snapshotCalls;
         // No further input or PTY output invalidates the idle table. Cleanup
         // must inspect after its own candidates were collected nevertheless.
         commandStarted = state === "quiet exec";
         const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust(0);
-        const freshStarted = yield* Deferred.isDone(freshScanStarted);
+        const freshStarted = yield* freshScan.hasStarted;
         const freshCalls = snapshotCalls - callsBeforeCleanup;
         const callersPending = callers.every((caller) => caller.pollUnsafe() === undefined);
         // Open both gates even if the published implementation reused the
         // older poll, so the negative run ends with observable assertions.
-        yield* Deferred.succeed(releaseFreshScans, undefined);
-        yield* Deferred.succeed(releaseOldPoll, undefined);
+        yield* freshScan.release;
+        yield* oldPoll.release;
         yield* Effect.forEach(callers, Fiber.join);
         yield* TestClock.adjust("1 millis");
         const metadata = yield* readIdleInspectionMetadata(manager);
@@ -461,10 +469,8 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
     "gives overlapping cleanup callers independent fresh %s snapshots after drained output invalidates a held poll",
     (source) =>
       Effect.gen(function* () {
-        const staleSnapshotStarted = yield* Deferred.make<void>();
-        const releaseStaleSnapshot = yield* Deferred.make<void>();
-        const freshSnapshotStarted = yield* Deferred.make<void>();
-        const releaseFreshSnapshot = yield* Deferred.make<void>();
+        const staleSnapshot = yield* makeSnapshotLatch;
+        const freshSnapshot = yield* makeSnapshotLatch;
         const outputProcessed = yield* Deferred.make<void>();
         const ptyAdapter = new FakePtyAdapter();
         let holdNextStaleSnapshot = false;
@@ -476,11 +482,9 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
           const entries = [{ pid: 9000, ppid: 1, name: commandStarted ? "node" : "zsh" }];
           if (holdNextStaleSnapshot) {
             holdNextStaleSnapshot = false;
-            yield* Deferred.succeed(staleSnapshotStarted, undefined);
-            yield* Deferred.await(releaseStaleSnapshot);
+            yield* staleSnapshot.hold;
           } else if (holdNextFreshSnapshot) {
-            yield* Deferred.succeed(freshSnapshotStarted, undefined);
-            yield* Deferred.await(releaseFreshSnapshot);
+            yield* freshSnapshot.hold;
           }
           return entries;
         });
@@ -489,7 +493,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* manager.write({ ...terminal, data: "exec node\r" });
         holdNextStaleSnapshot = true;
         yield* TestClock.adjust("60 seconds");
-        yield* Deferred.await(staleSnapshotStarted);
+        yield* staleSnapshot.awaitStarted;
         const callsBeforeOutput = snapshotCalls;
         const unsubscribe = yield* manager.subscribe((event) =>
           event.type === "output"
@@ -503,13 +507,13 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         holdNextFreshSnapshot = true;
         const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust("100 millis");
-        const freshStarted = yield* Deferred.isDone(freshSnapshotStarted);
+        const freshStarted = yield* freshSnapshot.hasStarted;
         const callsWhileBothSnapshotsPending = snapshotCalls;
         const callersStillPending = callers.every((caller) => caller.pollUnsafe() === undefined);
         // Release both sources even when old code never starts a fresh scan,
         // so negative controls reach assertions instead of hanging on a gate.
-        yield* Deferred.succeed(releaseFreshSnapshot, undefined);
-        yield* Deferred.succeed(releaseStaleSnapshot, undefined);
+        yield* freshSnapshot.release;
+        yield* staleSnapshot.release;
         yield* Effect.forEach(callers, Fiber.join);
         const killSignals = [...process.killSignals];
         if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
