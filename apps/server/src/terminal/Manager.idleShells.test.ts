@@ -632,6 +632,69 @@ const wrapperCaptureScenarios = withSnapshotSources([
   },
 ]);
 
+const verifyWrapperCapture = Effect.fnUntraced(function* ({
+  source,
+  capture,
+  priorObservation,
+  observedName,
+  active,
+}: (typeof wrapperCaptureScenarios)[number]) {
+  const {
+    processTable,
+    processRunner,
+    observeStartup,
+    finishCapture,
+    observeRecovery,
+    releaseRecoveryPoll,
+  } = yield* simulateWrapperCapture({ capture, priorObservation, observedName });
+  const ptyAdapter = new FakePtyAdapter();
+  let ownedProcessIds: ReadonlyArray<number> = [];
+  const { manager } = yield* createManager(5, {
+    ptyAdapter,
+    shellResolver: () => "/opt/tools/my-shell",
+    subprocessPollIntervalMs: 60_000,
+    registerTerminalProcesses: ({ processIds }) =>
+      Effect.sync(() => {
+        ownedProcessIds = [...processIds];
+      }),
+    ...(source === "native" ? { processTable } : {}),
+  }).pipe(
+    Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+    Effect.provide(layerWithHostPlatform("linux")),
+  );
+  yield* TestClock.adjust(0);
+  const terminal = openInput();
+  yield* manager.open(terminal);
+  const process = ptyAdapter.processes[0]!;
+  process.exitOnKill = "SIGTERM";
+  yield* observeStartup;
+  const writing = yield* manager
+    .write({ ...terminal, data: "noop\r" })
+    .pipe(Effect.forkScoped({ startImmediately: true }));
+  yield* finishCapture;
+  yield* Fiber.join(writing);
+  yield* observeRecovery;
+  const metadataBeforeCleanup = yield* readIdleInspectionMetadata(manager);
+  const processIdsBeforeCleanup = [...ownedProcessIds];
+  yield* releaseRecoveryPoll;
+  yield* manager.closeIdle(terminal);
+  yield* TestClock.adjust("1 millis");
+  const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
+  const killSignals = [...process.killSignals];
+  if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+  expect(process.writes).toEqual(["noop\r"]);
+  expect(processIdsBeforeCleanup).toEqual(active ? [process.pid] : []);
+  expect(metadataBeforeCleanup).toEqual([
+    expect.objectContaining({
+      pid: process.pid,
+      status: "running",
+      hasRunningSubprocess: active,
+      ...(active && observedName ? { label: observedName } : {}),
+    }),
+  ]);
+  expectWrapperIdleCleanup(active, metadataBeforeCleanup, metadataAfterCleanup, killSignals);
+}, Effect.provide(TestClock.layer()));
+
 const queuedWrapperObservationScenarios = withSnapshotSources([
   { scenario: "complete idle shell", startupName: "zsh", nextName: "zsh", active: false },
   {
@@ -659,63 +722,7 @@ const wrapperResolutionScenarios = withSnapshotSources(
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(wrapperCaptureScenarios)(
     "uses only pre-input wrapper identity after $source capture $scenario",
-    ({ source, capture, priorObservation, observedName, active }) =>
-      Effect.gen(function* () {
-        const {
-          processTable,
-          processRunner,
-          observeStartup,
-          finishCapture,
-          observeRecovery,
-          releaseRecoveryPoll,
-        } = yield* simulateWrapperCapture({ capture, priorObservation, observedName });
-        const ptyAdapter = new FakePtyAdapter();
-        let ownedProcessIds: ReadonlyArray<number> = [];
-        const { manager } = yield* createManager(5, {
-          ptyAdapter,
-          shellResolver: () => "/opt/tools/my-shell",
-          subprocessPollIntervalMs: 60_000,
-          registerTerminalProcesses: ({ processIds }) =>
-            Effect.sync(() => {
-              ownedProcessIds = [...processIds];
-            }),
-          ...(source === "native" ? { processTable } : {}),
-        }).pipe(
-          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
-          Effect.provide(layerWithHostPlatform("linux")),
-        );
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
-        yield* observeStartup;
-        const writing = yield* manager
-          .write({ ...terminal, data: "noop\r" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* finishCapture;
-        yield* Fiber.join(writing);
-        yield* observeRecovery;
-        const metadataBeforeCleanup = yield* readIdleInspectionMetadata(manager);
-        const processIdsBeforeCleanup = [...ownedProcessIds];
-        yield* releaseRecoveryPoll;
-        yield* manager.closeIdle(terminal);
-        yield* TestClock.adjust("1 millis");
-        const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
-        const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
-        expect(process.writes).toEqual(["noop\r"]);
-        expect(processIdsBeforeCleanup).toEqual(active ? [process.pid] : []);
-        expect(metadataBeforeCleanup).toEqual([
-          expect.objectContaining({
-            pid: process.pid,
-            status: "running",
-            hasRunningSubprocess: active,
-            ...(active && observedName ? { label: observedName } : {}),
-          }),
-        ]);
-        expectWrapperIdleCleanup(active, metadataBeforeCleanup, metadataAfterCleanup, killSignals);
-      }).pipe(Effect.provide(TestClock.layer())),
+    verifyWrapperCapture,
   );
 
   it.effect.each(queuedWrapperObservationScenarios)(
