@@ -588,6 +588,51 @@ const startObservedProjectSetup = Effect.fnUntraced(function* (
   return result.completion;
 });
 
+const idleShellCases = [
+  {
+    terminalId: "exec",
+    killed: false,
+    processes: [{ pid: 9000, ppid: 1, name: "node" }],
+  },
+  {
+    terminalId: "idle",
+    killed: true,
+    processes: [{ pid: 9001, ppid: 1, name: "/bin/zsh" }],
+  },
+  {
+    terminalId: "login",
+    killed: true,
+    processes: [
+      { pid: 9002, ppid: 1, name: "-zsh" },
+      // A login shell's async prompt helper is still idle.
+      { pid: 100, ppid: 9002, name: "zsh" },
+    ],
+  },
+  {
+    terminalId: "child",
+    killed: false,
+    processes: [
+      { pid: 9003, ppid: 1, name: "zsh" },
+      { pid: 200, ppid: 9003, name: "node" },
+    ],
+  },
+  {
+    terminalId: "subshell",
+    killed: false,
+    processes: [
+      { pid: 9004, ppid: 1, name: "zsh" },
+      { pid: 300, ppid: 9004, name: "zsh" },
+      { pid: 301, ppid: 300, name: "sleep" },
+    ],
+  },
+  {
+    terminalId: "unknown",
+    killed: true,
+    // A missing process name alone is not evidence of exec.
+    processes: [{ pid: 9005, ppid: 1, name: "" }],
+  },
+];
+
 terminalManagerTests("TerminalManager idle cleanup", (it) => {
   it.effect("batches idle checks while excluding managed preview terminals", () =>
     Effect.gen(function* () {
@@ -630,25 +675,15 @@ terminalManagerTests("TerminalManager idle cleanup", (it) => {
           shellResolver: () => "/bin/zsh",
           subprocessPollIntervalMs: 60_000,
           processTable: Effect.sync(() =>
-            [
-              { pid: 9000, ppid: 1, name: "node" },
-              { pid: 9001, ppid: 1, name: "/bin/zsh" },
-              { pid: 9002, ppid: 1, name: "-zsh" },
-              // A login shell's async prompt helper is still idle.
-              { pid: 100, ppid: 9002, name: "zsh" },
-              { pid: 9003, ppid: 1, name: "zsh" },
-              { pid: 200, ppid: 9003, name: "node" },
-              { pid: 9004, ppid: 1, name: "zsh" },
-              { pid: 300, ppid: 9004, name: "zsh" },
-              { pid: 301, ppid: 300, name: "sleep" },
-              // A missing process name alone is not evidence of exec.
-              { pid: 9005, ppid: 1, name: "" },
-            ].map((entry) =>
-              entry.ppid === 1 && !commandsStarted ? { ...entry, name: "zsh" } : entry,
+            idleShellCases.flatMap(({ processes }) =>
+              processes.map((entry) => ({
+                ...entry,
+                name: entry.ppid === 1 && !commandsStarted ? "zsh" : entry.name,
+              })),
             ),
           ),
         }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        for (const terminalId of ["exec", "idle", "login", "child", "subshell", "unknown"]) {
+        for (const { terminalId } of idleShellCases) {
           yield* manager.open(openInput({ terminalId }));
           yield* manager.write({ threadId: "thread-1", terminalId, data: "exec command\r" });
         }
@@ -656,14 +691,9 @@ terminalManagerTests("TerminalManager idle cleanup", (it) => {
         commandsStarted = true;
         yield* manager.closeIdle({ threadId: "thread-1" });
 
-        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual([
-          false,
-          true,
-          true,
-          false,
-          false,
-          true,
-        ]);
+        expect(ptyAdapter.processes.map((process) => process.killed)).toEqual(
+          idleShellCases.map(({ killed }) => killed),
+        );
       }),
   );
 
