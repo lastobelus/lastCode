@@ -155,6 +155,19 @@ const openOrAttachTestTerminal = (
     .pipe(Effect.flatMap((unsubscribe) => Effect.addFinalizer(() => Effect.sync(unsubscribe))));
 };
 
+const signalOnTerminalOutput = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  signal: Deferred.Deferred<void>,
+  matchesOutput: (data: string) => boolean = () => true,
+) {
+  const unsubscribe = yield* manager.subscribe((event) =>
+    event.type === "output" && matchesOutput(event.data)
+      ? Deferred.succeed(signal, undefined).pipe(Effect.asVoid)
+      : Effect.void,
+  );
+  yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+});
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(snapshotSources)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -512,12 +525,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* TestClock.adjust("60 seconds");
         yield* staleSnapshot.awaitStarted;
         const callsBeforeOutput = snapshotCalls;
-        const unsubscribe = yield* manager.subscribe((event) =>
-          event.type === "output"
-            ? Deferred.succeed(outputProcessed, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        yield* signalOnTerminalOutput(manager, outputProcessed);
         commandStarted = true;
         process.emitData("command started\n");
         yield* Deferred.await(outputProcessed);
@@ -726,12 +734,7 @@ terminalManagerTests("TerminalManager idle cleanup", (it) => {
         }).pipe(Effect.provide(layerWithHostPlatform("linux")));
         const written = yield* Deferred.make<void>();
         const redrawSeen = yield* Deferred.make<void>();
-        const unsubscribe = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === lastWrite
-            ? Deferred.succeed(redrawSeen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+        yield* signalOnTerminalOutput(manager, redrawSeen, (data) => data === lastWrite);
         const completion = yield* startObservedProjectSetup(manager, baseDir, written);
         const shell = ptyAdapter.processes[0]!;
         shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
