@@ -705,6 +705,80 @@ const queuedWrapperObservationScenarios = withSnapshotSources([
   },
 ]);
 
+const verifyQueuedWrapperObservation = Effect.fnUntraced(function* ({
+  source,
+  startupName,
+  nextName,
+  active,
+}: (typeof queuedWrapperObservationScenarios)[number]) {
+  const holderEntered = yield* Deferred.make<void>();
+  const releaseHolder = yield* Deferred.make<void>();
+  const {
+    processTable,
+    observeWhileQueued,
+    releaseQueuedPoll,
+    observeAfterWrite,
+    releaseRecoveredPoll,
+  } = yield* simulateQueuedWrapperSnapshots(startupName, nextName);
+  const ptyAdapter = new FakePtyAdapter();
+  let ownedProcessIds: ReadonlyArray<number> = [];
+  const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
+    registerTerminalProcesses: ({ processIds }) =>
+      Effect.sync(() => {
+        ownedProcessIds = [...processIds];
+      }),
+  });
+  yield* TestClock.adjust(0);
+  const terminal = openInput();
+  yield* manager.open(terminal);
+  const process = ptyAdapter.processes[0]!;
+  process.exitOnKill = "SIGTERM";
+  // Clear publishes under the thread lock; its queued history save does not hold it.
+  const unsubscribeHolder = yield* manager.subscribe((event) =>
+    event.type === "cleared" &&
+    event.threadId === terminal.threadId &&
+    event.terminalId === terminal.terminalId
+      ? Deferred.succeed(holderEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseHolder)),
+        )
+      : Effect.void,
+  );
+  const holder = yield* manager.clear(terminal).pipe(Effect.forkScoped);
+  yield* Deferred.await(holderEntered);
+  const writing = yield* manager
+    .write({ ...terminal, data: "noop\r" })
+    .pipe(Effect.forkScoped({ startImmediately: true }));
+  yield* observeWhileQueued;
+  const writesWhileQueued = [...process.writes];
+  yield* releaseQueuedPoll;
+  yield* Deferred.succeed(releaseHolder, undefined);
+  yield* Fiber.join(holder);
+  unsubscribeHolder();
+  yield* TestClock.adjust("100 millis");
+  yield* Fiber.join(writing);
+  yield* observeAfterWrite;
+  const metadata = yield* readIdleInspectionMetadata(manager);
+  const processIds = [...ownedProcessIds];
+  yield* releaseRecoveredPoll;
+  yield* manager.closeIdle(terminal);
+  yield* TestClock.adjust("1 millis");
+  const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
+  const killSignals = [...process.killSignals];
+  if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+  expect(writesWhileQueued).toEqual([]);
+  expect(process.writes).toEqual(["noop\r"]);
+  expect(processIds).toEqual(active ? [process.pid] : []);
+  expect(metadata).toEqual([
+    expect.objectContaining({
+      pid: process.pid,
+      status: "running",
+      hasRunningSubprocess: active,
+      ...(active ? { label: nextName } : {}),
+    }),
+  ]);
+  expectWrapperIdleCleanup(active, metadata, metadataAfterCleanup, killSignals);
+}, Effect.provide(TestClock.layer()));
+
 const wrapperResolutionScenarios = withSnapshotSources(
   [
     { startupName: "my-shell", configuredName: "my-shell" },
@@ -727,75 +801,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
 
   it.effect.each(queuedWrapperObservationScenarios)(
     "uses a late pre-input $source observation while the first writer queues: $scenario",
-    ({ source, startupName, nextName, active }) =>
-      Effect.gen(function* () {
-        const holderEntered = yield* Deferred.make<void>();
-        const releaseHolder = yield* Deferred.make<void>();
-        const {
-          processTable,
-          observeWhileQueued,
-          releaseQueuedPoll,
-          observeAfterWrite,
-          releaseRecoveredPoll,
-        } = yield* simulateQueuedWrapperSnapshots(startupName, nextName);
-        const ptyAdapter = new FakePtyAdapter();
-        let ownedProcessIds: ReadonlyArray<number> = [];
-        const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
-          registerTerminalProcesses: ({ processIds }) =>
-            Effect.sync(() => {
-              ownedProcessIds = [...processIds];
-            }),
-        });
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
-        // Clear publishes under the thread lock; its queued history save does not hold it.
-        const unsubscribeHolder = yield* manager.subscribe((event) =>
-          event.type === "cleared" &&
-          event.threadId === terminal.threadId &&
-          event.terminalId === terminal.terminalId
-            ? Deferred.succeed(holderEntered, undefined).pipe(
-                Effect.andThen(Deferred.await(releaseHolder)),
-              )
-            : Effect.void,
-        );
-        const holder = yield* manager.clear(terminal).pipe(Effect.forkScoped);
-        yield* Deferred.await(holderEntered);
-        const writing = yield* manager
-          .write({ ...terminal, data: "noop\r" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* observeWhileQueued;
-        const writesWhileQueued = [...process.writes];
-        yield* releaseQueuedPoll;
-        yield* Deferred.succeed(releaseHolder, undefined);
-        yield* Fiber.join(holder);
-        unsubscribeHolder();
-        yield* TestClock.adjust("100 millis");
-        yield* Fiber.join(writing);
-        yield* observeAfterWrite;
-        const metadata = yield* readIdleInspectionMetadata(manager);
-        const processIds = [...ownedProcessIds];
-        yield* releaseRecoveredPoll;
-        yield* manager.closeIdle(terminal);
-        yield* TestClock.adjust("1 millis");
-        const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
-        const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
-        expect(writesWhileQueued).toEqual([]);
-        expect(process.writes).toEqual(["noop\r"]);
-        expect(processIds).toEqual(active ? [process.pid] : []);
-        expect(metadata).toEqual([
-          expect.objectContaining({
-            pid: process.pid,
-            status: "running",
-            hasRunningSubprocess: active,
-            ...(active ? { label: nextName } : {}),
-          }),
-        ]);
-        expectWrapperIdleCleanup(active, metadata, metadataAfterCleanup, killSignals);
-      }).pipe(Effect.provide(TestClock.layer())),
+    verifyQueuedWrapperObservation,
   );
 
   it.effect.each(wrapperResolutionScenarios)(
