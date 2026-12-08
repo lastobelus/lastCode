@@ -793,6 +793,91 @@ const wrapperResolutionScenarios = withSnapshotSources(
   ),
 );
 
+const verifyWrapperResolution = Effect.fnUntraced(function* ({
+  source,
+  startupName,
+  configuredName,
+  resolves,
+}: (typeof wrapperResolutionScenarios)[number]) {
+  const {
+    processTable,
+    awaitFirstSample,
+    finishCapture,
+    observeFirstPoll,
+    releaseFirstPoll,
+    observeExec,
+  } = yield* simulateWrapperResolution(startupName, resolves);
+  const ptyAdapter = new FakePtyAdapter();
+  let ownedProcessIds: ReadonlyArray<number> = [];
+  const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
+    shellResolver: () => `/opt/tools/${configuredName}`,
+    registerTerminalProcesses: ({ processIds }) =>
+      Effect.sync(() => {
+        ownedProcessIds = [...processIds];
+      }),
+  });
+  yield* TestClock.adjust(0);
+  const terminal = openInput();
+  yield* manager.open(terminal);
+  const process = ptyAdapter.processes[0]!;
+  process.exitOnKill = "SIGTERM";
+  const writing = yield* manager
+    .write({ ...terminal, data: "noop\r" })
+    .pipe(Effect.forkScoped({ startImmediately: true }));
+  yield* awaitFirstSample;
+  const writesBeforeSample = [...process.writes];
+  yield* finishCapture;
+  yield* Fiber.join(writing);
+  yield* observeFirstPoll;
+  const initialMetadata = yield* readIdleInspectionMetadata(manager);
+  const initialOwnership = [...ownedProcessIds];
+  yield* releaseFirstPoll;
+  yield* manager.closeIdle(terminal);
+  yield* TestClock.adjust("1 millis");
+  const initialKillSignals = [...process.killSignals];
+  const metadataAfterInitialCleanup = yield* readIdleInspectionMetadata(manager);
+  let execMetadata = metadataAfterInitialCleanup;
+  let execOwnership: ReadonlyArray<number> = [];
+  if (!resolves && !process.killed) {
+    // A later childless exec is evidence of activity, never a new shell
+    // identity learned after the first bytes were forwarded.
+    yield* observeExec;
+    execMetadata = yield* manager.refreshMetadata;
+    execOwnership = [...ownedProcessIds];
+    yield* manager.closeIdle(terminal);
+  }
+  const finalKillSignals = [...process.killSignals];
+  if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+  expect(writesBeforeSample).toEqual([]);
+  expect(process.writes).toEqual(["noop\r"]);
+  expect(initialOwnership).toEqual(resolves ? [] : [process.pid]);
+  expect(initialMetadata).toEqual([
+    expect.objectContaining({
+      pid: process.pid,
+      status: "running",
+      hasRunningSubprocess: !resolves,
+      ...(!resolves ? { label: startupName } : {}),
+    }),
+  ]);
+  if (resolves) {
+    expect(initialKillSignals).toContain("SIGTERM");
+    expect(metadataAfterInitialCleanup).toEqual([]);
+  } else {
+    expect(initialKillSignals).toEqual([]);
+    expect(metadataAfterInitialCleanup).toEqual(initialMetadata);
+    expect(execOwnership).toEqual([process.pid]);
+    expect(execMetadata).toEqual([
+      expect.objectContaining({
+        pid: process.pid,
+        status: "running",
+        hasRunningSubprocess: true,
+        label: "node",
+      }),
+    ]);
+    expect(finalKillSignals).toEqual([]);
+  }
+}, Effect.provide(TestClock.layer()));
+
 terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
   it.effect.each(wrapperCaptureScenarios)(
     "uses only pre-input wrapper identity after $source capture $scenario",
@@ -806,86 +891,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
 
   it.effect.each(wrapperResolutionScenarios)(
     "settles $source wrapper identity from $startupName configured as $configuredName before forwarding when resolved=$resolves",
-    ({ source, startupName, configuredName, resolves }) =>
-      Effect.gen(function* () {
-        const {
-          processTable,
-          awaitFirstSample,
-          finishCapture,
-          observeFirstPoll,
-          releaseFirstPoll,
-          observeExec,
-        } = yield* simulateWrapperResolution(startupName, resolves);
-        const ptyAdapter = new FakePtyAdapter();
-        let ownedProcessIds: ReadonlyArray<number> = [];
-        const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
-          shellResolver: () => `/opt/tools/${configuredName}`,
-          registerTerminalProcesses: ({ processIds }) =>
-            Effect.sync(() => {
-              ownedProcessIds = [...processIds];
-            }),
-        });
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
-        const writing = yield* manager
-          .write({ ...terminal, data: "noop\r" })
-          .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* awaitFirstSample;
-        const writesBeforeSample = [...process.writes];
-        yield* finishCapture;
-        yield* Fiber.join(writing);
-        yield* observeFirstPoll;
-        const initialMetadata = yield* readIdleInspectionMetadata(manager);
-        const initialOwnership = [...ownedProcessIds];
-        yield* releaseFirstPoll;
-        yield* manager.closeIdle(terminal);
-        yield* TestClock.adjust("1 millis");
-        const initialKillSignals = [...process.killSignals];
-        const metadataAfterInitialCleanup = yield* readIdleInspectionMetadata(manager);
-        let execMetadata = metadataAfterInitialCleanup;
-        let execOwnership: ReadonlyArray<number> = [];
-        if (!resolves && !process.killed) {
-          // A later childless exec is evidence of activity, never a new shell
-          // identity learned after the first bytes were forwarded.
-          yield* observeExec;
-          execMetadata = yield* manager.refreshMetadata;
-          execOwnership = [...ownedProcessIds];
-          yield* manager.closeIdle(terminal);
-        }
-        const finalKillSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
-        expect(writesBeforeSample).toEqual([]);
-        expect(process.writes).toEqual(["noop\r"]);
-        expect(initialOwnership).toEqual(resolves ? [] : [process.pid]);
-        expect(initialMetadata).toEqual([
-          expect.objectContaining({
-            pid: process.pid,
-            status: "running",
-            hasRunningSubprocess: !resolves,
-            ...(!resolves ? { label: startupName } : {}),
-          }),
-        ]);
-        if (resolves) {
-          expect(initialKillSignals).toContain("SIGTERM");
-          expect(metadataAfterInitialCleanup).toEqual([]);
-        } else {
-          expect(initialKillSignals).toEqual([]);
-          expect(metadataAfterInitialCleanup).toEqual(initialMetadata);
-          expect(execOwnership).toEqual([process.pid]);
-          expect(execMetadata).toEqual([
-            expect.objectContaining({
-              pid: process.pid,
-              status: "running",
-              hasRunningSubprocess: true,
-              label: "node",
-            }),
-          ]);
-          expect(finalKillSignals).toEqual([]);
-        }
-      }).pipe(Effect.provide(TestClock.layer())),
+    verifyWrapperResolution,
   );
 
   it.effect("closes an idle shell started through a differently named wrapper", () =>
