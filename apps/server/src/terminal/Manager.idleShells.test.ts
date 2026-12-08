@@ -463,6 +463,61 @@ const simulateWrapperCapture = Effect.fnUntraced(function* ({
   };
 });
 
+const simulateQueuedWrapperSnapshots = Effect.fnUntraced(function* (
+  startupName: string,
+  nextName: string,
+) {
+  const captureEntered = yield* Deferred.make<void>();
+  const releaseCapture = yield* Deferred.make<void>();
+  const lateObservationApplied = yield* Deferred.make<void>();
+  const releaseLateWitness = yield* Deferred.make<void>();
+  const recoveredPollCompleted = yield* Deferred.make<void>();
+  const releaseRecoveredWitness = yield* Deferred.make<void>();
+  let phase: "capture" | "late" | "recovered" = "capture";
+  let lateScans = 0;
+  let recoveredScans = 0;
+  const processTable = Effect.gen(function* () {
+    if (phase === "capture") {
+      yield* Deferred.succeed(captureEntered, undefined);
+      yield* Deferred.await(releaseCapture);
+      return [];
+    }
+    const name = phase === "late" ? startupName : nextName;
+    if (phase === "late" && ++lateScans === 3) {
+      // The poller cannot begin this scan until it has applied the
+      // previous pre-input observation while the writer was queued.
+      yield* Deferred.succeed(lateObservationApplied, undefined);
+      yield* Deferred.await(releaseLateWitness);
+    } else if (phase === "recovered" && ++recoveredScans === 2) {
+      yield* Deferred.succeed(recoveredPollCompleted, undefined);
+      yield* Deferred.await(releaseRecoveredWitness);
+    }
+    return [{ pid: 9000, ppid: 1, name }];
+  });
+  const observeWhileQueued = Effect.gen(function* () {
+    yield* Deferred.await(captureEntered);
+    yield* TestClock.adjust("100 millis");
+    phase = "late";
+    yield* Deferred.succeed(releaseCapture, undefined);
+    yield* TestClock.adjust("3 minutes");
+    yield* Deferred.await(lateObservationApplied);
+  });
+  const releaseQueuedPoll = Deferred.succeed(releaseLateWitness, undefined);
+  const observeAfterWrite = Effect.gen(function* () {
+    phase = "recovered";
+    yield* releaseQueuedPoll;
+    yield* TestClock.adjust("3 minutes");
+    yield* Deferred.await(recoveredPollCompleted);
+  });
+  return {
+    processTable,
+    observeWhileQueued,
+    releaseQueuedPoll,
+    observeAfterWrite,
+    releaseRecoveredPoll: Deferred.succeed(releaseRecoveredWitness, undefined),
+  };
+});
+
 const expectWrapperIdleCleanup = (
   active: boolean,
   before: ReadonlyArray<TerminalSummary>,
@@ -611,35 +666,15 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
       Effect.gen(function* () {
         const holderEntered = yield* Deferred.make<void>();
         const releaseHolder = yield* Deferred.make<void>();
-        const captureEntered = yield* Deferred.make<void>();
-        const releaseCapture = yield* Deferred.make<void>();
-        const lateObservationApplied = yield* Deferred.make<void>();
-        const releaseLateWitness = yield* Deferred.make<void>();
-        const recoveredPollCompleted = yield* Deferred.make<void>();
-        const releaseRecoveredWitness = yield* Deferred.make<void>();
+        const {
+          processTable,
+          observeWhileQueued,
+          releaseQueuedPoll,
+          observeAfterWrite,
+          releaseRecoveredPoll,
+        } = yield* simulateQueuedWrapperSnapshots(startupName, nextName);
         const ptyAdapter = new FakePtyAdapter();
-        let phase: "capture" | "late" | "recovered" = "capture";
-        let lateScans = 0;
-        let recoveredScans = 0;
         let ownedProcessIds: ReadonlyArray<number> = [];
-        const processTable = Effect.gen(function* () {
-          if (phase === "capture") {
-            yield* Deferred.succeed(captureEntered, undefined);
-            yield* Deferred.await(releaseCapture);
-            return [];
-          }
-          const name = phase === "late" ? startupName : nextName;
-          if (phase === "late" && ++lateScans === 3) {
-            // The poller cannot begin this scan until it has applied the
-            // previous pre-input observation while the writer was queued.
-            yield* Deferred.succeed(lateObservationApplied, undefined);
-            yield* Deferred.await(releaseLateWitness);
-          } else if (phase === "recovered" && ++recoveredScans === 2) {
-            yield* Deferred.succeed(recoveredPollCompleted, undefined);
-            yield* Deferred.await(releaseRecoveredWitness);
-          }
-          return [{ pid: 9000, ppid: 1, name }];
-        });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
           registerTerminalProcesses: ({ processIds }) =>
             Effect.sync(() => {
@@ -666,26 +701,18 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         const writing = yield* manager
           .write({ ...terminal, data: "noop\r" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(captureEntered);
-        yield* TestClock.adjust("100 millis");
-        phase = "late";
-        yield* Deferred.succeed(releaseCapture, undefined);
-        yield* TestClock.adjust("3 minutes");
-        yield* Deferred.await(lateObservationApplied);
+        yield* observeWhileQueued;
         const writesWhileQueued = [...process.writes];
-        yield* Deferred.succeed(releaseLateWitness, undefined);
+        yield* releaseQueuedPoll;
         yield* Deferred.succeed(releaseHolder, undefined);
         yield* Fiber.join(holder);
         unsubscribeHolder();
         yield* TestClock.adjust("100 millis");
         yield* Fiber.join(writing);
-        phase = "recovered";
-        yield* Deferred.succeed(releaseLateWitness, undefined);
-        yield* TestClock.adjust("3 minutes");
-        yield* Deferred.await(recoveredPollCompleted);
+        yield* observeAfterWrite;
         const metadata = yield* readIdleInspectionMetadata(manager);
         const processIds = [...ownedProcessIds];
-        yield* Deferred.succeed(releaseRecoveredWitness, undefined);
+        yield* releaseRecoveredPoll;
         yield* manager.closeIdle(terminal);
         yield* TestClock.adjust("1 millis");
         const metadataAfterCleanup = yield* readIdleInspectionMetadata(manager);
