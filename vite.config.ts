@@ -1,5 +1,5 @@
 import "vite-plus/test/config";
-import { defineConfig } from "vite-plus";
+import { defaultInclude, defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
@@ -37,6 +37,7 @@ const ownedTestProjects = await (async () => {
   if (!files) return undefined;
   const owner = (file: string) => {
     if (file.startsWith("native/kde-snap-shot/")) return "apps/desktop";
+    if (file.startsWith("scripts/")) return "scripts";
     return TEST_CONFIG_PACKAGES.find((dir) => file.startsWith(`${dir}/`)) ?? "root";
   };
   return new Set(files.map(owner));
@@ -165,6 +166,20 @@ export default defineConfig({
       ? {
           projects: [
             ...TEST_CONFIG_PACKAGES.filter(includesTestProject),
+            ...(includesTestProject("scripts")
+              ? [
+                  {
+                    extends: true,
+                    test: {
+                      name: "scripts",
+                      include: defaultInclude.map((pattern) => `scripts/${pattern}`),
+                      // Match the subprocess fixture deadlines in scripts/package.json.
+                      testTimeout: 180_000,
+                      hookTimeout: 180_000,
+                    },
+                  },
+                ]
+              : []),
             ...(includesTestProject("root")
               ? [
                   {
@@ -174,6 +189,7 @@ export default defineConfig({
                       exclude: [
                         ...TEST_EXCLUDE,
                         ...TEST_CONFIG_PACKAGES.map((dir) => `${dir}/**`),
+                        "scripts/**",
                         "native/kde-snap-shot/**",
                       ],
                     },
