@@ -785,7 +785,7 @@ describe("carry replay core", () => {
           repo,
           git(repo, ["rev-parse", "HEAD^{tree}"]),
           git(repo, ["rev-parse", "HEAD"]),
-          `repartition test history\n\nCarry-Group: incubator\nCarry-Repartition: ${path}\n`,
+          `repartition test history\n\nCarry-Group: resumable-actions\nCarry-Repartition: ${path}\n`,
         );
         const ref = `refs/lastcode/carry-sources/pr-3/${head}`;
         git(repo, ["update-ref", ref, head]);
@@ -812,7 +812,7 @@ describe("carry replay core", () => {
               git(repo, ["diff", "--name-only", `${commit}^`, commit, "--", path]),
             )
             .map(({ group }) => group),
-          ["incubator"],
+          ["resumable-actions"],
         );
         for (const [group, otherPath] of [
           ["upstream-bugfixes", "bugfix.txt"],
@@ -826,7 +826,10 @@ describe("carry replay core", () => {
           assert.equal(entry.contributions.length, 1);
         }
         assert.equal(git(repo, ["show", `${result.head}:fork.test.ts`]), "preserved fork suite");
-        assert.deepEqual(groups.at(-1)?.contributions.at(-1)?.repartitionedPaths, [path]);
+        const declaration = groups
+          .find(({ group }) => group === "resumable-actions")
+          ?.contributions.at(-1);
+        assert.deepEqual(declaration?.repartitionedPaths, [path]);
         if (!unpromoted) {
           assert.equal(
             git(repo, ["rev-parse", `${result.head}^{tree}`]),
@@ -856,23 +859,38 @@ describe("carry replay core", () => {
         );
 
         if (!unpromoted) {
+          checkout(repo, "later-source", result.head);
+          write(repo, path, checkpointText.replace("line 14\n", "later fork edit\n"));
+          const later = commit(
+            repo,
+            "unrelated follow-up in another group",
+            "Carry-Group: legacy-sidebar",
+          );
+          const laterCompact = compileCarrySetSameBase({
+            repo,
+            worktree: repo,
+            base: checkpointBase,
+            source: later,
+            previousCompactHead: result.head,
+            partitionedTail: true,
+          }).head;
           checkout(repo, "upstream-conflict", checkpointBase);
           write(repo, path, upstreamText.replace("line 6\n", "upstream fixture\n"));
           const conflict = commit(repo, "upstream fixture change");
-          checkout(repo, "replay-repartition-conflict", result.head);
+          checkout(repo, "replay-repartition-conflict", laterCompact);
           assert.throws(() =>
             replayCarrySetOnto({
               repo,
               worktree: repo,
               sourceBase: checkpointBase,
-              compactHead: result.head,
+              compactHead: laterCompact,
               onto: conflict,
             }),
           );
           const dossier = dossierJson(
             NodePath.join(repo, ".git", "lastcode-carry-conflict-dossier.txt"),
           );
-          assert.equal(dossier.stopped.group, "incubator");
+          assert.equal(dossier.stopped.group, "resumable-actions");
           const candidates = dossier.stopped.files.find((file) => file.path === path)?.ownership
             .candidates;
           assert.deepEqual(
@@ -881,6 +899,10 @@ describe("carry replay core", () => {
           );
           assert.equal(
             candidates?.some((candidate) => candidate.sourceCommit === head),
+            false,
+          );
+          assert.equal(
+            candidates?.some((candidate) => candidate.sourceCommit === later),
             false,
           );
         }

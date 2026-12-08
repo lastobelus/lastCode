@@ -630,20 +630,29 @@ export function writeCarryConflictDossier(
     new Set(stopped.contributions.map(({ sourceCommit }) => sourceCommit)),
   );
   const touched = changedPaths(input.worktree, commits, paths, remaining(1_000));
-  const repartitioned = new Set(
-    stopped.contributions.flatMap((contribution) => contribution.repartitionedPaths ?? []),
-  );
-  const movedPaths = paths.filter((path) => repartitioned.has(path));
-  const otherContributions = movedPaths.length
-    ? groups.filter((group) => group !== stopped).flatMap(({ contributions }) => contributions)
-    : [];
+  const movedSources = new Map<string, Set<string>>();
+  for (const contribution of stopped.contributions) {
+    for (const [path, sources] of Object.entries(contribution.repartitionedSources ?? {})) {
+      if (paths.includes(path))
+        movedSources.set(path, new Set([...(movedSources.get(path) ?? []), ...sources]));
+    }
+  }
+  const movedIds = new Set(Array.from(movedSources.values()).flatMap((sources) => [...sources]));
+  const otherContributions =
+    movedIds.size > 0
+      ? groups
+          .filter((group) => group !== stopped)
+          .flatMap(({ contributions }) =>
+            contributions.filter(({ sourceCommit }) => movedIds.has(sourceCommit)),
+          )
+      : [];
   let movedTouches: ReadonlyMap<string, ReadonlyArray<string>> = new Map();
   if (otherContributions.length > 0) {
     try {
       movedTouches = changedPaths(
         input.worktree,
         otherContributions.map(({ sourceCommit }) => sourceCommit),
-        movedPaths,
+        Array.from(movedSources.keys()),
         remaining(1_000),
       );
     } catch (error) {
@@ -672,8 +681,12 @@ export function writeCarryConflictDossier(
           touches.get(contribution.sourceCommit)?.includes(file.path) &&
           ownsPath(contribution, file.path, groups),
       );
+    const moved = movedSources.get(file.path);
     const owners = [
-      ...relevant(otherContributions, movedTouches),
+      ...relevant(
+        otherContributions.filter(({ sourceCommit }) => moved?.has(sourceCommit)),
+        movedTouches,
+      ),
       ...relevant(stopped.contributions, touched),
     ];
     const candidates = Array.from(

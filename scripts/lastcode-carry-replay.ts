@@ -60,6 +60,7 @@ export interface CarryContributionMetadata {
   readonly group: CarryReplayGroup;
   readonly deletedPaths?: ReadonlyArray<string>;
   readonly repartitionedPaths?: ReadonlyArray<string>;
+  readonly repartitionedSources?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly metadata: Readonly<Record<PublicMetadataTrailer, ReadonlyArray<string>>>;
 }
 
@@ -141,6 +142,13 @@ interface ReplayItem {
   readonly commit: string;
   readonly group: CarryReplayGroup;
   readonly metadata?: CarryContributionMetadata;
+  readonly contributions?: ReadonlyArray<CarryContributionMetadata>;
+}
+
+interface RepartitionDestination {
+  readonly group: CarryReplayGroup;
+  readonly declaration: string;
+  readonly sources: Set<string>;
 }
 
 interface CarrySourceEntry {
@@ -576,7 +584,8 @@ function normalizeCarryDeletions(
 function repartitionCarryPaths(
   input: { readonly repo: string; readonly base: string; readonly source: string },
   items: ReadonlyArray<ReplayItem>,
-  destinations: ReadonlyMap<string, CarryReplayGroup>,
+  destinations: ReadonlyMap<string, RepartitionDestination>,
+  grouped: Map<CarryReplayGroup, CarryContributionMetadata[]>,
 ): ReadonlyArray<ReplayItem> {
   if (destinations.size === 0) return items;
   const { repo, base, source } = input;
@@ -617,11 +626,23 @@ function repartitionCarryPaths(
     GIT_INDEX_FILE: NodePath.join(directory, "index"),
   };
   try {
-    return items.flatMap((item) => {
+    const repartitioned = items.flatMap((item) => {
       const moves = new Map<CarryReplayGroup, string[]>();
       for (const path of touches.get(item.commit) ?? []) {
-        const group = destinations.get(path);
-        if (group && group !== item.group) moves.set(group, [...(moves.get(group) ?? []), path]);
+        const destination = destinations.get(path);
+        if (!destination) continue;
+        const { group, sources } = destination;
+        const contributions = item.metadata ? [item.metadata] : (item.contributions ?? []);
+        for (const contribution of contributions) {
+          if (group !== item.group) sources.add(contribution.sourceCommit);
+          if (
+            contribution.repartitionedSources &&
+            Object.hasOwn(contribution.repartitionedSources, path)
+          ) {
+            for (const source of contribution.repartitionedSources[path]!) sources.add(source);
+          }
+        }
+        if (group !== item.group) moves.set(group, [...(moves.get(group) ?? []), path]);
       }
       if (moves.size === 0) return [item];
 
@@ -648,6 +669,29 @@ function repartitionCarryPaths(
       }
       return split;
     });
+    for (const [group, contributions] of grouped) {
+      grouped.set(
+        group,
+        contributions.map(({ repartitionedSources, ...contribution }) => {
+          const sources = Object.entries(repartitionedSources ?? {}).filter(
+            ([path]) => !destinations.has(path),
+          );
+          for (const path of contribution.repartitionedPaths ?? []) {
+            const destination = destinations.get(path);
+            if (
+              destination?.declaration === contribution.sourceCommit &&
+              destination.sources.size > 0
+            ) {
+              sources.push([path, Array.from(destination.sources)]);
+            }
+          }
+          return sources.length
+            ? { ...contribution, repartitionedSources: Object.fromEntries(sources) }
+            : contribution;
+        }),
+      );
+    }
+    return repartitioned;
   } finally {
     NodeFS.rmSync(directory, { recursive: true, force: true });
   }
@@ -666,17 +710,21 @@ export function expandCarrySource(input: {
     CARRY_REPLAY_GROUPS.map((group) => [group, [] as CarryContributionMetadata[]]),
   );
   const retiredByGroup = new Map(CARRY_REPLAY_GROUPS.map((group) => [group, new Set<string>()]));
-  const destinations = new Map<string, CarryReplayGroup>();
+  const destinations = new Map<string, RepartitionDestination>();
   const items: ReplayItem[] = [];
   const add = ({ commit, metadata, retires }: CarrySourceEntry) => {
     for (const path of metadata.repartitionedPaths ?? []) {
       const previous = destinations.get(path);
-      if (previous && previous !== metadata.group) {
+      if (previous && previous.group !== metadata.group) {
         throw new Error(
-          `Carry-Repartition path '${path}' names both ${previous} and ${metadata.group}.`,
+          `Carry-Repartition path '${path}' names both ${previous.group} and ${metadata.group}.`,
         );
       }
-      destinations.set(path, metadata.group);
+      destinations.set(path, {
+        group: metadata.group,
+        declaration: metadata.sourceCommit,
+        sources: new Set(),
+      });
     }
     if (retires.length > 0) {
       const retired = retiredByGroup.get(metadata.group)!;
@@ -728,7 +776,7 @@ export function expandCarrySource(input: {
     }
     if (preparedCompact) {
       for (const group of preparedCompact) {
-        items.push({ commit: group.commit, group: group.group });
+        items.push(group);
         for (const contribution of group.contributions)
           grouped.get(group.group)?.push(contribution);
       }
@@ -748,7 +796,7 @@ export function expandCarrySource(input: {
     }
     const compact = readCarryGroupChain(input.repo, input.previousCompactHead, input.base);
     for (const group of compact) {
-      items.push({ commit: group.commit, group: group.group });
+      items.push(group);
       for (const contribution of group.contributions) grouped.get(group.group)?.push(contribution);
     }
     const previousHead = resolveCommit(input.repo, input.previousCompactHead);
@@ -790,7 +838,7 @@ export function expandCarrySource(input: {
   }
 
   return {
-    items: repartitionCarryPaths(input, normalized, destinations),
+    items: repartitionCarryPaths(input, normalized, destinations, grouped),
     contributions: Object.fromEntries(
       CARRY_REPLAY_GROUPS.map((group) => [group, grouped.get(group) ?? []]),
     ) as unknown as Readonly<Record<CarryReplayGroup, ReadonlyArray<CarryContributionMetadata>>>,
