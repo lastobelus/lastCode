@@ -125,7 +125,8 @@ function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOp
     if (prefix === null) break;
     const indent = prefix[1]!.replace(/\t/g, "    ").length;
     let containerIndent = listIndents[depth] ?? 0;
-    if (listOffset === 0 && !paragraphOpen && isOutdentedListLine(line, indent, containerIndent)) {
+    const canEndList = listOffset === 0 && !paragraphOpen;
+    if (canEndList && isOutdentedListLine(line, indent, containerIndent)) {
       listIndents.length = depth;
       containerIndent = 0;
     }
