@@ -11,12 +11,7 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -32,7 +27,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   closestCenter,
   DndContext,
@@ -58,6 +52,7 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  History,
   Globe2,
   MessagesSquare,
   Plus,
@@ -84,6 +79,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
+import { usePanelThreadTab } from "~/lastcode/panelThreadIdentity";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
@@ -131,6 +127,8 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { HandoffsMenu } from "./handoffs/HandoffsMenu";
+import { dashboardsMenuActions } from "./lastcodeDashboardsEntry";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -181,6 +179,10 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddHandoffs?: (() => void) | undefined;
+  /** Absent in projects without a "Dashboards" Action. */
+  onAddDashboards?: (() => void) | undefined;
+  threadRef?: import("@t3tools/contracts").ScopedThreadRef | undefined;
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
@@ -369,6 +371,10 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddHandoffs?: (() => void) | undefined;
+  /** Absent in projects without a "Dashboards" Action. */
+  onAddDashboards?: (() => void) | undefined;
+  threadRef?: import("@t3tools/contracts").ScopedThreadRef | undefined;
   onAddDevice: () => void;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
@@ -395,6 +401,11 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
       onClick: props.onAddBrowser,
     },
+    ...dashboardsMenuActions(
+      props.onAddDashboards,
+      props.browserAvailable,
+      messages(SURFACE_UNAVAILABLE_HINTS.browser),
+    ),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -654,6 +665,8 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+    case "handoffs":
+      return resolve(msg("Handoffs"));
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
@@ -759,6 +772,8 @@ function SurfaceIcon({
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "handoffs":
+      return <History className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -790,11 +805,11 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 
 // Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const shell = useQuietThreadShell(
+  const { shell, isSubagent } = usePanelThreadTab(
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
   const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -1074,17 +1089,12 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
+  const { shell: sideChatShell, title: threadTitle } = usePanelThreadTab(
     surface.kind === "thread" && props.environmentId !== null
       ? scopeThreadRef(props.environmentId, surface.threadId)
       : null,
   );
-  const title =
-    sideChatShell === null
-      ? props.title
-      : sideChatShell.lineage.sideChat === true
-        ? sideChatShell.title
-        : formatSubagentDisplayTitle(sideChatShell.title);
+  const title = threadTitle ?? props.title;
   const sideChatState = sideChatTabState(sideChatShell);
   const content = (
     <>
@@ -1313,6 +1323,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
       onClick: props.onAddBrowser,
     },
+    ...dashboardsMenuActions(
+      props.onAddDashboards,
+      props.browserAvailable,
+      messages(SURFACE_DISABLED_REASONS.browser),
+    ),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -1761,6 +1776,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     align="start"
                     side="bottom"
                     sideOffset={6}
+                    className="max-h-96 overflow-y-auto"
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
                     {addSurfaceActions.map((action) => {
@@ -1814,6 +1830,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {props.threadRef ? (
+                      <HandoffsMenu
+                        threadRef={props.threadRef}
+                        onShowAll={() => {
+                          setAddSurfaceMenuOpen(false);
+                          props.onAddHandoffs?.();
+                        }}
+                      />
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1893,6 +1918,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSideChat={props.onAddSideChat}
+            onAddDashboards={props.onAddDashboards}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

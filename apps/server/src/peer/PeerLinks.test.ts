@@ -403,6 +403,30 @@ it.effect("resolves a link at its answering address without waiting out a sleepi
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a linked peer that is renamed shows its new name", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+
+      yield* Ref.set(b.descriptor, descriptorOf(box.environmentId, "Box Mini"));
+      const preview = yield* a.links.resolve(box.environmentId, { refreshLabel: false });
+      expect(preview.link.label).toBe("Box");
+      expect(Option.getOrThrow(yield* a.links.get(box.environmentId)).label).toBe("Box");
+      expect((yield* a.links.resolve(box.environmentId)).link.label).toBe("Box Mini");
+      const stored = yield* a.links.get(box.environmentId);
+      expect(Option.map(stored, (link) => link.label)).toEqual(Option.some("Box Mini"));
+
+      yield* Ref.set(b.descriptor, descriptorOf(box.environmentId, "Box Studio"));
+      expect((yield* a.links.list).map((link) => link.label)).toEqual(["Box Studio"]);
+      const storedAfterList = yield* a.links.get(box.environmentId);
+      expect(Option.map(storedAfterList, (link) => link.label)).toEqual(Option.some("Box Studio"));
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tells the agent to link again once the peer revokes the link or it expires", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -521,6 +545,13 @@ it.effect(
         const b = yield* serveB(box);
         const a = yield* makeA(laptop);
         const pairing = yield* b.auth.issuePairingCredential();
+        const checked = yield* a.links.preflight({
+          url: impostor.url,
+          alternateUrls: [b.url],
+          expectedEnvironmentId: box.environmentId,
+        });
+        expect(checked).toMatchObject({ environmentId: box.environmentId, urls: [b.url] });
+        expect(yield* linkedSessions(b)).toEqual([]);
         const linked = yield* a.links.link({
           url: impostor.url,
           alternateUrls: [b.url],
@@ -560,4 +591,62 @@ it.effect(
         ).toMatchObject({ urls: [b.url] });
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+it.live("linking a picked machine that answers nowhere names it and links nothing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const impostor = yield* serveApart(descriptorOf("environment-impostor", "Impostor"));
+      const a = yield* makeA(laptop);
+      const failed = yield* a.links
+        .link({
+          url: impostor.url,
+          alternateUrls: ["http://192.168.1.20:3773"],
+          pairingCode: "unused",
+          access: "auto",
+          expectedEnvironmentId: box.environmentId,
+          expectedLabel: "Box",
+        })
+        .pipe(Effect.flip);
+      expect(failed.reason).toBe("unreachable");
+      expect(failed.answeredAs).toBe("Impostor");
+      expect(failed.message).toBe(
+        `Laptop could not reach Box: ${new URL(impostor.url).origin} answers as Impostor, a different environment from Box. http://192.168.1.20:3773 is plain http, which would send the link's credentials unencrypted. Use its https address, or its Tailscale address.`,
+      );
+      expect(failed.message).toContain("Impostor");
+      expect(failed.message).toContain("different environment");
+      expect(failed.message).toContain("plain http");
+      expect(failed.message).toContain("Laptop");
+      expect(yield* a.links.list).toEqual([]);
+      expect(yield* linkedSessions(impostor)).toEqual([]);
+
+      // Every address refused: the message says why.
+      const refused = yield* a.links
+        .link({
+          url: "http://192.168.1.20:3773",
+          pairingCode: "unused",
+          access: "auto",
+          expectedEnvironmentId: box.environmentId,
+          expectedLabel: "Box",
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("could not reach Box");
+      expect(refused.message).toContain("plain http");
+
+      for (const [status, body, detail] of [
+        [502, "Bad Gateway", "HTTP 502"],
+        [200, "{}", "descriptor"],
+      ] as const) {
+        const front = yield* serveRaw(() =>
+          Effect.succeed(
+            HttpServerResponse.text(body, { status, contentType: "application/json" }),
+          ),
+        );
+        const unavailable = yield* a.links
+          .preflight({ url: front, expectedEnvironmentId: box.environmentId, expectedLabel: "Box" })
+          .pipe(Effect.flip);
+        expect(unavailable.message).toContain(detail);
+        expect(yield* a.links.list).toEqual([]);
+      }
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

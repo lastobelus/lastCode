@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import type { PreviewViewerAppearance } from "@t3tools/contracts";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  previewStreamControlLabel,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -144,6 +149,94 @@ describe("preview stream control", () => {
     }
   });
 
+  it("reports the latest appearance on connect and updates it in place without claiming control", async () => {
+    vi.useFakeTimers();
+    let currentAppearance: PreviewViewerAppearance = "light";
+    const listeners = new Set<() => void>();
+    const setAppearance = (appearance: PreviewViewerAppearance) => {
+      currentAppearance = appearance;
+      for (const listener of listeners) listener();
+    };
+    const client = createPreviewStreamClient(
+      {
+        ...target,
+        interactive: false,
+        appearance: {
+          current: () => currentAppearance,
+          subscribe: (listener) => {
+            listeners.add(listener);
+            return () => {
+              listeners.delete(listener);
+            };
+          },
+        },
+      },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      },
+    );
+    try {
+      const socket = FakeSocket.current;
+      expect(new URL(socket.url).searchParams.get("appearance")).toBe("light");
+      socket.readyState = 0;
+      setAppearance("dark");
+      expect(socket.sent).toEqual([]);
+      socket.readyState = FakeSocket.OPEN;
+      socket.dispatchEvent(new Event("open"));
+      setAppearance("light");
+      setAppearance("light");
+      expect(FakeSocket.current).toBe(socket);
+      expect(socket.sent.map((message) => JSON.parse(message))).toEqual([
+        { type: "appearance", appearance: "dark" },
+        { type: "appearance", appearance: "light" },
+      ]);
+
+      socket.close();
+      socket.dispatchEvent(new Event("close"));
+      setAppearance("dark");
+      await vi.advanceTimersByTimeAsync(500);
+      expect(FakeSocket.current).not.toBe(socket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("appearance")).toBe("dark");
+    } finally {
+      client.stop();
+      vi.useRealTimers();
+    }
+    expect(listeners.size).toBe(0);
+  });
+
+  it("forwards only recognized thread links from the authenticated Browser stream", () => {
+    const onThreadLink = vi.fn();
+    const onThreadLinkIntent = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+      onThreadLink,
+      onThreadLinkIntent,
+    });
+    for (const href of ["https://app.t3.codes/settings", "t3-thread://v2/environment/%ZZ", 42])
+      FakeSocket.current.message(JSON.stringify({ type: "threadLink", href }));
+    expect(onThreadLink).not.toHaveBeenCalled();
+    FakeSocket.current.message(
+      JSON.stringify({ type: "threadLink", href: "t3-thread://v2/linked/thread" }),
+    );
+    expect(onThreadLink).toHaveBeenCalledExactlyOnceWith("t3-thread://v2/linked/thread");
+    const href = "t3-thread://v2/linked/new-thread";
+    FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href }));
+    expect(onThreadLinkIntent).not.toHaveBeenCalled();
+    for (const state of ["pending", "cancelled"]) {
+      const intent = { id: "click", inputAt: 40, state };
+      FakeSocket.current.message(JSON.stringify({ type: "threadLinkIntent", href, intent }));
+      expect(onThreadLinkIntent).toHaveBeenLastCalledWith({ href, intent });
+    }
+    expect(onThreadLink).toHaveBeenCalledTimes(1);
+    client.stop();
+  });
+
   it("keeps read-only frames flowing while refusing takeover and every mutation", () => {
     const { client, socket, onFrame } = connect();
     socket.control({ ...agent, canOperate: false });
@@ -171,6 +264,22 @@ describe("preview stream control", () => {
     socket.control({ ...agent, generation: 2 });
     expect(client.send({ type: "text", text: "late input" })).toBe(false);
     expect(client.send({ type: "dialog", accept: false })).toBe(false);
+    client.stop();
+  });
+
+  it("waits for takeover readiness while allowing cancellation and dialog replies", () => {
+    const { client, socket, onControl } = connect();
+    const pending: PreviewStreamControl = { ...agent, controller: "taking-control" };
+    socket.control(pending);
+    expect(onControl).toHaveBeenLastCalledWith(pending);
+    expect(previewStreamControlLabel(pending)).toBe("Taking control…");
+    expect(client.send({ type: "takeControl" })).toBe(false);
+    expect(client.send({ type: "text", text: "too early" })).toBe(false);
+    expect(client.send({ type: "resize", width: 390, height: 844 })).toBe(false);
+    expect(client.send({ type: "dialog", accept: true })).toBe(true);
+    expect(client.send({ type: "releaseControl" })).toBe(true);
+    socket.control({ ...pending, controller: "you" });
+    expect(client.send({ type: "text", text: "ready" })).toBe(true);
     client.stop();
   });
 });

@@ -11,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/media-actions";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   type EnvironmentId,
   sessionGrantsScope,
   type SessionGrantInput,
@@ -39,7 +40,11 @@ type MediaMenuActionId = MediaActionId | "add-to-chat";
 const SAVED_CONFIRMATION_MS = 2_000;
 
 function allowsHostMedia(session: SessionGrantInput | null) {
-  return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
+  return (
+    session === null ||
+    sessionGrantsScope(session, AuthFilesystemReadScope) ||
+    sessionGrantsScope(session, AuthOrchestrationReadScope)
+  );
 }
 
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {

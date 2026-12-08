@@ -1,3 +1,5 @@
+import type { McpExecutionOrigin } from "@t3tools/provider-core/server/McpProviderSessions";
+import { PROJECT_ACTION_LAUNCH_DISABLED } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import {
   type AgentFeedbackMode,
   type AuthMcpClientAccess,
@@ -29,15 +31,23 @@ const ALL_MCP_CAPABILITIES = [
   "pull-requests",
   "issues",
   "background-wait",
+  "action-resume",
+  PROJECT_ACTION_LAUNCH_DISABLED,
 ] as const;
 export type McpCapability = (typeof ALL_MCP_CAPABILITIES)[number];
 
 export interface McpThreadCaller {
+  readonly execution?: McpExecutionOrigin | undefined;
+  /** Internal HTTP attribution. Only absent native metadata permits legacy run selection. */
+  readonly attribution?: "absent" | "resolved" | "unresolved" | undefined;
+  /** Set by the issuing native adapter driver, never by request metadata. */
+  readonly nativeExecutionAttribution?: boolean;
   readonly threadId: ThreadId;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;
   /** A delegated child task; its parent owns the work it hands back. */
   readonly subagent?: boolean;
+  readonly appOwnedSubagent?: boolean;
 }
 
 export interface McpClientCaller {
@@ -168,6 +178,8 @@ export interface McpInvocationScope {
   readonly linkedEnvironments?: boolean;
   /** The Agent feedback mode here; `/mcp` reads it per request. Unset is off. */
   readonly agentFeedback?: AgentFeedbackMode;
+  /** True when this environment opted in to owner activity collection. Unset is off. */
+  readonly ownerActivityEnabled?: boolean;
   /** The broadest runtime mode an administrator lets a thread run in here. Unset is full access. */
   readonly runtimeModeCeiling?: RuntimeMode | undefined;
   /** True while Labs → Workflows is on here; `/mcp` reads it per request. Unset is off. */
@@ -257,6 +269,14 @@ export const linkedCallersOnly = (): boolean => {
   return scope?.client?.linked === true;
 };
 
+// Discovery has no native tool-call metadata. This server-issued classification only
+// exposes tools; their handlers still require the exact authenticated execution origin.
+export const visibleForPullRequestWatch = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread?.subagent !== true || scope.thread.appOwnedSubagent === true;
+};
+
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */
 export const hiddenWhileLinksOff = (): boolean => {
   const fiber = Fiber.getCurrent();
@@ -264,18 +284,20 @@ export const hiddenWhileLinksOff = (): boolean => {
   return scope?.linkedEnvironments !== false;
 };
 
-/** `McpSchema.EnabledWhen` for thread group tools. Discovery only: the handler refuses the call too. */
-export const hiddenWhileThreadGroupsOff = (): boolean => {
-  const fiber = Fiber.getCurrent();
-  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
-  return scope?.threadGroups === true;
-};
-
 /** `McpSchema.EnabledWhen` for agent feedback tools, for every client including `t3 feedback`. */
 export const hiddenWhileFeedbackOff = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.agentFeedback !== undefined && scope.agentFeedback !== "off";
+};
+
+/** `McpSchema.EnabledWhen` for the private owner activity tool. */
+export const hiddenUnlessOwnerActivityEnabled = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return (
+    scope?.thread !== undefined && scope.client === undefined && scope.ownerActivityEnabled === true
+  );
 };
 
 /** `McpSchema.EnabledWhen` for workflow event types: outside clients only, while Workflows is on. */

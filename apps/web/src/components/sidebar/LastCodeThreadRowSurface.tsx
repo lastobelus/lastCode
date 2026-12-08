@@ -1,4 +1,6 @@
-import type { ReactNode } from "react";
+import { useId, type ReactNode } from "react";
+import { T, useMessages } from "gt-react";
+import type { MessageResolver } from "~/i18n/messages";
 import { cn } from "../../lib/utils";
 import { useClientSetting } from "../../hooks/useSettings";
 import { ThreadAnnotationNavigationTrigger } from "../thread-annotation/ThreadAnnotation";
@@ -25,6 +27,7 @@ interface Props {
   gestures: Gestures;
   active: boolean;
   selected: boolean;
+  inSidePanel: boolean;
   fileDragOver: boolean;
   children: ReactNode;
 }
@@ -32,6 +35,7 @@ function relationshipLabel(
   family: LastCodeSidebarFamilyRow,
   relationship: Relationship,
   showSubheaders: boolean,
+  resolve: MessageResolver,
 ) {
   if (!relationship.relationshipLabel) return undefined;
   const { thread } = family;
@@ -39,12 +43,12 @@ function relationshipLabel(
   const protection = thread.persistent ? ", protected from archive and deletion" : "";
   const summary =
     (!family.expanded || !showSubheaders) && family.descendantCount
-      ? `, ${lastcodeSidebarFamilySummary(family)}`
+      ? `, ${lastcodeSidebarFamilySummary(family, resolve)}`
       : "";
   return `${thread.title}, ${relationship.relationshipLabel}${creator}${protection}${summary}`;
 }
 function rowAppearance(
-  state: Pick<Props, "active" | "selected" | "fileDragOver">,
+  state: Pick<Props, "active" | "selected" | "inSidePanel" | "fileDragOver">,
   tall: boolean,
   pending: boolean,
 ) {
@@ -54,7 +58,9 @@ function rowAppearance(
       ? "bg-sidebar-row-active font-medium text-sidebar-foreground hover:bg-sidebar-row-active"
       : state.selected
         ? "bg-sidebar-row-selected text-sidebar-foreground hover:bg-sidebar-row-active"
-        : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+        : state.inSidePanel
+          ? "bg-sidebar-row-side-panel text-sidebar-foreground"
+          : "text-sidebar-muted-foreground/80 hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
     tall && "min-h-10",
     pending && "cursor-not-allowed opacity-65",
     state.fileDragOver && "ring-1 ring-inset ring-primary/70",
@@ -70,11 +76,15 @@ export function LastCodeThreadRowSurface({
   gestures,
   active,
   selected,
+  inSidePanel,
   fileDragOver,
   children,
 }: Props) {
+  const messages = useMessages();
+  const sidePanelDescriptionId = useId();
   const {
     annotationPopoverHandle,
+    threadDetailsPopoverHandle,
     annotationTriggerId,
     threadNavigationRef,
     threadRowActive,
@@ -87,22 +97,29 @@ export function LastCodeThreadRowSurface({
   const pending =
     thread.worktreeCleanup?.status === "deleting" || thread.worktreeCleanup?.status === "queued";
   const tall = hasCollapsedFamilySummary(family, groupingStyle, showSubheaders);
+  const description = [
+    !annotationActive && threadRowActive && threadDetailsTooltipId,
+    inSidePanel && sidePanelDescriptionId,
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
     <ThreadAnnotationNavigationTrigger
       annotationActive={annotationActive}
-      handle={annotationPopoverHandle}
+      handle={annotationActive ? annotationPopoverHandle : threadDetailsPopoverHandle}
       id={annotationTriggerId}
       render={
         <div
           ref={threadNavigationRef}
-          className={rowAppearance({ active, selected, fileDragOver }, tall, pending)}
+          className={rowAppearance({ active, selected, inSidePanel, fileDragOver }, tall, pending)}
         />
       }
       role="button"
       tabIndex={0}
-      aria-describedby={!annotationActive && threadRowActive ? threadDetailsTooltipId : undefined}
+      aria-describedby={description || undefined}
       data-active={active}
-      aria-label={relationshipLabel(family, relationship, showSubheaders)}
+      data-in-side-panel={inSidePanel || undefined}
+      aria-label={relationshipLabel(family, relationship, showSubheaders, messages)}
       data-slot="sidebar-menu-sub-button"
       data-sidebar="menu-sub-button"
       data-size="sm"
@@ -116,6 +133,11 @@ export function LastCodeThreadRowSurface({
       onContextMenu={gestures.handleRowContextMenu}
     >
       {children}
+      {inSidePanel ? (
+        <span id={sidePanelDescriptionId} className="sr-only">
+          <T>Side panel</T>
+        </span>
+      ) : null}
     </ThreadAnnotationNavigationTrigger>
   );
 }

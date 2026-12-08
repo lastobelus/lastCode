@@ -3,7 +3,12 @@ import {
   EnvironmentRegistry,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { type ClientActivityReportInput, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
+import {
+  type ClientActivityReportInput,
+  type DesktopOwnerActivityState,
+  EnvironmentId,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -17,17 +22,49 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 const reports = vi.hoisted((): Array<ClientActivityReportInput> => []);
+const rpc = vi.hoisted(() => ({
+  session: {},
+  collection: vi.fn((): number | null => 1),
+  rejectNextReport: false,
+  delayNextProbe: false,
+  timeoutNextProbe: false,
+}));
 
 vi.mock("@t3tools/client-runtime/rpc", async (importOriginal) => {
-  const { void: sent } = await import("effect/Effect");
+  const Effect = await import("effect/Effect");
   return {
     ...(await importOriginal<typeof import("@t3tools/client-runtime/rpc")>()),
-    request: (_method: string, input: ClientActivityReportInput) => {
-      reports.push(input);
-      return sent;
-    },
+    currentSession: () => Effect.succeed(rpc.session),
+    requestInSession: (_session: object, method: string, input: ClientActivityReportInput) =>
+      Effect.suspend(() => {
+        if (method === WS_METHODS.serverGetOwnerActivityCollection) {
+          if (rpc.timeoutNextProbe) {
+            rpc.timeoutNextProbe = false;
+            return Effect.never;
+          }
+          const status = { generation: rpc.collection() };
+          if (rpc.delayNextProbe) {
+            rpc.delayNextProbe = false;
+            return Effect.sleep("500 millis").pipe(Effect.as(status));
+          }
+          return Effect.succeed(status);
+        }
+        return Effect.sync(() => {
+          reports.push(input);
+          if (rpc.rejectNextReport) {
+            rpc.rejectNextReport = false;
+            throw new Error("Report was not accepted");
+          }
+        });
+      }),
   };
 });
+
+class TrustedInput extends Event {
+  override get isTrusted() {
+    return true;
+  }
+}
 
 import {
   layer,
@@ -68,9 +105,20 @@ describe("layer", () => {
   let documentTarget: EventTarget;
   let visibilityState: "visible" | "hidden";
   let focused: boolean;
+  const querySelectorAll = vi.fn();
+  let navigation: PerformanceNavigationTiming["type"];
+  const sessionStorage = new Map<string, string>();
 
   beforeEach(() => {
     reports.length = 0;
+    rpc.session = {};
+    rpc.collection.mockReset().mockReturnValue(null);
+    rpc.rejectNextReport = false;
+    rpc.delayNextProbe = false;
+    rpc.timeoutNextProbe = false;
+    navigation = "navigate";
+    sessionStorage.clear();
+    querySelectorAll.mockReset().mockReturnValue([]);
     windowTarget = new EventTarget();
     documentTarget = new EventTarget();
     visibilityState = "visible";
@@ -79,6 +127,15 @@ describe("layer", () => {
       addEventListener: windowTarget.addEventListener.bind(windowTarget),
       removeEventListener: windowTarget.removeEventListener.bind(windowTarget),
       localStorage: { getItem: () => "client", setItem: () => undefined },
+      sessionStorage: {
+        getItem: (key: string) => sessionStorage.get(key),
+        setItem: (key: string, value: string) => sessionStorage.set(key, value),
+        removeItem: (key: string) => sessionStorage.delete(key),
+      },
+      performance: { getEntriesByType: () => [{ type: navigation }] },
+      navigator: { userActivation: { isActive: true } },
+      innerWidth: 800,
+      innerHeight: 600,
     });
     vi.stubGlobal("document", {
       addEventListener: documentTarget.addEventListener.bind(documentTarget),
@@ -87,6 +144,8 @@ describe("layer", () => {
         return visibilityState;
       },
       hasFocus: () => focused,
+      dispatchEvent: documentTarget.dispatchEvent.bind(documentTarget),
+      querySelectorAll,
     });
   });
 
@@ -172,7 +231,7 @@ describe("layer", () => {
         );
         const registry = EnvironmentRegistry.EnvironmentRegistry.of({
           entries,
-          run: () => Effect.void,
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) => report,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -204,7 +263,7 @@ describe("layer", () => {
         );
         const registry = EnvironmentRegistry.EnvironmentRegistry.of({
           entries,
-          run: () => Effect.void,
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) => report,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -276,7 +335,7 @@ describe("layer", () => {
         );
         const registry = EnvironmentRegistry.EnvironmentRegistry.of({
           entries,
-          run: () => Effect.void,
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) => report,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -316,7 +375,7 @@ describe("layer", () => {
           entries,
           state: () => SubscriptionRef.get(connectionState),
           stateChanges: () => SubscriptionRef.changes(connectionState),
-          run: () => Effect.void,
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) => report,
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -361,13 +420,14 @@ describe("layer", () => {
         }> = [];
         const registry = EnvironmentRegistry.EnvironmentRegistry.of({
           entries,
-          run: () => {
-            const payload = reports.at(-1)!;
-            const mode = !payload.visible ? hiddenMode : "normal";
-            if (!payload.visible && hiddenMode !== "normal") {
-              hiddenMode = "normal";
-            }
-            return Effect.gen(function* () {
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) =>
+            Effect.gen(function* () {
+              yield* report;
+              const payload = reports.at(-1)!;
+              const mode = !payload.visible ? hiddenMode : "normal";
+              if (!payload.visible && hiddenMode !== "normal") {
+                hiddenMode = "normal";
+              }
               if (mode === "timeout") {
                 // Server applies the hidden report immediately, but its ack never returns (times out at 15s).
                 serverApplied.push({
@@ -392,8 +452,7 @@ describe("layer", () => {
                 atMs: yield* Clock.currentTimeMillis,
                 visible: payload.visible,
               });
-            });
-          },
+            }),
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -485,13 +544,13 @@ describe("layer", () => {
         const sent: Array<readonly [number, boolean]> = [];
         const registry = EnvironmentRegistry.EnvironmentRegistry.of({
           entries,
-          run: () => {
-            const payload = reports.at(-1)!;
-            return Effect.gen(function* () {
+          run: (_id: EnvironmentId, report: Effect.Effect<void>) =>
+            Effect.gen(function* () {
+              yield* report;
+              const payload = reports.at(-1)!;
               sent.push([yield* Clock.currentTimeMillis, payload.visible]);
               yield* Effect.sleep("500 millis");
-            });
-          },
+            }),
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         yield* Layer.build(
@@ -550,12 +609,12 @@ describe("layer", () => {
               generation: 1,
             });
           },
-          run: (environmentId: EnvironmentId) => {
-            const payload = reports.at(-1)!;
-            return Effect.gen(function* () {
+          run: (environmentId: EnvironmentId, report: Effect.Effect<void>) =>
+            Effect.gen(function* () {
+              yield* report;
+              const payload = reports.findLast((entry) => entry.environmentId === environmentId)!;
               sent.push([yield* Clock.currentTimeMillis, environmentId, payload.visible]);
-            });
-          },
+            }),
         } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
 
         const layerScope = yield* Scope.make();
@@ -748,4 +807,425 @@ describe("layer", () => {
         );
       }),
   );
+
+  describe("owner activity", () => {
+    beforeEach(() => {
+      rpc.collection.mockReturnValue(1);
+    });
+
+    it.effect("coalesces input and keeps its marker across reconnects and same-window reload", () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment-reporter-test");
+        const connected = new Map([[environmentId, { enabled: true }]]);
+        const entries = yield* SubscriptionRef.make(connected);
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const reporter = Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+
+        const instanceId = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* reporter;
+            yield* TestClock.adjust("1 second");
+            const marker = reports.at(-1)?.ownerActivity;
+            expect(marker).toMatchObject({ interactionSequence: 0, coverageUnknown: false });
+            expect(reports.at(-1)?.recentlyInteracted).toBe(true);
+
+            windowTarget.dispatchEvent(new Event("pointerdown"));
+            windowTarget.dispatchEvent(new TrustedInput("scroll"));
+            windowTarget.dispatchEvent(new TrustedInput("focus"));
+            yield* TestClock.adjust("1 second");
+            expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+
+            windowTarget.dispatchEvent(new TrustedInput("pointerdown"));
+            yield* TestClock.adjust("1 second");
+            expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, interactionSequence: 1 });
+
+            const reportCount = reports.length;
+            windowTarget.dispatchEvent(new TrustedInput("keydown"));
+            windowTarget.dispatchEvent(new TrustedInput("wheel"));
+            yield* TestClock.adjust("1 second");
+            expect(reports).toHaveLength(reportCount);
+            yield* TestClock.adjust("25 seconds");
+            expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, interactionSequence: 3 });
+            yield* TestClock.adjust("25 seconds");
+            expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, interactionSequence: 3 });
+
+            yield* SubscriptionRef.set(entries, new Map());
+            yield* TestClock.adjust("1 second");
+            yield* SubscriptionRef.set(entries, connected);
+            yield* TestClock.adjust("1 second");
+            expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, interactionSequence: 3 });
+
+            windowTarget.dispatchEvent(new TrustedInput("touchmove"));
+            yield* TestClock.adjust("1 second");
+            expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, interactionSequence: 4 });
+            expect(sessionStorage.size).toBe(0);
+            windowTarget.dispatchEvent(new TrustedInput("keydown"));
+            windowTarget.dispatchEvent(new Event("pagehide"));
+            const [handoff] = sessionStorage.values();
+            expect(JSON.parse(handoff!)).toEqual({
+              instanceId: marker?.instanceId,
+              enrollments: [
+                ["environment-reporter-test", { generation: 1, interactionSequence: 5 }],
+              ],
+            });
+            return marker?.instanceId;
+          }),
+        );
+
+        navigation = "reload";
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* reporter;
+            yield* TestClock.adjust("1 second");
+            expect(reports.at(-1)?.ownerActivity).toEqual({
+              instanceId,
+              generation: 1,
+              interactionSequence: 5,
+              coverageUnknown: true,
+              coverageUnknownWhileHidden: true,
+            });
+            expect(sessionStorage.size).toBe(0);
+          }),
+        );
+
+        navigation = "navigate";
+        yield* reporter;
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 0 });
+        expect(reports.at(-1)?.ownerActivity?.instanceId).not.toBe(instanceId);
+      }),
+    );
+
+    it.effect("flags a visible embedded guest without counting it as input", () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        querySelectorAll.mockReturnValue([
+          {
+            getBoundingClientRect: () => ({
+              width: 100,
+              height: 100,
+              top: 0,
+              right: 100,
+              bottom: 100,
+              left: 0,
+            }),
+          },
+        ]);
+
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({
+          interactionSequence: 0,
+          coverageUnknown: true,
+        });
+      }),
+    );
+
+    it.effect("keeps brief embedded and attachment picker gaps until a report succeeds", () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        let onMutations: (records: ReadonlyArray<unknown>) => void = () => {};
+        vi.stubGlobal(
+          "MutationObserver",
+          class {
+            constructor(callback: typeof onMutations) {
+              onMutations = callback;
+            }
+            observe() {}
+            disconnect() {}
+          },
+        );
+        vi.stubGlobal(
+          "Element",
+          class {
+            readonly isConnected = false;
+            matches = () => true;
+            querySelectorAll = () => [];
+            getBoundingClientRect = () => ({ width: 0, height: 0 });
+          },
+        );
+        vi.stubGlobal(
+          "HTMLInputElement",
+          class extends EventTarget {
+            readonly type = "file";
+            readonly disabled = false;
+          },
+        );
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        const marker = reports.at(-1)?.ownerActivity;
+        const latched = { ...marker, coverageUnknown: true, coverageUnknownWhileHidden: true };
+        expect(marker).toMatchObject({ interactionSequence: 0, coverageUnknown: false });
+
+        rpc.rejectNextReport = true;
+        // A guest was mounted and removed before the batched mutation callback or report.
+        onMutations([{ addedNodes: [new Element()] }, { addedNodes: [] }]);
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        visibilityState = "hidden";
+        document.dispatchEvent(new Event("visibilitychange"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({ visible: false, ownerActivity: latched });
+        visibilityState = "visible";
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+
+        const guest = new Element();
+        onMutations([
+          { type: "attributes", target: guest, oldValue: "true" },
+          { type: "attributes", target: guest, oldValue: null },
+        ]);
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+
+        const input = new HTMLInputElement();
+        const pickerClick = new Event("click");
+        Object.defineProperty(pickerClick, "target", { value: input });
+        windowTarget.dispatchEvent(pickerClick);
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual({ ...marker, coverageUnknown: true });
+        input.dispatchEvent(new TrustedInput("cancel"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+
+        windowTarget.dispatchEvent(pickerClick);
+        input.dispatchEvent(new TrustedInput("change"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+
+        windowTarget.dispatchEvent(new TrustedInput("popstate"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toEqual(latched);
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity).toEqual(marker);
+      }),
+    );
+
+    it.effect("keeps ordinary presence while negotiating opt-in on each RPC session", () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        rpc.collection.mockReturnValue(null);
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
+        windowTarget.dispatchEvent(new TrustedInput("keydown"));
+        yield* TestClock.adjust("1 second");
+        expect(rpc.collection).toHaveBeenCalledTimes(1);
+        windowTarget.dispatchEvent(new Event("pagehide"));
+        expect(sessionStorage.size).toBe(0);
+
+        rpc.collection.mockReturnValue(1);
+        yield* TestClock.adjust("25 seconds");
+        windowTarget.dispatchEvent(new Event("online"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 0 });
+
+        rpc.collection.mockReturnValue(null);
+        windowTarget.dispatchEvent(new TrustedInput("focus"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
+        expect(rpc.collection).toHaveBeenCalledTimes(3);
+        windowTarget.dispatchEvent(new Event("pagehide"));
+        expect(sessionStorage.size).toBe(0);
+
+        rpc.session = {};
+        rpc.collection.mockImplementation(() => {
+          throw new Error("Unknown request tag");
+        });
+        windowTarget.dispatchEvent(new TrustedInput("focus"));
+        yield* TestClock.adjust("1 second");
+        expect(rpc.collection).toHaveBeenCalledTimes(4);
+        expect(reports.at(-1)).toMatchObject({ clientKind: "web", visible: true });
+        expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
+
+        rpc.collection.mockReturnValue(3);
+        yield* TestClock.adjust("25 seconds");
+        windowTarget.dispatchEvent(new Event("online"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({
+          generation: 3,
+          interactionSequence: 0,
+        });
+      }),
+    );
+
+    it.effect("retains input during initial enrollment through a failed report", () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        rpc.delayNextProbe = true;
+        rpc.rejectNextReport = true;
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        windowTarget.dispatchEvent(new TrustedInput("keydown"));
+        yield* TestClock.adjust("300 millis");
+        expect(rpc.collection).toHaveBeenCalledTimes(1);
+        expect(reports).toHaveLength(0);
+
+        windowTarget.dispatchEvent(new TrustedInput("keydown"));
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 1 });
+
+        yield* TestClock.adjust("2 seconds");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({ interactionSequence: 1 });
+        expect(reports).toHaveLength(2);
+      }),
+    );
+
+    it.effect("uses native input deltas and reports a gap that closes before the next report", () =>
+      Effect.gen(function* () {
+        const entries = yield* SubscriptionRef.make(
+          new Map([[EnvironmentId.make("environment-reporter-test"), { enabled: true }]]),
+        );
+        const registry = EnvironmentRegistry.EnvironmentRegistry.of({
+          entries,
+          run: (_environmentId: EnvironmentId, effect: Effect.Effect<unknown>) => effect,
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        let state: DesktopOwnerActivityState = {
+          coverageSequence: 1,
+          coverageUnknownWhileHiddenSequence: 0,
+          interactionSequence: 3,
+          coverageUnknown: false,
+          coverageUnknownWhileHidden: false,
+        };
+        let nativeBridgeResponsive = true;
+        const pendingSnapshot = new Promise<DesktopOwnerActivityState>(() => {});
+        const subscription: { deliver?: (state: DesktopOwnerActivityState) => void } = {};
+        Object.assign(window, {
+          desktopBridge: {
+            getOwnerActivityState: () =>
+              nativeBridgeResponsive ? Promise.resolve(state) : pendingSnapshot,
+            onOwnerActivityChanged: (listener: (state: DesktopOwnerActivityState) => void) => {
+              subscription.deliver = listener;
+              return () => {
+                delete subscription.deliver;
+              };
+            },
+          },
+        });
+        yield* Layer.build(
+          layer.pipe(
+            Layer.provide(Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, registry)),
+          ),
+        );
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({
+          clientKind: "desktop-renderer",
+          ownerActivity: { interactionSequence: 0, coverageUnknown: false },
+        });
+
+        visibilityState = "hidden";
+        subscription.deliver?.({
+          ...state,
+          coverageSequence: 2,
+          coverageUnknownWhileHiddenSequence: 1,
+          coverageUnknown: true,
+          coverageUnknownWhileHidden: true,
+        });
+        state = { ...state, coverageSequence: 3, coverageUnknownWhileHiddenSequence: 2 };
+        // The IPC reply reveals the close even without a corresponding push notification.
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({
+          visible: false,
+          ownerActivity: {
+            interactionSequence: 0,
+            coverageUnknown: true,
+            coverageUnknownWhileHidden: true,
+          },
+        });
+        visibilityState = "visible";
+
+        yield* TestClock.adjust("50 seconds");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({
+          interactionSequence: 0,
+          coverageUnknown: false,
+        });
+
+        state = { ...state, interactionSequence: 4 };
+        subscription.deliver?.(state);
+        yield* TestClock.adjust("1 second");
+        expect(reports.at(-1)).toMatchObject({
+          recentlyInteracted: false,
+          ownerActivity: { interactionSequence: 1, coverageUnknown: false },
+        });
+        yield* TestClock.adjust("25 seconds");
+        expect(reports.at(-1)?.ownerActivity?.interactionSequence).toBe(1);
+
+        rpc.timeoutNextProbe = true;
+        visibilityState = "hidden";
+        state = {
+          ...state,
+          coverageSequence: 4,
+          coverageUnknownWhileHiddenSequence: 3,
+          coverageUnknownWhileHidden: true,
+        };
+        subscription.deliver?.(state);
+        yield* TestClock.adjust("2 seconds");
+        expect(rpc.timeoutNextProbe).toBe(false);
+        expect(reports.at(-1)).toMatchObject({ clientKind: "desktop-renderer", visible: false });
+        expect(reports.at(-1)).not.toHaveProperty("ownerActivity");
+
+        visibilityState = "visible";
+        nativeBridgeResponsive = false;
+        yield* TestClock.adjust("27 seconds");
+        expect(reports.at(-1)?.ownerActivity).toMatchObject({
+          interactionSequence: 1,
+          coverageUnknown: true,
+        });
+      }),
+    );
+  });
 });

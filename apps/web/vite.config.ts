@@ -14,7 +14,11 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
-import { DEV_PROXIED_PATH_PREFIXES, resolveWebDevServerHost } from "@t3tools/shared/devProxy";
+import {
+  DEV_PROXIED_ORIGIN_PRESERVING_PREFIXES,
+  DEV_PROXIED_PATH_PREFIXES,
+  resolveWebDevServerHost,
+} from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -133,6 +137,7 @@ const browserTestProject = {
       "html-url-attributes",
       "katex",
       "@t3tools/shared > mdast-util-directive",
+      "@t3tools/shared > mdast-util-to-hast",
       "@t3tools/shared > micromark-extension-directive",
       "@t3tools/shared > micromark-util-character",
       "micromark-util-combine-extensions",
@@ -142,10 +147,12 @@ const browserTestProject = {
       "@t3tools/shared > rehype-raw",
       "@t3tools/shared > rehype-sanitize",
       "@t3tools/shared > remark-breaks",
+      "@t3tools/shared > remark-cjk-friendly",
+      "@t3tools/shared > remark-cjk-friendly-gfm-strikethrough",
       "remark-gfm",
       "remark-math",
       "remark-parse",
-      "remark-rehype",
+      "@t3tools/shared > remark-rehype",
       "unified",
       "vfile",
       "@effect/vitest",
@@ -158,6 +165,30 @@ const browserTestProject = {
       "@base-ui/react/toolbar",
       "@pierre/diffs/ssr",
       "@pierre/diffs/worker",
+      "@pierre/trees/react",
+      "@tiptap/core",
+      "@tiptap/extension-blockquote",
+      "@tiptap/extension-bold",
+      "@tiptap/extension-code-block",
+      "@tiptap/extension-code",
+      "@tiptap/extension-heading",
+      "@tiptap/extension-horizontal-rule",
+      "@tiptap/extension-italic",
+      "@tiptap/extension-list",
+      "@tiptap/extension-paragraph",
+      "@tiptap/extension-strike",
+      "@tiptap/extension-task-item",
+      "@tiptap/extension-task-list",
+      "@tiptap/pm/commands",
+      "@tiptap/pm/history",
+      "@tiptap/pm/model",
+      "@tiptap/pm/state",
+      "@tiptap/pm/view",
+      "@tiptap/react",
+      "@tiptap/starter-kit",
+      "@t3tools/shared > fuzzysort",
+      "diff",
+      "zustand/shallow",
       "canvas-confetti",
       "effect/reactivity/Atom",
       "jsonc-parser",
@@ -212,6 +243,9 @@ const browserTestProject = {
         },
         pointerUp: async ({ page }) => {
           await page.mouse.up();
+        },
+        wheel: async ({ page }, deltaY: number) => {
+          await page.mouse.wheel(0, deltaY);
         },
       },
     },
@@ -578,9 +612,7 @@ export default defineConfig(({ command, mode }) => {
                 prefix,
                 {
                   target: devProxyTarget,
-                  // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
-                  // all compare against the URL the client used.
-                  changeOrigin: false,
+                  changeOrigin: !DEV_PROXIED_ORIGIN_PRESERVING_PREFIXES.has(prefix),
                   ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
                 },
               ]),

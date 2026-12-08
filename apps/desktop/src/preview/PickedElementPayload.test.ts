@@ -2,6 +2,25 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 
+it("validates the document path carried by iframe selections", () => {
+  expect(
+    isPreviewAnnotationPayload(
+      validAnnotation(undefined, {
+        framePath: [{ pageUrl: "https://example.com/", selector: "iframe" }],
+      }),
+    ),
+  ).toBe(true);
+  for (const framePath of [
+    null,
+    "iframe",
+    [null],
+    [{ selector: "iframe" }],
+    [{ pageUrl: 12, selector: "iframe" }],
+  ]) {
+    expect(isPreviewAnnotationPayload(validAnnotation(undefined, { framePath }))).toBe(false);
+  }
+});
+
 function validPayload(overrides?: Record<string, unknown>): Record<string, unknown> {
   return {
     pageUrl: "https://example.com/",
@@ -30,7 +49,10 @@ function validPayload(overrides?: Record<string, unknown>): Record<string, unkno
   };
 }
 
-function validAnnotation(overrides?: Record<string, unknown>): Record<string, unknown> {
+function validAnnotation(
+  overrides?: Record<string, unknown>,
+  elementOverrides?: Record<string, unknown>,
+): Record<string, unknown> {
   return {
     id: "annotation_1",
     pageUrl: "https://example.com/",
@@ -39,7 +61,7 @@ function validAnnotation(overrides?: Record<string, unknown>): Record<string, un
     elements: [
       {
         id: "element_1",
-        element: validPayload(),
+        element: validPayload(elementOverrides),
         rect: { x: 10, y: 20, width: 100, height: 40 },
       },
     ],

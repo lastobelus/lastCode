@@ -233,6 +233,35 @@ describe("webhook route", () => {
     }
   });
 
+  it("maps service outcomes to status codes and names each outcome for the relay", async () => {
+    const deliveryId = ScheduledTaskWebhookDeliveryId.make("delivery:1");
+    const cases: ReadonlyArray<[WebhookTriggerResult, number, string]> = [
+      [{ _tag: "accepted", deliveryId, outcome: "accepted" }, 202, "accepted"],
+      [{ _tag: "accepted", deliveryId, outcome: "duplicate" }, 202, "duplicate"],
+      [{ _tag: "accepted", deliveryId, outcome: "prompt_too_long" }, 202, "prompt_too_long"],
+      [{ _tag: "accepted", deliveryId, outcome: "filtered" }, 202, "filtered"],
+      [{ _tag: "not_found" }, 404, "not_found"],
+      [{ _tag: "rejected_signature" }, 401, "rejected_signature"],
+      [{ _tag: "disabled" }, 409, "disabled"],
+      [{ _tag: "blocked_by_policy" }, 403, "blocked_by_policy"],
+      [{ _tag: "rate_limited", outcome: "rate_limited" }, 429, "rate_limited"],
+      [{ _tag: "environment_paused" }, 503, "environment_paused"],
+      [{ _tag: "rate_limited", outcome: "queue_full" }, 429, "queue_full"],
+      [{ _tag: "expired" }, 410, "expired"],
+    ];
+    for (const [result, status, outcome] of cases) {
+      const { handler, dispose } = handlerFor(() => Effect.succeed(result));
+      try {
+        const response = await handler(post("/api/hooks/id/tok", "{}"));
+        expect(response.status).toBe(status);
+        expect(response.headers.get("x-t3-hook-outcome")).toBe(outcome);
+        if (status === 429) expect(await response.json()).toEqual({ error: outcome });
+      } finally {
+        await dispose();
+      }
+    }
+  });
+
   it("rejects oversized bodies and malformed paths before reaching the service", async () => {
     let calls = 0;
     const { handler, dispose } = handlerFor(() => {

@@ -24,6 +24,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   type ComposerContextRecord,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -81,7 +82,7 @@ import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, sessionHasScope, useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -177,6 +178,24 @@ const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, ne
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
+type ThreadMentionSource = { label: string; supportsReferences: boolean };
+const EMPTY_THREAD_SOURCES = Atom.make(new Map<EnvironmentId, ThreadMentionSource>());
+const threadMentionSourcesAtom = Atom.make((get) => {
+  const sources = new Map<EnvironmentId, ThreadMentionSource>();
+  for (const [id, presentation] of get(environmentPresentations.presentationsAtom)) {
+    if (
+      presentation.connection.phase === "connected" &&
+      sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationReadScope)
+    ) {
+      sources.set(id, {
+        label: presentation.entry.target.label,
+        supportsReferences:
+          presentation.serverConfig?.environment.capabilities.universalThreadReferences === true,
+      });
+    }
+  }
+  return sources;
+}).pipe(Atom.withLabel("nitro:composer-thread-mention-sources"));
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
     readonly links: ReadonlyArray<{
@@ -725,6 +744,24 @@ function MenuPopover(props: {
       ? environmentProjects.projectsAtom
       : NO_PROJECTS,
   );
+  const threadSources = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? threadMentionSourcesAtom
+      : EMPTY_THREAD_SOURCES,
+  );
+  const destinationSupportsReferences =
+    threadSources.get(environmentId)?.supportsReferences === true;
+  const allowedEnvironmentIds = new Set(
+    [...threadSources]
+      .filter(
+        ([id, source]) =>
+          id === environmentId || (destinationSupportsReferences && source.supportsReferences),
+      )
+      .map(([id]) => id),
+  );
+  const environmentLabels = new Map(
+    [...threadSources].map(([id, source]) => [id, source.label] as const),
+  );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
       ? environmentPresentations.presentationsAtom
@@ -785,8 +822,9 @@ function MenuPopover(props: {
                 {
                   shells,
                   environmentId,
-                  linkedEnvironments,
-                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
+                  allowedEnvironmentIds,
+                  environmentLabels,
+                  excludeThread: props.hasThread ? props.threadRef : null,
                   query: trigger.query,
                   now,
                 },
