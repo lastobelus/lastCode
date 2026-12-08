@@ -404,6 +404,23 @@ const startOverlappingCleanups = (
     manager.closeIdle(terminal).pipe(Effect.forkScoped({ startImmediately: true })),
   );
 
+const countShellSnapshots = (
+  readName: () => string,
+  pauseSnapshot: (name: string) => Effect.Effect<void>,
+) => {
+  let calls = 0;
+  return {
+    calls: () => calls,
+    read: Effect.gen(function* () {
+      calls += 1;
+      const name = readName();
+      const entries = [{ pid: 9000, ppid: 1, name }];
+      yield* pauseSnapshot(name);
+      return entries;
+    }),
+  };
+};
+
 terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
   it.effect.each(
     snapshotSources.flatMap((source) =>
@@ -416,38 +433,38 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         const oldPoll = yield* makeSnapshotLatch;
         const freshScan = yield* makeSnapshotLatch;
         const ptyAdapter = new FakePtyAdapter();
-        let nextScan: "startup" | "old poll" | "cleanup" = "startup";
+        let pauseSnapshot: (name: string) => Effect.Effect<void> = () => Effect.void;
         let commandStarted = false;
-        let snapshotCalls = 0;
         const freshNames: string[] = [];
-        const processTable = Effect.gen(function* () {
-          snapshotCalls += 1;
-          // Freeze this scan's table before the quiet command begins.
-          const name = commandStarted ? "sleep" : "zsh";
-          const entries = [{ pid: 9000, ppid: 1, name }];
-          if (nextScan === "old poll") {
-            nextScan = "cleanup";
-            yield* oldPoll.hold;
-          } else if (nextScan === "cleanup") {
-            freshNames.push(name);
-            yield* freshScan.hold;
-          }
-          return entries;
-        });
-        const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+        const holdFreshScan = (name: string) => {
+          freshNames.push(name);
+          return freshScan.hold;
+        };
+        const snapshots = countShellSnapshots(
+          () => (commandStarted ? "sleep" : "zsh"),
+          (name) => pauseSnapshot(name),
+        );
+        const { manager } = yield* createSnapshotBoundaryManager(
+          source,
+          ptyAdapter,
+          snapshots.read,
+        );
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "exec sleep 60\r" });
-        nextScan = "old poll";
+        pauseSnapshot = () => {
+          pauseSnapshot = holdFreshScan;
+          return oldPoll.hold;
+        };
         yield* TestClock.adjust("60 seconds");
         yield* oldPoll.awaitStarted;
-        const callsBeforeCleanup = snapshotCalls;
+        const callsBeforeCleanup = snapshots.calls();
         // No further input or PTY output invalidates the idle table. Cleanup
         // must inspect after its own candidates were collected nevertheless.
         commandStarted = state === "quiet exec";
         const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust(0);
         const freshStarted = yield* freshScan.hasStarted;
-        const freshCalls = snapshotCalls - callsBeforeCleanup;
+        const freshCalls = snapshots.calls() - callsBeforeCleanup;
         const callersPending = callers.every((caller) => caller.pollUnsafe() === undefined);
         // Open both gates even if the published implementation reused the
         // older poll, so the negative run ends with observable assertions.
@@ -488,14 +505,15 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         const ptyAdapter = new FakePtyAdapter();
         let pauseSnapshot: Effect.Effect<void> = Effect.void;
         let commandStarted = false;
-        let snapshotCalls = 0;
-        const processTable = Effect.gen(function* () {
-          snapshotCalls += 1;
-          const entries = [{ pid: 9000, ppid: 1, name: commandStarted ? "node" : "zsh" }];
-          yield* pauseSnapshot;
-          return entries;
-        });
-        const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
+        const snapshots = countShellSnapshots(
+          () => (commandStarted ? "node" : "zsh"),
+          () => pauseSnapshot,
+        );
+        const { manager } = yield* createSnapshotBoundaryManager(
+          source,
+          ptyAdapter,
+          snapshots.read,
+        );
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "exec node\r" });
         pauseSnapshot = Effect.suspend(() => {
@@ -504,7 +522,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         });
         yield* TestClock.adjust("60 seconds");
         yield* staleSnapshot.awaitStarted;
-        const callsBeforeOutput = snapshotCalls;
+        const callsBeforeOutput = snapshots.calls();
         yield* signalOnTerminalOutput(manager, outputProcessed);
         commandStarted = true;
         process.emitData("command started\n");
@@ -513,7 +531,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         const callers = yield* startOverlappingCleanups(manager, terminal);
         yield* TestClock.adjust("100 millis");
         const freshStarted = yield* freshSnapshot.hasStarted;
-        const callsWhileBothSnapshotsPending = snapshotCalls;
+        const callsWhileBothSnapshotsPending = snapshots.calls();
         const callersStillPending = callers.every((caller) => caller.pollUnsafe() === undefined);
         // Release both sources even when old code never starts a fresh scan,
         // so negative controls reach assertions instead of hanging on a gate.
@@ -524,7 +542,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
         expect(freshStarted).toBe(true);
         expect(callsWhileBothSnapshotsPending).toBe(callsBeforeOutput + overlappingCleanupCount);
-        expect(snapshotCalls).toBe(callsBeforeOutput + overlappingCleanupCount);
+        expect(snapshots.calls()).toBe(callsBeforeOutput + overlappingCleanupCount);
         expect(callersStillPending).toBe(true);
         expect(killSignals).toEqual([]);
         expect(ptyAdapter.spawnInputs).toHaveLength(1);
