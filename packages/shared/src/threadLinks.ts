@@ -797,6 +797,32 @@ function createSkippedRangeCursor(ranges: readonly SourceRange[]) {
   };
 }
 
+function createThreadLinkMatchSkipper(
+  pattern: RegExp,
+  text: string,
+  skippedRanges: readonly SourceRange[] | undefined,
+) {
+  // With parsed ranges, the match pattern has no inline backtick alternative.
+  if (skippedRanges) {
+    const findSkippedRangeEnd = createSkippedRangeCursor(skippedRanges);
+    return (match: RegExpExecArray) => {
+      const end = findSkippedRangeEnd(match.index);
+      if (end === undefined) return false;
+      pattern.lastIndex = end;
+      return true;
+    };
+  }
+
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
+  return (match: RegExpExecArray) => {
+    const spanTicks = match.groups?.spanTicks;
+    if (spanTicks === undefined) return false;
+    findSpanEnd ??= createCodeSpanFinder(text);
+    advancePastCodeSpan(pattern, findSpanEnd, match.index, spanTicks.length);
+    return true;
+  };
+}
+
 function readThreadLinkLabel(
   markdown: string,
   match: RegExpExecArray,
@@ -828,20 +854,9 @@ function replaceThreadLinksInMarkdown(markdown: string, replace: ThreadLinkRepla
   );
   let result = "";
   let cursor = 0;
-  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
-  const findSkippedRangeEnd = skippedRanges && createSkippedRangeCursor(skippedRanges);
+  const skipMatch = createThreadLinkMatchSkipper(pattern, text, skippedRanges);
   for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
-    const skippedRangeEnd = findSkippedRangeEnd?.(match.index);
-    if (skippedRangeEnd !== undefined) {
-      pattern.lastIndex = skippedRangeEnd;
-      continue;
-    }
-    const spanTicks = match.groups?.spanTicks;
-    if (spanTicks !== undefined) {
-      findSpanEnd ??= createCodeSpanFinder(text);
-      advancePastCodeSpan(pattern, findSpanEnd, match.index, spanTicks.length);
-      continue;
-    }
+    if (skipMatch(match)) continue;
     const parsed = links.get(match.index);
     const href = consumeThreadLinkHref(markdown, pattern, match, parsed);
     const link = href === undefined ? null : parseThreadLinkHref(href);
