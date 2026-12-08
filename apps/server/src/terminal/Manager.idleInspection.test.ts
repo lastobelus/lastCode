@@ -113,6 +113,17 @@ const openIdleTestTerminal = Effect.fnUntraced(function* (
   return { terminal, process };
 });
 
+const exitSurvivingTestPty = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  ptyAdapter: FakePtyAdapter,
+  terminal: ReturnType<typeof openInput>,
+  process: FakePtyProcess,
+) {
+  if (!process.killed) {
+    yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+  }
+});
+
 const fileSystemWithCachedCwdStat = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const cwdStat = yield* fs.stat(process.cwd());
@@ -152,7 +163,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         const killedByStaleCleanup = process.killed;
         yield* manager.closeIdle(terminal);
         const killedByFreshCleanup = process.killed;
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
 
         expect(writesAtDeadline).toEqual(["exec node\r"]);
         expect(writerFinishedAtDeadline).toBe(true);
@@ -188,7 +199,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* inspection.release;
         yield* Fiber.join(closing);
         const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
         expect(process.writes).toEqual(["prepare\r", "exec node\r"]);
         expect(killSignals).toEqual([]);
       }).pipe(Effect.provide(TestClock.layer())),
@@ -239,9 +250,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* Fiber.join(closing);
         const replacementProcess = ptyAdapter.processes[1]!;
         const replacementKillSignals = [...replacementProcess.killSignals];
-        if (!replacementProcess.killed) {
-          yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
-        }
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, replacementProcess);
         expect(replacedWhileInspectionPending).toBe(true);
         expect(replacementKillSignals).toEqual([]);
       }).pipe(Effect.provide(TestClock.layer())),
@@ -365,7 +374,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         yield* manager.waitForThreadShutdown(terminal.threadId);
         const metadataAfterInspection = yield* readIdleInspectionMetadata(manager);
         const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
         expect(metadataDuringInspection).toEqual([
           expect.objectContaining({ pid: process.pid, status: "running" }),
         ]);
@@ -444,7 +453,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* TestClock.adjust("1 millis");
         const metadata = yield* readIdleInspectionMetadata(manager);
         const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
         expect(process.writes).toEqual(["exec sleep 60\r"]);
         if (commandStarted) {
           expect(killSignals).toEqual([]);
@@ -516,7 +525,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
         yield* staleSnapshot.release;
         yield* Effect.forEach(callers, Fiber.join);
         const killSignals = [...process.killSignals];
-        if (!process.killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, process);
         expect(freshStarted).toBe(true);
         expect(callsWhileBothSnapshotsPending).toBe(callsBeforeOutput + overlappingCleanupCount);
         expect(snapshotCalls).toBe(callsBeforeOutput + overlappingCleanupCount);
