@@ -699,28 +699,11 @@ function collectParsedLinkRanges(
 ) {
   const links = new Map<number, ComplexLabelLink>();
   const skippedRanges = scanCode ? new Array<SourceRange>() : undefined;
-  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
+  const collectSkippedNode = createParsedSkipRangeCollector(text, skippedRanges);
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
-    if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
-      const range = readSourceRange(node.position);
-      if (range) skippedRanges?.push(range);
-      continue;
-    }
-    const htmlRange = node.type === "html" ? readSourceRange(node.position) : undefined;
-    if (skippedRanges && htmlRange) {
-      // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
-      findSpanEnd ??= createCodeSpanFinder(text);
-      // Keep document offsets while limiting the scan to the end of this block.
-      appendHtmlCodeSpanRanges(
-        text.slice(0, htmlRange.end),
-        htmlRange.start,
-        findSpanEnd,
-        skippedRanges,
-      );
-      continue;
-    }
+    if (collectSkippedNode(node)) continue;
     const link =
       scanLabels && isLinkOrImage(node) ? readComplexLabelLink(markdown, node) : undefined;
     if (link) {
@@ -733,6 +716,25 @@ function collectParsedLinkRanges(
     }
   }
   return { links, skippedRanges };
+}
+
+function createParsedSkipRangeCollector(text: string, skippedRanges: SourceRange[] | undefined) {
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
+  return (node: Nodes): boolean => {
+    if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
+      const range = readSourceRange(node.position);
+      if (range) skippedRanges?.push(range);
+      return true;
+    }
+    if (node.type !== "html" || !skippedRanges) return false;
+    const range = readSourceRange(node.position);
+    if (!range) return false;
+
+    // Raw HTML has no inlineCode nodes. Keep document offsets and stop at the end of the block.
+    findSpanEnd ??= createCodeSpanFinder(text);
+    appendHtmlCodeSpanRanges(text.slice(0, range.end), range.start, findSpanEnd, skippedRanges);
+    return true;
+  };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
