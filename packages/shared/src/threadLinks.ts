@@ -182,13 +182,26 @@ function endOfBacktickRun(text: string, start: number): number {
   return end;
 }
 
+function findCodeSpanOpenerLine(
+  lines: readonly CodeSpanLine[],
+  fromLineIndex: number,
+  openIndex: number,
+) {
+  let index = fromLineIndex;
+  let nextLine = lines[index + 1];
+  while (nextLine && nextLine.start <= openIndex) {
+    index++;
+    nextLine = lines[index + 1];
+  }
+  return index;
+}
+
 function createCodeSpanFinder(text: string) {
   let lines: CodeSpanLine[] | undefined;
   let openerLineIndex = 0;
   return (openIndex: number, tickCount: number, scanText = text): number => {
     lines ??= codeSpanLines(text);
-    while (openerLineIndex + 1 < lines.length && lines[openerLineIndex + 1]!.start <= openIndex)
-      openerLineIndex++;
+    openerLineIndex = findCodeSpanOpenerLine(lines, openerLineIndex, openIndex);
     // An unmatched span can look ahead beyond the next opener.
     let lineIndex = openerLineIndex;
     const openDepth = lines[lineIndex]!.depth;
