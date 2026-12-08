@@ -66,6 +66,18 @@ const createIdleInspectionManager = (
       })
     : createSnapshotBoundaryManager(source, ptyAdapter, processTable);
 
+const openIdleTestTerminal = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  ptyAdapter: FakePtyAdapter,
+) {
+  yield* TestClock.adjust(0);
+  const terminal = openInput();
+  yield* manager.open(terminal);
+  const process = ptyAdapter.processes[0]!;
+  process.exitOnKill = "SIGTERM";
+  return { terminal, process };
+});
+
 terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
   it.effect.each(["native", "fallback"] as const)(
     "forwards first input at 100 ms while the same thread's %s idle snapshot is stalled",
@@ -83,11 +95,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           return entries;
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
+        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
         yield* inspection.waitUntilPaused;
@@ -137,11 +145,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           processTable,
           inspection.pauseIfArmed,
         );
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
+        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         // Capture the actual shell before the scan, so its stale idle result
         // really would close this PTY unless successful input invalidates it.
         yield* manager.write({ ...terminal, data: "prepare\r" });
@@ -198,10 +202,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           processTable,
           inspection.pauseIfArmed,
         ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        ptyAdapter.processes[0]!.exitOnKill = "SIGTERM";
+        const { terminal } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
         inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
@@ -255,11 +256,10 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           processTable,
           inspection.pauseIfArmed,
         ).pipe(Effect.provideService(FileSystem.FileSystem, activeOpenFileSystem));
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const originalProcess = ptyAdapter.processes[0]!;
-        originalProcess.exitOnKill = "SIGTERM";
+        const { terminal, process: originalProcess } = yield* openIdleTestTerminal(
+          manager,
+          ptyAdapter,
+        );
         yield* manager.write({ ...terminal, data: "prepare\r" });
         const originalMetadata = yield* readIdleInspectionMetadata(manager);
         inspection.arm();
@@ -333,11 +333,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
           processTable,
           inspection.pauseIfArmed,
         );
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
+        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
         inspection.arm();
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
@@ -413,11 +409,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
           return entries;
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
+        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "exec sleep 60\r" });
         nextScan = "old poll";
         yield* TestClock.adjust("60 seconds");
@@ -490,11 +482,7 @@ terminalManagerTests("TerminalManager cleanup snapshots", (it) => {
           return entries;
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
-        yield* TestClock.adjust(0);
-        const terminal = openInput();
-        yield* manager.open(terminal);
-        const process = ptyAdapter.processes[0]!;
-        process.exitOnKill = "SIGTERM";
+        const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "exec node\r" });
         holdNextStaleSnapshot = true;
         yield* TestClock.adjust("60 seconds");
