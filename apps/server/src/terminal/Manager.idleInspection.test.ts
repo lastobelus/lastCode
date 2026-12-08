@@ -177,6 +177,49 @@ const signalOnTerminalOutput = Effect.fnUntraced(function* (
   yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
 });
 
+const replacementInspectionCases = (["context-changing open", "close and reopen"] as const).flatMap(
+  (replacement) => inspectionSources.map((source) => ({ source, replacement })),
+);
+
+const checkReplacementTerminal = Effect.fnUntraced(
+  function* ({ source, replacement }: (typeof replacementInspectionCases)[number]) {
+    const inspection = yield* makeInspectionGate;
+    const fs = yield* fileSystemWithCachedCwdStat;
+    // Replacement should suspend only on the held inspection, rather
+    // than real filesystem promises outside TestClock's scheduler.
+    const replacementFileSystem = {
+      ...fs,
+      exists: () => Effect.succeed(false),
+      remove: () => Effect.void,
+      writeFileString: () => Effect.void,
+    };
+    const { manager, ptyAdapter } = yield* createIdleInspectionManager(
+      source,
+      inspection.pauseIfArmed,
+      () => "zsh",
+    ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
+    const { terminal } = yield* openIdleTestTerminal(manager, ptyAdapter);
+    yield* manager.write({ ...terminal, data: "prepare\r" });
+    const closing = yield* inspection.startPausedCleanup(manager, terminal);
+    const replacing = yield* (
+      replacement === "context-changing open"
+        ? manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
+        : manager.close(terminal).pipe(Effect.andThen(manager.open(terminal)))
+    ).pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* TestClock.adjust("100 millis");
+    const replacedWhileInspectionPending = ptyAdapter.processes.length === 2;
+    yield* inspection.release;
+    yield* Fiber.join(replacing);
+    yield* Fiber.join(closing);
+    const replacementProcess = ptyAdapter.processes[1]!;
+    const replacementKillSignals = [...replacementProcess.killSignals];
+    yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, replacementProcess);
+    expect(replacedWhileInspectionPending).toBe(true);
+    expect(replacementKillSignals).toEqual([]);
+  },
+  (effect) => effect.pipe(Effect.provide(TestClock.layer())),
+);
+
 const activeInspectionCases = (["open", "attach"] as const).flatMap((operation) =>
   inspectionSources.map((source) => ({ source, operation })),
 );
@@ -339,48 +382,9 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  it.effect.each(
-    (["context-changing open", "close and reopen"] as const).flatMap((replacement) =>
-      inspectionSources.map((source) => ({ source, replacement })),
-    ),
-  )(
+  it.effect.each(replacementInspectionCases)(
     "keeps the replacement PTY after $replacement during a same-thread $source idle inspection",
-    ({ source, replacement }) =>
-      Effect.gen(function* () {
-        const inspection = yield* makeInspectionGate;
-        const fs = yield* fileSystemWithCachedCwdStat;
-        // Replacement should suspend only on the held inspection, rather
-        // than real filesystem promises outside TestClock's scheduler.
-        const replacementFileSystem = {
-          ...fs,
-          exists: () => Effect.succeed(false),
-          remove: () => Effect.void,
-          writeFileString: () => Effect.void,
-        };
-        const { manager, ptyAdapter } = yield* createIdleInspectionManager(
-          source,
-          inspection.pauseIfArmed,
-          () => "zsh",
-        ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
-        const { terminal } = yield* openIdleTestTerminal(manager, ptyAdapter);
-        yield* manager.write({ ...terminal, data: "prepare\r" });
-        const closing = yield* inspection.startPausedCleanup(manager, terminal);
-        const replacing = yield* (
-          replacement === "context-changing open"
-            ? manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
-            : manager.close(terminal).pipe(Effect.andThen(manager.open(terminal)))
-        ).pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* TestClock.adjust("100 millis");
-        const replacedWhileInspectionPending = ptyAdapter.processes.length === 2;
-        yield* inspection.release;
-        yield* Fiber.join(replacing);
-        yield* Fiber.join(closing);
-        const replacementProcess = ptyAdapter.processes[1]!;
-        const replacementKillSignals = [...replacementProcess.killSignals];
-        yield* exitSurvivingTestPty(manager, ptyAdapter, terminal, replacementProcess);
-        expect(replacedWhileInspectionPending).toBe(true);
-        expect(replacementKillSignals).toEqual([]);
-      }).pipe(Effect.provide(TestClock.layer())),
+    checkReplacementTerminal,
   );
 
   it.effect.each(activeInspectionCases)(
