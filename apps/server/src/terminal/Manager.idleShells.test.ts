@@ -518,6 +518,64 @@ const simulateQueuedWrapperSnapshots = Effect.fnUntraced(function* (
   };
 });
 
+const simulateWrapperResolution = Effect.fnUntraced(function* (
+  startupName: string,
+  resolves: boolean,
+) {
+  const firstSampleStarted = yield* Deferred.make<void>();
+  const releaseFirstSample = yield* Deferred.make<void>();
+  const releaseUnsettledSample = yield* Deferred.make<void>();
+  const firstPollCompleted = yield* Deferred.make<void>();
+  const releaseFirstPollWitness = yield* Deferred.make<void>();
+  let phase: "capture" | "poll" | "exec" = "capture";
+  let captureSamples = 0;
+  let pollSamples = 0;
+  let rootName = startupName;
+  const processTable = Effect.gen(function* () {
+    const name = rootName;
+    if (phase === "capture") {
+      captureSamples += 1;
+      if (captureSamples === 1) {
+        // The first table was taken before the real shell began.
+        yield* Deferred.succeed(firstSampleStarted, undefined);
+        yield* Deferred.await(releaseFirstSample);
+      } else if (!resolves) {
+        yield* Deferred.await(releaseUnsettledSample);
+      }
+    } else if (phase === "poll" && ++pollSamples === 2) {
+      yield* Deferred.succeed(firstPollCompleted, undefined);
+      yield* Deferred.await(releaseFirstPollWitness);
+    }
+    return [{ pid: 9000, ppid: 1, name }];
+  });
+  const finishCapture = Effect.gen(function* () {
+    if (resolves) rootName = "zsh";
+    yield* Deferred.succeed(releaseFirstSample, undefined);
+    // Exercise the real typing deadline. An unsettled confirmation must
+    // not hold input longer, or freeze a wrapper as the permanent shell.
+    yield* TestClock.adjust("100 millis");
+  });
+  const observeFirstPoll = Effect.gen(function* () {
+    phase = "poll";
+    yield* Deferred.succeed(releaseUnsettledSample, undefined);
+    yield* TestClock.adjust("3 minutes");
+    yield* Deferred.await(firstPollCompleted);
+  });
+  const observeExec = Effect.gen(function* () {
+    phase = "exec";
+    rootName = "node";
+    yield* TestClock.adjust("3 minutes");
+  });
+  return {
+    processTable,
+    awaitFirstSample: Deferred.await(firstSampleStarted),
+    finishCapture,
+    observeFirstPoll,
+    releaseFirstPoll: Deferred.succeed(releaseFirstPollWitness, undefined),
+    observeExec,
+  };
+});
+
 const expectWrapperIdleCleanup = (
   active: boolean,
   before: ReadonlyArray<TerminalSummary>,
@@ -737,35 +795,16 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
     "settles $source wrapper identity from $startupName configured as $configuredName before forwarding when resolved=$resolves",
     ({ source, startupName, configuredName, resolves }) =>
       Effect.gen(function* () {
-        const firstSampleStarted = yield* Deferred.make<void>();
-        const releaseFirstSample = yield* Deferred.make<void>();
-        const releaseUnsettledSample = yield* Deferred.make<void>();
-        const firstPollCompleted = yield* Deferred.make<void>();
-        const releaseFirstPollWitness = yield* Deferred.make<void>();
+        const {
+          processTable,
+          awaitFirstSample,
+          finishCapture,
+          observeFirstPoll,
+          releaseFirstPoll,
+          observeExec,
+        } = yield* simulateWrapperResolution(startupName, resolves);
         const ptyAdapter = new FakePtyAdapter();
-        let phase: "capture" | "poll" | "exec" = "capture";
-        let captureSamples = 0;
-        let pollSamples = 0;
-        let rootName: string = startupName;
         let ownedProcessIds: ReadonlyArray<number> = [];
-        const processTable = Effect.gen(function* () {
-          const name = rootName;
-          if (phase === "capture") {
-            captureSamples += 1;
-            if (captureSamples === 1) {
-              // This table was taken while the configured wrapper or its
-              // interpreter was still the root, before the real shell began.
-              yield* Deferred.succeed(firstSampleStarted, undefined);
-              yield* Deferred.await(releaseFirstSample);
-            } else if (!resolves) {
-              yield* Deferred.await(releaseUnsettledSample);
-            }
-          } else if (phase === "poll" && ++pollSamples === 2) {
-            yield* Deferred.succeed(firstPollCompleted, undefined);
-            yield* Deferred.await(releaseFirstPollWitness);
-          }
-          return [{ pid: 9000, ppid: 1, name }];
-        });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable, {
           shellResolver: () => `/opt/tools/${configuredName}`,
           registerTerminalProcesses: ({ processIds }) =>
@@ -781,21 +820,14 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         const writing = yield* manager
           .write({ ...terminal, data: "noop\r" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
-        yield* Deferred.await(firstSampleStarted);
+        yield* awaitFirstSample;
         const writesBeforeSample = [...process.writes];
-        if (resolves) rootName = "zsh";
-        yield* Deferred.succeed(releaseFirstSample, undefined);
-        // Exercise the real typing deadline. An unsettled confirmation must
-        // not hold input longer, or freeze a wrapper as the permanent shell.
-        yield* TestClock.adjust("100 millis");
+        yield* finishCapture;
         yield* Fiber.join(writing);
-        phase = "poll";
-        yield* Deferred.succeed(releaseUnsettledSample, undefined);
-        yield* TestClock.adjust("3 minutes");
-        yield* Deferred.await(firstPollCompleted);
+        yield* observeFirstPoll;
         const initialMetadata = yield* readIdleInspectionMetadata(manager);
         const initialOwnership = [...ownedProcessIds];
-        yield* Deferred.succeed(releaseFirstPollWitness, undefined);
+        yield* releaseFirstPoll;
         yield* manager.closeIdle(terminal);
         yield* TestClock.adjust("1 millis");
         const initialKillSignals = [...process.killSignals];
@@ -805,9 +837,7 @@ terminalManagerTests("TerminalManager wrapper shell identity", (it) => {
         if (!resolves && !process.killed) {
           // A later childless exec is evidence of activity, never a new shell
           // identity learned after the first bytes were forwarded.
-          phase = "exec";
-          rootName = "node";
-          yield* TestClock.adjust("3 minutes");
+          yield* observeExec;
           execMetadata = yield* manager.refreshMetadata;
           execOwnership = [...ownedProcessIds];
           yield* manager.closeIdle(terminal);
