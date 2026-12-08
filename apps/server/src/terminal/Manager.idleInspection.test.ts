@@ -34,9 +34,15 @@ const makeInspectionGate = Effect.gen(function* () {
   let armed = false;
 
   return {
-    arm() {
+    startPausedCleanup: Effect.fnUntraced(function* (
+      manager: TerminalManager.TerminalManager["Service"],
+      terminal: ReturnType<typeof openInput>,
+    ) {
       armed = true;
-    },
+      const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+      return closing;
+    }),
     pauseIfArmed: Effect.gen(function* () {
       if (armed) {
         armed = false;
@@ -44,7 +50,6 @@ const makeInspectionGate = Effect.gen(function* () {
         yield* Deferred.await(released);
       }
     }),
-    waitUntilPaused: Deferred.await(entered),
     release: Deferred.succeed(released, undefined),
   };
 });
@@ -96,9 +101,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         });
         const { manager } = yield* createSnapshotBoundaryManager(source, ptyAdapter, processTable);
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
-        inspection.arm();
-        const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* inspection.waitUntilPaused;
+        const closing = yield* inspection.startPausedCleanup(manager, terminal);
         const writing = yield* manager
           .write({ ...terminal, data: "exec node\r" })
           .pipe(Effect.forkScoped);
@@ -149,9 +152,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         // Capture the actual shell before the scan, so its stale idle result
         // really would close this PTY unless successful input invalidates it.
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        inspection.arm();
-        const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* inspection.waitUntilPaused;
+        const closing = yield* inspection.startPausedCleanup(manager, terminal);
         yield* manager.write({ ...terminal, data: "exec node\r" });
         yield* inspection.release;
         yield* Fiber.join(closing);
@@ -204,9 +205,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         ).pipe(Effect.provideService(FileSystem.FileSystem, replacementFileSystem));
         const { terminal } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        inspection.arm();
-        const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* inspection.waitUntilPaused;
+        const closing = yield* inspection.startPausedCleanup(manager, terminal);
         const replacing = yield* (
           replacement === "context-changing open"
             ? manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
@@ -262,9 +261,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         );
         yield* manager.write({ ...terminal, data: "prepare\r" });
         const originalMetadata = yield* readIdleInspectionMetadata(manager);
-        inspection.arm();
-        const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* inspection.waitUntilPaused;
+        const closing = yield* inspection.startPausedCleanup(manager, terminal);
         let returnedPid: number | null = null;
         const listener = (event: TerminalAttachStreamEvent) =>
           Effect.sync(() => {
@@ -335,9 +332,7 @@ terminalManagerTests("TerminalManager same-thread idle inspections", (it) => {
         );
         const { terminal, process } = yield* openIdleTestTerminal(manager, ptyAdapter);
         yield* manager.write({ ...terminal, data: "prepare\r" });
-        inspection.arm();
-        const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
-        yield* inspection.waitUntilPaused;
+        const closing = yield* inspection.startPausedCleanup(manager, terminal);
         const observedEvents: TerminalAttachStreamEvent[] = [];
         const observing = yield* manager
           .observeStream(terminal, (event) =>
