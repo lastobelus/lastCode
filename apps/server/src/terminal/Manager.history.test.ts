@@ -20,6 +20,7 @@ import {
   openInput,
   historyLogPath,
   createManager,
+  type FakePtyProcess,
   readFileString,
   terminalManagerTests,
 } from "./Manager.testkit.ts";
@@ -356,6 +357,22 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
   );
 });
 
+function makeOutputEmitter(
+  manager: TerminalManager.TerminalManager["Service"],
+  process: FakePtyProcess,
+) {
+  return Effect.fnUntraced(function* (data: string) {
+    const seen = yield* Deferred.make<void>();
+    const stop = yield* manager.subscribe((event) =>
+      event.type === "output" && event.data === data
+        ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+        : Effect.void,
+    );
+    process.emitData(data);
+    yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+  });
+}
+
 terminalManagerTests("TerminalManager output queue retention", (it) => {
   it.effect("releases delivered output while the process queue stays busy", () =>
     Effect.gen(function* () {
@@ -450,16 +467,7 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* manager.open(input);
       const process = ptyAdapter.processes[0]!;
       const query = "\u001b]11;?\u001b\\";
-      const emitAndWait = Effect.fnUntraced(function* (data: string) {
-        const seen = yield* Deferred.make<void>();
-        const stop = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === data
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        process.emitData(data);
-        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-      });
+      const emitAndWait = makeOutputEmitter(manager, process);
       const pullUntil = Effect.fnUntraced(function* <E>(
         pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
         done: (event: TerminalAttachStreamEvent) => boolean,
@@ -508,16 +516,7 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       const input = openInput();
       yield* manager.open(input);
       const process = ptyAdapter.processes[0]!;
-      const emitAndWait = Effect.fnUntraced(function* (data: string) {
-        const seen = yield* Deferred.make<void>();
-        const stop = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === data
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        process.emitData(data);
-        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-      });
+      const emitAndWait = makeOutputEmitter(manager, process);
       const attach = Effect.fnUntraced(function* (
         extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
       ) {
