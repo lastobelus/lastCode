@@ -21,6 +21,21 @@ import {
   terminalManagerTests,
 } from "./Manager.testkit.ts";
 
+const emitOutputAndWait = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  process: FakePtyProcess,
+  data: string,
+) {
+  const seen = yield* Deferred.make<number>();
+  const stop = yield* manager.subscribe((event) =>
+    event.type === "output" && event.data === data
+      ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+      : Effect.void,
+  );
+  process.emitData(data);
+  return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+});
+
 // Publishes 9 MiB of output, past a stream's 8 MiB budget, while nothing pulls.
 const publishPastOutputBudget = (
   manager: TerminalManager.TerminalManager["Service"],
@@ -523,18 +538,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const input = openInput();
         yield* manager.open(input);
         const process = ptyAdapter.processes[0]!;
-        const emitAndWait = Effect.fnUntraced(function* (data: string) {
-          const seen = yield* Deferred.make<number>();
-          const stop = yield* manager.subscribe((event) =>
-            event.type === "output" && event.data === data
-              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
-              : Effect.void,
-          );
-          process.emitData(data);
-          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-        });
 
-        const seqInitial = yield* emitAndWait("initial-history\n");
+        const seqInitial = yield* emitOutputAndWait(manager, process, "initial-history\n");
 
         const attachOnce = Effect.fnUntraced(function* (
           extra: {
@@ -571,8 +576,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         expect(caughtUp.sequence).toBe(seqInitial);
 
         // New output after cursor: replays only the delta for both attach and observe.
-        yield* emitAndWait("delta-1\n");
-        const seqDelta = yield* emitAndWait("delta-2\n");
+        yield* emitOutputAndWait(manager, process, "delta-1\n");
+        const seqDelta = yield* emitOutputAndWait(manager, process, "delta-2\n");
         const incremental = yield* attachOnce({
           afterSequence: seqInitial,
           sessionGeneration: gen1,
@@ -668,8 +673,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         }
 
         // Eviction past the 64-byte delta ring falls back to full snapshot.
-        yield* emitAndWait("x".repeat(40));
-        const seqAfterOverflow = yield* emitAndWait("y".repeat(40));
+        yield* emitOutputAndWait(manager, process, "x".repeat(40));
+        const seqAfterOverflow = yield* emitOutputAndWait(manager, process, "y".repeat(40));
         const evicted = yield* attachOnce({
           afterSequence: seqInitial,
           sessionGeneration: gen1,
@@ -685,7 +690,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
 
         // Clear rotates sessionGeneration so stale cursors always receive a clean full reset.
         yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
-        yield* emitAndWait("after-clear\n");
+        yield* emitOutputAndWait(manager, process, "after-clear\n");
         const afterClear = yield* attachOnce({
           afterSequence: seqAfterOverflow,
           sessionGeneration: gen1,
@@ -705,20 +710,10 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const opened = yield* manager.open(input);
         const gen = opened.sessionGeneration!;
         const process = ptyAdapter.processes[0]!;
-        const emitAndWait = Effect.fnUntraced(function* (data: string) {
-          const seen = yield* Deferred.make<number>();
-          const stop = yield* manager.subscribe((event) =>
-            event.type === "output" && event.data === data
-              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
-              : Effect.void,
-          );
-          process.emitData(data);
-          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-        });
 
-        yield* emitAndWait("before");
-        const seqPending = yield* emitAndWait("\u001b[3");
-        const seqDone = yield* emitAndWait("1mred\n");
+        yield* emitOutputAndWait(manager, process, "before");
+        const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
+        const seqDone = yield* emitOutputAndWait(manager, process, "1mred\n");
 
         const eventsPending: TerminalAttachStreamEvent[] = [];
         const stopPending = yield* manager.attachStream(
@@ -756,16 +751,6 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const opened = yield* manager.open(input);
         const gen = opened.sessionGeneration!;
         const process = ptyAdapter.processes[0]!;
-        const emitAndWait = Effect.fnUntraced(function* (data: string) {
-          const seen = yield* Deferred.make<number>();
-          const stop = yield* manager.subscribe((event) =>
-            event.type === "output" && event.data === data
-              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
-              : Effect.void,
-          );
-          process.emitData(data);
-          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-        });
         const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
           const events: TerminalAttachStreamEvent[] = [];
           const stop = yield* manager.attachStream(
@@ -778,8 +763,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           return first.snapshot;
         });
 
-        const seqBefore = yield* emitAndWait("before\n");
-        const seqOutput = yield* emitAndWait("during-race\n");
+        const seqBefore = yield* emitOutputAndWait(manager, process, "before\n");
+        const seqOutput = yield* emitOutputAndWait(manager, process, "during-race\n");
         // Resize emits an activity event that advances session.eventSequence past seqOutput.
         yield* manager.resize({
           threadId: input.threadId,
