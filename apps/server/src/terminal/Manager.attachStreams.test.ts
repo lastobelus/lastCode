@@ -1,6 +1,7 @@
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
+  type TerminalAttachInput,
   TerminalAttachStreamEvent,
   type TerminalEvent,
   retainedTerminalHistory,
@@ -72,6 +73,14 @@ const requireSnapshot = (
   if (event?.type !== "snapshot") throw new Error(message);
   return event;
 };
+
+const readAttachSnapshot = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  input: TerminalAttachInput,
+) {
+  const [first] = yield* collectInitialEvents(manager.attachStream, input);
+  return requireSnapshot(first).snapshot;
+});
 
 // Publishes 9 MiB of output, past a stream's 8 MiB budget, while nothing pulls.
 const publishPastOutputBudget = (
@@ -541,28 +550,16 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
 
         const seqInitial = yield* emitOutputAndWait(manager, process, "initial-history\n");
 
-        const attachOnce = Effect.fnUntraced(function* (
-          extra: {
-            readonly afterSequence?: number;
-            readonly sessionGeneration?: string;
-          } = {},
-        ) {
-          const [first] = yield* collectInitialEvents(manager.attachStream, { ...input, ...extra });
-          return requireSnapshot(first).snapshot;
-        });
-
-        const full = yield* attachOnce();
+        const full = yield* readAttachSnapshot(manager, input);
         expect(full.history).toBe("initial-history\n");
         expect(full.incremental).toBeUndefined();
         expect(full.sessionGeneration).toEqual(expect.any(String));
         expect(full.sequence).toBe(seqInitial);
         const gen1 = full.sessionGeneration!;
+        const replayInput = { ...input, afterSequence: seqInitial, sessionGeneration: gen1 };
 
         // Caught up: 0 bytes replayed.
-        const caughtUp = yield* attachOnce({
-          afterSequence: seqInitial,
-          sessionGeneration: gen1,
-        });
+        const caughtUp = yield* readAttachSnapshot(manager, replayInput);
         expect(caughtUp.incremental).toBe(true);
         expect(caughtUp.history).toBe("");
         expect(caughtUp.sequence).toBe(seqInitial);
@@ -570,10 +567,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         // New output after cursor: replays only the delta for both attach and observe.
         yield* emitOutputAndWait(manager, process, "delta-1\n");
         const seqDelta = yield* emitOutputAndWait(manager, process, "delta-2\n");
-        const incremental = yield* attachOnce({
-          afterSequence: seqInitial,
-          sessionGeneration: gen1,
-        });
+        const incremental = yield* readAttachSnapshot(manager, replayInput);
         expect(incremental.incremental).toBe(true);
         expect(incremental.history).toBe("delta-1\ndelta-2\n");
         expect(incremental.sequence).toBe(seqDelta);
@@ -595,8 +589,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         });
 
         // Wrong generation falls back to full snapshot.
-        const wrongGen = yield* attachOnce({
-          afterSequence: seqInitial,
+        const wrongGen = yield* readAttachSnapshot(manager, {
+          ...replayInput,
           sessionGeneration: "stale-generation",
         });
         expect(wrongGen.incremental).toBeUndefined();
@@ -604,10 +598,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
 
         // Delta exceeding maxHistoryBytes falls back to bounded full snapshot in both attach and observe.
         const boundedPull = yield* Stream.toPull(
-          manager.attachOutputStream(
-            { ...input, afterSequence: seqInitial, sessionGeneration: gen1, maxHistoryBytes: 4 },
-            "bounded-inc",
-          ),
+          manager.attachOutputStream({ ...replayInput, maxHistoryBytes: 4 }, "bounded-inc"),
         );
         const [boundedEvent] = yield* boundedPull;
         expect(boundedEvent).toMatchObject({
@@ -646,26 +637,18 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         // Eviction past the 64-byte delta ring falls back to full snapshot.
         yield* emitOutputAndWait(manager, process, "x".repeat(40));
         const seqAfterOverflow = yield* emitOutputAndWait(manager, process, "y".repeat(40));
-        const evicted = yield* attachOnce({
-          afterSequence: seqInitial,
-          sessionGeneration: gen1,
-        });
+        const evicted = yield* readAttachSnapshot(manager, replayInput);
         expect(evicted.incremental).toBeUndefined();
         expect(evicted.history.endsWith("y".repeat(40))).toBe(true);
-        const caughtUpAfterOverflow = yield* attachOnce({
-          afterSequence: seqAfterOverflow,
-          sessionGeneration: gen1,
-        });
+        const afterOverflowInput = { ...replayInput, afterSequence: seqAfterOverflow };
+        const caughtUpAfterOverflow = yield* readAttachSnapshot(manager, afterOverflowInput);
         expect(caughtUpAfterOverflow.incremental).toBe(true);
         expect(caughtUpAfterOverflow.history).toBe("");
 
         // Clear rotates sessionGeneration so stale cursors always receive a clean full reset.
         yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
         yield* emitOutputAndWait(manager, process, "after-clear\n");
-        const afterClear = yield* attachOnce({
-          afterSequence: seqAfterOverflow,
-          sessionGeneration: gen1,
-        });
+        const afterClear = yield* readAttachSnapshot(manager, afterOverflowInput);
         expect(afterClear.incremental).toBeUndefined();
         expect(afterClear.history).toBe("after-clear\n");
         expect(afterClear.sessionGeneration).not.toBe(gen1);
@@ -716,16 +699,8 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const { manager, ptyAdapter } = yield* createManager();
         const input = openInput();
         const opened = yield* manager.open(input);
-        const gen = opened.sessionGeneration!;
+        const replayInput = { ...input, sessionGeneration: opened.sessionGeneration! };
         const process = ptyAdapter.processes[0]!;
-        const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
-          const [first] = yield* collectInitialEvents(manager.attachStream, {
-            ...input,
-            afterSequence,
-            sessionGeneration: gen,
-          });
-          return requireSnapshot(first).snapshot;
-        });
 
         const seqBefore = yield* emitOutputAndWait(manager, process, "before\n");
         const seqOutput = yield* emitOutputAndWait(manager, process, "during-race\n");
@@ -738,13 +713,19 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         });
 
         // A client that kept afterSequence at seqBefore (ignoring activity) receives the missed output.
-        const missed = yield* attachOnce(seqBefore);
+        const missed = yield* readAttachSnapshot(manager, {
+          ...replayInput,
+          afterSequence: seqBefore,
+        });
         expect(missed.incremental).toBe(true);
         expect(missed.history).toBe("during-race\n");
         expect(missed.sequence).toBeGreaterThan(seqOutput);
 
         // A client that already received seqOutput (without advancing on activity) replays 0 bytes.
-        const caughtUp = yield* attachOnce(seqOutput);
+        const caughtUp = yield* readAttachSnapshot(manager, {
+          ...replayInput,
+          afterSequence: seqOutput,
+        });
         expect(caughtUp.incremental).toBe(true);
         expect(caughtUp.history).toBe("");
         expect(caughtUp.sequence).toBe(missed.sequence);
