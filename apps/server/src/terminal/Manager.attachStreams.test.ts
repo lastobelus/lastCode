@@ -4,6 +4,7 @@ import {
   type TerminalAttachInput,
   TerminalAttachStreamEvent,
   type TerminalEvent,
+  type TerminalOpenInput,
   retainedTerminalHistory,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
@@ -284,13 +285,52 @@ const holdNextPtySpawn = Effect.fnUntraced(function* (ptyAdapter: GatedPtyAdapte
   return { started: Deferred.await(spawning), release: Deferred.succeed(release, undefined) };
 });
 
+type AttachEventPull<Error, Requirements> = Effect.Effect<
+  ReadonlyArray<TerminalAttachStreamEvent>,
+  Error,
+  Requirements
+>;
+
 const emitAndExpectOutput = Effect.fnUntraced(function* <Error, Requirements>(
   process: FakePtyProcess,
-  pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, Error, Requirements>,
+  pull: AttachEventPull<Error, Requirements>,
   data: string,
 ) {
   process.emitData(data);
   expect(yield* pull).toMatchObject([{ type: "output", data }]);
+});
+
+const pullDuringConcurrentReopen = Effect.fnUntraced(function* <Error, Requirements>(options: {
+  manager: TerminalManager.TerminalManager["Service"];
+  ptyAdapter: GatedPtyAdapter;
+  input: TerminalOpenInput;
+  otherWorkspaceDir: string;
+  oldProcess: FakePtyProcess;
+  pull: AttachEventPull<Error, Requirements>;
+}) {
+  const { manager, ptyAdapter, input, otherWorkspaceDir, oldProcess, pull } = options;
+  // Another workspace's spawn holds the thread lock without blocking reopen's workspace lease.
+  const holderSpawn = yield* holdNextPtySpawn(ptyAdapter);
+  const holder = yield* manager
+    .open(
+      openInput({ terminalId: "other", cwd: otherWorkspaceDir, worktreePath: otherWorkspaceDir }),
+    )
+    .pipe(Effect.forkChild({ startImmediately: true }));
+  yield* holderSpawn.started;
+  const reopenSpawn = yield* holdNextPtySpawn(ptyAdapter);
+  const closed = yield* manager.close(input).pipe(Effect.forkChild({ startImmediately: true }));
+  const reopened = yield* manager.open(input).pipe(Effect.forkChild({ startImmediately: true }));
+  oldProcess.emitData("old session\n");
+  yield* holderSpawn.release;
+
+  // Reopen acquires its workspace before the thread lock. Wait until its spawn holds the lock.
+  yield* reopenSpawn.started;
+  const recovery = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
+  yield* reopenSpawn.release;
+  yield* Fiber.join(holder);
+  yield* Fiber.join(closed);
+  yield* Fiber.join(reopened);
+  return yield* Fiber.join(recovery);
 });
 
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
@@ -333,28 +373,14 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       yield* emitAndExpectOutput(reopenedProcess, pull, "after reopen\n");
 
       yield* publishPastOutputBudget(manager, reopenedProcess);
-      // Another workspace's spawn holds the thread lock without blocking reopen's workspace lease.
-      const holderSpawn = yield* holdNextPtySpawn(ptyAdapter);
-      const holder = yield* manager
-        .open(openInput({ terminalId: "other", cwd: baseDir, worktreePath: baseDir }))
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* holderSpawn.started;
-      const reopenSpawn = yield* holdNextPtySpawn(ptyAdapter);
-      const closed = yield* manager.close(input).pipe(Effect.forkChild({ startImmediately: true }));
-      const reopened = yield* manager
-        .open(input)
-        .pipe(Effect.forkChild({ startImmediately: true }));
-      reopenedProcess.emitData("old session\n");
-      yield* holderSpawn.release;
-      // Reopen acquires its workspace before the thread lock. Wait until its spawn holds the lock.
-      yield* reopenSpawn.started;
-      const recovery = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* reopenSpawn.release;
-      yield* Fiber.join(holder);
-      yield* Fiber.join(closed);
-      yield* Fiber.join(reopened);
-
-      const batch = yield* Fiber.join(recovery);
+      const batch = yield* pullDuringConcurrentReopen({
+        manager,
+        ptyAdapter,
+        input,
+        otherWorkspaceDir: baseDir,
+        oldProcess: reopenedProcess,
+        pull,
+      });
       expect(batch).toHaveLength(1);
       expect(batch[0]).toMatchObject({
         type: "snapshot",
