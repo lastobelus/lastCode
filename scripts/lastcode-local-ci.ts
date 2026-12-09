@@ -169,10 +169,13 @@ export function formatLocalCiFailureSummary(error: unknown): string {
   return `[lastcode:ci] Summary: failed: ${message || "Unknown error."}`;
 }
 
+const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
+const WORKSPACE_TESTS_LABEL = "Workspace tests";
+
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
   { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
-  { kind: "command", label: "Workspace typecheck", command: "vpr", args: ["typecheck"] },
+  { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
 ];
 
 const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
@@ -183,10 +186,10 @@ const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
     args: ["run", "--filter", "@t3tools/desktop", "ensure:electron"],
   },
   { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
-  { kind: "command", label: "Workspace typecheck", command: "vpr", args: ["typecheck"] },
+  { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
   {
     kind: "command",
-    label: "Workspace tests",
+    label: WORKSPACE_TESTS_LABEL,
     command: "vp",
     args: [
       "run",
@@ -406,7 +409,7 @@ export function resolveLocalCiSteps(
   const steps = mode === "quick" ? QUICK_STEPS : FULL_STEPS;
   return steps.flatMap((step): LocalCiStep[] => {
     if (step.kind !== "command") return [step];
-    if (step.label === "Workspace typecheck") {
+    if (step.label === WORKSPACE_TYPECHECK_LABEL) {
       return resolveTypecheckStep(step, mode, scope, policy);
     }
     if (mode !== "quick") return [step];
@@ -421,6 +424,11 @@ interface WorkspaceCiTask {
   readonly packageName: string;
   readonly task: "typecheck" | "test";
 }
+
+const WORKSPACE_TASK_BY_STEP_LABEL = new Map<string, WorkspaceCiTask["task"]>([
+  [WORKSPACE_TYPECHECK_LABEL, "typecheck"],
+  [WORKSPACE_TESTS_LABEL, "test"],
+]);
 
 // These release-critical workspaces must retain both checks even if discovery drops a task.
 export const FULL_CI_ANCHOR_WORKSPACES = ["t3", "@t3tools/web", "@t3tools/desktop"] as const;
@@ -610,9 +618,7 @@ export function resolveCollectedCiSteps(
   const uncovered = tasks.filter(
     ({ task }) =>
       !steps.some(
-        (step) =>
-          step.kind === "command" &&
-          step.label === (task === "test" ? "Workspace tests" : "Workspace typecheck"),
+        (step) => step.kind === "command" && WORKSPACE_TASK_BY_STEP_LABEL.get(step.label) === task,
       ),
   );
   if (uncovered.length) {
@@ -622,12 +628,7 @@ export function resolveCollectedCiSteps(
   }
   const workspaceNames = [...workspaceScripts.keys()];
   return steps.flatMap((step): LocalCiStep[] => {
-    const task =
-      step.label === "Workspace tests"
-        ? "test"
-        : step.label === "Workspace typecheck"
-          ? "typecheck"
-          : undefined;
+    const task = WORKSPACE_TASK_BY_STEP_LABEL.get(step.label);
     if (!task || step.kind !== "command") return [step];
     return workspaceNames
       .filter((name) => listed.has(`${name}#${task}`))
