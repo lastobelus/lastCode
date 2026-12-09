@@ -11,6 +11,7 @@ import {
   withMessageContext,
 } from "../ChatView.logic";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { DEFAULT_MODEL, type ModelSelection, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   scopedThreadKey,
@@ -172,6 +173,38 @@ function buildTurnBootstrap(
     : undefined;
 }
 
+function buildComposerTurnInput(
+  turn: PreparedComposerTurn,
+  runtimeMode: StartThreadTurnInput["runtimeMode"],
+  title: string,
+  attachments: StartThreadTurnInput["message"]["attachments"],
+  bootstrap: StartThreadTurnInput["bootstrap"],
+): StartThreadTurnInput {
+  const { buildOutgoingMessageContext } = turn;
+  return {
+    threadId: turn.activeThread.id,
+    message: {
+      messageId: turn.messageIdForSend,
+      role: "user",
+      attachments,
+      ...withMessageContext({
+        text: turn.outgoingMessageText,
+        context: buildOutgoingMessageContext(
+          boundAttachmentIds(attachments, turn.sendSnapshot.attachments),
+        ),
+      }),
+    },
+    modelSelection: turn.sendCtx.selectedModelSelection,
+    titleSeed: title,
+    runtimeMode,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+    dispatchMode: turn.plan.turnDispatchMode,
+    ...(turn.freshArm === undefined ? {} : { freshContext: true }),
+    ...(bootstrap ? { bootstrap } : {}),
+    createdAt: turn.messageCreatedAt,
+  };
+}
+
 async function openBackgroundDraft(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
@@ -311,21 +344,10 @@ export async function dispatchComposerTurn(
     persistThreadSettingsForNextTurn,
   } = runtime.input;
   const { startThreadTurn, sendInFlightRef, isCurrentRouteThread, releaseSendDock } = runtime;
-  const {
-    activeThread,
-    sendCtx,
-    submissionIntent,
-    sendSnapshot,
-    freshArm,
-    plan,
-    messageCreatedAt,
-    messageIdForSend,
-    outgoingMessageText,
-    buildOutgoingMessageContext,
-  } = turn;
+  const { activeThread, sendCtx, submissionIntent, sendSnapshot, plan, messageCreatedAt } = turn;
   const threadIdForSend = activeThread.id;
-  const { compactBeforeSend, turnDispatchMode } = plan;
-  const { files: composerFilesSnapshot, attachments: composerAttachmentsSnapshot } = sendSnapshot;
+  const { compactBeforeSend } = plan;
+  const { files: composerFilesSnapshot } = sendSnapshot;
   const { selectedModelSelection: ctxSelectedModelSelection, selectedModel: ctxSelectedModel } =
     sendCtx;
   const { optimisticMessage, sentDraftThreadRef } = showOptimisticTurn(runtime, turn);
@@ -413,28 +435,13 @@ export async function dispatchComposerTurn(
     if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
     const startPromise = startThreadTurn({
       environmentId,
-      input: {
-        threadId: threadIdForSend,
-        message: {
-          messageId: messageIdForSend,
-          role: "user",
-          attachments: turnAttachmentsResult.value,
-          ...withMessageContext({
-            text: outgoingMessageText,
-            context: buildOutgoingMessageContext(
-              boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
-            ),
-          }),
-        },
-        modelSelection: ctxSelectedModelSelection,
-        titleSeed: title,
+      input: buildComposerTurnInput(
+        turn,
         runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: turnDispatchMode,
-        ...(freshArm === undefined ? {} : { freshContext: true }),
-        ...(bootstrap ? { bootstrap } : {}),
-        createdAt: messageCreatedAt,
-      },
+        title,
+        turnAttachmentsResult.value,
+        bootstrap,
+      ),
     });
     if (backgroundThreadRef) {
       backgroundDraftOpened = await openBackgroundDraft(runtime, turn, backgroundThreadRef);
