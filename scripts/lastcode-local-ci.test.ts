@@ -145,6 +145,54 @@ describe("lastcode-local-ci", () => {
     ])("rejects $reason", ({ text, error, names: expectedNames }) => {
       expect(() => parseViteTaskListing(text, expectedNames ?? names)).toThrow(error);
     });
+
+    it("bounds a stalled vp process and uses its listing only when validation passes", () => {
+      const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-listing-timeout-"));
+      try {
+        NodeFS.writeFileSync(
+          NodePath.join(root, "pnpm-workspace.yaml"),
+          "packages:\n  - packages/*\n",
+        );
+        for (const [index, [name, scripts]] of [...names].entries()) {
+          const directory = NodePath.join(root, "packages", `anchor-${index}`);
+          NodeFS.mkdirSync(directory, { recursive: true });
+          NodeFS.writeFileSync(
+            NodePath.join(directory, "package.json"),
+            JSON.stringify({
+              name,
+              scripts: Object.fromEntries([...scripts].map((task) => [task, "fixture"])),
+            }),
+          );
+        }
+        const bin = NodePath.join(root, "node_modules/.bin");
+        NodeFS.mkdirSync(bin, { recursive: true });
+        const runListing = (output: string) => {
+          NodeFS.writeFileSync(
+            NodePath.join(bin, "vp"),
+            [
+              `#!${process.execPath}`,
+              `require('node:fs').writeSync(1, ${JSON.stringify(output)});`,
+              "process.on('SIGTERM', () => {});",
+              // Fail instead of hanging the test worker if the production timeout regresses.
+              "setTimeout(() => process.exit(17), 4_000);",
+            ].join("\n"),
+            { mode: 0o755 },
+          );
+          return resolveCollectedCiSteps(root, resolveLocalCiSteps("full"), 1_000);
+        };
+
+        expect(
+          runListing(listing)
+            .filter(({ label }) => label.startsWith("Workspace tests ("))
+            .map(({ label }) => label),
+        ).toEqual([...names.keys()].map((name) => `Workspace tests (${name})`));
+        expect(() =>
+          runListing(listing.replace("  @t3tools/desktop#typecheck: fixture\n", "")),
+        ).toThrow(/timed out after 1000 ms: .*missing required @t3tools\/desktop#typecheck/);
+      } finally {
+        NodeFS.rmSync(root, { recursive: true, force: true });
+      }
+    });
   });
 
   it("plans independent workspace checks without changing Quick CI", () => {
@@ -275,7 +323,7 @@ describe("lastcode-local-ci", () => {
         { mode: 0o755 },
       );
       expect(() => resolveCollectedCiSteps(root, resolveLocalCiSteps("full"))).toThrow(
-        "Vite+ task listing failed (Vite+ 1.4.0)",
+        "Vite+ task listing failed: exit code 17\nfixture listing failure",
       );
     } finally {
       NodeFS.rmSync(root, { recursive: true, force: true });
