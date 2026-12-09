@@ -183,11 +183,15 @@ function buildTurnBootstrap(
   };
 }
 
+interface ComposerTurnRequest {
+  title: string;
+  attachments: StartThreadTurnInput["message"]["attachments"];
+}
+
 function buildComposerTurnInput(
   turn: PreparedComposerTurn,
   runtimeMode: StartThreadTurnInput["runtimeMode"],
-  title: string,
-  attachments: StartThreadTurnInput["message"]["attachments"],
+  { title, attachments }: ComposerTurnRequest,
   bootstrap: StartThreadTurnInput["bootstrap"],
 ): StartThreadTurnInput {
   const { buildOutgoingMessageContext } = turn;
@@ -218,12 +222,11 @@ function buildComposerTurnInput(
 function startPreparedComposerTurn(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
-  title: string,
-  attachments: StartThreadTurnInput["message"]["attachments"],
+  request: ComposerTurnRequest,
 ) {
   const { draftId, environmentId, isLocalDraftThread, runtimeMode } = runtime.input;
   const { startThreadTurn } = runtime;
-  const bootstrap = buildTurnBootstrap(runtime, turn, title);
+  const bootstrap = buildTurnBootstrap(runtime, turn, request.title);
   const backgroundThreadRef =
     turn.submissionIntent === "background" && isLocalDraftThread
       ? scopeThreadRef(environmentId, turn.activeThread.id)
@@ -238,7 +241,7 @@ function startPreparedComposerTurn(
   if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
   const startPromise = startThreadTurn({
     environmentId,
-    input: buildComposerTurnInput(turn, runtimeMode, title, attachments, bootstrap),
+    input: buildComposerTurnInput(turn, runtimeMode, request, bootstrap),
   });
   return { startPromise, backgroundThreadRef, checkoutPullRequestUrl };
 }
@@ -469,9 +472,7 @@ async function compactBeforeSend(
   return compactResult._tag === "Failure" ? compactResult : null;
 }
 
-interface ComposerTurnLaunch {
-  title: string;
-  attachments: StartThreadTurnInput["message"]["attachments"];
+interface ComposerTurnLaunch extends ComposerTurnRequest {
   sentDraftThreadRef: ScopedThreadRef | null;
   advanceToNextThread: (() => void) | null;
 }
@@ -486,8 +487,7 @@ async function launchComposerTurn(
   const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
     runtime,
     turn,
-    launch.title,
-    launch.attachments,
+    launch,
   );
   const backgroundDraftOpened = backgroundThreadRef
     ? await openBackgroundDraft(runtime, turn, backgroundThreadRef)
