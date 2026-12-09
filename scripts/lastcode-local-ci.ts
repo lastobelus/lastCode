@@ -274,6 +274,10 @@ const PRELOAD_EXPECTED_EXPORTS = [
 const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
 const CANDIDATE_FLAGS = ["--candidate", ...CANDIDATE_COMMIT_FLAGS];
 const VALUE_FLAGS = ["--checkpoint", ...CANDIDATE_FLAGS];
+const MODE_BY_FLAG = new Map<string, LocalCiMode>([
+  ["--full", "full"],
+  ["--quick", "quick"],
+]);
 
 function resolveCheckpointCandidate(
   values: ReadonlyMap<string, string>,
@@ -304,10 +308,15 @@ function resolveCheckpointCandidate(
   };
 }
 
-export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
+function requireLocalCiFlagValue(flag: string, value: string | undefined): string {
+  if (!value) throw new Error(`Missing value for ${flag}.`);
+  return value;
+}
+
+function scanLocalCiArguments(argv: ReadonlyArray<string>) {
   let mode: LocalCiMode = "full";
   const flags = { dryRun: false, prePush: false, requireLocal: false };
-  const booleanFlags = new Map<string | undefined, keyof typeof flags>([
+  const booleanFlags = new Map<string, keyof typeof flags>([
     ["--dry-run", "dryRun"],
     ["--pre-push", "prePush"],
     ["--require-local", "requireLocal"],
@@ -317,21 +326,15 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
   // Value options consume the next token even when it looks like a flag. Scan errors
   // take precedence over the final mode restrictions, whose order is intentional.
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    switch (arg) {
-      case "--":
-        continue;
-      case "--full":
-        mode = "full";
-        continue;
-      case "--quick":
-        mode = "quick";
-        continue;
+    const arg = argv[index]!;
+    if (arg === "--") continue;
+    const requestedMode = MODE_BY_FLAG.get(arg);
+    if (requestedMode) {
+      mode = requestedMode;
+      continue;
     }
-    if (VALUE_FLAGS.includes(arg!)) {
-      const value = argv[index + 1];
-      if (!value) throw new Error(`Missing value for ${arg}.`);
-      values.set(arg!, value);
+    if (VALUE_FLAGS.includes(arg)) {
+      values.set(arg, requireLocalCiFlagValue(arg, argv[index + 1]));
       index += 1;
       continue;
     }
@@ -339,8 +342,15 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
     if (!flag) throw new Error(`Unknown argument '${arg}'.`);
     flags[flag] = true;
   }
+  return { mode, flags, values };
+}
 
-  const { dryRun, prePush, requireLocal } = flags;
+export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
+  const {
+    mode,
+    flags: { dryRun, prePush, requireLocal },
+    values,
+  } = scanLocalCiArguments(argv);
   if (prePush && mode !== "quick") {
     throw new Error("--pre-push is only supported with --quick.");
   }
