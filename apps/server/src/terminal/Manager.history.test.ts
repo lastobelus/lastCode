@@ -207,6 +207,53 @@ it("stops holding a control sequence that outgrows its limit", () => {
   }
 });
 
+type HistoryRecoveryFailure = "writeFileString" | "rename";
+
+const checkHistoryRecovery = Effect.fnUntraced(function* (
+  historyByteLimit: number,
+  persisted: string,
+  expected: string,
+  failure?: HistoryRecoveryFailure,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  let failed = false;
+  const shouldFail = (method: HistoryRecoveryFailure) => failure === method && !failed;
+  const fail = (method: HistoryRecoveryFailure) => {
+    failed = true;
+    return Effect.fail(
+      PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method,
+        cause: { code: "ENOSPC" },
+      }),
+    );
+  };
+  const recovered = yield* createManager(5_000, { historyByteLimit }).pipe(
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fs,
+      writeFileString: (file, data, options) =>
+        shouldFail("writeFileString") && data === expected
+          ? fs
+              .writeFileString(file, "partial", options)
+              .pipe(Effect.andThen(() => fail("writeFileString")))
+          : fs.writeFileString(file, data, options),
+      rename: (from, to) => (shouldFail("rename") ? fail("rename") : fs.rename(from, to)),
+    }),
+  );
+  const recoveredPath = yield* historyLogPath(recovered.logsDir);
+  yield* fs.makeDirectory(recovered.logsDir, { recursive: true });
+  yield* fs.writeFileString(recoveredPath, persisted);
+  const snapshot = yield* recovered.manager.open(openInput());
+  expect(snapshot.status).toBe("running");
+  expect(snapshot.history).toBe(expected);
+  expect(failed).toBe(failure !== undefined);
+  expect(yield* fs.readFileString(recoveredPath)).toBe(
+    failure === undefined ? expected : persisted,
+  );
+  expect(yield* fs.readDirectory(recovered.logsDir)).toHaveLength(1);
+});
+
 terminalManagerTests("TerminalManager bounded history persistence", (it) => {
   it.effect("caps incrementally appended history without losing partial or empty lines", () =>
     Effect.gen(function* () {
@@ -315,40 +362,8 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
       const expected = "a".repeat(maxBytes - 16 * 1024) + "b".repeat(16 * 1024);
       const persisted = yield* fs.readFileString(yield* historyLogPath(logsDir));
       expect(Buffer.byteLength(persisted)).toBe(maxBytes + 16 * 1024);
-      for (const failure of [undefined, "write", "rename"] as const) {
-        let failed = false;
-        const fail = () => {
-          failed = true;
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: "Unknown",
-              module: "FileSystem",
-              method: failure === "write" ? "writeFileString" : "rename",
-              cause: { code: "ENOSPC" },
-            }),
-          );
-        };
-        const recovered = yield* createManager(5_000, { historyByteLimit: maxBytes }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            writeFileString: (file, data, options) =>
-              failure === "write" && !failed && data === expected
-                ? fs.writeFileString(file, "partial", options).pipe(Effect.andThen(fail))
-                : fs.writeFileString(file, data, options),
-            rename: (from, to) => (failure === "rename" && !failed ? fail() : fs.rename(from, to)),
-          }),
-        );
-        const recoveredPath = yield* historyLogPath(recovered.logsDir);
-        yield* fs.makeDirectory(recovered.logsDir, { recursive: true });
-        yield* fs.writeFileString(recoveredPath, persisted);
-        const snapshot = yield* recovered.manager.open(openInput());
-        expect(snapshot.status).toBe("running");
-        expect(snapshot.history).toBe(expected);
-        expect(failed).toBe(failure !== undefined);
-        expect(yield* fs.readFileString(recoveredPath)).toBe(
-          failure === undefined ? expected : persisted,
-        );
-        expect(yield* fs.readDirectory(recovered.logsDir)).toHaveLength(1);
+      for (const failure of [undefined, "writeFileString", "rename"] as const) {
+        yield* checkHistoryRecovery(maxBytes, persisted, expected, failure);
       }
       yield* manager.close({ threadId: "thread-1" });
       expect((yield* manager.open(openInput())).history).toBe(expected);
