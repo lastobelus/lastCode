@@ -122,56 +122,55 @@ function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposer
   return { optimisticMessage, sentDraftThreadRef };
 }
 
+function buildWorktreeBootstrap(
+  projectCwd: string,
+  baseBranch: string,
+  { startFromOrigin, worktreeRepositories }: ComposerSendRuntime["input"],
+) {
+  return {
+    prepareWorktree: {
+      projectCwd,
+      baseBranch,
+      ...(startFromOrigin ? { startFromOrigin: true } : {}),
+      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+    },
+    runSetupScript: true,
+  };
+}
+
 function buildTurnBootstrap(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
   title: string,
   threadCreateModelSelection: ModelSelection,
-) {
-  const {
-    activeThreadBranch,
-    draftThread,
-    environmentId,
-    isLocalDraftThread,
-    runtimeMode,
-    worktreeRepositories,
-    startFromOrigin,
-  } = runtime.input;
+): StartThreadTurnInput["bootstrap"] {
+  const { activeThreadBranch, draftThread, environmentId, isLocalDraftThread, runtimeMode } =
+    runtime.input;
   const { activeThread, activeProject, plan } = turn;
   const { baseBranchForWorktree } = plan;
   const sendGroup = draftSendGroup(draftThread?.group, environmentId);
-  return isLocalDraftThread || baseBranchForWorktree
+  if (!isLocalDraftThread && !baseBranchForWorktree) return undefined;
+  const thread = isLocalDraftThread
     ? {
-        ...(isLocalDraftThread
-          ? {
-              createThread: {
-                projectId: activeProject.id,
-                title,
-                modelSelection: threadCreateModelSelection,
-                runtimeMode,
-                interactionMode: DEFAULT_INTERACTION_MODE,
-                branch: activeThreadBranch,
-                worktreePath: activeThread.worktreePath,
-                createdAt: activeThread.createdAt,
-                ...(sendGroup ? { group: sendGroup } : {}),
-              },
-            }
-          : {
-              existingThread: { projectId: activeProject.id, title: activeThread.title },
-            }),
-        ...(baseBranchForWorktree
-          ? {
-              prepareWorktree: {
-                projectCwd: activeProject.workspaceRoot,
-                baseBranch: baseBranchForWorktree,
-                ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-              },
-              runSetupScript: true,
-            }
-          : {}),
+        createThread: {
+          projectId: activeProject.id,
+          title,
+          modelSelection: threadCreateModelSelection,
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch: activeThreadBranch,
+          worktreePath: activeThread.worktreePath,
+          createdAt: activeThread.createdAt,
+          ...(sendGroup ? { group: sendGroup } : {}),
+        },
       }
-    : undefined;
+    : { existingThread: { projectId: activeProject.id, title: activeThread.title } };
+  return {
+    ...thread,
+    ...(baseBranchForWorktree
+      ? buildWorktreeBootstrap(activeProject.workspaceRoot, baseBranchForWorktree, runtime.input)
+      : {}),
+  };
 }
 
 function buildComposerTurnInput(
