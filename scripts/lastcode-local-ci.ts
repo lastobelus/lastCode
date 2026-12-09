@@ -645,6 +645,30 @@ function readWorkspaceManifestScripts(repoRoot: string) {
   return workspaceScripts;
 }
 
+function createWorkspaceCiStep(
+  step: Extract<LocalCiStep, CommandStep>,
+  name: string,
+  task: WorkspaceCiTask["task"],
+): LocalCiStep {
+  const isTest = task === "test";
+  return {
+    ...step,
+    command: "vp",
+    label: `${step.label} (${name})`,
+    args: [
+      "run",
+      "--filter",
+      name,
+      "--fail-if-no-match",
+      "--concurrency-limit",
+      "1",
+      task,
+      ...(isTest ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
+    ],
+    ...(isTest && name === "@t3tools/desktop" ? { dependsOn: ["Ensure Electron runtime"] } : {}),
+  };
+}
+
 /** Recursive task execution stops at the first failed workspace, even with --parallel. */
 export function resolveCollectedCiSteps(
   repoRoot: string,
@@ -671,24 +695,7 @@ export function resolveCollectedCiSteps(
     if (!task || step.kind !== "command") return [step];
     return workspaceNames
       .filter((name) => listed.has(`${name}#${task}`))
-      .map((name) => ({
-        ...step,
-        command: "vp",
-        label: `${step.label} (${name})`,
-        args: [
-          "run",
-          "--filter",
-          name,
-          "--fail-if-no-match",
-          "--concurrency-limit",
-          "1",
-          task,
-          ...(task === "test" ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
-        ],
-        ...(task === "test" && name === "@t3tools/desktop"
-          ? { dependsOn: ["Ensure Electron runtime"] }
-          : {}),
-      }));
+      .map((name) => createWorkspaceCiStep(step, name, task));
   });
 }
 
