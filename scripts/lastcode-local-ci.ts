@@ -1118,6 +1118,50 @@ function printPlan(mode: LocalCiMode, steps: ReadonlyArray<LocalCiStep>): void {
   }
 }
 
+function resolveCiCommandEnvironment(
+  step: CommandStep,
+  repoRoot: string,
+  transferOutputDirectory: string,
+  isolatedGitConfigPath: string,
+) {
+  const rustToolchainBin = step.rustToolchainPath
+    ? NodePath.dirname(
+        runProcess(repoRoot, "rustup", ["which", "cargo", "--toolchain", "stable"], {
+          capture: true,
+        }),
+      )
+    : undefined;
+  return cleanGitEnvironment({
+    ...process.env,
+    NODE_COMPILE_CACHE:
+      process.env.NODE_COMPILE_CACHE ??
+      (process.env.NODE_V8_COVERAGE
+        ? undefined
+        : NodePath.join(transferOutputDirectory, "node-compile-cache")),
+    ...(step.isolatedGitConfig
+      ? {
+          GIT_CONFIG_GLOBAL: isolatedGitConfigPath,
+          GIT_CONFIG_NOSYSTEM: "1",
+        }
+      : {}),
+    ...(step.rustToolchainPath && rustToolchainBin
+      ? { PATH: `${rustToolchainBin}${NodePath.delimiter}${process.env.PATH ?? ""}` }
+      : {}),
+    ...(step.transferBudgetOutput
+      ? {
+          T3CODE_TRANSFER_BUDGET_REPORT_PATH: NodePath.join(
+            transferOutputDirectory,
+            "t3code-transfer-budget.md",
+          ),
+          T3CODE_TRANSFER_BUDGET_RESULT_PATH: NodePath.join(
+            transferOutputDirectory,
+            "thread-transfer-result.json",
+          ),
+        }
+      : {}),
+  });
+}
+
 async function executeLocalCi(
   options: LocalCiOptions,
   repoRoot: string,
@@ -1439,43 +1483,12 @@ async function executeLocalCi(
         return;
       }
 
-      const rustToolchainBin = step.rustToolchainPath
-        ? NodePath.dirname(
-            runProcess(repoRoot, "rustup", ["which", "cargo", "--toolchain", "stable"], {
-              capture: true,
-            }),
-          )
-        : undefined;
-      const env = {
-        ...process.env,
-        NODE_COMPILE_CACHE:
-          process.env.NODE_COMPILE_CACHE ??
-          (process.env.NODE_V8_COVERAGE
-            ? undefined
-            : NodePath.join(transferOutputDirectory, "node-compile-cache")),
-        ...(step.isolatedGitConfig
-          ? {
-              GIT_CONFIG_GLOBAL: isolatedGitConfigPath,
-              GIT_CONFIG_NOSYSTEM: "1",
-            }
-          : {}),
-        ...(step.rustToolchainPath && rustToolchainBin
-          ? { PATH: `${rustToolchainBin}${NodePath.delimiter}${process.env.PATH ?? ""}` }
-          : {}),
-        ...(step.transferBudgetOutput
-          ? {
-              T3CODE_TRANSFER_BUDGET_REPORT_PATH: NodePath.join(
-                transferOutputDirectory,
-                "t3code-transfer-budget.md",
-              ),
-              T3CODE_TRANSFER_BUDGET_RESULT_PATH: NodePath.join(
-                transferOutputDirectory,
-                "thread-transfer-result.json",
-              ),
-            }
-          : {}),
-      };
-      const inheritedEnv = cleanGitEnvironment(env);
+      const inheritedEnv = resolveCiCommandEnvironment(
+        step,
+        repoRoot,
+        transferOutputDirectory,
+        isolatedGitConfigPath,
+      );
       const noteDependencyUse = () => {
         // Planned Vite+ steps execute installed test/lint/build tools. Git-only
         // admission, status, wait and dry-run paths don't count as dependency use.
