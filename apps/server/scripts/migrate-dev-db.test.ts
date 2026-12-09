@@ -22,9 +22,133 @@ const insertPeerLink = (sql: SqlClient.SqlClient) => sql`INSERT INTO peer_enviro
   VALUES ('environment-box', 'peer-link-box', 'Box', '["https://box.example"]', 'auto',
     '2026-08-01', '2027-08-01')`;
 
+const FIXTURE_PROJECT_SCRIPTS = JSON.stringify([
+  { id: "lint", name: "Lint", command: "vp lint", icon: "lint", runOnWorktreeCreate: false },
+  {
+    id: "teardown",
+    name: "Teardown",
+    command: "./teardown",
+    icon: "configure",
+    runOnWorktreeCreate: false,
+    runOnSettle: true,
+  },
+]);
+
+const FIXTURE_FORK_PAYLOAD =
+  '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
+
+const FIXTURE_SUBAGENT_PAYLOAD =
+  '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
+
+const FIXTURE_WATCHED_PAYLOAD = JSON.stringify({
+  annotation: { hideUntil: { kind: "checkpoints", count: 1, validateOnReveal: true } },
+  pullRequests: [
+    {
+      host: "github.com",
+      repository: "owner/repo",
+      number: 7,
+      url: "https://github.com/owner/repo/pull/7",
+      source: "agent",
+      linkedAt: "2026-08-01T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+      watch: {
+        startedAt: "2026-08-01T00:00:00.000Z",
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: "2026-08-01T00:00:00.000Z",
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      },
+    },
+  ],
+});
+
+const FIXTURE_THREADS = [
+  ["stopped-thread", "project-kept", "completed", FIXTURE_WATCHED_PAYLOAD, "2026-08-01"],
+  ["fork-thread", "project-kept", "completed", FIXTURE_FORK_PAYLOAD, "2026-08-02"],
+  ["running-thread", "project-kept", "running", "{}", "2026-08-05"],
+  ["settled-thread", "project-kept", "completed", '{"settledAt":"2026-08-01"}', "2026-08-05"],
+  ["archived-thread", "project-kept", "completed", '{"archivedAt":"2026-08-01"}', "2026-08-05"],
+  [
+    "limit-thread",
+    "project-kept",
+    "completed",
+    '{"limitRecovery":{"autoResume":true}}',
+    "2026-08-05",
+  ],
+  ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
+  ["subagent-child", "project-kept", "completed", FIXTURE_SUBAGENT_PAYLOAD, "2026-08-05"],
+  ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+  // Finished, but startup recovery would deliver its unread steer and start a turn.
+  ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
+] as const;
+
+const seedFixtureProjects = (sql: SqlClient.SqlClient) => sql`INSERT INTO projection_projects
+  (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+  VALUES
+  ('project-kept', 'Kept', '/tmp/kept', ${FIXTURE_PROJECT_SCRIPTS}, '2026-08-01', '2026-08-01', NULL),
+  ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02')`;
+
+const seedFixtureThreads = Effect.fn("seedMigrateDevDbFixtureThreads")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  for (const [threadId, projectId, runStatus, payload, updatedAt] of FIXTURE_THREADS) {
+    yield* sql`INSERT INTO orchestration_v2_projection_threads
+      (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+      VALUES (${threadId}, ${projectId}, ${threadId}, 'codex', 'full-access', 'default', '2026-08-01', ${updatedAt}, ${payload})`;
+    yield* sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${`run-${threadId}`}, ${threadId}, 1, 'codex', ${runStatus}, '2026-08-01', '{}')`;
+    yield* sql`INSERT INTO orchestration_events
+      (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
+      VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
+  }
+});
+
+const seedFixtureAuxiliaryRows = Effect.fn("seedMigrateDevDbFixtureAuxiliaryRows")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+    (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+    VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
+      '2026-08-09', '{"inputIntent":"steer"}')`;
+  // A V1 thread the server already imported must not trip the legacy guard.
+  yield* sql`INSERT INTO projection_threads
+    (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
+    VALUES ('stopped-thread', 'project-kept', 'stopped-thread',
+      '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-08-01', '2026-08-01')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions
+    (provider_session_id, thread_id, provider, status, updated_at, payload_json)
+    VALUES ('session-shared', 'running-thread', 'codex', 'stopped', '2026-08-01', '{}')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_provider_session_bindings
+    (provider_session_id, thread_id)
+    VALUES ('session-shared', 'running-thread'), ('session-shared', 'stopped-thread')`;
+  yield* sql`INSERT INTO orchestration_v2_projection_context_transfers
+    (context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json)
+    VALUES ('transfer-1', 'archived-thread', 'stopped-thread', 'provider_handoff', 'completed', '2026-08-01', '{}')`;
+  yield* sql`INSERT INTO scheduled_tasks
+    (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
+      model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
+      created_at, updated_at, last_run_status, run_count)
+    VALUES ('task-1', 'Nightly', 'Run it', 1, '{}', 'project-kept', '{}', '{}',
+      'full-access', 'default', 'user', 'user', '2026-08-01', '2026-08-01', 'never', 0)`;
+  yield* sql`INSERT INTO scheduled_task_webhook_replay_keys
+    (task_id, replay_key, delivery_id, expires_at)
+    VALUES ('task-1', 'replay-1', 'delivery-1', 1900000000000)`;
+  yield* sql`INSERT INTO scheduled_task_webhook_pending
+    (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
+    VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
+  yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
+    VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
+  yield* insertPeerLink(sql);
+});
+
 const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(function* (
   baseDir: string,
-  toMigrationInclusive?: number,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -35,128 +159,80 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
     databasePath,
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive });
-
-      const scripts = JSON.stringify([
-        { id: "lint", name: "Lint", command: "vp lint", icon: "lint", runOnWorktreeCreate: false },
-        {
-          id: "teardown",
-          name: "Teardown",
-          command: "./teardown",
-          icon: "configure",
-          runOnWorktreeCreate: false,
-          runOnSettle: true,
-        },
-      ]);
-      yield* sql`INSERT INTO projection_projects
-        (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
-        VALUES
-        ('project-kept', 'Kept', '/tmp/kept', ${scripts}, '2026-08-01', '2026-08-01', NULL),
-        ('project-deleted', 'Deleted', '/tmp/deleted', '[]', '2026-08-01', '2026-08-02', '2026-08-02')`;
-
-      const forkPayload =
-        '{"lineage":{"parentThreadId":"stopped-thread","relationshipToParent":"fork","rootThreadId":"stopped-thread"}}';
-      const subagentPayload =
-        '{"lineage":{"parentThreadId":"subagent-parent","relationshipToParent":"subagent","rootThreadId":"subagent-parent"},"forkedFrom":{"type":"node","nodeId":"node-1"}}';
-      const watchedPayload = JSON.stringify({
-        annotation: { hideUntil: { kind: "checkpoints", count: 1, validateOnReveal: true } },
-        pullRequests: [
-          {
-            host: "github.com",
-            repository: "owner/repo",
-            number: 7,
-            url: "https://github.com/owner/repo/pull/7",
-            source: "agent",
-            linkedAt: "2026-08-01T00:00:00.000Z",
-            snapshot: null,
-            stack: null,
-            watch: {
-              startedAt: "2026-08-01T00:00:00.000Z",
-              headSha: null,
-              failedChecks: [],
-              passed: false,
-              passedChecks: [],
-              remarksThrough: "2026-08-01T00:00:00.000Z",
-              remarkIds: [],
-              conflicting: false,
-              wakes: 0,
-            },
-          },
-        ],
-      });
-      const threads = [
-        ["stopped-thread", "project-kept", "completed", watchedPayload, "2026-08-01"],
-        ["fork-thread", "project-kept", "completed", forkPayload, "2026-08-02"],
-        ["running-thread", "project-kept", "running", "{}", "2026-08-05"],
-        ["settled-thread", "project-kept", "completed", '{"settledAt":"2026-08-01"}', "2026-08-05"],
-        [
-          "archived-thread",
-          "project-kept",
-          "completed",
-          '{"archivedAt":"2026-08-01"}',
-          "2026-08-05",
-        ],
-        [
-          "limit-thread",
-          "project-kept",
-          "completed",
-          '{"limitRecovery":{"autoResume":true}}',
-          "2026-08-05",
-        ],
-        ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
-        ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
-        ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
-        // Finished, but startup recovery would deliver its unread steer and start a turn.
-        ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
-      ] as const;
-      for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
-        yield* sql`INSERT INTO orchestration_v2_projection_threads
-          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
-          VALUES (${threadId}, ${projectId}, ${threadId}, 'codex', 'full-access', 'default', '2026-08-01', ${updatedAt}, ${payload})`;
-        yield* sql`INSERT INTO orchestration_v2_projection_runs
-          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
-          VALUES (${`run-${threadId}`}, ${threadId}, 1, 'codex', ${runStatus}, '2026-08-01', '{}')`;
-        yield* sql`INSERT INTO orchestration_events
-          (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
-          VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
-      }
-      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
-        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
-        VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
-          '2026-08-09', '{"inputIntent":"steer"}')`;
-      // A V1 thread the server already imported must not trip the legacy guard.
-      yield* sql`INSERT INTO projection_threads
-        (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
-        VALUES ('stopped-thread', 'project-kept', 'stopped-thread',
-          '{"instanceId":"codex","model":"gpt-5.4"}', 'full-access', '2026-08-01', '2026-08-01')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_sessions
-        (provider_session_id, thread_id, provider, status, updated_at, payload_json)
-        VALUES ('session-shared', 'running-thread', 'codex', 'stopped', '2026-08-01', '{}')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_provider_session_bindings
-        (provider_session_id, thread_id)
-        VALUES ('session-shared', 'running-thread'), ('session-shared', 'stopped-thread')`;
-      yield* sql`INSERT INTO orchestration_v2_projection_context_transfers
-        (context_transfer_id, source_thread_id, target_thread_id, type, status, updated_at, payload_json)
-        VALUES ('transfer-1', 'archived-thread', 'stopped-thread', 'provider_handoff', 'completed', '2026-08-01', '{}')`;
-      yield* sql`INSERT INTO scheduled_tasks
-        (task_id, title, prompt, enabled, schedule_json, project_id, workspace_strategy_json,
-          model_selection_json, runtime_mode, interaction_mode, created_by, creation_source,
-          created_at, updated_at, last_run_status, run_count)
-        VALUES ('task-1', 'Nightly', 'Run it', 1, '{}', 'project-kept', '{}', '{}',
-          'full-access', 'default', 'user', 'user', '2026-08-01', '2026-08-01', 'never', 0)`;
-      yield* sql`INSERT INTO scheduled_task_webhook_replay_keys
-        (task_id, replay_key, delivery_id, expires_at)
-        VALUES ('task-1', 'replay-1', 'delivery-1', 1900000000000)`;
-      yield* sql`INSERT INTO scheduled_task_webhook_pending
-        (delivery_id, task_id, coalesce_key, due_at, task_json, request_json, delivery_ids_json)
-        VALUES ('delivery-1', 'task-1', 'key-1', 1900000000000, '{}', '{}', '[]')`;
-      yield* sql`INSERT INTO auth_sessions (session_id, subject, scopes, method, issued_at, expires_at)
-        VALUES ('session-1', 'user', '[]', 'pairing', '2026-08-01', '2027-08-01')`;
-      if (toMigrationInclusive === undefined) yield* insertPeerLink(sql);
+      yield* runMigrations();
+      yield* seedFixtureProjects(sql);
+      yield* seedFixtureThreads(sql);
+      yield* seedFixtureAuxiliaryRows(sql);
     }),
   );
   return databasePath;
 });
+
+const createSeedFixture = Effect.fn("createMigrateDevDbSeedFixture")(function* (label: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: `migrate-dev-db-${label}-` });
+  const destDir = yield* fs.makeTempDirectoryScoped({ prefix: `migrate-dev-db-${label}-dest-` });
+  const source = yield* createFixtureSource(sourceDir);
+  return { sourceDir, destDir, source };
+});
+
+const renameRecordedMigration = (databasePath: string, migrationId: number, name: string) =>
+  withDatabase(
+    databasePath,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runDatabaseMigrations();
+      yield* sql`UPDATE effect_sql_migrations SET name = ${name}
+        WHERE migration_id = ${migrationId}`;
+    }),
+  );
+
+const readSeededSummary = (databasePath: string) =>
+  withDatabase(
+    databasePath,
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threads = yield* sql<{ thread_id: string }>`
+        SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
+      const events = yield* sql<{ stream_id: string }>`
+        SELECT stream_id FROM orchestration_events ORDER BY stream_id`;
+      const sessions = yield* sql<{ provider_session_id: string }>`
+        SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`;
+      const [pullRequest] = yield* sql<{ url: string | null; watch: string | null }>`
+        SELECT
+          json_extract(payload_json, '$.pullRequests[0].url') AS url,
+          json_extract(payload_json, '$.pullRequests[0].watch') AS watch
+        FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
+      const [project] = yield* sql<{ scripts_json: string }>`
+        SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
+      const [annotation] = yield* sql<{ hideUntil: string }>`
+        SELECT json_extract(payload_json, '$.annotation.hideUntil') AS hideUntil
+        FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
+      const [leftovers] = yield* sql<{
+        auth: number;
+        tasks: number;
+        webhooks: number;
+        transfers: number;
+        links: number;
+      }>`
+        SELECT
+          (SELECT COUNT(*) FROM auth_sessions) AS auth,
+          (SELECT COUNT(*) FROM scheduled_tasks) AS tasks,
+          (SELECT COUNT(*) FROM scheduled_task_webhook_replay_keys) +
+            (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
+          (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
+          (SELECT COUNT(*) FROM peer_environment_links) AS links`;
+      return {
+        threadIds: threads.map((row) => row.thread_id),
+        eventStreamIds: events.map((row) => row.stream_id),
+        sessionIds: sessions.map((row) => row.provider_session_id),
+        pullRequest,
+        annotation,
+        project,
+        leftovers,
+      };
+    }),
+  );
 
 it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
@@ -173,55 +249,14 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
       );
 
       assert.equal(result.databasePath, path.join(destDir, "userdata", "statev2.sqlite"));
-      const kept = yield* withDatabase(
-        result.databasePath,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          const threads = yield* sql<{ thread_id: string }>`
-            SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
-          const events = yield* sql<{ stream_id: string }>`
-            SELECT stream_id FROM orchestration_events ORDER BY stream_id`;
-          const sessions = yield* sql<{ provider_session_id: string }>`
-            SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`;
-          const [pullRequest] = yield* sql<{ url: string | null; watch: string | null }>`
-            SELECT
-              json_extract(payload_json, '$.pullRequests[0].url') AS url,
-              json_extract(payload_json, '$.pullRequests[0].watch') AS watch
-            FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
-          const [project] = yield* sql<{ scripts_json: string }>`
-            SELECT scripts_json FROM projection_projects WHERE project_id = 'project-kept'`;
-          const [annotation] = yield* sql<{ hideUntil: string }>`
-            SELECT json_extract(payload_json, '$.annotation.hideUntil') AS hideUntil
-            FROM orchestration_v2_projection_threads WHERE thread_id = 'stopped-thread'`;
-          const [leftovers] = yield* sql<{
-            auth: number;
-            tasks: number;
-            webhooks: number;
-            transfers: number;
-            links: number;
-          }>`
-            SELECT
-              (SELECT COUNT(*) FROM auth_sessions) AS auth,
-              (SELECT COUNT(*) FROM scheduled_tasks) AS tasks,
-              (SELECT COUNT(*) FROM scheduled_task_webhook_replay_keys) +
-                (SELECT COUNT(*) FROM scheduled_task_webhook_pending) AS webhooks,
-              (SELECT COUNT(*) FROM orchestration_v2_projection_context_transfers) AS transfers,
-              (SELECT COUNT(*) FROM peer_environment_links) AS links`;
-          return { threads, events, sessions, pullRequest, annotation, project, leftovers };
-        }),
-      );
-      assert.deepStrictEqual(
-        kept.threads.map((row) => row.thread_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
-      );
-      assert.deepStrictEqual(
-        kept.events.map((row) => row.stream_id),
-        ["fork-thread", "settled-thread", "stopped-thread"],
-      );
-      assert.deepStrictEqual(
-        kept.sessions.map((row) => row.provider_session_id),
-        ["session-shared"],
-      );
+      const kept = yield* readSeededSummary(result.databasePath);
+      assert.deepStrictEqual(kept.threadIds, ["fork-thread", "settled-thread", "stopped-thread"]);
+      assert.deepStrictEqual(kept.eventStreamIds, [
+        "fork-thread",
+        "settled-thread",
+        "stopped-thread",
+      ]);
+      assert.deepStrictEqual(kept.sessionIds, ["session-shared"]);
       assert.deepStrictEqual(
         kept.pullRequest,
         { url: "https://github.com/owner/repo/pull/7", watch: null },
@@ -296,19 +331,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
 
   it.effect("refuses a source that recorded an unknown migration below V2", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-local-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-local-dest-" });
-      const source = yield* createFixtureSource(sourceDir);
-      yield* withDatabase(
-        source,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* runDatabaseMigrations();
-          yield* sql`UPDATE effect_sql_migrations SET name = 'SiteLocalMigration'
-            WHERE migration_id = 51`;
-        }),
-      );
+      const { sourceDir, destDir, source } = yield* createSeedFixture("local");
+      yield* renameRecordedMigration(source, 51, "SiteLocalMigration");
 
       const error = yield* runMigrateDevDb(
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
@@ -325,18 +349,8 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-d
   it.effect("refuses a source whose V2 migration history clashes with this checkout", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
-      const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-clash-" });
-      const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-clash-dest-" });
-      const source = yield* createFixtureSource(sourceDir);
-      yield* withDatabase(
-        source,
-        Effect.gen(function* () {
-          const sql = yield* SqlClient.SqlClient;
-          yield* runDatabaseMigrations();
-          yield* sql`UPDATE effect_sql_migrations SET name = 'OtherBuildMigration'
-            WHERE migration_id = 60`;
-        }),
-      );
+      const { sourceDir, destDir, source } = yield* createSeedFixture("clash");
+      yield* renameRecordedMigration(source, 60, "OtherBuildMigration");
 
       const destination = yield* createFixtureSource(destDir);
       const sourceBefore = yield* fs.readFile(source);
