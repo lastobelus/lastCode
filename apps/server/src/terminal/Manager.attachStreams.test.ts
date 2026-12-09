@@ -11,7 +11,6 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { expect } from "vite-plus/test";
 import * as TerminalManager from "./Manager.ts";
@@ -57,12 +56,13 @@ type StreamSubscriber<Input, Error> = (
 const recordStreamEvents = Effect.fnUntraced(function* <Input, Error>(
   subscribe: StreamSubscriber<Input, Error>,
   input: Input,
+  onRecorded: (event: TerminalAttachStreamEvent) => Effect.Effect<void> = () => Effect.void,
 ) {
   const events: TerminalAttachStreamEvent[] = [];
   const stop = yield* subscribe(input, (event) =>
     Effect.sync(() => {
       events.push(event);
-    }),
+    }).pipe(Effect.andThen(() => onRecorded(event))),
   );
   yield* Effect.addFinalizer(() => Effect.sync(stop));
   return events;
@@ -556,24 +556,19 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         () => process.emitData("existing history\n"),
       );
 
-      const observed = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
       const liveReceived = yield* Deferred.make<void>();
-      const unsubscribe = yield* manager.observeStream(
+      const observed = yield* recordStreamEvents(
+        manager.observeStream,
         { threadId: opened.threadId, terminalId: opened.terminalId },
         (event) =>
-          Ref.update(observed, (events) => [...events, event]).pipe(
-            Effect.andThen(
-              event.type === "output"
-                ? Deferred.succeed(liveReceived, undefined).pipe(Effect.asVoid)
-                : Effect.void,
-            ),
-          ),
+          event.type === "output"
+            ? Deferred.succeed(liveReceived, undefined).pipe(Effect.asVoid)
+            : Effect.void,
       );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
       process.emitData("live output\n");
       yield* Deferred.await(liveReceived);
 
-      expect(yield* Ref.get(observed)).toMatchObject([
+      expect(observed).toMatchObject([
         {
           type: "snapshot",
           snapshot: {
