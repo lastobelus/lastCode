@@ -853,6 +853,15 @@ export function assertFullCiStamp(
   return stamp;
 }
 
+function matchesCheckpointContext(
+  context: FullCiStamp["context"],
+  checkpointTag: string,
+  upstreamCommit: string,
+): boolean {
+  if (context.kind !== "checkpoint") return false;
+  return context.checkpointTag === checkpointTag && context.upstreamCommit === upstreamCommit;
+}
+
 export function assertCheckpointCiStamp(
   commonGitDir: string,
   commit: string,
@@ -865,11 +874,7 @@ export function assertCheckpointCiStamp(
       `Installable ${checkpointTag} at ${commit} has not passed full local CI. Run: pnpm lastcode:ci --checkpoint ${checkpointTag}`,
     );
   }
-  if (
-    stamp.context.kind !== "checkpoint" ||
-    stamp.context.checkpointTag !== checkpointTag ||
-    stamp.context.upstreamCommit !== upstreamCommit
-  ) {
+  if (!matchesCheckpointContext(stamp.context, checkpointTag, upstreamCommit)) {
     throw new Error(
       `Full local CI stamp for ${commit} does not match installable ${checkpointTag}. Rerun: pnpm lastcode:ci --checkpoint ${checkpointTag}`,
     );
