@@ -1244,44 +1244,49 @@ async function executeLocalCi(
     }
   }
 
-  const reuseReceipt = async () => {
-    signal.throwIfAborted();
+  const assertCheckoutUnchanged = async (headError: string, baseError: string) => {
     await assertCleanWorktreeWithCancellation(repoRoot, signal);
     if ((await runGitWithCancellation(repoRoot, ["rev-parse", "HEAD"], signal)) !== commitBefore) {
-      throw new Error("HEAD changed before local CI receipt reuse. Run Quick CI again.");
+      throw new Error(headError);
     }
     if (
       quickBase &&
       (await runGitWithCancellation(repoRoot, ["rev-parse", quickBase.remoteRef], signal)) !==
         baseCommit
     ) {
-      throw new Error("The Quick CI base changed before receipt reuse. Run Quick CI again.");
+      throw new Error(baseError);
     }
+  };
+  const reuseReceipt = async () => {
+    signal.throwIfAborted();
+    await assertCheckoutUnchanged(
+      "HEAD changed before local CI receipt reuse. Run Quick CI again.",
+      "The Quick CI base changed before receipt reuse. Run Quick CI again.",
+    );
+    if (!quickBase || !baseCommit) return false;
     if (
-      quickBase &&
-      baseCommit &&
-      hasMatchingQuickCiReceipt(
+      !hasMatchingQuickCiReceipt(
         repositoryIntegrity.commonGitDir,
         commitBefore,
         baseCommit,
         quickBase.remoteRef,
       )
     ) {
-      await assertRepositoryIntegrity(repoRoot, repositoryIntegrity, signal);
-      signal.throwIfAborted();
-      console.log(
-        `[lastcode:ci] Reusing Quick CI receipt for ${commitBefore} against ${baseCommit}.`,
-      );
-      console.log(formatLocalCiSummary("quick", commitBefore, baseCommit));
-      lastCodeAction.result({
-        outcome: "success",
-        summary: `Reused Quick CI for ${commitBefore}`,
-        subject: { type: "commit", id: commitBefore, revision: commitBefore },
-        facts: { mode: "quick", baseCommit, reused: "true" },
-      });
-      return true;
+      return false;
     }
-    return false;
+    await assertRepositoryIntegrity(repoRoot, repositoryIntegrity, signal);
+    signal.throwIfAborted();
+    console.log(
+      `[lastcode:ci] Reusing Quick CI receipt for ${commitBefore} against ${baseCommit}.`,
+    );
+    console.log(formatLocalCiSummary("quick", commitBefore, baseCommit));
+    lastCodeAction.result({
+      outcome: "success",
+      summary: `Reused Quick CI for ${commitBefore}`,
+      subject: { type: "commit", id: commitBefore, revision: commitBefore },
+      facts: { mode: "quick", baseCommit, reused: "true" },
+    });
+    return true;
   };
   // Git operations above block the event loop. Dispatch a pending signal before
   // treating a cached receipt as a successful run.
@@ -1293,17 +1298,10 @@ async function executeLocalCi(
     options.mode === "full" || options.requireLocal ? "local" : policy.quickCiMode;
   const deferToGitHub = async (reason: "configured" | "busy") => {
     await assertRepositoryIntegrity(repoRoot, repositoryIntegrity, signal);
-    await assertCleanWorktreeWithCancellation(repoRoot, signal);
-    if ((await runGitWithCancellation(repoRoot, ["rev-parse", "HEAD"], signal)) !== commitBefore) {
-      throw new Error("HEAD changed before deferring Quick CI. Try the push again.");
-    }
-    if (
-      quickBase &&
-      (await runGitWithCancellation(repoRoot, ["rev-parse", quickBase.remoteRef], signal)) !==
-        baseCommit
-    ) {
-      throw new Error("The Quick CI base changed before deferral. Try the push again.");
-    }
+    await assertCheckoutUnchanged(
+      "HEAD changed before deferring Quick CI. Try the push again.",
+      "The Quick CI base changed before deferral. Try the push again.",
+    );
     signal.throwIfAborted();
     const summary =
       reason === "busy"
@@ -1346,17 +1344,10 @@ async function executeLocalCi(
   }
   try {
     signal.throwIfAborted();
-    await assertCleanWorktreeWithCancellation(repoRoot, signal);
-    if ((await runGitWithCancellation(repoRoot, ["rev-parse", "HEAD"], signal)) !== commitBefore) {
-      throw new Error("HEAD changed while waiting for local CI capacity. Run Quick CI again.");
-    }
-    if (
-      quickBase &&
-      (await runGitWithCancellation(repoRoot, ["rev-parse", quickBase.remoteRef], signal)) !==
-        baseCommit
-    ) {
-      throw new Error("The Quick CI base changed while waiting for capacity. Run Quick CI again.");
-    }
+    await assertCheckoutUnchanged(
+      "HEAD changed while waiting for local CI capacity. Run Quick CI again.",
+      "The Quick CI base changed while waiting for capacity. Run Quick CI again.",
+    );
     // Another invocation may have completed this exact validation while we queued.
     if (await reuseReceipt()) return;
     if (policy.backgroundPriority) NodeOS.setPriority(0, NodeOS.constants.priority.PRIORITY_LOW);
