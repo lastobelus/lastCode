@@ -20,7 +20,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+import { type ChatMessage, DEFAULT_INTERACTION_MODE, type SessionPhase } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId } from "~/lib/utils";
@@ -42,6 +42,35 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { liveAttachmentCapabilities } from "./composerSendAttachments";
 import { recoverFailedTurn } from "./composerSendRecovery";
 
+function buildOptimisticTurnMessage(turn: PreparedComposerTurn, phase: SessionPhase): ChatMessage {
+  const {
+    dispatchMode,
+    sendSnapshot,
+    plan,
+    messageCreatedAt,
+    messageIdForSend,
+    outgoingMessageText,
+    outgoingMessageContext,
+  } = turn;
+  const optimisticAttachments = optimisticMessageAttachments(sendSnapshot.attachments);
+  return {
+    id: messageIdForSend,
+    role: "user",
+    text: outgoingMessageText,
+    ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
+    ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
+    runId: null,
+    createdAt: messageCreatedAt,
+    updatedAt: messageCreatedAt,
+    streaming: false,
+    ...(plan.shouldQueueBehindActiveRun
+      ? { inputIntent: "queued_turn" as const }
+      : phase === "running" && dispatchMode === "steer"
+        ? { inputIntent: "steer" as const }
+        : {}),
+  };
+}
+
 function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
   const {
     environmentId,
@@ -54,43 +83,15 @@ function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposer
     anchorNewTurn,
   } = runtime.input;
   const { clearComposerDraftContent, isCurrentRouteThread, clearVisiblePrompt } = runtime;
-  const {
-    activeThread,
-    dispatchMode,
-    sendSnapshot,
-    expiredTerminalContextCount,
-    plan,
-    messageCreatedAt,
-    messageIdForSend,
-    outgoingMessageText,
-    outgoingMessageContext,
-  } = turn;
+  const { activeThread, expiredTerminalContextCount, plan } = turn;
   const threadIdForSend = activeThread.id;
-  const { shouldQueueBehindActiveRun } = plan;
-  const { attachments: composerAttachmentsSnapshot } = sendSnapshot;
-  const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
-  if (!shouldQueueBehindActiveRun) {
+  const optimisticMessage = buildOptimisticTurnMessage(turn, phase);
+  if (!plan.shouldQueueBehindActiveRun) {
     anchorNewTurn(
       scopedThreadKey(scopeThreadRef(activeThread.environmentId, threadIdForSend)),
-      messageIdForSend,
+      optimisticMessage.id,
     );
   }
-  const optimisticMessage: ChatMessage = {
-    id: messageIdForSend,
-    role: "user",
-    text: outgoingMessageText,
-    ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
-    ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
-    runId: null,
-    createdAt: messageCreatedAt,
-    updatedAt: messageCreatedAt,
-    streaming: false,
-    ...(shouldQueueBehindActiveRun
-      ? { inputIntent: "queued_turn" as const }
-      : phase === "running" && dispatchMode === "steer"
-        ? { inputIntent: "steer" as const }
-        : {}),
-  };
   // After leaving the thread during an upload, its previews were already released and the
   // message is never shown, so tracking them would keep them alive past the thread.
   if (isCurrentRouteThread()) {
