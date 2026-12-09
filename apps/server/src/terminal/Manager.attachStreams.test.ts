@@ -414,6 +414,39 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   );
 });
 
+const expectBoundedReplayFallbacks = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  replayInput: TerminalAttachInput,
+  options: { maxHistoryBytes: number; history: string; latestSequence: number },
+) {
+  const { threadId, terminalId, afterSequence, sessionGeneration } = replayInput;
+  const { maxHistoryBytes, history, latestSequence } = options;
+  const expected = { type: "snapshot", snapshot: { history } };
+
+  const pull = yield* Stream.toPull(
+    manager.attachOutputStream({ ...replayInput, maxHistoryBytes }, "bounded-inc"),
+  );
+  const [attached] = yield* pull;
+  expect(attached).toMatchObject(expected);
+  expect(requireSnapshot(attached).snapshot.incremental).toBeUndefined();
+
+  const observeInput = { threadId, terminalId, afterSequence, sessionGeneration, maxHistoryBytes };
+  const [observed] = yield* collectInitialEvents(manager.observeStream, observeInput);
+  expect(observed).toMatchObject(expected);
+  expect(requireSnapshot(observed).snapshot.incremental).toBeUndefined();
+
+  // Resync sends a bounded full snapshot even when the cursor is caught up.
+  const [resynced] = yield* collectInitialEvents(manager.resyncStream, {
+    ...observeInput,
+    afterSequence: latestSequence,
+  });
+  expect(resynced).toMatchObject({
+    type: "snapshot",
+    snapshot: { history, sequence: latestSequence, sessionGeneration },
+  });
+  expect(requireSnapshot(resynced).snapshot.incremental).toBeUndefined();
+});
+
 terminalManagerTests("TerminalManager observer snapshots", (it) => {
   it.effect(
     "keeps a title update hidden when the history limit cuts through the previous title",
@@ -596,43 +629,12 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         expect(wrongGen.incremental).toBeUndefined();
         expect(wrongGen.history).toBe("initial-history\ndelta-1\ndelta-2\n");
 
-        // Delta exceeding maxHistoryBytes falls back to bounded full snapshot in both attach and observe.
-        const boundedPull = yield* Stream.toPull(
-          manager.attachOutputStream({ ...replayInput, maxHistoryBytes: 4 }, "bounded-inc"),
-        );
-        const [boundedEvent] = yield* boundedPull;
-        expect(boundedEvent).toMatchObject({
-          type: "snapshot",
-          snapshot: { history: "a-2\n" },
-        });
-        expect(requireSnapshot(boundedEvent).snapshot.incremental).toBeUndefined();
-
-        const boundedObserved = yield* collectInitialEvents(manager.observeStream, {
-          threadId: input.threadId,
-          terminalId: input.terminalId,
-          afterSequence: seqInitial,
-          sessionGeneration: gen1,
+        // The missed output exceeds the history limit for attach and observe.
+        yield* expectBoundedReplayFallbacks(manager, replayInput, {
           maxHistoryBytes: 4,
+          history: "a-2\n",
+          latestSequence: seqDelta,
         });
-        expect(boundedObserved[0]).toMatchObject({
-          type: "snapshot",
-          snapshot: { history: "a-2\n" },
-        });
-        expect(requireSnapshot(boundedObserved[0]).snapshot.incremental).toBeUndefined();
-
-        // Overflow recovery (resyncStream) always sends a non-incremental snapshot bounded by maxHistoryBytes.
-        const resyncEvents = yield* collectInitialEvents(manager.resyncStream, {
-          threadId: input.threadId,
-          terminalId: input.terminalId,
-          afterSequence: seqDelta,
-          sessionGeneration: gen1,
-          maxHistoryBytes: 4,
-        });
-        expect(resyncEvents[0]).toMatchObject({
-          type: "snapshot",
-          snapshot: { history: "a-2\n", sequence: seqDelta, sessionGeneration: gen1 },
-        });
-        expect(requireSnapshot(resyncEvents[0]).snapshot.incremental).toBeUndefined();
 
         // Eviction past the 64-byte delta ring falls back to full snapshot.
         yield* emitOutputAndWait(manager, process, "x".repeat(40));
