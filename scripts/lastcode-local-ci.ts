@@ -278,6 +278,10 @@ const MODE_BY_FLAG = new Map<string, LocalCiMode>([
   ["--full", "full"],
   ["--quick", "quick"],
 ]);
+const QUICK_ONLY_FLAGS = [
+  ["--pre-push", "prePush"],
+  ["--require-local", "requireLocal"],
+] as const;
 
 function resolveCheckpointCandidate(
   values: ReadonlyMap<string, string>,
@@ -318,8 +322,7 @@ function scanLocalCiArguments(argv: ReadonlyArray<string>) {
   const flags = { dryRun: false, prePush: false, requireLocal: false };
   const booleanFlags = new Map<string, keyof typeof flags>([
     ["--dry-run", "dryRun"],
-    ["--pre-push", "prePush"],
-    ["--require-local", "requireLocal"],
+    ...QUICK_ONLY_FLAGS,
   ]);
   const values = new Map<string, string>();
 
@@ -346,18 +349,14 @@ function scanLocalCiArguments(argv: ReadonlyArray<string>) {
 }
 
 export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
-  const {
-    mode,
-    flags: { dryRun, prePush, requireLocal },
-    values,
-  } = scanLocalCiArguments(argv);
-  if (prePush && mode !== "quick") {
-    throw new Error("--pre-push is only supported with --quick.");
-  }
-  if (requireLocal && mode !== "quick") {
-    throw new Error("--require-local is only supported with --quick.");
+  const { mode, flags, values } = scanLocalCiArguments(argv);
+  const unsupportedOption =
+    mode === "quick" ? undefined : QUICK_ONLY_FLAGS.find(([, flag]) => flags[flag]);
+  if (unsupportedOption) {
+    throw new Error(`${unsupportedOption[0]} is only supported with --quick.`);
   }
 
+  const { dryRun, prePush, requireLocal } = flags;
   const checkpointTag = values.get("--checkpoint");
   const candidate = resolveCheckpointCandidate(values, mode, checkpointTag);
   return {
