@@ -103,6 +103,16 @@ const publishPastOutputBudget = (
     },
   ).pipe(Effect.asVoid);
 
+const lastReportedPtySize = (events: ReadonlyArray<TerminalAttachStreamEvent>) => {
+  const report = events
+    .map<Record<string, unknown>>((event) => (event.type === "snapshot" ? event.snapshot : event))
+    .findLast(
+      (event): event is { cols: number; rows: number } =>
+        typeof event.cols === "number" && typeof event.rows === "number",
+    );
+  return report ? { cols: report.cols, rows: report.rows } : null;
+};
+
 terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
     Effect.gen(function* () {
@@ -184,20 +194,9 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
         cols: spawned.cols,
         rows: spawned.rows,
       };
-      const lastReportedSize = (events: ReadonlyArray<TerminalAttachStreamEvent>) => {
-        for (const event of events.toReversed()) {
-          const source: Record<string, unknown> =
-            event.type === "snapshot" ? event.snapshot : event;
-          if (typeof source.cols === "number" && typeof source.rows === "number") {
-            return { cols: source.cols, rows: source.rows };
-          }
-        }
-        return null;
-      };
-
       expect({
-        wide: lastReportedSize(wideEvents),
-        narrow: lastReportedSize(narrowEvents),
+        wide: lastReportedPtySize(wideEvents),
+        narrow: lastReportedPtySize(narrowEvents),
       }).toEqual({ wide: ptySize, narrow: ptySize });
     }),
   );
