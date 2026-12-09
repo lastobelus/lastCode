@@ -4,6 +4,7 @@ import {
   type AnnotationHideTrigger,
   type AnnotationHideTriggerInput,
   type AnnotationReveal,
+  type AnnotationRevealOutcome,
   type OrchestrationV2AppThread,
   type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
@@ -217,51 +218,97 @@ function advanceCheckpoint(
   return { ...trigger, seenBuilds: [...trigger.seenBuilds, build.key] };
 }
 
+type TriggerTransition =
+  | { readonly kind: "progress"; readonly hideUntil: AnnotationHideTrigger }
+  | { readonly kind: "reveal"; readonly reveal: AnnotationReveal };
+
+function findActiveHiddenAnnotation(
+  thread: OrchestrationV2AppThread | null,
+  command: AnnotationTriggerCommand,
+) {
+  if (thread === null || thread.deletedAt !== null) return null;
+  const annotation = threadAnnotationOf(thread);
+  if (annotation === null || annotation.resolvedAt !== null) return null;
+  if (threadAnnotationId(annotation) !== command.annotationId) return null;
+  const { hideUntil, ...note } = annotation;
+  if (hideUntil === undefined || hideUntil.id !== command.triggerId) return null;
+  return { thread, hideUntil, note };
+}
+
+function resolveCheckpointTransition(
+  hideUntil: AnnotationHideTrigger,
+  at: string,
+  version: string,
+): TriggerTransition | null {
+  if (hideUntil.kind !== "checkpoints") return null;
+  const progress = advanceCheckpoint(hideUntil, version);
+  if (progress === null) return null;
+  if (progress.seenBuilds.length < progress.count) {
+    return { kind: "progress", hideUntil: progress };
+  }
+  return {
+    kind: "reveal",
+    reveal: {
+      at,
+      by: "trigger",
+      trigger: progress,
+      outcome: "installed",
+      installedVersion: version,
+    },
+  };
+}
+
+function matchesRevealOutcome(
+  hideUntil: AnnotationHideTrigger,
+  outcome: AnnotationRevealOutcome,
+  at: string,
+): boolean {
+  switch (hideUntil.kind) {
+    case "date":
+      return outcome === "due" && Date.parse(hideUntil.at) <= Date.parse(at);
+    case "thread-archived":
+      return outcome === "archived" || outcome === "deleted";
+    case "pull-request-merged":
+      return outcome === "merged" || outcome === "closed-unmerged";
+    case "checkpoints":
+      return false;
+  }
+}
+
+function resolveRevealTransition(
+  hideUntil: AnnotationHideTrigger,
+  outcome: AnnotationRevealOutcome,
+  at: string,
+): TriggerTransition | null {
+  if (!matchesRevealOutcome(hideUntil, outcome, at)) return null;
+  return {
+    kind: "reveal",
+    reveal: { at, by: "trigger", trigger: hideUntil, outcome },
+  };
+}
+
 export function applyAnnotationTriggerCommand(
   thread: OrchestrationV2AppThread | null,
   command: AnnotationTriggerCommand,
   now: DateTime.Utc,
   version = packageJson.version,
 ): OrchestrationV2AppThread | null {
-  if (thread === null || thread.deletedAt !== null) return null;
-  const annotation = threadAnnotationOf(thread);
-  if (
-    annotation?.resolvedAt !== null ||
-    threadAnnotationId(annotation) !== command.annotationId ||
-    annotation.hideUntil?.id !== command.triggerId
-  )
-    return null;
-
-  const { hideUntil, ...note } = annotation;
+  const active = findActiveHiddenAnnotation(thread, command);
+  if (active === null) return null;
   const at = DateTime.formatIso(now);
-  let reveal: AnnotationReveal;
-  if (command.type === "thread.annotation.hide-progress") {
-    if (hideUntil.kind !== "checkpoints") return null;
-    const progress = advanceCheckpoint(hideUntil, version);
-    if (progress === null) return null;
-    if (progress.seenBuilds.length < progress.count) {
-      return { ...thread, annotation: { ...note, hideUntil: progress } };
-    }
-    reveal = {
-      at,
-      by: "trigger",
-      trigger: progress,
-      outcome: "installed",
-      installedVersion: version,
-    };
-  } else {
-    const { outcome } = command;
-    const matches =
-      (hideUntil.kind === "date" &&
-        outcome === "due" &&
-        Date.parse(hideUntil.at) <= Date.parse(at)) ||
-      (hideUntil.kind === "thread-archived" && (outcome === "archived" || outcome === "deleted")) ||
-      (hideUntil.kind === "pull-request-merged" &&
-        (outcome === "merged" || outcome === "closed-unmerged"));
-    if (!matches) return null;
-    reveal = { at, by: "trigger", trigger: hideUntil, outcome };
+  const transition =
+    command.type === "thread.annotation.hide-progress"
+      ? resolveCheckpointTransition(active.hideUntil, at, version)
+      : resolveRevealTransition(active.hideUntil, command.outcome, at);
+  if (transition === null) return null;
+  if (transition.kind === "progress") {
+    return { ...active.thread, annotation: { ...active.note, hideUntil: transition.hideUntil } };
   }
-  return { ...thread, updatedAt: now, annotation: { ...note, updatedAt: at, reveal } };
+  return {
+    ...active.thread,
+    updatedAt: now,
+    annotation: { ...active.note, updatedAt: at, reveal: transition.reveal },
+  };
 }
 
 const CHECKPOINT_VALIDATION_MESSAGE_PREFIX = "checkpoint-validation:";
