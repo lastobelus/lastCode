@@ -406,29 +406,27 @@ export async function dispatchComposerTurn(
     ctxSelectedModelSelection.options,
   );
 
-  let failure: AtomCommandResult<unknown, unknown> | null = null;
-
-  if (isServerThread) {
-    const settingsResult = await persistThreadSettingsForNextTurn({
-      threadId: threadIdForSend,
-      createdAt: messageCreatedAt,
-      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
-      runtimeMode,
-      interactionMode: DEFAULT_INTERACTION_MODE,
-    });
-    if (settingsResult._tag === "Failure") {
-      failure = settingsResult;
-    }
-  }
+  const settingsResult = isServerThread
+    ? await persistThreadSettingsForNextTurn({
+        threadId: threadIdForSend,
+        createdAt: messageCreatedAt,
+        ...(localCheckoutBranchMismatch
+          ? { branch: localCheckoutBranchMismatch.currentBranch }
+          : {}),
+        runtimeMode,
+        interactionMode: DEFAULT_INTERACTION_MODE,
+      })
+    : null;
 
   const turnAttachmentsResult = await settleComposerTurnAttachments(
     environmentId,
     files,
     turnAttachmentsPromise,
   );
-  if (failure === null && turnAttachmentsResult._tag === "Failure") {
-    failure = turnAttachmentsResult;
-  }
+  let dispatchResult:
+    | typeof turnAttachmentsResult
+    | Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }> =
+    settingsResult?._tag === "Failure" ? settingsResult : turnAttachmentsResult;
 
   // Starting the turn can move this thread in the list.
   const advanceToNextThread =
@@ -437,7 +435,7 @@ export async function dispatchComposerTurn(
         runtime.input.handleNewThreadInActiveProject)
       : null;
 
-  if (failure === null && compactBeforeSend) {
+  if (dispatchResult._tag === "Success" && compactBeforeSend) {
     const compactResult = await startThreadTurn({
       environmentId,
       input: {
@@ -455,28 +453,26 @@ export async function dispatchComposerTurn(
       },
     });
     if (compactResult._tag === "Failure") {
-      failure = compactResult;
+      dispatchResult = compactResult;
     }
   }
 
   let backgroundDraftOpened = false;
-  let turnStartSucceeded = false;
-  if (failure === null && turnAttachmentsResult._tag === "Success") {
+  if (dispatchResult._tag === "Success") {
     const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
       runtime,
       turn,
       title,
       threadCreateModelSelection,
-      turnAttachmentsResult.value,
+      dispatchResult.value,
     );
     if (backgroundThreadRef) {
       backgroundDraftOpened = await openBackgroundDraft(runtime, turn, backgroundThreadRef);
     }
     const startResult = await startPromise;
     if (startResult._tag === "Failure") {
-      failure = startResult;
+      dispatchResult = startResult;
     } else {
-      turnStartSucceeded = true;
       finishStartedTurn(
         runtime,
         turn,
@@ -489,12 +485,12 @@ export async function dispatchComposerTurn(
     }
   }
 
-  if (failure !== null) {
-    recoverFailedTurn(runtime, turn, failure, optimisticMessage, backgroundDraftOpened);
+  if (dispatchResult._tag === "Failure") {
+    recoverFailedTurn(runtime, turn, dispatchResult, optimisticMessage, backgroundDraftOpened);
   }
   sendInFlightRef.current = false;
   setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
-  if (!turnStartSucceeded) {
+  if (dispatchResult._tag === "Failure") {
     releaseSendDock();
     if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
   }
