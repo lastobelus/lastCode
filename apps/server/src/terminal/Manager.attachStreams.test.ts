@@ -408,14 +408,23 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   );
 });
 
+const expectIncrementalAttach = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  input: TerminalAttachInput,
+  history: string,
+) {
+  const snapshot = yield* readAttachSnapshot(manager, input);
+  expect(snapshot.incremental).toBe(true);
+  expect(snapshot.history).toBe(history);
+  return snapshot;
+});
+
 const expectIncrementalAttachAndObserve = Effect.fnUntraced(function* (
   manager: TerminalManager.TerminalManager["Service"],
   replayInput: TerminalAttachInput,
   expected: { history: string; sequence: number },
 ) {
-  const attached = yield* readAttachSnapshot(manager, replayInput);
-  expect(attached.incremental).toBe(true);
-  expect(attached.history).toBe(expected.history);
+  const attached = yield* expectIncrementalAttach(manager, replayInput, expected.history);
   expect(attached.sequence).toBe(expected.sequence);
 
   const { threadId, terminalId, afterSequence, sessionGeneration } = replayInput;
@@ -609,9 +618,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const replayInput = { ...input, afterSequence: seqInitial, sessionGeneration: gen1 };
 
         // Caught up: 0 bytes replayed.
-        const caughtUp = yield* readAttachSnapshot(manager, replayInput);
-        expect(caughtUp.incremental).toBe(true);
-        expect(caughtUp.history).toBe("");
+        const caughtUp = yield* expectIncrementalAttach(manager, replayInput, "");
         expect(caughtUp.sequence).toBe(seqInitial);
 
         // New output after cursor: replays only the delta for both attach and observe.
@@ -644,9 +651,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         expect(evicted.incremental).toBeUndefined();
         expect(evicted.history.endsWith("y".repeat(40))).toBe(true);
         const afterOverflowInput = { ...replayInput, afterSequence: seqAfterOverflow };
-        const caughtUpAfterOverflow = yield* readAttachSnapshot(manager, afterOverflowInput);
-        expect(caughtUpAfterOverflow.incremental).toBe(true);
-        expect(caughtUpAfterOverflow.history).toBe("");
+        yield* expectIncrementalAttach(manager, afterOverflowInput, "");
 
         // Clear rotates sessionGeneration so stale cursors always receive a clean full reset.
         yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
@@ -716,21 +721,19 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         });
 
         // A client that kept afterSequence at seqBefore (ignoring activity) receives the missed output.
-        const missed = yield* readAttachSnapshot(manager, {
-          ...replayInput,
-          afterSequence: seqBefore,
-        });
-        expect(missed.incremental).toBe(true);
-        expect(missed.history).toBe("during-race\n");
+        const missed = yield* expectIncrementalAttach(
+          manager,
+          { ...replayInput, afterSequence: seqBefore },
+          "during-race\n",
+        );
         expect(missed.sequence).toBeGreaterThan(seqOutput);
 
         // A client that already received seqOutput (without advancing on activity) replays 0 bytes.
-        const caughtUp = yield* readAttachSnapshot(manager, {
-          ...replayInput,
-          afterSequence: seqOutput,
-        });
-        expect(caughtUp.incremental).toBe(true);
-        expect(caughtUp.history).toBe("");
+        const caughtUp = yield* expectIncrementalAttach(
+          manager,
+          { ...replayInput, afterSequence: seqOutput },
+          "",
+        );
         expect(caughtUp.sequence).toBe(missed.sequence);
       }),
   );
