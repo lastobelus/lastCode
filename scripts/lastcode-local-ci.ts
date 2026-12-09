@@ -433,10 +433,10 @@ const WORKSPACE_TASK_BY_STEP_LABEL = new Map<string, WorkspaceCiTask["task"]>([
 // These release-critical workspaces must retain both checks even if discovery drops a task.
 export const FULL_CI_ANCHOR_WORKSPACES = ["t3", "@t3tools/web", "@t3tools/desktop"] as const;
 
-const ROOT_CI_WRAPPERS: Readonly<Record<string, string>> = {
-  typecheck: "vp run -r --cache --concurrency-limit 4 typecheck",
-  test: "vp run -r test",
-};
+const ROOT_CI_WRAPPERS = new Map([
+  ["typecheck", "vp run -r --cache --concurrency-limit 4 typecheck"],
+  ["test", "vp run -r test"],
+]);
 const VITE_TASK_LISTING_TIMEOUT_MS = 30_000;
 
 function readWorkspaceCiTasks(
@@ -515,10 +515,8 @@ export function parseViteTaskListing(
   for (const { specifier, command } of readViteTaskRows(listing)) {
     const separator = specifier.indexOf("#");
     if (separator < 0) {
-      if (
-        (specifier === "typecheck" || specifier === "test") &&
-        command !== ROOT_CI_WRAPPERS[specifier]
-      ) {
+      const expectedWrapper = ROOT_CI_WRAPPERS.get(specifier);
+      if (expectedWrapper !== undefined && command !== expectedWrapper) {
         throw new Error(
           `Full CI found an unsupported root ${specifier} task; collect it explicitly.`,
         );
