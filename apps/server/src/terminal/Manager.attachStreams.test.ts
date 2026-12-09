@@ -408,6 +408,29 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   );
 });
 
+const expectIncrementalAttachAndObserve = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  replayInput: TerminalAttachInput,
+  expected: { history: string; sequence: number },
+) {
+  const attached = yield* readAttachSnapshot(manager, replayInput);
+  expect(attached.incremental).toBe(true);
+  expect(attached.history).toBe(expected.history);
+  expect(attached.sequence).toBe(expected.sequence);
+
+  const { threadId, terminalId, afterSequence, sessionGeneration } = replayInput;
+  const [observed] = yield* collectInitialEvents(manager.observeStream, {
+    threadId,
+    terminalId,
+    afterSequence,
+    sessionGeneration,
+  });
+  expect(observed).toMatchObject({
+    type: "snapshot",
+    snapshot: { ...expected, incremental: true, sessionGeneration },
+  });
+});
+
 const expectBoundedReplayFallbacks = Effect.fnUntraced(function* (
   manager: TerminalManager.TerminalManager["Service"],
   replayInput: TerminalAttachInput,
@@ -594,25 +617,9 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         // New output after cursor: replays only the delta for both attach and observe.
         yield* emitOutputAndWait(manager, process, "delta-1\n");
         const seqDelta = yield* emitOutputAndWait(manager, process, "delta-2\n");
-        const incremental = yield* readAttachSnapshot(manager, replayInput);
-        expect(incremental.incremental).toBe(true);
-        expect(incremental.history).toBe("delta-1\ndelta-2\n");
-        expect(incremental.sequence).toBe(seqDelta);
-
-        const observedEvents = yield* collectInitialEvents(manager.observeStream, {
-          threadId: input.threadId,
-          terminalId: input.terminalId,
-          afterSequence: seqInitial,
-          sessionGeneration: gen1,
-        });
-        expect(observedEvents[0]).toMatchObject({
-          type: "snapshot",
-          snapshot: {
-            incremental: true,
-            history: "delta-1\ndelta-2\n",
-            sequence: seqDelta,
-            sessionGeneration: gen1,
-          },
+        yield* expectIncrementalAttachAndObserve(manager, replayInput, {
+          history: "delta-1\ndelta-2\n",
+          sequence: seqDelta,
         });
 
         // Wrong generation falls back to full snapshot.
