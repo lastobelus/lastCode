@@ -231,6 +231,15 @@ function launcherFixture(nativeLauncher = false) {
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       fs.writeFileSync(dest, 'export declare const generated: number;\\n');
     }
+    if (args[0] === 'check' && args.length === 1 && process.env.CHECK_FAILURE_FILE) {
+      console.error('Format check failed: ' + process.env.CHECK_FAILURE_FILE);
+      if (process.env.NOISY_STEP === args[0]) {
+        console.error('earlier lint output\\n'.repeat(800));
+        console.error('error: more diagnostics');
+        console.error('lint output line\\n'.repeat(60));
+      }
+      process.exit(23);
+    }
     if (process.env.NOISY_STEP === args[0]) {
       for (let i = 1; i <= 50; i += 1) console.log('✓ ok line ' + i);
       console.log('FAIL packages/example/foo.test.ts');
@@ -321,56 +330,48 @@ function launcherFixture(nativeLauncher = false) {
   };
 }
 
-it("gates the completed replay's conflict files without repeating the broader CI checks", () => {
+it("checks format and lint across the replay and scopes typechecks and tests to repairs", () => {
   using project = launcherFixture(true);
   const test = project.source.replace(/\.ts$/, ".test.ts");
   const unrelated = "packages/example/unrelated.ts";
   project.write(test, "export {};\n");
-  project.write(unrelated, "export const unrelated = true;\n");
+  project.write(unrelated, "export const unrelated=true;\n");
   project.git("add", ".");
   project.git("commit", "-m", "completed replay");
   const files = "node_modules/recovery-files.txt";
   project.write(files, `${project.source}\npackages/example/package.json\n${project.source}\n`);
-  const rejected = project.run("lint", [
-    "--checkpoint-recovery-files",
-    files,
-    "--baseline",
-    "HEAD^",
-    "--onto",
-    "HEAD^",
-  ]);
+  const args = ["--checkpoint-recovery-files", files, "--baseline", "HEAD^", "--onto", "HEAD^"];
+  const rejected = project.run("", args, { CHECK_FAILURE_FILE: unrelated });
   expect(rejected.status, rejected.stdout + rejected.stderr).toBe(1);
-  expect(rejected.stdout).toContain("FAIL  lint");
+  expect(rejected.stdout).toContain(`Format check failed: ${unrelated}`);
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
-  const result = project.run("", [
-    "--checkpoint-recovery-files",
-    files,
-    "--baseline",
-    "HEAD^",
-    "--onto",
-    "HEAD^",
-  ]);
+  const result = project.run("", args);
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const commands = project.calls().map(({ args }) => args);
-  expect(commands).toContainEqual(["lint", "--no-error-on-unmatched-pattern", project.source]);
-  expect(commands).toContainEqual([
-    "fmt",
-    "--check",
-    "--no-error-on-unmatched-pattern",
-    "packages/example/package.json",
-    project.source,
-  ]);
+  expect(commands).toContainEqual(["check"]);
   expect(commands.some((args) => args.includes("typecheck") && args.includes("example"))).toBe(
     true,
   );
   expect(commands).toContainEqual(["test", "run", "--passWithNoTests", test]);
   expect(
     commands.some(
-      (args) => args.includes(unrelated) || args.includes("knip:check") || args[0] === "install",
+      ([command = "", ...args]) =>
+        args.includes(unrelated) ||
+        args.includes("knip:check") ||
+        ["fmt", "install", "lint"].includes(command),
     ),
   ).toBe(false);
+  const rejectedAfterPass = project.run("", [...args, "--compact"], {
+    CHECK_FAILURE_FILE: unrelated,
+    NOISY_STEP: "check",
+  });
+  expect(rejectedAfterPass.status, rejectedAfterPass.stdout + rejectedAfterPass.stderr).toBe(1);
+  expect(rejectedAfterPass.stdout).toContain("error: more diagnostics");
+  const logPath = /Full log: (.+)/.exec(rejectedAfterPass.stdout)?.[1];
+  expect(logPath, rejectedAfterPass.stdout).toBeDefined();
+  expect(NodeFS.readFileSync(logPath!, "utf8")).toContain(`Format check failed: ${unrelated}`);
   // This pass cannot satisfy an ordinary changed-file gate, even at the same HEAD.
   const ordinary = project.run("", ["HEAD^"]);
   expect(ordinary.status, ordinary.stdout + ordinary.stderr).toBe(0);
@@ -751,9 +752,7 @@ it.each([
       expect(
         project.calls().some(({ args }) => args.includes("typecheck") && args.includes("example")),
       ).toBe(true);
-      expect(project.calls().some(({ args }) => args[0] === "fmt" || args[0] === "lint")).toBe(
-        false,
-      );
+      expect(project.calls().map(({ args }) => args)).toContainEqual(["check"]);
       if (neighbor) {
         expect(project.calls().map(({ args }) => args)).toContainEqual([
           "test",

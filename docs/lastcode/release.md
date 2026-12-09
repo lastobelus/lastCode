@@ -331,8 +331,9 @@ your shell's working directory and pass the same full upstream SHA.
    vp run check:changed --checkpoint-recovery-files <conflicted-and-repaired-paths-file> --baseline <pre-replay-head> --onto <replay-upstream-head>
    ```
 
-   This checks format and lint of those paths, typechecks affected packages and
-   their consumers, and runs tests beside the conflicted or repaired files.
+   This runs the same repository-wide `vp check` for format and lint as Full CI,
+   typechecks affected packages and their consumers, and runs tests beside the
+   conflicted or repaired files.
    It requires a clean, completed replay and both `--baseline` and `--onto`, which
    prove legitimate deletions: a listed path absent from HEAD passes only if it
    exists in the `<pre-replay-head>` or `<replay-upstream-head>` tree, so deleting

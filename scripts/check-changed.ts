@@ -660,19 +660,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return { key: keyHash.digest("hex"), categories };
   });
-  let snapshot = yield* inputSnapshot;
-  const cachePath = inRoot("node_modules/.cache/check-changed.json");
-  // A missing or unreadable cache is a miss, never a failure.
-  const cached = yield* fs
-    .readFileString(cachePath)
-    .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === snapshot.key) {
-    yield* Console.log("Nothing changed since the last passing run.\n");
-    for (const line of cached.value.summary) yield* Console.log(line);
-    yield* Console.log("  cache: hit");
-    return true;
-  }
-
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
   const vp = (args: ReadonlyArray<string>, cwd = root) =>
@@ -698,6 +685,35 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     name,
     ...preserveStepOutput(root, vp(args)),
   });
+  const recoveryCheck = command("check (repository format and lint)", ["check"]);
+
+  let snapshot = yield* inputSnapshot;
+  const cachePath = inRoot("node_modules/.cache/check-changed.json");
+  // A missing or unreadable cache is a miss, never a failure.
+  const cached = yield* fs
+    .readFileString(cachePath)
+    .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
+  if (Option.isSome(cached) && cached.value.key === snapshot.key) {
+    if (recoveryHead) {
+      // A clean Git diff can hide on-disk formatting drift outside the repair list.
+      const [result] = yield* runSteps([recoveryCheck], {
+        concurrency,
+        timeoutSeconds,
+        compact: input.compact,
+      });
+      yield* assertRepairCandidate(root, recoveryHead);
+      if (result?.outcome !== "pass") {
+        if (input.compact && result?.logPath) yield* Console.log(`  Full log: ${result.logPath}`);
+        return false;
+      }
+      yield* Console.log("Repository format and lint passed. Reusing scoped checks.\n");
+    } else {
+      yield* Console.log("Nothing changed since the last passing run.\n");
+    }
+    for (const line of cached.value.summary) yield* Console.log(line);
+    yield* Console.log("  cache: hit");
+    return true;
+  }
 
   // Format changed files before taking the cache baseline and building the check plan so any
   // concurrent edit during formatting is still checked by every step before caching.
@@ -872,10 +888,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
-    ...(preResults.length === 0 && present.length > 0
-      ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
-      : []),
-    ...(code.length > 0
+    ...(recovery
+      ? [recoveryCheck]
+      : preResults.length === 0 && present.length > 0
+        ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
+        : []),
+    ...(!recovery && code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
     ...(runKnip ? [command("knip", ["run", "knip:check"])] : []),
@@ -967,7 +985,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   if (ciOnly.length > 0) summary.push(`  CI also runs: ${ciOnly.join(", ")}`);
   if (recovery) {
     summary.push(
-      "  Checkpoint preflight only: start the service's complete Full CI next; run client QA alongside it.",
+      results.every(({ outcome }) => outcome === "pass")
+        ? "  Checkpoint preflight only: start the service's complete Full CI next; run client QA alongside it."
+        : "  Fix the failed checkpoint preflight checks before starting Full CI.",
     );
   } else {
     if (!runPatchCheck) summary.push("  unused patch check skipped: no dependency files changed");
@@ -1022,7 +1042,7 @@ export const checkChangedCommand = Command.make(
     ),
     checkpointRecoveryFiles: Flag.String("checkpoint-recovery-files").pipe(
       Flag.withDescription(
-        "Completed checkpoint replay: newline-delimited conflict/repair paths for format, lint, affected typechecks and neighboring tests before Full CI.",
+        "Completed checkpoint replay: newline-delimited conflict/repair paths for affected typechecks and neighboring tests, plus repository-wide format and lint before Full CI.",
       ),
       Flag.optional,
     ),
