@@ -431,36 +431,52 @@ const ROOT_CI_WRAPPERS: Readonly<Record<string, string>> = {
   typecheck: "vp run -r --cache --concurrency-limit 4 typecheck",
   test: "vp run -r test",
 };
+const VITE_TASK_LISTING_TIMEOUT_MS = 30_000;
 
 function readWorkspaceCiTasks(
   repoRoot: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+  timeoutMs: number,
 ): WorkspaceCiTask[] {
-  // Bare non-TTY `vp run` uses an undocumented format verified with Vite+ 1.4.0;
-  // re-check it on a Vite+ bump. It includes config tasks and package scripts.
-  let listing: string;
-  try {
-    listing = NodeChildProcess.execFileSync("vp", ["run"], {
-      cwd: repoRoot,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        ...process.env,
-        PATH: [NodePath.join(repoRoot, "node_modules/.bin"), process.env.PATH ?? ""].join(
-          NodePath.delimiter,
-        ),
-        NO_COLOR: "1",
-        FORCE_COLOR: "0",
-      },
-      maxBuffer: 8 * 1024 * 1024,
-    });
-  } catch (error) {
+  // Bare non-TTY `vp run` uses an undocumented format verified with Vite+ 1.9.0.
+  // A cold cache can leave it running after it prints the listing.
+  const result = NodeChildProcess.spawnSync("vp", ["run"], {
+    cwd: repoRoot,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      PATH: [NodePath.join(repoRoot, "node_modules/.bin"), process.env.PATH ?? ""].join(
+        NodePath.delimiter,
+      ),
+      NO_COLOR: "1",
+      FORCE_COLOR: "0",
+    },
+    timeout: timeoutMs,
+    killSignal: "SIGKILL",
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  const spawnError = result.error as NodeJS.ErrnoException | undefined;
+  if (spawnError?.code === "ETIMEDOUT") {
+    try {
+      return parseViteTaskListing(result.stdout ?? "", workspaceNames);
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
+        cause: error,
+      });
+    }
+  }
+  if (spawnError || result.status !== 0) {
+    const detail = spawnError?.message ?? result.signal ?? `exit code ${result.status}`;
     throw new Error(
-      `Full CI Vite+ task listing failed (Vite+ 1.4.0): ${error instanceof Error ? error.message : String(error)}`,
-      { cause: error },
+      [`Full CI Vite+ task listing failed: ${detail}`, result.stderr?.trim()]
+        .filter(Boolean)
+        .join("\n"),
+      { cause: spawnError },
     );
   }
-  return parseViteTaskListing(listing, workspaceNames);
+  return parseViteTaskListing(result.stdout, workspaceNames);
 }
 
 export function parseViteTaskListing(
@@ -537,6 +553,7 @@ export function parseViteTaskListing(
 export function resolveCollectedCiSteps(
   repoRoot: string,
   steps: ReadonlyArray<LocalCiStep>,
+  listingTimeoutMs = VITE_TASK_LISTING_TIMEOUT_MS,
 ): ReadonlyArray<LocalCiStep> {
   const patterns = readWorkspacePatterns(
     NodeFS.readFileSync(NodePath.join(repoRoot, "pnpm-workspace.yaml"), "utf8"),
@@ -573,7 +590,7 @@ export function resolveCollectedCiSteps(
       ),
     );
   }
-  const tasks = readWorkspaceCiTasks(repoRoot, names);
+  const tasks = readWorkspaceCiTasks(repoRoot, names, listingTimeoutMs);
   const listed = new Set(tasks.map(({ packageName, task }) => `${packageName}#${task}`));
   const uncovered = tasks.filter(
     ({ task }) =>
