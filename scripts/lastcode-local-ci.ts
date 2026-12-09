@@ -464,14 +464,7 @@ function readWorkspaceCiTasks(
   });
   const spawnError = result.error as NodeJS.ErrnoException | undefined;
   if (spawnError?.code === "ETIMEDOUT") {
-    try {
-      return parseViteTaskListing(result.stdout ?? "", workspaceNames);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
-        cause: error,
-      });
-    }
+    return parseTimedOutViteTaskListing(result.stdout ?? "", workspaceNames, timeoutMs);
   }
   if (spawnError || result.status !== 0) {
     const detail = spawnError?.message ?? result.signal ?? `exit code ${result.status}`;
@@ -483,6 +476,21 @@ function readWorkspaceCiTasks(
     );
   }
   return parseViteTaskListing(result.stdout, workspaceNames);
+}
+
+function parseTimedOutViteTaskListing(
+  listing: string,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+  timeoutMs: number,
+): WorkspaceCiTask[] {
+  try {
+    return parseViteTaskListing(listing, workspaceNames);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
+      cause: error,
+    });
+  }
 }
 
 function readViteTaskRows(listing: string) {
