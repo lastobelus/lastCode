@@ -516,16 +516,12 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         yield* live;
         const process = ptyAdapter.processes[0]!;
         // UTF-8 exceeds the wire history budget while the string fits the parser's held text limit.
-        process.emitData("\u001b]0;");
-        yield* live;
-        const titleChunk = "界".repeat(8_192);
-        for (let index = 0; index < 24; index += 1) {
-          process.emitData(titleChunk);
+        const titleChunks = Array<string>(24).fill("界".repeat(8_192));
+        // The second OSC's escape ends the first title without a separate terminator.
+        for (const chunk of ["\u001b]0;", ...titleChunks, "\u001b]0;Build "]) {
+          process.emitData(chunk);
           yield* live;
         }
-        // The second OSC's escape ends the first title without a separate terminator.
-        process.emitData("\u001b]0;Build ");
-        yield* live;
 
         const joining = yield* Stream.toPull(
           manager.attachOutputStream(
