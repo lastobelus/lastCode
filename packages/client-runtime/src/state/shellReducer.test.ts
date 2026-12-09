@@ -123,6 +123,32 @@ describe("applyShellStreamEvent", () => {
     expect(next.threads[0]?.title).toBe("Newest title");
     expect(next.projects[0]?.repositoryIdentity).toEqual(repositoryIdentity);
   });
+  it.each(["archive", "delete"] as const)(
+    "retains the scratch project after %s removes its last active thread",
+    (operation) => {
+      const project = { ...v2Project, title: "No project", workspaceRoot: "/state/scratch" };
+      const snapshot = { ...v2ShellSnapshot, projects: [project] };
+      const next = applyShellStreamEvent(
+        snapshot,
+        operation === "archive"
+          ? {
+              kind: "thread.updated",
+              sequence: 1,
+              location: "archive",
+              thread: { ...v2ThreadShell, archivedAt: v2ThreadShell.updatedAt },
+            }
+          : {
+              kind: "thread.removed",
+              sequence: 1,
+              location: "active",
+              threadId: v2ThreadShell.id,
+            },
+      );
+      expect(next.threads).toEqual([]);
+      expect(next.projects).toBe(snapshot.projects);
+      expect(next.projects[0]).toBe(project);
+    },
+  );
 });
 
 describe("reuseUnchangedThreadShells", () => {
