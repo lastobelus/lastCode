@@ -1099,6 +1099,8 @@ function listItemFromShell(
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
+    ...(shell.creatorThreadId === undefined ? {} : { creatorThreadId: shell.creatorThreadId }),
+    ...(shell.creatorGrouping === undefined ? {} : { creatorGrouping: shell.creatorGrouping }),
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
@@ -1152,6 +1154,12 @@ function threadDetail(
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
+    ...(projection.thread.creatorThreadId === undefined
+      ? {}
+      : { creatorThreadId: projection.thread.creatorThreadId }),
+    ...(projection.thread.creatorGrouping === undefined
+      ? {}
+      : { creatorGrouping: projection.thread.creatorGrouping }),
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
@@ -3781,6 +3789,7 @@ const make = Effect.gen(function* () {
                 type: "thread.create",
                 createdBy: "agent",
                 creationSource: "mcp",
+                creatorThreadId: scope.thread.threadId,
                 commandId,
                 threadId,
                 projectId: parent.thread.projectId,
@@ -3927,6 +3936,12 @@ const make = Effect.gen(function* () {
                 title: projection.thread.title,
                 createdBy: projection.thread.createdBy,
                 creationSource: projection.thread.creationSource,
+                ...(projection.thread.creatorThreadId === undefined
+                  ? {}
+                  : { creatorThreadId: projection.thread.creatorThreadId }),
+                ...(projection.thread.creatorGrouping === undefined
+                  ? {}
+                  : { creatorGrouping: projection.thread.creatorGrouping }),
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;

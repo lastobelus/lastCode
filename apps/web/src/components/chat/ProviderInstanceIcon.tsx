@@ -98,6 +98,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
   size?: "default" | "compact";
   className?: string;
   iconClassName?: string;
+  fallbackFontSize?: string;
   badgeClassName?: string;
   indicatorBackground?: string;
 }) {
@@ -175,6 +176,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             "inline-flex items-center justify-center text-3xs font-semibold leading-none",
             iconClassName,
           )}
+          style={props.fallbackFontSize ? { fontSize: props.fallbackFontSize } : undefined}
         >
           {providerInstanceInitials(props.displayName)}
         </span>
