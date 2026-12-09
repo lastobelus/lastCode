@@ -36,6 +36,23 @@ const emitOutputAndWait = Effect.fnUntraced(function* (
   return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
 });
 
+const collectInitialEvents = Effect.fnUntraced(function* <Input, Error>(
+  subscribe: (
+    input: Input,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+  ) => Effect.Effect<() => void, Error>,
+  input: Input,
+) {
+  const events: TerminalAttachStreamEvent[] = [];
+  const stop = yield* subscribe(input, (event) =>
+    Effect.sync(() => {
+      events.push(event);
+    }),
+  );
+  stop();
+  return events;
+});
+
 // Publishes 9 MiB of output, past a stream's 8 MiB budget, while nothing pulls.
 const publishPastOutputBudget = (
   manager: TerminalManager.TerminalManager["Service"],
@@ -70,20 +87,12 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       yield* Deferred.await(done);
       unsub();
 
-      const observed: TerminalAttachStreamEvent[] = [];
-      const stop = yield* manager.observeStream(
-        {
-          threadId: opened.threadId,
-          terminalId: opened.terminalId,
-          maxHistoryBytes: 16,
-          supportsSnapshotSequenceState: true,
-        },
-        (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      );
-      stop();
+      const observed = yield* collectInitialEvents(manager.observeStream, {
+        threadId: opened.threadId,
+        terminalId: opened.terminalId,
+        maxHistoryBytes: 16,
+        supportsSnapshotSequenceState: true,
+      });
 
       expect(observed).toMatchObject([
         {
@@ -93,15 +102,10 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
           },
         },
       ]);
-      const full: TerminalAttachStreamEvent[] = [];
-      const stopFull = yield* manager.observeStream(
-        { threadId: opened.threadId, terminalId: opened.terminalId },
-        (event) =>
-          Effect.sync(() => {
-            full.push(event);
-          }),
-      );
-      stopFull();
+      const full = yield* collectInitialEvents(manager.observeStream, {
+        threadId: opened.threadId,
+        terminalId: opened.terminalId,
+      });
       expect(full).toMatchObject([
         {
           type: "snapshot",
@@ -510,15 +514,10 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
       yield* Deferred.await(exited);
       unsubscribeExit();
 
-      const events: TerminalAttachStreamEvent[] = [];
-      const unsubscribe = yield* manager.observeStream(
-        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID },
-        (event) =>
-          Effect.sync(() => {
-            events.push(event);
-          }),
-      );
-      unsubscribe();
+      const events = yield* collectInitialEvents(manager.observeStream, {
+        threadId: "thread-1",
+        terminalId: DEFAULT_TERMINAL_ID,
+      });
       expect(events).toMatchObject([
         { type: "snapshot", snapshot: { status: "exited", exitCode: 7, pid: null } },
       ]);
@@ -547,14 +546,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
             readonly sessionGeneration?: string;
           } = {},
         ) {
-          const events: TerminalAttachStreamEvent[] = [];
-          const stop = yield* manager.attachStream({ ...input, ...extra }, (event) =>
-            Effect.sync(() => {
-              events.push(event);
-            }),
-          );
-          stop();
-          const first = events[0];
+          const [first] = yield* collectInitialEvents(manager.attachStream, { ...input, ...extra });
           if (first?.type !== "snapshot") throw new Error("Expected snapshot");
           return first.snapshot;
         });
@@ -586,17 +578,12 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         expect(incremental.history).toBe("delta-1\ndelta-2\n");
         expect(incremental.sequence).toBe(seqDelta);
 
-        const observedEvents: TerminalAttachStreamEvent[] = [];
-        const stopObserve = yield* manager.observeStream(
-          {
-            threadId: input.threadId,
-            terminalId: input.terminalId,
-            afterSequence: seqInitial,
-            sessionGeneration: gen1,
-          },
-          (event) => Effect.sync(() => observedEvents.push(event)),
-        );
-        stopObserve();
+        const observedEvents = yield* collectInitialEvents(manager.observeStream, {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          afterSequence: seqInitial,
+          sessionGeneration: gen1,
+        });
         expect(observedEvents[0]).toMatchObject({
           type: "snapshot",
           snapshot: {
@@ -631,18 +618,13 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           expect(boundedEvent.snapshot.incremental).toBeUndefined();
         }
 
-        const boundedObserved: TerminalAttachStreamEvent[] = [];
-        const stopBoundedObserve = yield* manager.observeStream(
-          {
-            threadId: input.threadId,
-            terminalId: input.terminalId,
-            afterSequence: seqInitial,
-            sessionGeneration: gen1,
-            maxHistoryBytes: 4,
-          },
-          (event) => Effect.sync(() => boundedObserved.push(event)),
-        );
-        stopBoundedObserve();
+        const boundedObserved = yield* collectInitialEvents(manager.observeStream, {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          afterSequence: seqInitial,
+          sessionGeneration: gen1,
+          maxHistoryBytes: 4,
+        });
         expect(boundedObserved[0]).toMatchObject({
           type: "snapshot",
           snapshot: { history: "a-2\n" },
@@ -652,18 +634,13 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         }
 
         // Overflow recovery (resyncStream) always sends a non-incremental snapshot bounded by maxHistoryBytes.
-        const resyncEvents: TerminalAttachStreamEvent[] = [];
-        const stopResync = yield* manager.resyncStream(
-          {
-            threadId: input.threadId,
-            terminalId: input.terminalId,
-            afterSequence: seqDelta,
-            sessionGeneration: gen1,
-            maxHistoryBytes: 4,
-          },
-          (event) => Effect.sync(() => resyncEvents.push(event)),
-        );
-        stopResync();
+        const resyncEvents = yield* collectInitialEvents(manager.resyncStream, {
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          afterSequence: seqDelta,
+          sessionGeneration: gen1,
+          maxHistoryBytes: 4,
+        });
         expect(resyncEvents[0]).toMatchObject({
           type: "snapshot",
           snapshot: { history: "a-2\n", sequence: seqDelta, sessionGeneration: gen1 },
@@ -715,12 +692,11 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
         const seqDone = yield* emitOutputAndWait(manager, process, "1mred\n");
 
-        const eventsPending: TerminalAttachStreamEvent[] = [];
-        const stopPending = yield* manager.attachStream(
-          { ...input, afterSequence: seqPending, sessionGeneration: gen },
-          (event) => Effect.sync(() => eventsPending.push(event)),
-        );
-        stopPending();
+        const eventsPending = yield* collectInitialEvents(manager.attachStream, {
+          ...input,
+          afterSequence: seqPending,
+          sessionGeneration: gen,
+        });
         expect(eventsPending[0]).toMatchObject({
           type: "snapshot",
           snapshot: { history: "before\u001b[31mred\n" },
@@ -729,12 +705,11 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           expect(eventsPending[0].snapshot.incremental).toBeUndefined();
         }
 
-        const eventsDone: TerminalAttachStreamEvent[] = [];
-        const stopDone = yield* manager.attachStream(
-          { ...input, afterSequence: seqDone, sessionGeneration: gen },
-          (event) => Effect.sync(() => eventsDone.push(event)),
-        );
-        stopDone();
+        const eventsDone = yield* collectInitialEvents(manager.attachStream, {
+          ...input,
+          afterSequence: seqDone,
+          sessionGeneration: gen,
+        });
         expect(eventsDone[0]).toMatchObject({
           type: "snapshot",
           snapshot: { history: "", incremental: true, sequence: seqDone },
@@ -752,13 +727,11 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const gen = opened.sessionGeneration!;
         const process = ptyAdapter.processes[0]!;
         const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
-          const events: TerminalAttachStreamEvent[] = [];
-          const stop = yield* manager.attachStream(
-            { ...input, afterSequence, sessionGeneration: gen },
-            (event) => Effect.sync(() => events.push(event)),
-          );
-          stop();
-          const first = events[0];
+          const [first] = yield* collectInitialEvents(manager.attachStream, {
+            ...input,
+            afterSequence,
+            sessionGeneration: gen,
+          });
           if (first?.type !== "snapshot") throw new Error("Expected snapshot");
           return first.snapshot;
         });
