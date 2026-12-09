@@ -282,6 +282,13 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
   );
 });
 
+const holdNextPtySpawn = Effect.fnUntraced(function* (ptyAdapter: GatedPtyAdapter) {
+  const spawning = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  ptyAdapter.gate = { spawning, release };
+  return { started: Deferred.await(spawning), release: Deferred.succeed(release, undefined) };
+});
+
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
@@ -325,30 +332,22 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
 
       yield* publishPastOutputBudget(manager, reopenedProcess);
       // Another workspace's spawn holds the thread lock without blocking reopen's workspace lease.
-      const gate = {
-        spawning: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      ptyAdapter.gate = gate;
+      const holderSpawn = yield* holdNextPtySpawn(ptyAdapter);
       const holder = yield* manager
         .open(openInput({ terminalId: "other", cwd: baseDir, worktreePath: baseDir }))
         .pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.await(gate.spawning);
-      const reopenGate = {
-        spawning: yield* Deferred.make<void>(),
-        release: yield* Deferred.make<void>(),
-      };
-      ptyAdapter.gate = reopenGate;
+      yield* holderSpawn.started;
+      const reopenSpawn = yield* holdNextPtySpawn(ptyAdapter);
       const closed = yield* manager.close(input).pipe(Effect.forkChild({ startImmediately: true }));
       const reopened = yield* manager
         .open(input)
         .pipe(Effect.forkChild({ startImmediately: true }));
       reopenedProcess.emitData("old session\n");
-      yield* Deferred.succeed(gate.release, undefined);
+      yield* holderSpawn.release;
       // Reopen acquires its workspace before the thread lock. Wait until its spawn holds the lock.
-      yield* Deferred.await(reopenGate.spawning);
+      yield* reopenSpawn.started;
       const recovery = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
-      yield* Deferred.succeed(reopenGate.release, undefined);
+      yield* reopenSpawn.release;
       yield* Fiber.join(holder);
       yield* Fiber.join(closed);
       yield* Fiber.join(reopened);
