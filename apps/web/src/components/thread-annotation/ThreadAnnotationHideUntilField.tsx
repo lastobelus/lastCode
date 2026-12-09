@@ -1,4 +1,11 @@
-import type { ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  ProjectId,
+  PullRequestDetail,
+  PullRequestListEntry,
+  ScopedThreadRef,
+  ThreadId,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import {
@@ -403,6 +410,199 @@ function ArchiveTargetPicker({
   );
 }
 
+interface ParsedPullRequestQuery {
+  readonly search: string;
+  readonly numeric: boolean;
+  readonly textQuery: string | null;
+  readonly number: number;
+}
+
+interface PullRequestOrigin {
+  readonly projectId: ProjectId;
+  readonly repository: string;
+}
+
+type ExactPullRequestEntry = PullRequestDetail & { readonly host: string };
+
+function parsePullRequestQuery(query: string): ParsedPullRequestQuery {
+  const search = query.trim().replace(/^#(?=\d)/u, "");
+  const numeric = /^\d+$/u.test(search);
+  return {
+    search,
+    numeric,
+    textQuery: !numeric && search.length > 0 ? search : null,
+    number: numeric ? Number(search) : 0,
+  };
+}
+
+function isOriginPullRequest(
+  entry: { readonly projectId: string; readonly repository: string },
+  origin: PullRequestOrigin,
+): boolean {
+  return (
+    entry.projectId === origin.projectId &&
+    entry.repository.trim().toLowerCase() === origin.repository.trim().toLowerCase()
+  );
+}
+
+function openOriginPullRequests(
+  entries: ReadonlyArray<PullRequestListEntry>,
+  origin: PullRequestOrigin | null,
+): ReadonlyArray<PullRequestListEntry> {
+  if (origin === null) return [];
+  return entries.filter((entry) => entry.state === "open" && isOriginPullRequest(entry, origin));
+}
+
+function pullRequestListRequests(input: {
+  readonly open: boolean;
+  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly origin: PullRequestOrigin | null;
+  readonly settledTextQuery: string | null;
+}) {
+  if (!input.open || input.origin === null) return [];
+  return [
+    {
+      environmentId: input.environmentId,
+      input: {
+        state: "open" as const,
+        projectId: input.origin.projectId,
+        limit: PR_LIST_LIMIT,
+        ...(input.settledTextQuery === null ? {} : { query: input.settledTextQuery }),
+      },
+    },
+  ];
+}
+
+function pullRequestExactDetailQuery(input: {
+  readonly open: boolean;
+  readonly environmentId: ScopedThreadRef["environmentId"];
+  readonly origin: PullRequestOrigin | null;
+  readonly number: number;
+  readonly settledNumber: number;
+  readonly entries: ReadonlyArray<{ readonly number: number }>;
+}) {
+  if (!input.open || input.origin === null) return null;
+  const isSettledPositive =
+    input.number === input.settledNumber && Number.isSafeInteger(input.number) && input.number > 0;
+  if (!isSettledPositive || input.entries.some((entry) => entry.number === input.number)) {
+    return null;
+  }
+  return pullRequestEnvironment.detail({
+    environmentId: input.environmentId,
+    input: {
+      projectId: input.origin.projectId,
+      repository: input.origin.repository,
+      number: input.number,
+    },
+  });
+}
+
+function normalizeExactPullRequest(
+  exact: PullRequestDetail | null | undefined,
+  number: number,
+  origin: PullRequestOrigin | null,
+): ReadonlyArray<ExactPullRequestEntry> {
+  if (origin === null || exact == null) return [];
+  if (exact.number !== number || exact.state !== "open") return [];
+  if (!isOriginPullRequest(exact, origin)) return [];
+  return [{ ...exact, host: legacyThreadPullRequestKey(exact).host }];
+}
+
+function selectMatchingPullRequestEntries(input: {
+  readonly origin: PullRequestOrigin;
+  readonly parsed: ParsedPullRequestQuery;
+  readonly settledTextQuery: string | null;
+  readonly entries: ReadonlyArray<PullRequestListEntry>;
+  readonly exactMatch: ReadonlyArray<ExactPullRequestEntry>;
+  readonly providers: ReadonlyArray<{ readonly host: string; readonly searchesOnHost: boolean }>;
+}) {
+  const { origin, parsed, settledTextQuery, entries, exactMatch, providers } = input;
+  if (parsed.numeric) {
+    return filterComposerPullRequestMatches({
+      entries: [...exactMatch, ...entries],
+      projectId: origin.projectId,
+      repository: origin.repository,
+      query: parsed.search,
+      limit: PICKER_LIMIT,
+      keyOf: (entry) => threadPullRequestKeyOf(entry),
+    });
+  }
+  const hostSearched = settledTextQuery === parsed.search;
+  const filtered = entries.filter(
+    (entry) =>
+      matchesPullRequestQuery(entry, parsed.search) ||
+      (hostSearched &&
+        providers.some((provider) => provider.host === entry.host && provider.searchesOnHost)),
+  );
+  return rankPullRequestMatches(filtered, parsed.search);
+}
+
+function buildPullRequestCandidates(input: {
+  readonly origin: PullRequestOrigin | null;
+  readonly parsed: ParsedPullRequestQuery;
+  readonly settledTextQuery: string | null;
+  readonly entries: ReadonlyArray<PullRequestListEntry>;
+  readonly exactMatch: ReadonlyArray<ExactPullRequestEntry>;
+  readonly providers: ReadonlyArray<{ readonly host: string; readonly searchesOnHost: boolean }>;
+  readonly threadLinks: ReadonlyArray<ThreadPullRequestLink>;
+}) {
+  if (input.origin === null) return [];
+  const { origin } = input;
+  const linked = composerPullRequestsFromLinks(input.threadLinks, origin.projectId).filter(
+    (entry) => isOriginPullRequest(entry, origin),
+  );
+  const matchingEntries = selectMatchingPullRequestEntries({
+    origin,
+    parsed: input.parsed,
+    settledTextQuery: input.settledTextQuery,
+    entries: input.entries,
+    exactMatch: input.exactMatch,
+    providers: input.providers,
+  });
+  const matches = withLinkedComposerPullRequestsFirst({
+    matches: matchingEntries,
+    linked,
+    query: input.parsed.search,
+    limit: PICKER_LIMIT,
+    keyOf: (entry) => threadPullRequestKeyOf(entry),
+  });
+  return matches.map(({ title, number, repository, host }) => ({
+    key: threadPullRequestKeyOf({ repository, host, number }),
+    label: `#${number} · ${title}`,
+    value: { kind: "pull-request-merged" as const, repository, host, number },
+  }));
+}
+
+function pullRequestEmptyLabel(
+  gt: ReturnType<typeof useGT>,
+  state: {
+    readonly hasRepository: boolean;
+    readonly isPending: boolean;
+    readonly hasError: boolean;
+  },
+): string {
+  if (!state.hasRepository) return gt`This project has no pull request repository`;
+  if (state.isPending) return gt`Loading pull requests…`;
+  if (state.hasError) return gt`Couldn't load pull requests`;
+  return gt`No pull requests found in this repository.`;
+}
+
+function pullRequestSelectedLabel(
+  gt: ReturnType<typeof useGT>,
+  input: {
+    readonly selected: PullRequestTrigger | null;
+    readonly picked: { readonly key: string; readonly label: string } | null;
+    readonly candidates: ReadonlyArray<{ readonly key: string; readonly label: string }>;
+  },
+): string {
+  if (input.selected === null) return gt`Pick a PR…`;
+  const key = threadPullRequestKeyOf(input.selected);
+  const fromCandidates = input.candidates.find((candidate) => candidate.key === key)?.label;
+  if (fromCandidates !== undefined) return fromCandidates;
+  if (input.picked?.key === key) return input.picked.label;
+  return gt`PR #${{ number: input.selected.number }}`;
+}
+
 function PullRequestTargetPicker({
   threadRef,
   selected,
@@ -423,110 +623,48 @@ function PullRequestTargetPicker({
     shell ? scopeProjectRef(threadRef.environmentId, shell.projectId) : null,
   );
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
-  const projectId = project?.id;
-  const search = query.trim().replace(/^#(?=\d)/u, "");
-  const numeric = /^\d+$/u.test(search);
-  const textQuery = !numeric && search.length > 0 ? search : null;
-  const settledTextQuery = useDebouncedValue(textQuery, 180);
-  const number = numeric ? Number(search) : 0;
-  const settledNumber = useDebouncedValue(number, 180);
+  const origin: PullRequestOrigin | null =
+    project && repository !== null ? { projectId: project.id, repository } : null;
+  const parsed = parsePullRequestQuery(query);
+  const settledTextQuery = useDebouncedValue(parsed.textQuery, 180);
+  const settledNumber = useDebouncedValue(parsed.number, 180);
   const lookup = usePullRequestList(
-    !open || projectId === undefined || repository === null
-      ? []
-      : [
-          {
-            environmentId: threadRef.environmentId,
-            input: {
-              state: "open",
-              projectId,
-              limit: PR_LIST_LIMIT,
-              ...(settledTextQuery === null ? {} : { query: settledTextQuery }),
-            },
-          },
-        ],
+    pullRequestListRequests({
+      open,
+      environmentId: threadRef.environmentId,
+      origin,
+      settledTextQuery,
+    }),
   );
-  const inOrigin = (entry: { projectId: string; repository: string }) =>
-    entry.projectId === projectId &&
-    entry.repository.trim().toLowerCase() === repository?.trim().toLowerCase();
-  const entries = (lookup.data?.entries ?? []).filter(
-    (entry) => entry.state === "open" && inOrigin(entry),
-  );
+  const entries = openOriginPullRequests(lookup.data?.entries ?? [], origin);
   const exact = useEnvironmentQuery(
-    open &&
-      number === settledNumber &&
-      Number.isSafeInteger(number) &&
-      number > 0 &&
-      repository !== null &&
-      projectId !== undefined &&
-      !entries.some((entry) => entry.number === number)
-      ? pullRequestEnvironment.detail({
-          environmentId: threadRef.environmentId,
-          input: { projectId, repository, number },
-        })
-      : null,
+    pullRequestExactDetailQuery({
+      open,
+      environmentId: threadRef.environmentId,
+      origin,
+      number: parsed.number,
+      settledNumber,
+      entries,
+    }),
   ).data;
-  const exactMatch =
-    exact?.number === number && exact.state === "open" && inOrigin(exact)
-      ? [{ ...exact, host: legacyThreadPullRequestKey(exact).host }]
-      : [];
-  const matches =
-    projectId === undefined || repository === null
-      ? []
-      : (() => {
-          const linked = composerPullRequestsFromLinks(shell?.pullRequests ?? [], projectId).filter(
-            inOrigin,
-          );
-          const matchingEntries = numeric
-            ? filterComposerPullRequestMatches({
-                entries: [...exactMatch, ...entries],
-                projectId,
-                repository,
-                query: search,
-                limit: PICKER_LIMIT,
-                keyOf: (entry) => threadPullRequestKeyOf(entry),
-              })
-            : rankPullRequestMatches(
-                entries.filter(
-                  (entry) =>
-                    matchesPullRequestQuery(entry, search) ||
-                    (settledTextQuery === search &&
-                      lookup.data?.providers.some(
-                        (provider) => provider.host === entry.host && provider.searchesOnHost,
-                      ) === true),
-                ),
-                search,
-              );
-          return withLinkedComposerPullRequestsFirst({
-            matches: matchingEntries,
-            linked,
-            query: search,
-            limit: PICKER_LIMIT,
-            keyOf: (entry) => threadPullRequestKeyOf(entry),
-          });
-        })();
-  const candidates = matches.map(({ title, number, repository, host }) => ({
-    key: threadPullRequestKeyOf({ repository, host, number }),
-    label: `#${number} · ${title}`,
-    value: { kind: "pull-request-merged" as const, repository, host, number },
-  }));
-  const key = selected ? threadPullRequestKeyOf(selected) : null;
-  const selectedLabel =
-    candidates.find((candidate) => candidate.key === key)?.label ??
-    (picked?.key === key ? picked?.label : undefined) ??
-    (selected === null ? gt`Pick a PR…` : gt`PR #${{ number: selected.number }}`);
+  const candidates = buildPullRequestCandidates({
+    origin,
+    parsed,
+    settledTextQuery,
+    entries,
+    exactMatch: normalizeExactPullRequest(exact, parsed.number, origin),
+    providers: lookup.data?.providers ?? [],
+    threadLinks: shell?.pullRequests ?? [],
+  });
   return (
     <TriggerTargetPicker
-      label={selectedLabel}
+      label={pullRequestSelectedLabel(gt, { selected, picked, candidates })}
       searchLabel={gt`Search pull requests`}
-      emptyLabel={
-        repository === null
-          ? gt`This project has no pull request repository`
-          : lookup.isPending
-            ? gt`Loading pull requests…`
-            : lookup.error
-              ? gt`Couldn't load pull requests`
-              : gt`No pull requests found in this repository.`
-      }
+      emptyLabel={pullRequestEmptyLabel(gt, {
+        hasRepository: repository !== null,
+        isPending: lookup.isPending,
+        hasError: Boolean(lookup.error),
+      })}
       query={query}
       onQueryChange={setQuery}
       onOpenChange={setOpen}
