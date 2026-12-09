@@ -2,6 +2,7 @@ import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
   TerminalAttachStreamEvent,
+  type TerminalEvent,
   retainedTerminalHistory,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
@@ -21,19 +22,30 @@ import {
   terminalManagerTests,
 } from "./Manager.testkit.ts";
 
+const emitAndWaitForEvent = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  matches: (event: TerminalEvent) => boolean,
+  emit: () => void,
+) {
+  const seen = yield* Deferred.make<TerminalEvent>();
+  const stop = yield* manager.subscribe((event) =>
+    matches(event) ? Deferred.succeed(seen, event).pipe(Effect.asVoid) : Effect.void,
+  );
+  emit();
+  return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+});
+
 const emitOutputAndWait = Effect.fnUntraced(function* (
   manager: TerminalManager.TerminalManager["Service"],
   process: FakePtyProcess,
   data: string,
 ) {
-  const seen = yield* Deferred.make<number>();
-  const stop = yield* manager.subscribe((event) =>
-    event.type === "output" && event.data === data
-      ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
-      : Effect.void,
+  const event = yield* emitAndWaitForEvent(
+    manager,
+    (event) => event.type === "output" && event.data === data,
+    () => process.emitData(data),
   );
-  process.emitData(data);
-  return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+  return event.sequence ?? 0;
 });
 
 const collectInitialEvents = Effect.fnUntraced(function* <Input, Error>(
@@ -66,18 +78,14 @@ const publishPastOutputBudget = (
   manager: TerminalManager.TerminalManager["Service"],
   process: FakePtyProcess,
 ) =>
-  Effect.gen(function* () {
-    const published = yield* Deferred.make<void>();
-    const unsubscribe = yield* manager.subscribe((event) =>
-      event.type === "output" && event.data === "last\n"
-        ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
-        : Effect.void,
-    );
-    for (let index = 0; index < 9; index++) process.emitData("x".repeat(1024 * 1024));
-    process.emitData("last\n");
-    yield* Deferred.await(published);
-    unsubscribe();
-  });
+  emitAndWaitForEvent(
+    manager,
+    (event) => event.type === "output" && event.data === "last\n",
+    () => {
+      for (let index = 0; index < 9; index++) process.emitData("x".repeat(1024 * 1024));
+      process.emitData("last\n");
+    },
+  ).pipe(Effect.asVoid);
 
 terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
@@ -85,15 +93,11 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       const { manager, ptyAdapter } = yield* createManager();
       const opened = yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
-      const done = yield* Deferred.make<void>();
-      const unsub = yield* manager.subscribe((event) =>
-        event.type === "output" && event.data.includes("END")
-          ? Deferred.succeed(done, undefined).pipe(Effect.asVoid)
-          : Effect.void,
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "output" && event.data.includes("END"),
+        () => process.emitData(`${"a".repeat(200)}END`),
       );
-      process.emitData(`${"a".repeat(200)}END`);
-      yield* Deferred.await(done);
-      unsub();
 
       const observed = yield* collectInitialEvents(manager.observeStream, {
         threadId: opened.threadId,
@@ -358,16 +362,14 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       const maxHistoryBytes = 9;
       yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
-      const published = yield* Deferred.make<void>();
-      const unsubscribe = yield* manager.subscribe((event) =>
-        event.type === "output" && event.data === "yz\n"
-          ? Deferred.succeed(published, undefined).pipe(Effect.asVoid)
-          : Effect.void,
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "output" && event.data === "yz\n",
+        () => {
+          process.emitData("aaaa\nx名😀");
+          process.emitData("yz\n");
+        },
       );
-      process.emitData("aaaa\nx名😀");
-      process.emitData("yz\n");
-      yield* Deferred.await(published);
-      unsubscribe();
 
       const full = yield* Stream.toPull(manager.attachOutputStream(openInput(), "full"));
       const bounded = yield* Stream.toPull(
@@ -448,15 +450,11 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
       const { manager, ptyAdapter } = yield* createManager();
       const opened = yield* manager.open(openInput({ env: { OBSERVER_TEST: "original" } }));
       const process = ptyAdapter.processes[0]!;
-      const historyReceived = yield* Deferred.make<void>();
-      const unsubscribeHistory = yield* manager.subscribe((event) =>
-        event.type === "output"
-          ? Deferred.succeed(historyReceived, undefined).pipe(Effect.asVoid)
-          : Effect.void,
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "output",
+        () => process.emitData("existing history\n"),
       );
-      process.emitData("existing history\n");
-      yield* Deferred.await(historyReceived);
-      unsubscribeHistory();
 
       const observed = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
       const liveReceived = yield* Deferred.make<void>();
@@ -511,15 +509,11 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
 
       yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
-      const exited = yield* Deferred.make<void>();
-      const unsubscribeExit = yield* manager.subscribe((event) =>
-        event.type === "exited"
-          ? Deferred.succeed(exited, undefined).pipe(Effect.asVoid)
-          : Effect.void,
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "exited",
+        () => process.emitExit({ exitCode: 7, signal: 0 }),
       );
-      process.emitExit({ exitCode: 7, signal: 0 });
-      yield* Deferred.await(exited);
-      unsubscribeExit();
 
       const events = yield* collectInitialEvents(manager.observeStream, {
         threadId: "thread-1",
