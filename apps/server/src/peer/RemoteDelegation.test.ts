@@ -1243,7 +1243,7 @@ it.effect.each(["no active parent run"] as const)(
         const delegated = yield* delegateToBox(a);
 
         yield* Ref.set(thread.reply, "Remote result remains available.");
-        yield* Ref.set(thread.status, "completed");
+        yield* SubscriptionRef.set(thread.status, "completed");
         yield* Deferred.succeed(thread.finished, undefined);
         yield* taskResult(a, delegated.taskId);
         yield* SubscriptionRef.changes(offers).pipe(
