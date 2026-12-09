@@ -284,6 +284,15 @@ const holdNextPtySpawn = Effect.fnUntraced(function* (ptyAdapter: GatedPtyAdapte
   return { started: Deferred.await(spawning), release: Deferred.succeed(release, undefined) };
 });
 
+const emitAndExpectOutput = Effect.fnUntraced(function* <Error, Requirements>(
+  process: FakePtyProcess,
+  pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, Error, Requirements>,
+  data: string,
+) {
+  process.emitData(data);
+  expect(yield* pull).toMatchObject([{ type: "output", data }]);
+});
+
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
@@ -302,8 +311,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       const { history } = requireSnapshot(resumed[0], "Expected a recovery snapshot").snapshot;
       expect(Buffer.byteLength(history)).toBeLessThanOrEqual(historyByteLimit);
       expect(history.endsWith("last\n")).toBe(true);
-      process.emitData("after recovery\n");
-      expect(yield* pull).toMatchObject([{ type: "output", data: "after recovery\n" }]);
+      yield* emitAndExpectOutput(process, pull, "after recovery\n");
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
       yield* publishPastOutputBudget(manager, process);
@@ -322,8 +330,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
         { type: "snapshot", snapshot: { status: "running", pid: ptyAdapter.processes[1]!.pid } },
       ]);
       const reopenedProcess = ptyAdapter.processes[1]!;
-      reopenedProcess.emitData("after reopen\n");
-      expect(yield* pull).toMatchObject([{ type: "output", data: "after reopen\n" }]);
+      yield* emitAndExpectOutput(reopenedProcess, pull, "after reopen\n");
 
       yield* publishPastOutputBudget(manager, reopenedProcess);
       // Another workspace's spawn holds the thread lock without blocking reopen's workspace lease.
@@ -353,8 +360,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
         type: "snapshot",
         snapshot: { status: "running", pid: ptyAdapter.processes.at(-1)!.pid },
       });
-      ptyAdapter.processes.at(-1)!.emitData("new session only\n");
-      expect(yield* pull).toMatchObject([{ type: "output", data: "new session only\n" }]);
+      yield* emitAndExpectOutput(ptyAdapter.processes.at(-1)!, pull, "new session only\n");
       expect(ptyAdapter.spawnInputs).toHaveLength(4);
     }),
   );
