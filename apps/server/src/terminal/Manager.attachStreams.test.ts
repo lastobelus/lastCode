@@ -678,33 +678,26 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         const { manager, ptyAdapter } = yield* createManager();
         const input = openInput();
         const opened = yield* manager.open(input);
-        const gen = opened.sessionGeneration!;
+        const replayInput = { ...input, sessionGeneration: opened.sessionGeneration! };
         const process = ptyAdapter.processes[0]!;
 
         yield* emitOutputAndWait(manager, process, "before");
         const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
         const seqDone = yield* emitOutputAndWait(manager, process, "1mred\n");
 
-        const eventsPending = yield* collectInitialEvents(manager.attachStream, {
-          ...input,
+        const pending = yield* readAttachSnapshot(manager, {
+          ...replayInput,
           afterSequence: seqPending,
-          sessionGeneration: gen,
         });
-        expect(eventsPending[0]).toMatchObject({
-          type: "snapshot",
-          snapshot: { history: "before\u001b[31mred\n" },
-        });
-        expect(requireSnapshot(eventsPending[0]).snapshot.incremental).toBeUndefined();
+        expect(pending.history).toBe("before\u001b[31mred\n");
+        expect(pending.incremental).toBeUndefined();
 
-        const eventsDone = yield* collectInitialEvents(manager.attachStream, {
-          ...input,
-          afterSequence: seqDone,
-          sessionGeneration: gen,
-        });
-        expect(eventsDone[0]).toMatchObject({
-          type: "snapshot",
-          snapshot: { history: "", incremental: true, sequence: seqDone },
-        });
+        const done = yield* expectIncrementalAttach(
+          manager,
+          { ...replayInput, afterSequence: seqDone },
+          "",
+        );
+        expect(done.sequence).toBe(seqDone);
       }),
   );
 
