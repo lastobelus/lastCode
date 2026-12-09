@@ -51,6 +51,26 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
   return kept.slice(terminalSequenceEnd(state, kept));
 }
 
+function checkRetainedHistory(maxLines: number, maxBytes: number, nextFragment: () => string) {
+  let full = "before\ninitial\n";
+  const initialExpected = retainedHistory(full, maxLines, maxBytes);
+  const history = new TerminalManager.BoundedTerminalHistory(maxLines, full, maxBytes);
+  expect(history.value()).toBe(initialExpected);
+
+  for (let step = 0; step < 300; step += 1) {
+    if (step % 73 === 0) {
+      history.clear();
+      full = "";
+      expect(history.value()).toBe("");
+    }
+    const chunk = nextFragment() + nextFragment();
+    history.append(chunk);
+    full += chunk;
+    const expected = retainedHistory(full, maxLines, maxBytes);
+    expect(history.value()).toBe(expected);
+  }
+}
+
 it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequences, and clear", () => {
   let randomSeed = 0x20260904;
   const fragments = [
@@ -80,27 +100,7 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
 
   for (const maxBytes of [0, 3, 8, 64, Infinity]) {
     for (const maxLines of [0, 1, 3, 5, 5_000]) {
-      let full = "before\ninitial\n";
-      let expected = retainedHistory(full, maxLines, maxBytes);
-      const history = new TerminalManager.BoundedTerminalHistory(
-        maxLines,
-        "before\ninitial\n",
-        maxBytes,
-      );
-      expect(history.value()).toBe(expected);
-
-      for (let step = 0; step < 300; step += 1) {
-        if (step % 73 === 0) {
-          history.clear();
-          full = "";
-          expect(history.value()).toBe("");
-        }
-        const chunk = nextFragment() + nextFragment();
-        history.append(chunk);
-        full += chunk;
-        expected = retainedHistory(full, maxLines, maxBytes);
-        expect(history.value()).toBe(expected);
-      }
+      checkRetainedHistory(maxLines, maxBytes, nextFragment);
     }
   }
 });
