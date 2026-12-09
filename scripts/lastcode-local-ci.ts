@@ -268,6 +268,38 @@ const PRELOAD_EXPECTED_EXPORTS = [
   "__clerk_internal_electron_passkeys",
 ] as const;
 
+const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
+const CANDIDATE_FLAGS = new Set(["--candidate", ...CANDIDATE_COMMIT_FLAGS]);
+
+function resolveCheckpointCandidate(
+  values: ReadonlyMap<string, string>,
+  mode: LocalCiMode,
+  checkpointTag: string | undefined,
+): CheckpointCiCandidate | undefined {
+  if (values.size === 0) return undefined;
+  if (mode !== "full" || checkpointTag) {
+    throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
+  }
+  for (const flag of CANDIDATE_FLAGS) {
+    if (!values.has(flag)) throw new Error(`--candidate requires ${flag}.`);
+  }
+  const tag = values.get("--candidate")!;
+  if (!parseLastCodeInstallableTag(tag)) {
+    throw new Error(`Invalid LastCode candidate tag '${tag}'.`);
+  }
+  for (const flag of CANDIDATE_COMMIT_FLAGS) {
+    if (!/^[\da-f]{40}$/i.test(values.get(flag)!)) {
+      throw new Error(`${flag} requires a full commit ID.`);
+    }
+  }
+  return {
+    checkpointTag: tag,
+    commit: values.get("--candidate-commit")!,
+    upstreamCommit: values.get("--upstream-commit")!,
+    sourceCommit: values.get("--source-commit")!,
+  };
+}
+
 export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
   let mode: LocalCiMode = "full";
   const flags = { dryRun: false, prePush: false, requireLocal: false };
@@ -278,44 +310,32 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
   ]);
   let checkpointTag: string | undefined;
   const candidateValues = new Map<string, string>();
-  const candidateFlags = new Set([
-    "--candidate",
-    "--candidate-commit",
-    "--upstream-commit",
-    "--source-commit",
-  ]);
 
-  // Checkpoint consumes the next token even when it looks like a flag. Scan errors
+  // Value options consume the next token even when it looks like a flag. Scan errors
   // take precedence over the final mode restrictions, whose order is intentional.
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
     switch (arg) {
       case "--":
-        break;
+        continue;
       case "--full":
         mode = "full";
-        break;
+        continue;
       case "--quick":
         mode = "quick";
-        break;
-      case "--checkpoint":
-        checkpointTag = argv[index + 1];
-        if (!checkpointTag) throw new Error("Missing value for --checkpoint.");
-        index += 1;
-        break;
-      default: {
-        if (candidateFlags.has(arg!)) {
-          const value = argv[index + 1];
-          if (!value) throw new Error(`Missing value for ${arg}.`);
-          candidateValues.set(arg!, value);
-          index += 1;
-          break;
-        }
-        const flag = booleanFlags.get(arg);
-        if (!flag) throw new Error(`Unknown argument '${arg}'.`);
-        flags[flag] = true;
-      }
+        continue;
     }
+    if (arg === "--checkpoint" || CANDIDATE_FLAGS.has(arg!)) {
+      const value = argv[index + 1];
+      if (!value) throw new Error(`Missing value for ${arg}.`);
+      if (arg === "--checkpoint") checkpointTag = value;
+      else candidateValues.set(arg!, value);
+      index += 1;
+      continue;
+    }
+    const flag = booleanFlags.get(arg);
+    if (!flag) throw new Error(`Unknown argument '${arg}'.`);
+    flags[flag] = true;
   }
 
   const { dryRun, prePush, requireLocal } = flags;
@@ -326,31 +346,7 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
     throw new Error("--require-local is only supported with --quick.");
   }
 
-  let candidate: CheckpointCiCandidate | undefined;
-  if (candidateValues.size > 0) {
-    if (mode !== "full" || checkpointTag) {
-      throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
-    }
-    for (const flag of candidateFlags) {
-      if (!candidateValues.has(flag)) throw new Error(`--candidate requires ${flag}.`);
-    }
-    const tag = candidateValues.get("--candidate")!;
-    if (!parseLastCodeInstallableTag(tag)) {
-      throw new Error(`Invalid LastCode candidate tag '${tag}'.`);
-    }
-    for (const flag of ["--candidate-commit", "--upstream-commit", "--source-commit"]) {
-      if (!/^[\da-f]{40}$/i.test(candidateValues.get(flag)!)) {
-        throw new Error(`${flag} requires a full commit ID.`);
-      }
-    }
-    candidate = {
-      checkpointTag: tag,
-      commit: candidateValues.get("--candidate-commit")!,
-      upstreamCommit: candidateValues.get("--upstream-commit")!,
-      sourceCommit: candidateValues.get("--source-commit")!,
-    };
-  }
-
+  const candidate = resolveCheckpointCandidate(candidateValues, mode, checkpointTag);
   return {
     mode,
     dryRun,
