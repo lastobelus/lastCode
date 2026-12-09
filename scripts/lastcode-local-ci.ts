@@ -429,9 +429,11 @@ export function resolveLocalCiSteps(
   });
 }
 
+const REQUIRED_WORKSPACE_TASKS = ["typecheck", "test"] as const;
+
 interface WorkspaceCiTask {
   readonly packageName: string;
-  readonly task: "typecheck" | "test";
+  readonly task: (typeof REQUIRED_WORKSPACE_TASKS)[number];
 }
 
 const WORKSPACE_TASK_BY_STEP_LABEL = new Map<string, WorkspaceCiTask["task"]>([
@@ -527,8 +529,7 @@ export function parseViteTaskListing(
   listing: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
 ): WorkspaceCiTask[] {
-  const tasks: WorkspaceCiTask[] = [];
-  const seen = new Set<string>();
+  const tasks = new Map<string, WorkspaceCiTask>();
   for (const { specifier, command } of readViteTaskRows(listing)) {
     const separator = specifier.indexOf("#");
     if (separator < 0) {
@@ -543,41 +544,46 @@ export function parseViteTaskListing(
     const packageName = specifier.slice(0, separator);
     const task = specifier.slice(separator + 1);
     if (task !== "typecheck" && task !== "test") continue;
-    if (!workspaceNames.has(packageName) || seen.has(specifier)) {
+    if (!workspaceNames.has(packageName) || tasks.has(specifier)) {
       throw new Error(`Full CI found an unknown or duplicate Vite+ task: ${specifier}.`);
     }
-    seen.add(specifier);
-    tasks.push({ packageName, task });
+    tasks.set(specifier, { packageName, task });
   }
-  assertWorkspaceTaskCoverage(tasks, workspaceNames, seen);
-  return tasks;
+  assertWorkspaceTaskCoverage(tasks, workspaceNames);
+  return [...tasks.values()];
 }
 
 function assertWorkspaceTaskCoverage(
-  tasks: ReadonlyArray<WorkspaceCiTask>,
+  tasks: ReadonlyMap<string, WorkspaceCiTask>,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
-  seen: ReadonlySet<string>,
 ): void {
-  if (!tasks.length)
+  if (tasks.size === 0)
     throw new Error("Full CI found no workspace typecheck or test tasks in Vite+.");
-  const requiredTasks = ["typecheck", "test"] as const;
-  const missingKind = requiredTasks.find((task) => !tasks.some((entry) => entry.task === task));
+  const listedKinds = new Set(Array.from(tasks.values(), ({ task }) => task));
+  const missingKind = REQUIRED_WORKSPACE_TASKS.find((task) => !listedKinds.has(task));
   if (missingKind) {
     throw new Error(`Full CI Vite+ task listing has no workspace ${missingKind} tasks.`);
   }
-  // Manifest scripts are independently known tasks; anchors also cover config-only tasks.
+  assertManifestTaskCoverage(tasks, workspaceNames);
+  // Anchors also cover config-only tasks that aren't in workspace manifests.
+  for (const name of FULL_CI_ANCHOR_WORKSPACES) {
+    const missingTask = REQUIRED_WORKSPACE_TASKS.find((task) => !tasks.has(`${name}#${task}`));
+    if (missingTask) {
+      throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
+    }
+  }
+}
+
+function assertManifestTaskCoverage(
+  tasks: ReadonlyMap<string, WorkspaceCiTask>,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
   for (const [name, scripts] of workspaceNames) {
-    const missingTask = requiredTasks.find(
-      (task) => scripts.has(task) && !seen.has(`${name}#${task}`),
+    const missingTask = REQUIRED_WORKSPACE_TASKS.find(
+      (task) => scripts.has(task) && !tasks.has(`${name}#${task}`),
     );
     if (missingTask) {
       throw new Error(`Full CI Vite+ task listing is missing ${name}#${missingTask}.`);
-    }
-  }
-  for (const name of FULL_CI_ANCHOR_WORKSPACES) {
-    const missingTask = requiredTasks.find((task) => !seen.has(`${name}#${task}`));
-    if (missingTask) {
-      throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
     }
   }
 }
