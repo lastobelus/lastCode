@@ -1493,6 +1493,16 @@ async function executeLocalCi(
       }
     }
     if (reportPath) console.log(`[lastcode:ci] Validation report: ${reportPath}`);
+    const noteDependencyUse = (step: CommandStep) => {
+      // Planned Vite+ steps execute installed test/lint/build tools. Git-only
+      // admission, status, wait and dry-run paths don't count as dependency use.
+      if (step.command !== "vp") return;
+      try {
+        recordDependencyUse(repoRoot, Date.now());
+      } catch {
+        console.warn("[lastcode:ci] Could not record dependency use.");
+      }
+    };
     const executeCommandStep = async (step: CommandStep, index: number) => {
       const inheritedEnv = resolveCiCommandEnvironment(
         step,
@@ -1500,21 +1510,11 @@ async function executeLocalCi(
         transferOutputDirectory,
         isolatedGitConfigPath,
       );
-      const noteDependencyUse = () => {
-        // Planned Vite+ steps execute installed test/lint/build tools. Git-only
-        // admission, status, wait and dry-run paths don't count as dependency use.
-        if (step.command !== "vp") return;
-        try {
-          recordDependencyUse(repoRoot, Date.now());
-        } catch {
-          console.warn("[lastcode:ci] Could not record dependency use.");
-        }
-      };
       const debugStage =
         step.command === "cargo" && step.args[0] === "test"
           ? createGeneratedBuildStage(repoRoot, "native/resource-monitor/target/debug")
           : null;
-      noteDependencyUse();
+      noteDependencyUse(step);
       try {
         await runCiProcess({
           cwd: repoRoot,
@@ -1544,7 +1544,7 @@ async function executeLocalCi(
         debugStage?.publish(Date.now(), NodePath.join(debugStage.directory, "debug"));
       } finally {
         debugStage?.discard();
-        noteDependencyUse();
+        noteDependencyUse(step);
       }
     };
     const executeStep = async (step: LocalCiStep, index: number) => {
