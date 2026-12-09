@@ -12,7 +12,12 @@ import {
 } from "../ChatView.logic";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import { DEFAULT_MODEL, type ModelSelection, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  DEFAULT_MODEL,
+  type EnvironmentId,
+  type ModelSelection,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -353,6 +358,21 @@ function finishStartedTurn(
   void recordPromptSent(environmentId);
 }
 
+function settleComposerTurnAttachments(
+  environmentId: EnvironmentId,
+  files: PreparedComposerTurn["sendSnapshot"]["files"],
+  attachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
+) {
+  return settlePromise(async () => {
+    const attachments = await attachmentsPromise;
+    const { fileBlockReason } = liveAttachmentCapabilities(environmentId, files);
+    if (fileBlockReason !== null) {
+      throw new Error(fileBlockReason);
+    }
+    return attachments;
+  });
+}
+
 export async function dispatchComposerTurn(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
@@ -375,7 +395,7 @@ export async function dispatchComposerTurn(
   const { activeThread, sendCtx, submissionIntent, sendSnapshot, plan, messageCreatedAt } = turn;
   const threadIdForSend = activeThread.id;
   const { compactBeforeSend } = plan;
-  const { files: composerFilesSnapshot } = sendSnapshot;
+  const { files } = sendSnapshot;
   const { selectedModelSelection: ctxSelectedModelSelection, selectedModel: ctxSelectedModel } =
     sendCtx;
   const { optimisticMessage, sentDraftThreadRef } = showOptimisticTurn(runtime, turn);
@@ -401,17 +421,11 @@ export async function dispatchComposerTurn(
     }
   }
 
-  const turnAttachmentsResult = await settlePromise(async () => {
-    const turnAttachments = await turnAttachmentsPromise;
-    const liveFileBlockReason = liveAttachmentCapabilities(
-      environmentId,
-      composerFilesSnapshot,
-    ).fileBlockReason;
-    if (liveFileBlockReason !== null) {
-      throw new Error(liveFileBlockReason);
-    }
-    return turnAttachments;
-  });
+  const turnAttachmentsResult = await settleComposerTurnAttachments(
+    environmentId,
+    files,
+    turnAttachmentsPromise,
+  );
   if (failure === null && turnAttachmentsResult._tag === "Failure") {
     failure = turnAttachmentsResult;
   }
