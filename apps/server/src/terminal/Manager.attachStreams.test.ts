@@ -53,6 +53,14 @@ const collectInitialEvents = Effect.fnUntraced(function* <Input, Error>(
   return events;
 });
 
+const requireSnapshot = (
+  event: TerminalAttachStreamEvent | undefined,
+  message = "Expected snapshot",
+) => {
+  if (event?.type !== "snapshot") throw new Error(message);
+  return event;
+};
+
 // Publishes 9 MiB of output, past a stream's 8 MiB budget, while nothing pulls.
 const publishPastOutputBudget = (
   manager: TerminalManager.TerminalManager["Service"],
@@ -276,9 +284,9 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       const resumed = yield* pull;
       expect(resumed).toHaveLength(1);
       expect(resumed[0]?.type).toBe("snapshot");
-      if (resumed[0]?.type !== "snapshot") throw new Error("Expected a recovery snapshot");
-      expect(Buffer.byteLength(resumed[0].snapshot.history)).toBeLessThanOrEqual(historyByteLimit);
-      expect(resumed[0].snapshot.history.endsWith("last\n")).toBe(true);
+      const { history } = requireSnapshot(resumed[0], "Expected a recovery snapshot").snapshot;
+      expect(Buffer.byteLength(history)).toBeLessThanOrEqual(historyByteLimit);
+      expect(history.endsWith("last\n")).toBe(true);
       process.emitData("after recovery\n");
       expect(yield* pull).toMatchObject([{ type: "output", data: "after recovery\n" }]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
@@ -367,8 +375,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       );
       const expectRetained = Effect.fnUntraced(function* () {
         const [fullEvents, boundedEvents] = [yield* full, yield* bounded];
-        const fullSnapshot = fullEvents.at(-1);
-        if (fullSnapshot?.type !== "snapshot") throw new Error("Expected a full snapshot");
+        const fullSnapshot = requireSnapshot(fullEvents.at(-1), "Expected a full snapshot");
         expect(boundedEvents.at(-1)).toEqual({
           ...fullSnapshot,
           snapshot: {
@@ -425,12 +432,12 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           ),
         );
         const [event] = yield* joining;
-        if (event?.type !== "snapshot") throw new Error("Expected a terminal snapshot");
+        const { snapshot } = requireSnapshot(event, "Expected a terminal snapshot");
         process.emitData("progress\u0007ready\r\n");
         const [output] = yield* joining;
         if (output?.type !== "output") throw new Error("Expected live terminal output");
 
-        const state = terminalSequenceStateAfter(0, event.snapshot.history);
+        const state = terminalSequenceStateAfter(0, snapshot.history);
         const firstVisible = terminalSequenceEnd(state, output.data);
         expect(output.data.slice(firstVisible)).toBe("ready\r\n");
       }),
@@ -547,8 +554,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           } = {},
         ) {
           const [first] = yield* collectInitialEvents(manager.attachStream, { ...input, ...extra });
-          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
-          return first.snapshot;
+          return requireSnapshot(first).snapshot;
         });
 
         const full = yield* attachOnce();
@@ -614,9 +620,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           type: "snapshot",
           snapshot: { history: "a-2\n" },
         });
-        if (boundedEvent?.type === "snapshot") {
-          expect(boundedEvent.snapshot.incremental).toBeUndefined();
-        }
+        expect(requireSnapshot(boundedEvent).snapshot.incremental).toBeUndefined();
 
         const boundedObserved = yield* collectInitialEvents(manager.observeStream, {
           threadId: input.threadId,
@@ -629,9 +633,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           type: "snapshot",
           snapshot: { history: "a-2\n" },
         });
-        if (boundedObserved[0]?.type === "snapshot") {
-          expect(boundedObserved[0].snapshot.incremental).toBeUndefined();
-        }
+        expect(requireSnapshot(boundedObserved[0]).snapshot.incremental).toBeUndefined();
 
         // Overflow recovery (resyncStream) always sends a non-incremental snapshot bounded by maxHistoryBytes.
         const resyncEvents = yield* collectInitialEvents(manager.resyncStream, {
@@ -645,9 +647,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           type: "snapshot",
           snapshot: { history: "a-2\n", sequence: seqDelta, sessionGeneration: gen1 },
         });
-        if (resyncEvents[0]?.type === "snapshot") {
-          expect(resyncEvents[0].snapshot.incremental).toBeUndefined();
-        }
+        expect(requireSnapshot(resyncEvents[0]).snapshot.incremental).toBeUndefined();
 
         // Eviction past the 64-byte delta ring falls back to full snapshot.
         yield* emitOutputAndWait(manager, process, "x".repeat(40));
@@ -701,9 +701,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           type: "snapshot",
           snapshot: { history: "before\u001b[31mred\n" },
         });
-        if (eventsPending[0]?.type === "snapshot") {
-          expect(eventsPending[0].snapshot.incremental).toBeUndefined();
-        }
+        expect(requireSnapshot(eventsPending[0]).snapshot.incremental).toBeUndefined();
 
         const eventsDone = yield* collectInitialEvents(manager.attachStream, {
           ...input,
@@ -732,8 +730,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
             afterSequence,
             sessionGeneration: gen,
           });
-          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
-          return first.snapshot;
+          return requireSnapshot(first).snapshot;
         });
 
         const seqBefore = yield* emitOutputAndWait(manager, process, "before\n");
