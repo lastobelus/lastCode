@@ -205,6 +205,35 @@ function buildComposerTurnInput(
   };
 }
 
+function startPreparedComposerTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  title: string,
+  threadCreateModelSelection: ModelSelection,
+  attachments: StartThreadTurnInput["message"]["attachments"],
+) {
+  const { draftId, environmentId, isLocalDraftThread, runtimeMode } = runtime.input;
+  const { startThreadTurn } = runtime;
+  const bootstrap = buildTurnBootstrap(runtime, turn, title, threadCreateModelSelection);
+  const backgroundThreadRef =
+    turn.submissionIntent === "background" && isLocalDraftThread
+      ? scopeThreadRef(environmentId, turn.activeThread.id)
+      : null;
+  // Read the live session, not the render snapshot: the draft is finalized away once the
+  // thread exists.
+  const checkoutPullRequestUrl = isLocalDraftThread
+    ? checkoutPullRequestUrlToLink(
+        draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
+      )
+    : null;
+  if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+  const startPromise = startThreadTurn({
+    environmentId,
+    input: buildComposerTurnInput(turn, runtimeMode, title, attachments, bootstrap),
+  });
+  return { startPromise, backgroundThreadRef, checkoutPullRequestUrl };
+}
+
 async function openBackgroundDraft(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
@@ -331,7 +360,6 @@ export async function dispatchComposerTurn(
 ) {
   const {
     environmentId,
-    draftId,
     activeThreadKey,
     activeProjectDefaultModelSelection,
     isServerThread,
@@ -420,29 +448,13 @@ export async function dispatchComposerTurn(
   let backgroundDraftOpened = false;
   let turnStartSucceeded = false;
   if (failure === null && turnAttachmentsResult._tag === "Success") {
-    const bootstrap = buildTurnBootstrap(runtime, turn, title, threadCreateModelSelection);
-    const backgroundThreadRef =
-      submissionIntent === "background" && isLocalDraftThread
-        ? scopeThreadRef(environmentId, threadIdForSend)
-        : null;
-    // Read the live session, not the render snapshot: the draft is finalized away once the
-    // thread exists.
-    const checkoutPullRequestUrl = isLocalDraftThread
-      ? checkoutPullRequestUrlToLink(
-          draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
-        )
-      : null;
-    if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
-    const startPromise = startThreadTurn({
-      environmentId,
-      input: buildComposerTurnInput(
-        turn,
-        runtimeMode,
-        title,
-        turnAttachmentsResult.value,
-        bootstrap,
-      ),
-    });
+    const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
+      runtime,
+      turn,
+      title,
+      threadCreateModelSelection,
+      turnAttachmentsResult.value,
+    );
     if (backgroundThreadRef) {
       backgroundDraftOpened = await openBackgroundDraft(runtime, turn, backgroundThreadRef);
     }
