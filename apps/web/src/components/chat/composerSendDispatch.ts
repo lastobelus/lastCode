@@ -278,14 +278,18 @@ async function openBackgroundDraft(
   return false;
 }
 
-function finishStartedTurn(
+interface StartedComposerTurn {
+  sentDraftThreadRef: ScopedThreadRef | null;
+  backgroundThreadRef: ScopedThreadRef | null;
+  backgroundDraftOpened: boolean;
+  checkoutPullRequestUrl: string | null;
+  advanceToNextThread: (() => void) | null;
+}
+
+function applyStartedTurnEffects(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
-  sentDraftThreadRef: ScopedThreadRef | null,
-  backgroundThreadRef: ScopedThreadRef | null,
-  backgroundDraftOpened: boolean,
   checkoutPullRequestUrl: string | null,
-  advanceToNextThread: (() => void) | null,
 ) {
   const {
     environmentId,
@@ -293,73 +297,89 @@ function finishStartedTurn(
     clearUsageLimitsFor,
     setKeepFullHistory,
     acknowledgeActiveThreadWoke,
-    handleNewThreadInActiveProject,
     linkCheckoutPullRequest,
   } = runtime.input;
-  const { navigate, refreshProviders, isCurrentRouteThread } = runtime;
-  const {
-    activeThread,
-    activeProject,
-    sendCtx,
-    submissionIntent,
-    sendSnapshot,
-    freshArm,
-    trimmed,
-    turnUsesAttachmentUploads,
-  } = turn;
-  const threadIdForSend = activeThread.id;
-  const { attachments: composerAttachmentsSnapshot } = sendSnapshot;
-  const { selectedModelSelection: ctxSelectedModelSelection } = sendCtx;
+  const { activeThread, activeProject, sendCtx, sendSnapshot, freshArm, trimmed } = turn;
   if (isSkillReloadCommand(trimmed)) {
-    void refreshProviders({
+    void runtime.refreshProviders({
       environmentId,
       input: {
-        instanceId: ctxSelectedModelSelection.instanceId,
+        instanceId: sendCtx.selectedModelSelection.instanceId,
         cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
         fresh: true,
       },
     });
   }
   if (checkoutPullRequestUrl) {
-    linkCheckoutPullRequest(scopeThreadRef(environmentId, threadIdForSend), checkoutPullRequestUrl);
+    linkCheckoutPullRequest(scopeThreadRef(environmentId, activeThread.id), checkoutPullRequestUrl);
   }
   setKeepFullHistory(routeThreadKey, false);
   if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
   clearUsageLimitsFor(routeThreadKey);
-  if (turnUsesAttachmentUploads) {
-    releaseDraftAttachments(composerAttachmentsSnapshot);
+  if (turn.turnUsesAttachmentUploads) {
+    releaseDraftAttachments(sendSnapshot.attachments);
   }
   acknowledgeActiveThreadWoke();
+}
+
+function settleSentDraftThread(
+  runtime: ComposerSendRuntime,
+  sentDraftThreadRef: ScopedThreadRef,
+  backgroundDraftOpened: boolean,
+) {
   // A draft still on screen finalizes once its thread route takes over.
-  if (sentDraftThreadRef) {
-    if (backgroundDraftOpened || !isCurrentRouteThread()) {
-      finalizePromotedDraftThreadByRef(sentDraftThreadRef);
-    } else {
-      clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
-    }
+  if (backgroundDraftOpened || !runtime.isCurrentRouteThread()) {
+    finalizePromotedDraftThreadByRef(sentDraftThreadRef);
+  } else {
+    clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
   }
+}
+
+function showStartedInBackgroundToast(
+  runtime: ComposerSendRuntime,
+  backgroundThreadRef: ScopedThreadRef,
+) {
+  toastManager.add({
+    type: "success",
+    title: m(msg("Started in background")),
+    timeout: 5_000,
+    actionProps: {
+      children: m(msg({ context: "verb, opens the background thread" })`Open`),
+      onClick: () => {
+        void runtime.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(backgroundThreadRef),
+        });
+      },
+    },
+  });
+}
+
+function followStartedTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  { backgroundThreadRef, backgroundDraftOpened, advanceToNextThread }: StartedComposerTurn,
+) {
   if (backgroundThreadRef) {
-    if (backgroundDraftOpened) {
-      toastManager.add({
-        type: "success",
-        title: m(msg("Started in background")),
-        timeout: 5_000,
-        actionProps: {
-          children: m(msg({ context: "verb, opens the background thread" })`Open`),
-          onClick: () => {
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(backgroundThreadRef),
-            });
-          },
-        },
-      });
-    }
-  } else if (isCurrentRouteThread()) {
-    if (submissionIntent === "background") handleNewThreadInActiveProject();
-    else advanceToNextThread?.();
+    if (backgroundDraftOpened) showStartedInBackgroundToast(runtime, backgroundThreadRef);
+    return;
   }
-  void recordPromptSent(environmentId);
+  if (!runtime.isCurrentRouteThread()) return;
+  if (turn.submissionIntent === "background") runtime.input.handleNewThreadInActiveProject();
+  else advanceToNextThread?.();
+}
+
+function finishStartedTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  started: StartedComposerTurn,
+) {
+  applyStartedTurnEffects(runtime, turn, started.checkoutPullRequestUrl);
+  if (started.sentDraftThreadRef) {
+    settleSentDraftThread(runtime, started.sentDraftThreadRef, started.backgroundDraftOpened);
+  }
+  followStartedTurn(runtime, turn, started);
+  void recordPromptSent(runtime.input.environmentId);
 }
 
 function settleComposerTurnAttachments(
@@ -377,117 +397,147 @@ function settleComposerTurnAttachments(
   });
 }
 
+type DispatchFailure = Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>;
+
+interface DispatchOutcome {
+  failure: DispatchFailure | null;
+  backgroundDraftOpened: boolean;
+}
+
+function persistServerThreadSettings(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
+  const {
+    isServerThread,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    persistThreadSettingsForNextTurn,
+  } = runtime.input;
+  if (!isServerThread) return null;
+  return persistThreadSettingsForNextTurn({
+    threadId: turn.activeThread.id,
+    createdAt: turn.messageCreatedAt,
+    ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
+    runtimeMode,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+  });
+}
+
+async function settleDispatchAttachments(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  turnAttachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
+) {
+  const settingsResult = await persistServerThreadSettings(runtime, turn);
+  const turnAttachmentsResult = await settleComposerTurnAttachments(
+    runtime.input.environmentId,
+    turn.sendSnapshot.files,
+    turnAttachmentsPromise,
+  );
+  return settingsResult?._tag === "Failure" ? settingsResult : turnAttachmentsResult;
+}
+
+function planAdvanceAfterSend(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
+  const { environmentId, isLocalDraftThread, handleNewThreadInActiveProject } = runtime.input;
+  if (turn.submissionIntent !== "next" || isLocalDraftThread) return null;
+  return (
+    planAdvanceToNextThread(scopeThreadRef(environmentId, turn.activeThread.id)) ??
+    handleNewThreadInActiveProject
+  );
+}
+
+async function compactBeforeSend(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+): Promise<DispatchFailure | null> {
+  if (!turn.plan.compactBeforeSend) return null;
+  const { environmentId, runtimeMode } = runtime.input;
+  const compactResult = await runtime.startThreadTurn({
+    environmentId,
+    input: {
+      threadId: turn.activeThread.id,
+      message: {
+        messageId: newMessageId(),
+        role: "user",
+        text: "/compact",
+        attachments: [],
+        idleCompaction: "onReturn",
+      },
+      modelSelection: turn.sendCtx.selectedModelSelection,
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+    },
+  });
+  return compactResult._tag === "Failure" ? compactResult : null;
+}
+
+interface ComposerTurnLaunch {
+  title: string;
+  attachments: StartThreadTurnInput["message"]["attachments"];
+  sentDraftThreadRef: ScopedThreadRef | null;
+  advanceToNextThread: (() => void) | null;
+}
+
+async function launchComposerTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  launch: ComposerTurnLaunch,
+): Promise<DispatchOutcome> {
+  const compactFailure = await compactBeforeSend(runtime, turn);
+  if (compactFailure) return { failure: compactFailure, backgroundDraftOpened: false };
+  const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
+    runtime,
+    turn,
+    launch.title,
+    launch.attachments,
+  );
+  const backgroundDraftOpened = backgroundThreadRef
+    ? await openBackgroundDraft(runtime, turn, backgroundThreadRef)
+    : false;
+  const startResult = await startPromise;
+  if (startResult._tag === "Failure") return { failure: startResult, backgroundDraftOpened };
+  finishStartedTurn(runtime, turn, {
+    sentDraftThreadRef: launch.sentDraftThreadRef,
+    backgroundThreadRef,
+    backgroundDraftOpened,
+    checkoutPullRequestUrl,
+    advanceToNextThread: launch.advanceToNextThread,
+  });
+  return { failure: null, backgroundDraftOpened };
+}
+
+function settleComposerDispatch(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  optimisticMessage: ChatMessage,
+  { failure, backgroundDraftOpened }: DispatchOutcome,
+) {
+  const { activeThreadKey, sendQueuesBehindSetup, resetLocalDispatch, setSetupQueueSendThreadKey } =
+    runtime.input;
+  if (failure) recoverFailedTurn(runtime, turn, failure, optimisticMessage, backgroundDraftOpened);
+  runtime.sendInFlightRef.current = false;
+  setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
+  if (!failure) return;
+  runtime.releaseSendDock();
+  if (!sendQueuesBehindSetup && runtime.isCurrentRouteThread()) resetLocalDispatch();
+}
+
 export async function dispatchComposerTurn(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
   turnAttachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
 ) {
-  const {
-    environmentId,
-    activeThreadKey,
-    isServerThread,
-    isLocalDraftThread,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    sendQueuesBehindSetup,
-    resetLocalDispatch,
-    setSetupQueueSendThreadKey,
-    persistThreadSettingsForNextTurn,
-  } = runtime.input;
-  const { startThreadTurn, sendInFlightRef, isCurrentRouteThread, releaseSendDock } = runtime;
-  const { activeThread, sendCtx, submissionIntent, sendSnapshot, plan, messageCreatedAt } = turn;
-  const threadIdForSend = activeThread.id;
-  const { compactBeforeSend } = plan;
-  const { files } = sendSnapshot;
-  const { selectedModelSelection: ctxSelectedModelSelection } = sendCtx;
   const { optimisticMessage, sentDraftThreadRef } = showOptimisticTurn(runtime, turn);
-  const title = deriveComposerSendTitle(sendSnapshot);
-
-  const settingsResult = isServerThread
-    ? await persistThreadSettingsForNextTurn({
-        threadId: threadIdForSend,
-        createdAt: messageCreatedAt,
-        ...(localCheckoutBranchMismatch
-          ? { branch: localCheckoutBranchMismatch.currentBranch }
-          : {}),
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-      })
-    : null;
-
-  const turnAttachmentsResult = await settleComposerTurnAttachments(
-    environmentId,
-    files,
-    turnAttachmentsPromise,
-  );
-  let dispatchResult:
-    | typeof turnAttachmentsResult
-    | Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }> =
-    settingsResult?._tag === "Failure" ? settingsResult : turnAttachmentsResult;
-
+  const title = deriveComposerSendTitle(turn.sendSnapshot);
+  const attachmentsResult = await settleDispatchAttachments(runtime, turn, turnAttachmentsPromise);
   // Starting the turn can move this thread in the list.
-  const advanceToNextThread =
-    submissionIntent === "next" && !isLocalDraftThread
-      ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
-        runtime.input.handleNewThreadInActiveProject)
-      : null;
-
-  if (dispatchResult._tag === "Success" && compactBeforeSend) {
-    const compactResult = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: threadIdForSend,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text: "/compact",
-          attachments: [],
-          idleCompaction: "onReturn",
-        },
-        modelSelection: ctxSelectedModelSelection,
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-      },
-    });
-    if (compactResult._tag === "Failure") {
-      dispatchResult = compactResult;
-    }
-  }
-
-  let backgroundDraftOpened = false;
-  if (dispatchResult._tag === "Success") {
-    const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
-      runtime,
-      turn,
-      title,
-      dispatchResult.value,
-    );
-    if (backgroundThreadRef) {
-      backgroundDraftOpened = await openBackgroundDraft(runtime, turn, backgroundThreadRef);
-    }
-    const startResult = await startPromise;
-    if (startResult._tag === "Failure") {
-      dispatchResult = startResult;
-    } else {
-      finishStartedTurn(
-        runtime,
-        turn,
-        sentDraftThreadRef,
-        backgroundThreadRef,
-        backgroundDraftOpened,
-        checkoutPullRequestUrl,
-        advanceToNextThread,
-      );
-    }
-  }
-
-  if (dispatchResult._tag === "Failure") {
-    recoverFailedTurn(runtime, turn, dispatchResult, optimisticMessage, backgroundDraftOpened);
-  }
-  sendInFlightRef.current = false;
-  setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
-  if (dispatchResult._tag === "Failure") {
-    releaseSendDock();
-    if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
-  }
+  const advanceToNextThread = planAdvanceAfterSend(runtime, turn);
+  const outcome: DispatchOutcome =
+    attachmentsResult._tag === "Failure"
+      ? { failure: attachmentsResult, backgroundDraftOpened: false }
+      : await launchComposerTurn(runtime, turn, {
+          title,
+          attachments: attachmentsResult.value,
+          sentDraftThreadRef,
+          advanceToNextThread,
+        });
+  settleComposerDispatch(runtime, turn, optimisticMessage, outcome);
 }
