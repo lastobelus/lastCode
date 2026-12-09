@@ -12,12 +12,7 @@ import {
 } from "../ChatView.logic";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
 import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
-import {
-  DEFAULT_MODEL,
-  type EnvironmentId,
-  type ModelSelection,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { DEFAULT_MODEL, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -147,20 +142,30 @@ function buildTurnBootstrap(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
   title: string,
-  threadCreateModelSelection: ModelSelection,
 ): StartThreadTurnInput["bootstrap"] {
-  const { activeThreadBranch, draftThread, environmentId, isLocalDraftThread, runtimeMode } =
-    runtime.input;
-  const { activeThread, activeProject, plan } = turn;
+  const {
+    activeThreadBranch,
+    activeProjectDefaultModelSelection,
+    draftThread,
+    environmentId,
+    isLocalDraftThread,
+    runtimeMode,
+  } = runtime.input;
+  const { activeThread, activeProject, plan, sendCtx } = turn;
   const { baseBranchForWorktree } = plan;
   const sendGroup = draftSendGroup(draftThread?.group, environmentId);
   if (!isLocalDraftThread && !baseBranchForWorktree) return undefined;
+  const { selectedModelSelection, selectedModel } = sendCtx;
   const thread = isLocalDraftThread
     ? {
         createThread: {
           projectId: activeProject.id,
           title,
-          modelSelection: threadCreateModelSelection,
+          modelSelection: createModelSelection(
+            selectedModelSelection.instanceId,
+            selectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+            selectedModelSelection.options,
+          ),
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           branch: activeThreadBranch,
@@ -214,12 +219,11 @@ function startPreparedComposerTurn(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
   title: string,
-  threadCreateModelSelection: ModelSelection,
   attachments: StartThreadTurnInput["message"]["attachments"],
 ) {
   const { draftId, environmentId, isLocalDraftThread, runtimeMode } = runtime.input;
   const { startThreadTurn } = runtime;
-  const bootstrap = buildTurnBootstrap(runtime, turn, title, threadCreateModelSelection);
+  const bootstrap = buildTurnBootstrap(runtime, turn, title);
   const backgroundThreadRef =
     turn.submissionIntent === "background" && isLocalDraftThread
       ? scopeThreadRef(environmentId, turn.activeThread.id)
@@ -381,7 +385,6 @@ export async function dispatchComposerTurn(
   const {
     environmentId,
     activeThreadKey,
-    activeProjectDefaultModelSelection,
     isServerThread,
     isLocalDraftThread,
     runtimeMode,
@@ -396,15 +399,9 @@ export async function dispatchComposerTurn(
   const threadIdForSend = activeThread.id;
   const { compactBeforeSend } = plan;
   const { files } = sendSnapshot;
-  const { selectedModelSelection: ctxSelectedModelSelection, selectedModel: ctxSelectedModel } =
-    sendCtx;
+  const { selectedModelSelection: ctxSelectedModelSelection } = sendCtx;
   const { optimisticMessage, sentDraftThreadRef } = showOptimisticTurn(runtime, turn);
   const title = deriveComposerSendTitle(sendSnapshot);
-  const threadCreateModelSelection = createModelSelection(
-    ctxSelectedModelSelection.instanceId,
-    ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-    ctxSelectedModelSelection.options,
-  );
 
   const settingsResult = isServerThread
     ? await persistThreadSettingsForNextTurn({
@@ -463,7 +460,6 @@ export async function dispatchComposerTurn(
       runtime,
       turn,
       title,
-      threadCreateModelSelection,
       dispatchResult.value,
     );
     if (backgroundThreadRef) {
