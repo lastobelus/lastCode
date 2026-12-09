@@ -10,6 +10,7 @@ import { shellEnvironment } from "../../state/shell";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+import { useThreadTagHeader } from "../lastcode/thread-tags/useThreadTagHeader";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu } from "../../components/ui/AppBar.types";
 import {
@@ -38,6 +39,7 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const tags = useThreadTagHeader(props.gitControls);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -82,7 +84,7 @@ export function ThreadHeader(props: {
   }
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
 
-  return (
+  return tags.render(
     <AppBar
       title={props.title}
       subtitle={props.subtitle}
@@ -97,9 +99,9 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
+      actions={tags.action ? [tags.action, ...actions] : actions}
       menus={menus}
       hideBottomBorder
-    />
+    />,
   );
 }

@@ -1,6 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
+import { EnvironmentPauseControl } from "../threads/EnvironmentPauseControl";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { hasSavedBearerRoute, hostFreezeNotice } from "@t3tools/client-runtime/connection";
@@ -245,6 +246,8 @@ export function ConnectionEnvironmentRow(props: {
           />
         </Pressable>
       </View>
+
+      <EnvironmentPauseControl environmentId={props.environment.environmentId} />
 
       {/* Opens in place without a resize or fade: those animations held the details back for
           about half a second on slower Android phones. */}

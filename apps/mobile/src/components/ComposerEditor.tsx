@@ -40,7 +40,6 @@ import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLin
 import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
-import { useLinkedEnvironments } from "../state/peerLinks";
 import { ComposerContextSheet } from "./ComposerContextSheet";
 import { AppText as Text } from "./ui/AppText";
 import {
@@ -95,7 +94,6 @@ export function ComposerEditor({
   const [selected, setSelected] = useState<{ source: string; start: number; end: number } | null>(
     null,
   );
-  const linkedEnvironments = useLinkedEnvironments(environmentId ?? null);
   const models = useModelMentions(environmentId ?? draft.project?.environmentId, props.value);
   const contextImports = useAtomValue(composerContextImportsAtom);
   const importing = draftKey ? contextImports[draftKey] === true : false;
@@ -115,14 +113,14 @@ export function ComposerEditor({
     setComposerContextImporting(draftKey, true);
     const settled = await settlePromise(async () => {
       const retained = getComposerDraftAfterSelection(draftKey, insertion);
-      const cutImageIds = cutComposerDraftImageIds(retained, environmentId);
+      const destinationEnvironmentId = environmentId ?? retained.project?.environmentId;
+      const cutImageIds = cutComposerDraftImageIds(retained, destinationEnvironmentId);
       const result = await importComposerContextClipboard(
         clipboard,
         retained.attachments.length,
         signal,
         retained.context?.records.length ?? 0,
-        environmentId,
-        linkedEnvironments,
+        destinationEnvironmentId,
         new Set([...queuedEditAttachmentIds(draftKey), ...cutImageIds.keys()]),
       );
       if (signal.aborted) return;
@@ -198,7 +196,7 @@ export function ComposerEditor({
           }),
         })
       : "";
-  const openThreadLink = useOpenThreadLink(environmentId ?? null);
+  const openThreadLink = useOpenThreadLink(environmentId ?? draft.project?.environmentId ?? null);
   const selectedReference = selected
     ? collectComposerContextReferences(selected.source)[0]
     : undefined;

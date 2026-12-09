@@ -31,8 +31,6 @@ export interface CommandScopeOptions {
    * themselves (the terminal encodes Ctrl+Shift+T and stops propagation).
    */
   readonly capture?: boolean;
-  /** Run native input fallbacks only after configured commands decline the key. */
-  readonly fallback?: boolean;
   /**
    * Hear every bubbling keydown after the scopes ran, with whether one of them
    * (or the page) consumed it. Observers never consume. For listeners that react to keys other
@@ -49,7 +47,6 @@ interface CommandScope {
 // Within each list the newest scope wins.
 const globalScopes: CommandScope[] = [];
 const captureScopes: CommandScope[] = [];
-const fallbackScopes: CommandScope[] = [];
 const observerScopes: CommandScope[] = [];
 
 function readFocusContext(event: KeyboardEvent): Partial<ShortcutMatchContext> {
@@ -131,10 +128,7 @@ function dispatchCaptureKeyDown(event: KeyboardEvent, view: Window): void {
 }
 
 function dispatchKeyDown(event: KeyboardEvent, view: Window): void {
-  const consumed =
-    runScopes(globalScopes, event, view) ||
-    runScopes(fallbackScopes, event, view) ||
-    event.defaultPrevented;
+  const consumed = runScopes(globalScopes, event, view) || event.defaultPrevented;
   for (const scope of observerScopes.slice()) {
     if (hears(scope, view)) scope.options.observe?.(event, consumed);
   }
@@ -164,13 +158,7 @@ export function registerCommands(
   commands: CommandHandlers,
   options: CommandScopeOptions = {},
 ): () => void {
-  const scopes = options.observe
-    ? observerScopes
-    : options.capture
-      ? captureScopes
-      : options.fallback
-        ? fallbackScopes
-        : globalScopes;
+  const scopes = options.observe ? observerScopes : options.capture ? captureScopes : globalScopes;
   return pushScope(scopes, { commands, options });
 }
 

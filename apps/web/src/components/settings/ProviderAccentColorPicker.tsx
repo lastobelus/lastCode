@@ -72,9 +72,7 @@ function ProviderCustomColorPanel(props: {
         <div onPointerDownCapture={startDrag}>
           <ColorHueSlider
             label={
-              props.label === undefined
-                ? gt`Accent color hue`
-                : gt`${{ label: props.label }} hue`
+              props.label === undefined ? gt`Accent color hue` : gt`${{ label: props.label }} hue`
             }
             value={hsv.h}
             onChange={(h) => changeHsv({ ...hsv, h })}

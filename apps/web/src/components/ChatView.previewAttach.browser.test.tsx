@@ -1,5 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { PreviewSessionSnapshot } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";
@@ -10,8 +11,14 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import {
+  isPreviewSupportedInRuntime,
+  previewStateAtom,
+  type DesktopPreviewOverlay,
+} from "~/previewStateStore";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ENVIRONMENT_ID,
   installFakeEnvironment,
@@ -69,44 +76,8 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => ({
   ...(await original()),
   previewBridge: desktop.bridge as never,
 }));
-// The desktop host owns tab state; every thread here shows one loaded desktop tab.
-vi.mock(import("~/previewStateStore"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    isPreviewSupportedInRuntime: () => true,
-    useThreadPreviewState: ((ref: { threadId: string }) => ({
-      ...actual.useThreadPreviewState(ref as never),
-      activeTabId: "tab-1",
-      desktopByTabId: {
-        "tab-1": {
-          hasWebContents: true,
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          loading: false,
-          zoomFactor: 1,
-          pictureInPicture: false,
-          colorScheme: "system",
-          audioMuted: false,
-          audible: false,
-          controller: "none",
-        },
-      },
-      sessions: {
-        "tab-1": {
-          threadId: ref.threadId,
-          tabId: "tab-1",
-          runtime: "desktop",
-          navStatus: { _tag: "Success", url: "http://example.com/", title: "Example" },
-          canGoBack: false,
-          canGoForward: false,
-          updatedAt: "2026-07-13T00:00:00.000Z",
-        },
-      },
-    })) as never,
-  };
-});
+// A factory awaiting the original store cycles through utils and composerDraftStore.
+vi.mock(import("~/previewStateStore"), { spy: true });
 vi.mock(import("~/components/preview/usePreviewSession"), async (original) => ({
   ...(await original()),
   usePreviewSession: () => {},
@@ -149,6 +120,50 @@ async function openThreadWithBrowser(threadIds: ReadonlyArray<string>) {
   await using stack = new AsyncDisposableStack();
   const threads = threadIds.map((id) => threadWithHistory(id, 1));
   stack.use(installFakeEnvironment(threads, { acceptCommands: true }));
+  const previewSupported = vi.mocked(isPreviewSupportedInRuntime).mockReturnValue(true);
+  stack.defer(() => {
+    previewSupported.mockReset();
+  });
+  const navStatus = { _tag: "Success", url: "http://example.com/", title: "Example" } as const;
+  const overlay: DesktopPreviewOverlay = {
+    hasWebContents: true,
+    navStatus,
+    canGoBack: false,
+    canGoForward: false,
+    loading: false,
+    zoomFactor: 1,
+    pictureInPicture: false,
+    colorScheme: "system",
+    audioMuted: false,
+    audible: false,
+    controller: "none",
+    viewerSize: null,
+    favicon: null,
+  };
+  // Supply the loaded desktop tab to each thread without mounting a native guest.
+  for (const thread of threads) {
+    const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const atom = previewStateAtom(scopedThreadKey(ref));
+    const previous = appAtomRegistry.get(atom);
+    const snapshot: PreviewSessionSnapshot = {
+      threadId: thread.id,
+      tabId: "tab-1",
+      runtime: "desktop",
+      navStatus,
+      canGoBack: false,
+      canGoForward: false,
+      updatedAt: "2026-07-13T00:00:00.000Z",
+    };
+    appAtomRegistry.set(atom, {
+      ...previous,
+      activeTabId: snapshot.tabId,
+      snapshot,
+      sessions: { [snapshot.tabId]: snapshot },
+      desktopOverlay: overlay,
+      desktopByTabId: { [snapshot.tabId]: overlay },
+    });
+    stack.defer(() => appAtomRegistry.set(atom, previous));
+  }
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",

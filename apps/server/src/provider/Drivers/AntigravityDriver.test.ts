@@ -1385,6 +1385,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         signedIn: true,
         usageVersion: "1.5.22",
       });
+      yield* h.instance.snapshot.refreshUsage!();
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
@@ -1417,6 +1418,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       });
       const usageArgs = () =>
         h.launches.filter((launch) => launch.args[0] === "usage").map((launch) => launch.args);
+      yield* h.instance.snapshot.refreshUsage!();
       const before = yield* usageLimitsMatching(h);
       expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
       expect(usageArgs()).toEqual([["usage", "--json"]]);

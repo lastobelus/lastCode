@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
+import { usageAccountKey } from "./usageLimitObservations.ts";
 
 const checkedAt = "2026-09-03T12:00:00.000Z";
 const session = {
@@ -69,13 +70,57 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).not.toBe(published);
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
-      windows: [{ ...session, usedPercent: 55 }, weekly],
+      lastFullCheckedAt: checkedAt,
+      windows: [
+        { ...session, usedPercent: 55, observedAt: "2026-09-03T12:00:05.000Z" },
+        { ...weekly, observedAt: checkedAt },
+      ],
+    });
+  });
+
+  it("keeps a newer equal measurement when a slow full read completes", () => {
+    const updated = applyUsageLimitsUpdate({
+      previous: published,
+      checkedAt: "2026-09-03T12:02:00.000Z",
+      update: { windows: [session] },
+      measured: true,
+    });
+    const probed = {
+      checkedAt: "2026-09-03T12:01:00.000Z",
+      windows: [
+        { ...session, usedPercent: 45 },
+        { ...weekly, usedPercent: 30 },
+      ],
+    };
+
+    expect(resolveUsageLimitsAfterProbe({ published: updated, probed })).toEqual({
+      checkedAt: "2026-09-03T12:02:00.000Z",
+      lastFullCheckedAt: probed.checkedAt,
+      windows: [
+        { ...session, observedAt: "2026-09-03T12:02:00.000Z" },
+        { ...weekly, usedPercent: 30, observedAt: probed.checkedAt },
+      ],
     });
   });
 });
 
 describe("resolveUsageLimitsAfterProbe", () => {
-  it("uses read order for windows while taking metadata from the successful probe", () => {
+  it("does not assign email-only observations to a newly verified workspace", () => {
+    const email = "quota@example.com";
+    const live = {
+      ...published,
+      accountKey: usageAccountKey("claudeAgent", { email }),
+    };
+    const scoped = {
+      ...published,
+      accountKey: usageAccountKey("claudeAgent", { email, workspaceId: "workspace-a" }),
+      windows: [{ ...session, usedPercent: 5 }],
+    };
+    expect(scoped.accountKey).not.toBe(live.accountKey);
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed: scoped })).toBe(scoped);
+  });
+
+  it("keeps the newer full reading and its credit metadata when an older probe arrives", () => {
     const live = {
       checkedAt: "2026-09-03T12:00:05.000Z",
       windows: [
@@ -83,6 +128,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
         { ...weekly, usedPercent: 70 },
       ],
       resetCredits: { availableCount: 2 },
+      zeroSpendCap: true,
       externalUsage: { label: "Old dashboard", url: "https://example.com/old" },
     };
     const probed = {
@@ -92,11 +138,7 @@ describe("resolveUsageLimitsAfterProbe", () => {
       externalUsage: { label: "Usage dashboard", url: "https://example.com/usage" },
     };
 
-    expect(resolveUsageLimitsAfterProbe({ published: live, probed })).toEqual({
-      ...probed,
-      checkedAt: live.checkedAt,
-      windows: live.windows,
-    });
+    expect(resolveUsageLimitsAfterProbe({ published: live, probed })).toBe(live);
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
@@ -107,7 +149,10 @@ describe("resolveUsageLimitsAfterProbe", () => {
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {
     const failed = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
     const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
-    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toBe(published);
+    expect(resolveUsageLimitsAfterProbe({ published, probed: failed })).toEqual({
+      ...published,
+      lastProbeFailedAt: failed.checkedAt,
+    });
     expect(resolveUsageLimitsAfterProbe({ published, probed: unsupported })).toBe(unsupported);
     expect(resolveUsageLimitsAfterProbe({ published: undefined, probed: failed })).toBe(failed);
   });

@@ -19,6 +19,26 @@ describe("getThreadErrorBannerMessage", () => {
 });
 
 describe("ThreadErrorBanner", () => {
+  it("reappears for different diagnostics with the same headline on the same thread", () => {
+    const firstError = JSON.stringify({ error: { message: "Turn failed", code: "first" } });
+    const secondError = JSON.stringify({ error: { message: "Turn failed", code: "second" } });
+    const dismissedKey = getThreadErrorBannerKey("env:thread-b", firstError);
+    dismissThreadErrorBannerForSession(dismissedKey);
+    const newErrorKey = getThreadErrorBannerKey("env:thread-b", secondError);
+
+    expect(isThreadErrorBannerDismissedForSession(dismissedKey)).toBe(true);
+    expect(isThreadErrorBannerDismissedForSession(newErrorKey)).toBe(false);
+    expect(
+      shouldShowThreadErrorBanner(
+        "env:thread-b",
+        secondError,
+        isThreadErrorBannerDismissedForSession(newErrorKey),
+      ),
+    ).toBe(true);
+    expect(shouldShowThreadErrorBanner("env:thread-b", firstError, false, firstError)).toBe(false);
+    expect(shouldShowThreadErrorBanner("env:thread-b", secondError, false, firstError)).toBe(true);
+  });
+
   it("reappears when a later run fails with the same error on the same thread", () => {
     const error = "Turn failed";
     const dismissedKey = getThreadErrorBannerKey("env:thread-c", error, "run-a");

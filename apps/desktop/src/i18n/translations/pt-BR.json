@@ -125,6 +125,7 @@
   "5fc83e63e028cfed": "Pré-visualização do navegador",
   "9a977b37cce7d9ea": "Chave de acesso sem nome",
   "8cfcc2b2943aae3e": "Escolha uma chave de acesso",
+  "306ea3173e15bcfd": "Checkpoint solicitado. Verifique novamente se há atualizações mais tarde para obter o resultado.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Estável",
   "401d077e95c45668": "Você está atualizado!",
@@ -156,7 +157,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Ocorreu um erro desconhecido. Tente novamente mais tarde.",
   "21f3082feec7a4a3": "Atualizações indisponíveis",
   "f50c240922fc42a6": "As atualizações automáticas não estão disponíveis no momento.",
   "461d2709ee66419a": ["Sobre o ", ["appName"]],
@@ -201,6 +201,7 @@
   "e70c04e71faf3b55": "Zoom",
   "212f81a832f97856": "Trazer tudo para a frente",
   "b6cdad5a66a21f36": "Ajuda",
+  "525c6569f66b8f04": "Guia do produto",
   "cfbdf75fdb0c8102": "Interface personalizada",
   "a2177e063575e325": "O T3 Code carregará esta interface ao iniciar. Você pode voltar à anterior em Exibir.",
   "8186594f19285dea": "URL do servidor de desenvolvimento ou pasta de compilação",

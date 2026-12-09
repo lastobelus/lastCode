@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   isListedThreadLineage,
+  isOwnedSubagentThread,
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
@@ -17,7 +18,10 @@ import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2Pe
 import { Atom } from "effect/reactivity";
 import { sameData } from "./sameData.ts";
 
+import { scopedThreadKey } from "../environment/scoped.ts";
+import { createLastCodeAnnotationVisibilityAtom } from "./lastCodeAnnotationVisibility.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
+import { getArchiveRecoveryRows } from "./threadArchive.ts";
 import {
   delegatedChildIsWorking,
   presentThreadShell,
@@ -76,7 +80,8 @@ export function isShownUnderParent(
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
   return (
-    !isListedThreadLineage(lineage) ||
+    lineage.sideChat === true ||
+    (lineage.independent !== true && !isListedThreadLineage(lineage)) ||
     (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
   );
 }
@@ -120,6 +125,7 @@ export function resolveListedAncestorThreadRef(
     EnvironmentThreadShell,
     "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt"
   >[],
+  pendingChildThreadKeys?: ReadonlySet<string>,
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
     threads.find(
@@ -129,11 +135,12 @@ export function resolveListedAncestorThreadRef(
   let current = ref;
   let thread = findThread(current);
   while (thread !== undefined) {
+    if (pendingChildThreadKeys?.has(scopedThreadKey(current))) return current;
     let parent: ScopedThreadRef;
     if (!isListedThreadLineage(thread.lineage)) {
       if (thread.lineage.parentThreadId === null) return ref;
       parent = { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId };
-    } else if (thread.delegatedFrom != null) {
+    } else if (thread.lineage.independent !== true && thread.delegatedFrom != null) {
       parent = {
         environmentId: thread.delegatedFrom.environmentId,
         threadId: thread.delegatedFrom.threadId,
@@ -165,6 +172,7 @@ const waitsOnUser = (thread: OrchestrationV2ThreadShell) =>
     subagents ask on their parent, so they are skipped. */
 function subagentRequest(thread: OrchestrationV2ThreadShell): PendingSubagentRequest | null {
   if (
+    thread.lineage.independent === true ||
     (thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom === undefined) ||
     isProviderNativeSubagentThread(thread)
   ) {
@@ -222,7 +230,7 @@ export function pendingSubagentRequestsByThread(
       if (requests.get(parentId) !== "approval") requests.set(parentId, request);
       const parent = byId.get(parentId);
       parentId =
-        parent?.lineage.relationshipToParent === "subagent" || parent?.lineage.sideChat === true
+        parent && (isOwnedSubagentThread(parent) || parent.lineage.sideChat === true)
           ? parent.lineage.parentThreadId
           : null;
     }
@@ -236,7 +244,7 @@ export function pendingSubagentRequestsByThread(
       }
       continue;
     }
-    if (child.lineage.relationshipToParent !== "subagent") continue;
+    if (!isOwnedSubagentThread(child)) continue;
     const request = rolledUpRequest(child, subagentRequest(child));
     if (request !== null) flag(parentId, request, new Set([child.id]));
   }
@@ -519,7 +527,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const runsIn of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       for (const thread of get(environmentThreadsAtom(runsIn))) {
         const from = thread.delegatedFrom;
-        if (from === undefined || from.environmentId === runsIn) continue;
+        if (
+          from === undefined ||
+          from.environmentId === runsIn ||
+          thread.lineage.independent === true
+        )
+          continue;
         const task = { runsIn, thread, parentThreadId: from.threadId };
         const tasks = tasksByDelegator.get(from.environmentId);
         if (tasks === undefined) tasksByDelegator.set(from.environmentId, [task]);
@@ -701,10 +714,10 @@ export function createEnvironmentThreadShellAtoms(input: {
           const parent = thread.lineage.parentThreadId;
           if (
             parent !== null &&
-            (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
+            (isOwnedSubagentThread(thread) || thread.lineage.sideChat === true)
           ) {
             addChild({ environmentId, threadId: parent }, environmentId, thread);
-          } else if (thread.delegatedFrom !== undefined) {
+          } else if (thread.lineage.independent !== true && thread.delegatedFrom !== undefined) {
             addChild(thread.delegatedFrom, environmentId, thread);
           }
         }
@@ -932,6 +945,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of environmentIds) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
         const parent = thread.delegatedFrom;
+        if (thread.lineage.independent === true) continue;
         const parentThread =
           parent !== undefined && environmentIds.has(parent.environmentId)
             ? get(environmentThreadIndexAtom(parent.environmentId)).get(parent.threadId)
@@ -952,6 +966,15 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
+  const annotationVisibilityAtom = createLastCodeAnnotationVisibilityAtom(threadShellsAtom);
+  const annotationHiddenThreadKeysAtom = Atom.map(
+    annotationVisibilityAtom,
+    (visibility) => visibility.hiddenThreadKeys,
+  );
+  const annotationPendingChildThreadKeysAtom = Atom.map(
+    annotationVisibilityAtom,
+    (visibility) => visibility.pendingChildThreadKeys,
+  );
   // Lists that arrange threads read navigationThreadShellsAtom; search paths read
   // liveNavigationThreadShellsAtom so open recency stays current while searching.
   let previousLiveNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -960,15 +983,21 @@ export function createEnvironmentThreadShellAtoms(input: {
     const underParent = get(delegatedUnderParentAtom);
     const hidden = get(hiddenThreadKeysAtom);
     const remote = get(remoteWorkAtom);
+    const pendingChildRows = get(annotationPendingChildThreadKeysAtom);
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       const subagentRequests = get(pendingSubagentRequestsAtom(environmentId));
       const connectionPhase = get(input.connectionPhaseAtom(environmentId));
-      for (const thread of get(environmentThreadsAtom(environmentId))) {
+      const environmentThreads = get(environmentThreadsAtom(environmentId));
+      const archiveRecoveryRows = getArchiveRecoveryRows(environmentThreads);
+      for (const thread of environmentThreads) {
+        const ref = { environmentId, threadId: thread.id };
         if (
           !threadShellIsVisible(thread) ||
           (!threadShellIsCleanupRecovery(thread) &&
-            isShownUnderParent({ environmentId, threadId: thread.id }, thread.lineage, underParent)) ||
-          (hidden.size > 0 && hidden.has(threadKey({ environmentId, threadId: thread.id })))
+            !archiveRecoveryRows.has(thread) &&
+            !pendingChildRows.has(scopedThreadKey(ref)) &&
+            isShownUnderParent(ref, thread.lineage, underParent)) ||
+          (hidden.size > 0 && hidden.has(threadKey(ref)))
         ) {
           continue;
         }
@@ -1023,6 +1052,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     threadShellsAtom,
     visibleThreadShellsAtom,
     hiddenThreadKeysAtom,
+    annotationHiddenThreadKeysAtom,
+    annotationPendingChildThreadKeysAtom,
     anyEnvironmentHidingAtom,
     quietThreadShellsAtom,
     liveNavigationThreadShellsAtom,

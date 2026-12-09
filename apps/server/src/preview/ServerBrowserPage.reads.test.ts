@@ -18,15 +18,16 @@ const metadata = {
   title: "Test page",
   loading: false,
   visibleText: "continue",
-  interactiveElements: [],
 };
-const PNG_HEADER = (() => {
+const pngHeader = (width: number, height: number) => {
   const header = Buffer.alloc(24);
   header.write("IHDR", 12);
-  header.writeUInt32BE(1280, 16);
-  header.writeUInt32BE(800, 20);
+  header.writeUInt32BE(width, 16);
+  header.writeUInt32BE(height, 20);
   return header.toString("base64");
-})();
+};
+const PNG_HEADER = pngHeader(1280, 800);
+const UNSCALED_PNG_HEADER = pngHeader(2560, 1600);
 const OVERSIZED_JPEG = (() => {
   const header = Buffer.alloc(17);
   header.writeUInt16BE(0xffd8, 0);
@@ -39,11 +40,11 @@ const OVERSIZED_JPEG = (() => {
   header.writeUInt16BE(0xffd9, 15);
   return header.toString("base64");
 })();
-const viewport = { width: 1280, height: 800 };
+const viewport = { width: 2560, height: 1600 };
 const layout = {
   cssVisualViewport: { clientWidth: viewport.width, clientHeight: viewport.height },
 };
-const makeBrowser = ({ nativeViewport = false } = {}) => {
+const makeBrowser = (options: { nativeViewport?: boolean } = {}) => {
   const pageEvaluate = vi.fn().mockResolvedValue(metadata);
   const ariaSnapshot = vi.fn().mockResolvedValue('- button "continue" [ref=e1]');
   const send = vi.fn<(method: string, params?: unknown) => Promise<unknown>>((method) => {
@@ -51,7 +52,9 @@ const makeBrowser = ({ nativeViewport = false } = {}) => {
       case "Page.getLayoutMetrics":
         return Promise.resolve(layout);
       case "Page.captureScreenshot":
-        return Promise.resolve({ data: PNG_HEADER });
+        return Promise.resolve({ data: UNSCALED_PNG_HEADER });
+      case "Runtime.callFunctionOn":
+        return Promise.resolve({ result: { value: PNG_HEADER } });
       case "Runtime.evaluate":
         return Promise.resolve({ result: { value: 42 } });
       default:
@@ -60,12 +63,20 @@ const makeBrowser = ({ nativeViewport = false } = {}) => {
   });
   const mainFrame = {} as Frame;
   const dottedValues = vi.fn<() => Promise<Array<string>>>().mockResolvedValue([]);
-  const maskingSend = vi.fn(async (method: string) => {
+  const maskingSend = vi.fn(async (method: string, params?: unknown) => {
     switch (method) {
       case "Page.getFrameTree":
         return { frameTree: { frame: { id: "main" } } };
       case "Page.createIsolatedWorld":
-        return { executionContextId: 1 };
+        return {
+          executionContextId:
+            typeof params === "object" &&
+            params !== null &&
+            "worldName" in params &&
+            params.worldName === "t3-preview-screenshot"
+              ? 2
+              : 1,
+        };
       case "Runtime.evaluate":
         return { result: { value: await dottedValues() } };
       default:
@@ -75,7 +86,7 @@ const makeBrowser = ({ nativeViewport = false } = {}) => {
   const page = {
     frames: () => [mainFrame],
     mainFrame: () => mainFrame,
-    viewportSize: () => (nativeViewport ? null : viewport),
+    viewportSize: () => (options.nativeViewport ? null : viewport),
     on: vi.fn(),
     evaluate: pageEvaluate,
     ariaSnapshot,
@@ -87,8 +98,9 @@ const makeBrowser = ({ nativeViewport = false } = {}) => {
       (method === "Runtime.evaluate" &&
         typeof params === "object" &&
         params !== null &&
-        "contextId" in params)
-        ? maskingSend(method)
+        "contextId" in params &&
+        params.contextId === 1)
+        ? maskingSend(method, params)
         : params === undefined
           ? send(method)
           : send(method, params),
@@ -136,38 +148,41 @@ describe("bounded server browser reads", () => {
     { stage: "accessibility tree", diagnostic: "accessibility tree" },
     { stage: "Page.getLayoutMetrics", diagnostic: "metrics" },
     { stage: "Page.captureScreenshot", diagnostic: "screenshot" },
-  ])("times out a stalled $stage stage and permits a fresh snapshot", async ({
-    stage,
-    diagnostic,
-  }) => {
-    const browser = makeBrowser({ nativeViewport: stage === "Page.getLayoutMetrics" });
-    const stalled = deferred<never>();
-    const abort = observeAbort();
-    if (stage === "snapshot metadata") browser.pageEvaluate.mockReturnValueOnce(stalled.promise);
-    else if (stage === "accessibility tree")
-      browser.ariaSnapshot.mockReturnValueOnce(stalled.promise);
-    else browser.send.mockReturnValueOnce(stalled.promise);
-    const failed = expect(
-      browser.snapshot({ timeoutMs: 100, signal: abort.controller.signal }),
-    ).rejects.toMatchObject({
-      tag: "PreviewAutomationTimeoutError",
-      message: expect.stringContaining(stage),
-      detail: { stage, timeoutMs: 100, pendingStages: expect.arrayContaining([diagnostic]) },
-    });
-    await vi.advanceTimersByTimeAsync(100);
-    await failed;
-    abort.expectClean();
-    if (stage === "Page.getLayoutMetrics")
-      expect(browser.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
-    const fresh = await browser.snapshot({ signal: abort.controller.signal });
-    expect(fresh).toMatchObject({ title: "Test page", screenshot: { data: PNG_HEADER } });
-    expect(String(fresh.accessibilityTree)).toContain("[ref=t3-");
-    abort.expectClean();
-    // The timed-out protocol response can reject after the replacement read finishes.
-    stalled.reject(new Error("Late browser response"));
-    await vi.advanceTimersByTimeAsync(0);
-    abort.expectClean();
-  });
+  ])(
+    "times out a stalled $stage stage and permits a fresh snapshot",
+    async ({ stage, diagnostic }) => {
+      const browser = makeBrowser({ nativeViewport: stage === "Page.getLayoutMetrics" });
+      const stalled = deferred<never>();
+      const abort = observeAbort();
+      if (stage === "snapshot metadata") browser.pageEvaluate.mockReturnValueOnce(stalled.promise);
+      else if (stage === "accessibility tree")
+        browser.ariaSnapshot.mockReturnValueOnce(stalled.promise);
+      else browser.send.mockReturnValueOnce(stalled.promise);
+      const failed = expect(
+        browser.snapshot({ timeoutMs: 100, signal: abort.controller.signal }),
+      ).rejects.toMatchObject({
+        tag: "PreviewAutomationTimeoutError",
+        message: expect.stringContaining(stage),
+        detail: { stage, timeoutMs: 100, pendingStages: expect.arrayContaining([diagnostic]) },
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      await failed;
+      abort.expectClean();
+      if (stage === "Page.getLayoutMetrics")
+        expect(browser.send).not.toHaveBeenCalledWith("Page.captureScreenshot", expect.anything());
+      const fresh = await browser.snapshot({ signal: abort.controller.signal });
+      expect(fresh).toMatchObject({
+        title: "Test page",
+        screenshot: { data: PNG_HEADER, width: 1280, height: 800 },
+      });
+      expect(String(fresh.accessibilityTree)).toContain("[ref=t3-");
+      abort.expectClean();
+      // The timed-out protocol response can reject after the replacement read finishes.
+      stalled.reject(new Error("Late browser response"));
+      await vi.advanceTimersByTimeAsync(0);
+      abort.expectClean();
+    },
+  );
 
   it.each(["before", "after"])("bounds stalled dotted values %s the tree", async (when) => {
     const browser = makeBrowser();
@@ -179,7 +194,11 @@ describe("bounded server browser reads", () => {
       browser.snapshot({ timeoutMs: 100, signal: abort.controller.signal }),
     ).rejects.toMatchObject({
       tag: "PreviewAutomationTimeoutError",
-      detail: { stage: `dotted values ${when} snapshot`, timeoutMs: 100, pendingStages: ["frames"] },
+      detail: {
+        stage: `dotted values ${when} snapshot`,
+        timeoutMs: 100,
+        pendingStages: ["frames"],
+      },
     });
     await vi.advanceTimersByTimeAsync(100);
     await failed;
@@ -241,19 +260,22 @@ describe("bounded server browser reads", () => {
     await failed;
     expect(vi.getTimerCount()).toBe(0);
     expect(await ServerBrowserPage.viewportSize(browser.page, browser.cdp)).toEqual(viewport);
-    expect(await ServerBrowserPage.captureViewport(browser.cdp, { format: "png" })).toBe(PNG_HEADER);
+    expect(await ServerBrowserPage.captureViewport(browser.cdp, { format: "png" })).toBe(
+      UNSCALED_PNG_HEADER,
+    );
     stalled.reject(new Error("Late viewport failure"));
     await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("bounds a standalone stalled screenshot and permits another capture", async () => {
+  it("bounds a standalone stalled capture and permits another capture", async () => {
     const browser = makeBrowser();
     const stalled = deferred<never>();
     const abort = observeAbort();
     browser.send.mockReturnValueOnce(stalled.promise);
     const options = {
-      format: "png",
+      format: "jpeg",
+      quality: 70,
       timeoutMs: 100,
       signal: abort.controller.signal,
     } as const;
@@ -266,7 +288,11 @@ describe("bounded server browser reads", () => {
     await vi.advanceTimersByTimeAsync(100);
     await failed;
     abort.expectClean();
-    expect(await ServerBrowserPage.captureViewport(browser.cdp, options)).toBe(PNG_HEADER);
+    expect(await ServerBrowserPage.captureViewport(browser.cdp, options)).toBe(UNSCALED_PNG_HEADER);
+    expect(browser.send.mock.calls).toEqual([
+      ["Page.captureScreenshot", { format: "jpeg", quality: 70 }],
+      ["Page.captureScreenshot", { format: "jpeg", quality: 70 }],
+    ]);
     abort.expectClean();
     stalled.reject(new Error("Late capture failure"));
     await vi.advanceTimersByTimeAsync(0);
@@ -302,23 +328,63 @@ describe("bounded server browser reads", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("shares the snapshot deadline with the screenshot after layout completes", async () => {
+  it("shares the native snapshot budget across layout and screenshot", async () => {
     const browser = makeBrowser({ nativeViewport: true });
     const metrics = deferred<typeof layout>();
     browser.send
       .mockReturnValueOnce(metrics.promise)
       .mockReturnValueOnce(new Promise<never>(() => {}));
     const failed = expect(browser.snapshot({ timeoutMs: 100 })).rejects.toMatchObject({
+      tag: "PreviewAutomationTimeoutError",
       detail: { stage: "Page.captureScreenshot", timeoutMs: 100, pendingStages: ["screenshot"] },
     });
     await vi.advanceTimersByTimeAsync(80);
     metrics.resolve(layout);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.send).toHaveBeenCalledWith("Page.captureScreenshot", { format: "png" });
+    await vi.advanceTimersByTimeAsync(19);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await failed;
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("shares the snapshot deadline with shrinking after the screenshot completes", async () => {
+    const browser = makeBrowser();
+    const screenshot = deferred<{ data: string }>();
+    browser.send
+      .mockReturnValueOnce(screenshot.promise)
+      .mockReturnValueOnce(new Promise<never>(() => {}));
+    const failed = expect(browser.snapshot({ timeoutMs: 100 })).rejects.toMatchObject({
+      detail: { stage: "Runtime.callFunctionOn", timeoutMs: 100, pendingStages: ["screenshot"] },
+    });
+    await vi.advanceTimersByTimeAsync(80);
+    screenshot.resolve({ data: UNSCALED_PNG_HEADER });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(browser.maskingSend).toHaveBeenCalledWith("Page.createIsolatedWorld", {
+      frameId: "main",
+      worldName: "t3-preview-screenshot",
+    });
+    expect(browser.send).toHaveBeenCalledWith(
+      "Runtime.callFunctionOn",
+      expect.objectContaining({
+        executionContextId: 2,
+        arguments: [
+          { value: UNSCALED_PNG_HEADER },
+          { value: "image/png" },
+          { value: 1280 },
+          { value: 800 },
+        ],
+        awaitPromise: true,
+        returnByValue: true,
+      }),
+    );
     await vi.advanceTimersByTimeAsync(20);
     await failed;
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("skips both capture stages when the snapshot does not include an image", async () => {
+  it("skips capture and shrinking when the snapshot does not include an image", async () => {
     const browser = makeBrowser();
     browser.send.mockReturnValue(new Promise<never>(() => {}));
     const result = await browser.snapshot({ includeImage: false });
@@ -339,18 +405,18 @@ describe("bounded server browser reads", () => {
     abort.expectClean();
   });
 
-  it("aborts every pending snapshot stage and never starts capture after delayed layout", async () => {
+  it("aborts a native snapshot and never starts capture after delayed layout", async () => {
     const browser = makeBrowser({ nativeViewport: true });
     const abort = observeAbort();
     const metrics = deferred<typeof layout>();
-    browser.pageEvaluate.mockReturnValueOnce(new Promise<never>(() => {}));
-    browser.ariaSnapshot.mockReturnValueOnce(new Promise<never>(() => {}));
     browser.send.mockReturnValueOnce(metrics.promise);
     const failed = expect(
       browser.snapshot({ signal: abort.controller.signal }),
     ).rejects.toMatchObject({ tag: "PreviewAutomationControlInterruptedError" });
     await vi.advanceTimersByTimeAsync(0);
     expect(browser.send).toHaveBeenCalledWith("Page.getLayoutMetrics");
+    expect(browser.pageEvaluate).not.toHaveBeenCalled();
+    expect(browser.ariaSnapshot).not.toHaveBeenCalled();
     abort.controller.abort();
     await failed;
     abort.expectClean();
@@ -478,6 +544,7 @@ describe("bounded server browser reads", () => {
     );
     await vi.advanceTimersByTimeAsync(timeoutMs - 1);
     expect(finished).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
     await vi.advanceTimersByTimeAsync(1);
     await failed;
     expect(vi.getTimerCount()).toBe(0);

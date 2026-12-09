@@ -1,0 +1,307 @@
+import { msg } from "gt-react";
+import { m } from "~/i18n/messages";
+import { parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import { readUnavailableThreadReference } from "../../lib/composerThreadReferences";
+import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
+import { AuthOrchestrationOperateScope, type PreviewAnnotationPayload } from "@t3tools/contracts";
+import type { ComposerSubmissionIntent } from "../../composer-logic";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type ComposerImageAttachment,
+  useComposerDraftStore,
+  type ComposerThreadTarget,
+} from "../../composerDraftStore";
+import { loadBalancingSendWarning, referencedThreadContexts } from "./composerSend.logic";
+import {
+  applyComposerQueueConstraint,
+  type ComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
+import { countPreparingComposerImages, holdComposerSend } from "./preparingComposerImages";
+import { readEnvironmentScope } from "../../state/session";
+import type { ComposerHandleRef } from "../../composerHandleContext";
+import type { ComposerSubmission } from "./composerSendTypes";
+import type { ComposerSendRuntime } from "./useComposerSendRuntime";
+import { sendComposerSideChat } from "./composerSendSideChat";
+import { submitComposerDraft } from "./composerSendDraft";
+
+const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
+
+function draftHasNonPromptContent(target: ComposerThreadTarget) {
+  const draft = useComposerDraftStore.getState().getComposerDraft(target);
+  return draft ? composerDraftHasUserContent({ ...draft, prompt: "" }) : false;
+}
+
+function notifyDirectAnnotationAttached(directAnnotation: ComposerSubmission["directAnnotation"]) {
+  if (!directAnnotation) return;
+  toastManager.add(
+    stackedThreadToast({
+      type: "info",
+      title: m(msg("Annotation attached to draft")),
+      description: m(
+        msg("Sending is unavailable right now. Finish the current action, then send."),
+      ),
+    }),
+  );
+}
+
+function handleUsageLimits(
+  runtime: ComposerSendRuntime,
+  promptAtSend: string,
+  directAnnotation: ComposerSubmission["directAnnotation"],
+) {
+  const { composerDraftTarget, usageLimitsKey, usageLimitsOffered, openUsageLimits } =
+    runtime.input;
+  const { setComposerDraftPrompt, clearVisiblePrompt } = runtime;
+  if (
+    usageLimitsOffered &&
+    usageLimitsKey !== null &&
+    !directAnnotation &&
+    !draftHasNonPromptContent(composerDraftTarget) &&
+    countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0 &&
+    isUsageLimitsCommand(promptAtSend)
+  ) {
+    if (openUsageLimits()) {
+      setComposerDraftPrompt(composerDraftTarget, "");
+      clearVisiblePrompt();
+    }
+    return true;
+  }
+  return false;
+}
+
+function sendIsBlocked(
+  runtime: ComposerSendRuntime,
+  dispatchMode: ComposerDispatchMode,
+  directAnnotation: ComposerSubmission["directAnnotation"],
+) {
+  const {
+    workspaceMissing,
+    environmentId,
+    routeThreadKey,
+    activeThread,
+    logicalProjectEnvironments,
+    feedbackUploadsInFlightRef,
+    queuedRunEdit,
+    isRevertingCheckpoint,
+    threadDetailLoading,
+    activeEnvironmentUnavailable,
+    isSendBusy,
+    sendQueuesBehindSetup,
+    needsLoadBalancing,
+    loadBalancing,
+    readPendingEnvironmentChange,
+  } = runtime.input;
+  const {
+    clientSettingsHydrated,
+    sendInFlightRef,
+    environmentUnavailableSendToastSlotRef,
+    readDraft,
+  } = runtime;
+  if (
+    !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+    !activeThread ||
+    // Saving a queued edit is fine; steering or restarting with it starts a turn.
+    (workspaceMissing &&
+      (!queuedRunEdit.isEditing || dispatchMode === "steer" || dispatchMode === "restart")) ||
+    isRevertingCheckpoint ||
+    !clientSettingsHydrated ||
+    threadDetailLoading ||
+    readPendingEnvironmentChange() !== null ||
+    feedbackUploadsInFlightRef.current.has(routeThreadKey)
+  ) {
+    notifyDirectAnnotationAttached(directAnnotation);
+    return true;
+  }
+  if ((isSendBusy && !sendQueuesBehindSetup) || sendInFlightRef.current) {
+    if (directAnnotation) {
+      notifyDirectAnnotationAttached(directAnnotation);
+    } else {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Still sending your previous message.")),
+          description: m(msg("Send again once it goes through or fails.")),
+        }),
+      );
+    }
+    return true;
+  }
+  if (needsLoadBalancing) {
+    const draft = readDraft();
+    toastManager.add({
+      type: "warning",
+      ...loadBalancingSendWarning({
+        pending: loadBalancing.pending,
+        hasReadableReferenceDestination:
+          !draft ||
+          logicalProjectEnvironments.some(
+            (candidate) =>
+              readUnavailableThreadReference(
+                draft.prompt,
+                referencedThreadContexts(draft),
+                candidate.environmentId,
+              ) === undefined,
+          ),
+      }),
+    });
+    return true;
+  }
+  if (activeEnvironmentUnavailable) {
+    const toastSlot = environmentUnavailableSendToastSlotRef.current;
+    environmentUnavailableSendToastSlotRef.current =
+      (toastSlot + 1) % ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE;
+    toastManager.add({
+      ...stackedThreadToast({
+        type: "warning",
+        title: m(msg("Not connected: message not sent")),
+        description: m(msg("Reconnecting to the environment. Try again once it is connected.")),
+      }),
+      id: `chat-send-environment-unavailable:${toastSlot}`,
+    });
+    return true;
+  }
+  return false;
+}
+
+export function createComposerSend(runtime: ComposerSendRuntime) {
+  const {
+    forceQueueFollowUps,
+    chatAnnotation,
+    environmentId,
+    activeThread,
+    composerRef,
+    composerDraftTarget,
+    promptRef,
+    queuedRunEdit,
+    activePendingUserInput,
+    onAdvanceActivePendingUserInput,
+    onSideChat,
+    sideChatDisabledReason,
+  } = runtime.input;
+  const { isCurrentRouteThread, readDraft } = runtime;
+  return async (
+    e?: { preventDefault: () => void },
+    rawDispatchMode: ComposerDispatchMode = "auto",
+    submissionIntent: ComposerSubmissionIntent = "foreground",
+    directAnnotation?: {
+      annotation: PreviewAnnotationPayload;
+      image: ComposerImageAttachment | null;
+    },
+    detachedOverride?: {
+      readonly prompt: string;
+      readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
+    },
+  ) => {
+    e?.preventDefault();
+    const dispatchMode = applyComposerQueueConstraint(rawDispatchMode, forceQueueFollowUps);
+    // What the user pressed send on; uploads below can take a while, and a redirect must not
+    // decline approvals for a draft that changed meanwhile.
+    let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    if (handleUsageLimits(runtime, promptAtSend, directAnnotation)) return;
+    // Read before any wait; the composer on screen may belong to another thread after it.
+    let sendCtx = detachedOverride
+      ? detachedOverride.sendContext
+      : composerRef.current?.getSendContext();
+    // `/side` beats an open question and a plan follow-up, which would send the text to main.
+    const sideChatCommand =
+      sendCtx && !directAnnotation && !queuedRunEdit.isEditing
+        ? parseSideChatCommand(promptAtSend)
+        : null;
+    const answeringQuestion =
+      Boolean(activePendingUserInput) && sendCtx?.answeringPendingUserInput !== false;
+    const startsSideChat =
+      onSideChat !== undefined && sideChatCommand !== null && sideChatDisabledReason === null;
+    // An answer responds to the open request rather than starting a turn, so the new-message
+    // guards below (loading, busy, provider) must not swallow it.
+    if (answeringQuestion && !startsSideChat && !directAnnotation) {
+      if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) && activeThread) {
+        onAdvanceActivePendingUserInput();
+      }
+      return;
+    }
+    if (sendIsBlocked(runtime, dispatchMode, directAnnotation) || !activeThread) return;
+    // Where side chats are unavailable, `/side` text can still be a literal answer.
+    if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: m(msg("Side chat not started")),
+          description: sideChatDisabledReason,
+        }),
+      );
+      return;
+    }
+    const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
+    if (heldForImages) {
+      if ((await heldForImages).status === "cancelled") return;
+      const draftAfterHold = readDraft();
+      if (!draftAfterHold) return;
+      // A dictation sent after leaving the thread carries its transcript outside the draft.
+      promptAtSend = detachedOverride ? detachedOverride.prompt : draftAfterHold.prompt;
+      if (sendCtx) {
+        sendCtx = {
+          ...sendCtx,
+          prompt: promptAtSend,
+          images: draftAfterHold.images,
+          files: draftAfterHold.files,
+          terminalContexts: draftAfterHold.terminalContexts,
+          previewAnnotations: draftAfterHold.previewAnnotations,
+          reviewComments: draftAfterHold.reviewComments,
+          threadContexts: draftAfterHold.threadContexts,
+          environmentContexts: draftAfterHold.environmentContexts,
+        };
+      }
+    }
+    if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
+      return sendComposerSideChat(
+        runtime,
+        activeThread,
+        sendCtx,
+        promptAtSend,
+        sideChatCommand.prompt,
+        onSideChat,
+      );
+    }
+    if (answeringQuestion) {
+      if (directAnnotation) {
+        notifyDirectAnnotationAttached(directAnnotation);
+        return;
+      }
+      onAdvanceActivePendingUserInput();
+      return;
+    }
+    if (!sendCtx) {
+      notifyDirectAnnotationAttached(directAnnotation);
+      return;
+    }
+    const submittedAnnotationPrompt = promptRef.current;
+    const annotationSubmission = chatAnnotation.interceptSubmission({
+      target: composerDraftTarget,
+      prompt: submittedAnnotationPrompt,
+      directAnnotation: directAnnotation !== undefined,
+      onDraftConsumed: () => {
+        if (!isCurrentRouteThread() || promptRef.current !== submittedAnnotationPrompt) return;
+        promptRef.current = "";
+        composerRef.current?.resetCursorState();
+      },
+    });
+    if (annotationSubmission) {
+      await annotationSubmission;
+      return;
+    }
+    if (!sendCtx.providerAvailable) {
+      notifyDirectAnnotationAttached(directAnnotation);
+      return;
+    }
+    return submitComposerDraft(runtime, {
+      activeThread,
+      sendCtx,
+      promptAtSend,
+      directAnnotation,
+      dispatchMode,
+      submissionIntent,
+    });
+  };
+}

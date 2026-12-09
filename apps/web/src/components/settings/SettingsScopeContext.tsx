@@ -72,8 +72,7 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const { environments: orderedEnvironments, isReady: environmentsReady } =
-    useEnvironments();
+  const { environments: orderedEnvironments, isReady: environmentsReady } = useEnvironments();
   const environmentById = new Map(
     orderedEnvironments.map((environment) => [environment.environmentId, environment]),
   );

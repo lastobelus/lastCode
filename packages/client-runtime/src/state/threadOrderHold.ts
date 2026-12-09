@@ -4,7 +4,7 @@ import { Atom, type AtomRegistry } from "effect/reactivity";
 
 import { deadlineStore, minuteTick } from "../clock.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
-import { getThreadListV2OrderedSection, nextSnoozeWakeAfter } from "./threadList.ts";
+import { getThreadListV2OrderedSection, nextSnoozeWakeAfter } from "./threadListV2.ts";
 import { reconcilePendingThreadOrder, type PendingThreadOrder } from "./threadOrder.ts";
 
 export interface PendingThreadOrderHold {
@@ -25,9 +25,10 @@ export function createPendingThreadOrderHold(input: {
   /** The environments whose server config is loaded, keyed by id. */
   readonly serverConfigsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, unknown>>;
   readonly queuedThreadKeysAtom?: Atom.Atom<ReadonlySet<string>>;
+  readonly orderedSection?: typeof getThreadListV2OrderedSection;
   readonly label: string;
 }) {
-  const { registry } = input;
+  const { registry, orderedSection = getThreadListV2OrderedSection } = input;
   const pendingThreadOrderAtom = Atom.make<PendingThreadOrder | null>(null).pipe(
     Atom.keepAlive,
     Atom.withLabel(input.label),
@@ -72,7 +73,7 @@ export function createPendingThreadOrderHold(input: {
       const loaded = new Set(registry.get(input.serverConfigsAtom).keys());
       const threads = registry.get(input.threadsAtom);
       const nowMs = Date.now();
-      const ordered = getThreadListV2OrderedSection({
+      const ordered = orderedSection({
         threads,
         section: current.section,
         now: new Date(nowMs).toISOString(),

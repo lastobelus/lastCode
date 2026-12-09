@@ -18,10 +18,63 @@ export const ServerProviderUsageWindow = Schema.Struct({
   modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   providerIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   usedPercent: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  /** Observation time when this window and the account snapshot were read separately. */
+  observedAt: Schema.optional(IsoDateTime),
   resetsAt: Schema.optional(IsoDateTime),
   windowDurationMins: Schema.optional(NonNegativeInt),
+  notStarted: Schema.optional(Schema.Literal(true)),
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
+
+export const UsageWindowReading = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: ServerProviderUsageWindow.fields.kind,
+  state: Schema.Literals(["fresh", "stale"]),
+  usedPercent: ServerProviderUsageWindow.fields.usedPercent,
+  resetsAt: Schema.NullOr(IsoDateTime),
+  checkedAt: IsoDateTime,
+  durationMins: Schema.optional(NonNegativeInt),
+  notStarted: Schema.optional(Schema.Literal(true)),
+  modelIds: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+});
+export type UsageWindowReading = typeof UsageWindowReading.Type;
+
+export const UsageAccountReading = Schema.Struct({
+  state: Schema.Literals(["fresh", "stale", "missing", "unavailable"]),
+  windows: Schema.Array(UsageWindowReading),
+});
+export type UsageAccountReading = typeof UsageAccountReading.Type;
+
+export const UsageCheckInput = Schema.Struct({
+  instanceId: Schema.optional(ProviderInstanceId),
+  model: Schema.optional(TrimmedNonEmptyString),
+  minimumRemainingPercent: Schema.Number.pipe(
+    Schema.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(100)),
+  ).annotate({ description: "Minimum percentage that must remain in every applicable window." }),
+});
+export type UsageCheckInput = typeof UsageCheckInput.Type;
+
+export const UsageCheckResult = Schema.Struct({
+  answer: Schema.Literals(["yes", "no", "unknown"]),
+  reason: Schema.optional(
+    Schema.Literals([
+      "targetNotFound",
+      "ambiguousTarget",
+      "modelRequired",
+      "unavailable",
+      "probeFailed",
+      "noCurrentReading",
+    ]),
+  ),
+  instanceId: Schema.NullOr(ProviderInstanceId),
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  window: Schema.NullOr(UsageWindowReading),
+  resetsAt: Schema.NullOr(IsoDateTime),
+  boundUsedPercent: Schema.NullOr(ServerProviderUsageWindow.fields.usedPercent),
+  checkedAt: Schema.NullOr(IsoDateTime),
+  nextFetchAt: Schema.NullOr(IsoDateTime),
+});
+export type UsageCheckResult = typeof UsageCheckResult.Type;
 
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({
@@ -46,9 +99,13 @@ export type ServerProviderResetCredits = typeof ServerProviderResetCredits.Type;
 /** Clear bars for unavailable accounts; retain last good bars after a failed probe. */
 export const ServerProviderUsageLimits = Schema.Struct({
   checkedAt: IsoDateTime,
+  /** The full reading still defines the window set after a newer partial update. */
+  lastFullCheckedAt: Schema.optional(IsoDateTime),
   windows: ForwardCompatibleArray(ServerProviderUsageWindow),
   /** A $0 monthly spend cap has no percentage, so it cannot be a window. */
   zeroSpendCap: Schema.optional(Schema.Boolean),
+  accountKey: Schema.optional(TrimmedNonEmptyString),
+  lastProbeFailedAt: Schema.optional(IsoDateTime),
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   externalUsage: Schema.optional(
