@@ -36,8 +36,8 @@ const state = vi.hoisted(() => ({
       rootThreadId: ThreadId;
       sideChat?: boolean;
     };
-    session: { status: "ready" | "stopped" } | null;
-    latestTurn: null;
+    runtime: { status: "idle" } | null;
+    latestRun: null;
   }[],
   familyThreads: [] as {
     id: ThreadId;
@@ -141,6 +141,7 @@ vi.mock("../state/vcs", () => ({
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentSupportsWorktreeCleanup: () => false,
   readThreadShell: (ref: ScopedThreadRef) =>
     state.threads.find(
       (thread) => thread.environmentId === ref.environmentId && thread.id === ref.threadId,
@@ -178,6 +179,7 @@ vi.mock("../uiStateStore", () => ({
     }),
 }));
 vi.mock("../lib/archivedThreadsState", () => ({
+  loadArchivedThreadsForEnvironment: async () => [],
   refreshArchivedThreadsForEnvironment: () => state.localEffects.push("refresh-archive"),
 }));
 vi.mock("../lib/composerDraftUploads", () => ({
@@ -186,6 +188,9 @@ vi.mock("../lib/composerDraftUploads", () => ({
 }));
 vi.mock("../localApi", () => ({
   readLocalApi: () => ({ dialogs: { confirm: state.confirm } }),
+}));
+vi.mock("../components/ThreadArchiveDialog", () => ({
+  requestThreadArchiveDialog: vi.fn(async () => null),
 }));
 vi.mock("../threadRoutes", () => ({
   resolveThreadRouteRef: () => null,
@@ -298,8 +303,8 @@ beforeEach(() => {
       title: "Thread",
       worktreePath: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: target.threadId },
-      session: null,
-      latestTurn: null,
+      runtime: null,
+      latestRun: null,
     },
   ];
   state.requests = [];
@@ -404,6 +409,7 @@ describe("thread action permissions", () => {
     async ({ sessionLookupFails }) => {
       state.scopes.get(secondary)!.add(AuthOrchestrationOperateScope);
       state.threads[0]!.worktreePath = "/worktrees/thread";
+      state.threads[0]!.runtime = { status: "idle" };
       state.sessionLookupFails = sessionLookupFails;
       seedThreadPanelState(target);
       expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
@@ -427,6 +433,7 @@ describe("thread action permissions", () => {
       .add(AuthOrchestrationOperateScope)
       .add(AuthSourceControlWriteScope);
     state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.threads[0]!.runtime = { status: "idle" };
     for (const child of children) {
       state.threads.push({
         ...state.threads[0]!,
@@ -504,5 +511,27 @@ describe("thread action permissions", () => {
   it("keeps the worktree when a regular fork child shares it", async () => {
     seedWorktreeThread([{ id: ThreadId.make("fork"), relationship: "fork" }]);
     await expectWorktreeDelete("kept");
+  });
+
+  it("does not request worktree removal after its grant is revoked during delete", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.threads[0]!.runtime = { status: "idle" };
+    state.afterRequest = (action) => {
+      if (action === "delete") state.scopes.get(secondary)!.delete(AuthSourceControlWriteScope);
+    };
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const result = await useThreadActions().deleteThread(target);
+      expect(result._tag).toBe("Success");
+      expect(state.requests.map((request) => request.action)).toEqual(["stopSession", "delete"]);
+      expect(state.toasts).toContain("Failed to delete worktree");
+      expect(state.localEffects).toContain("clear-terminal-ui");
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 });
