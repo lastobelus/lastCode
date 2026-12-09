@@ -273,13 +273,14 @@ const PRELOAD_EXPECTED_EXPORTS = [
 
 const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
 const CANDIDATE_FLAGS = ["--candidate", ...CANDIDATE_COMMIT_FLAGS];
+const VALUE_FLAGS = ["--checkpoint", ...CANDIDATE_FLAGS];
 
 function resolveCheckpointCandidate(
   values: ReadonlyMap<string, string>,
   mode: LocalCiMode,
   checkpointTag: string | undefined,
 ): CheckpointCiCandidate | undefined {
-  if (values.size === 0) return undefined;
+  if (!CANDIDATE_FLAGS.some((flag) => values.has(flag))) return undefined;
   if (mode !== "full" || checkpointTag) {
     throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
   }
@@ -311,8 +312,7 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
     ["--pre-push", "prePush"],
     ["--require-local", "requireLocal"],
   ]);
-  let checkpointTag: string | undefined;
-  const candidateValues = new Map<string, string>();
+  const values = new Map<string, string>();
 
   // Value options consume the next token even when it looks like a flag. Scan errors
   // take precedence over the final mode restrictions, whose order is intentional.
@@ -328,11 +328,10 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
         mode = "quick";
         continue;
     }
-    if (arg === "--checkpoint" || CANDIDATE_FLAGS.includes(arg!)) {
+    if (VALUE_FLAGS.includes(arg!)) {
       const value = argv[index + 1];
       if (!value) throw new Error(`Missing value for ${arg}.`);
-      if (arg === "--checkpoint") checkpointTag = value;
-      else candidateValues.set(arg!, value);
+      values.set(arg!, value);
       index += 1;
       continue;
     }
@@ -349,7 +348,8 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
     throw new Error("--require-local is only supported with --quick.");
   }
 
-  const candidate = resolveCheckpointCandidate(candidateValues, mode, checkpointTag);
+  const checkpointTag = values.get("--checkpoint");
+  const candidate = resolveCheckpointCandidate(values, mode, checkpointTag);
   return {
     mode,
     dryRun,
