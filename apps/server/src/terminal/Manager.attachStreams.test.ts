@@ -499,6 +499,12 @@ const expectReplayAfterEvictionAndClear = Effect.fnUntraced(function* (
   expect(afterClear.sessionGeneration).not.toBe(sessionGeneration);
 });
 
+const expectPtyUntouched = (process: FakePtyProcess) => {
+  expect(process.resizeCalls).toEqual([]);
+  expect(process.writes).toEqual([]);
+  expect(process.killSignals).toEqual([]);
+};
+
 terminalManagerTests("TerminalManager observer snapshots", (it) => {
   it.effect(
     "keeps a title update hidden when the history limit cuts through the previous title",
@@ -581,9 +587,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
       expect(ptyAdapter.spawnInputs[0]?.env.OBSERVER_TEST).toBe("original");
-      expect(process.resizeCalls).toEqual([]);
-      expect(process.writes).toEqual([]);
-      expect(process.killSignals).toEqual([]);
+      expectPtyUntouched(process);
     }),
   );
 
@@ -617,9 +621,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
         { type: "snapshot", snapshot: { status: "exited", exitCode: 7, pid: null } },
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
-      expect(process.resizeCalls).toEqual([]);
-      expect(process.writes).toEqual([]);
-      expect(process.killSignals).toEqual([]);
+      expectPtyUntouched(process);
       expect(missingEvents).toEqual([]);
     }),
   );
