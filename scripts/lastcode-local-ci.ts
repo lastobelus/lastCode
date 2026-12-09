@@ -525,29 +525,36 @@ function readViteTaskRows(listing: string) {
   return rows;
 }
 
+function parseWorkspaceCiTask(specifier: string, command: string): WorkspaceCiTask | undefined {
+  const separator = specifier.indexOf("#");
+  if (separator < 0) {
+    const expectedWrapper = ROOT_CI_WRAPPERS.get(specifier);
+    if (expectedWrapper !== undefined && command !== expectedWrapper) {
+      throw new Error(
+        `Full CI found an unsupported root ${specifier} task; collect it explicitly.`,
+      );
+    }
+    return undefined;
+  }
+
+  const taskName = specifier.slice(separator + 1);
+  const task = REQUIRED_WORKSPACE_TASKS.find((name) => name === taskName);
+  if (task === undefined) return undefined;
+  return { packageName: specifier.slice(0, separator), task };
+}
+
 export function parseViteTaskListing(
   listing: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
 ): WorkspaceCiTask[] {
   const tasks = new Map<string, WorkspaceCiTask>();
   for (const { specifier, command } of readViteTaskRows(listing)) {
-    const separator = specifier.indexOf("#");
-    if (separator < 0) {
-      const expectedWrapper = ROOT_CI_WRAPPERS.get(specifier);
-      if (expectedWrapper !== undefined && command !== expectedWrapper) {
-        throw new Error(
-          `Full CI found an unsupported root ${specifier} task; collect it explicitly.`,
-        );
-      }
-      continue;
-    }
-    const packageName = specifier.slice(0, separator);
-    const task = specifier.slice(separator + 1);
-    if (task !== "typecheck" && task !== "test") continue;
-    if (!workspaceNames.has(packageName) || tasks.has(specifier)) {
+    const task = parseWorkspaceCiTask(specifier, command);
+    if (!task) continue;
+    if (!workspaceNames.has(task.packageName) || tasks.has(specifier)) {
       throw new Error(`Full CI found an unknown or duplicate Vite+ task: ${specifier}.`);
     }
-    tasks.set(specifier, { packageName, task });
+    tasks.set(specifier, task);
   }
   assertWorkspaceTaskCoverage(tasks, workspaceNames);
   return [...tasks.values()];
