@@ -1154,13 +1154,14 @@ function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage)
   return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
 }
 
-function negotiatedCapabilities(
-  base: OrchestrationV2ProviderCapabilities,
-  started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
-  modelOptionArrivesLate: boolean,
-  forksFromTurn: boolean,
-  steersWithPrompt: boolean,
-): OrchestrationV2ProviderCapabilities {
+function negotiatedCapabilities(input: {
+  readonly base: OrchestrationV2ProviderCapabilities;
+  readonly started: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly modelOptionArrivesLate: boolean;
+  readonly forksFromTurn: boolean;
+  readonly steersWithPrompt: boolean;
+}): OrchestrationV2ProviderCapabilities {
+  const { base, started, modelOptionArrivesLate, forksFromTurn, steersWithPrompt } = input;
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
   const setup = started.sessionSetupResult;
@@ -10008,13 +10009,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
-        const capabilities = negotiatedCapabilities(
-          yield* readCapabilities,
+        const capabilities = negotiatedCapabilities({
+          base: yield* readCapabilities,
           started,
-          flavor.modelOptionArrivesLate === true,
-          flavor.forkFromTurn?.supported(started.initializeResult) === true,
+          modelOptionArrivesLate: flavor.modelOptionArrivesLate === true,
+          forksFromTurn: flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
-        );
+        });
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
