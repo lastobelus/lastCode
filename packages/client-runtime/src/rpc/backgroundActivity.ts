@@ -12,15 +12,22 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import {
+  currentSession,
   EnvironmentRpcSubscriptionObserver,
   type EnvironmentRpcSubscriptionObservation,
   request,
+  requestInSession,
 } from "./client.ts";
+import {
+  makeOwnerActivityCollection,
+  OWNER_ACTIVITY_REPORT_INTERVAL_MS,
+} from "./ownerActivityCollection.ts";
 
 const REPORT_INTERVAL_MS = 75_000;
 // Best-effort dedupe hint; capped tightly so stalled lookups cannot push renewals past 120s.
@@ -35,6 +42,7 @@ const LEASE_TTL_MS = 120_000;
 // + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
+const encodeReportFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 interface ReportStateKey {
   readonly entry: unknown;
@@ -132,6 +140,8 @@ export function makeBackgroundActivity<R>(options: {
   readonly clientKind: ClientActivityReportInput["clientKind"];
   readonly clientId: Effect.Effect<string, never, R>;
   readonly appState: AppStateSource;
+  readonly instanceId?: string;
+  readonly onInteraction?: (listener: () => void) => () => void;
 }) {
   interface RetainedScope {
     readonly environmentId: EnvironmentId;
@@ -224,6 +234,13 @@ export function makeBackgroundActivity<R>(options: {
       const pendingRetryByEnvironment = new Map<EnvironmentId, PendingRetry>();
       const stateWatchers = new Map<EnvironmentId, Fiber.Fiber<void, never>>();
       let appState = options.appState.current();
+      const clock = yield* Clock.Clock;
+      const collection = makeOwnerActivityCollection();
+      let interactionSequence = 0;
+      let lastInteractionAtMs: number | undefined;
+      let closedForegroundIntervals = 0;
+      const instanceId = options.instanceId;
+      const acknowledgedIntervals = new Map<EnvironmentId, { generation: number; count: number }>();
       let lifecycleVersion = 0;
       let nextAttemptSeq = 0;
       let disposed = false;
@@ -399,7 +416,7 @@ export function makeBackgroundActivity<R>(options: {
           environmentId: EnvironmentId,
           entry: unknown,
           clientId: string,
-          reportOptions?: { readonly isRetry?: boolean },
+          reportOptions?: { readonly isRetry?: boolean; readonly renewOwner?: boolean },
         ): Effect.fn.Return<void> {
           const isRetry = reportOptions?.isRetry === true;
           const existingLookup = lookupInFlightByEnvironment.get(environmentId);
@@ -466,7 +483,12 @@ export function makeBackgroundActivity<R>(options: {
               ttlMs: LEASE_TTL_MS,
               observedAt: DateTime.makeUnsafe(observedAtMs),
             };
-            const fingerprint = reportFingerprint(payload);
+            const fingerprint = yield* encodeReportFingerprint([
+              reportFingerprint(payload),
+              collection.isEnrolled(environmentId)
+                ? [interactionSequence, closedForegroundIntervals]
+                : null,
+            ]);
             const previous = lastSentByEnvironment.get(environmentId);
             const unchanged =
               previous !== undefined &&
@@ -476,6 +498,7 @@ export function makeBackgroundActivity<R>(options: {
               previous.reassertEpoch === attemptReassertEpoch &&
               previous.fingerprint === fingerprint;
             if (
+              !reportOptions?.renewOwner &&
               unchanged &&
               (!foreground ||
                 (observedAtNanos >= previous.sentAtNanos &&
@@ -509,7 +532,58 @@ export function makeBackgroundActivity<R>(options: {
             lastSentByEnvironment.delete(environmentId);
             inFlightByEnvironment.set(environmentId, attempt);
             yield* Effect.suspend(() =>
-              registry.run(environmentId, request(WS_METHODS.serverReportClientActivity, payload)),
+              registry.run(
+                environmentId,
+                instanceId === undefined
+                  ? request(WS_METHODS.serverReportClientActivity, payload)
+                  : Effect.gen(function* () {
+                      const session = yield* currentSession();
+                      const marker = yield* collection.marker(
+                        environmentId,
+                        session,
+                        requestInSession(session, WS_METHODS.serverGetOwnerActivityCollection, {}),
+                        () => interactionSequence,
+                      );
+                      const count = closedForegroundIntervals;
+                      const prior = acknowledgedIntervals.get(environmentId);
+                      if (marker && prior?.generation !== marker.generation) {
+                        acknowledgedIntervals.set(environmentId, {
+                          generation: marker.generation,
+                          count,
+                        });
+                      }
+                      const unreportedGap =
+                        !payload.visible &&
+                        prior !== undefined &&
+                        prior.generation === marker?.generation &&
+                        prior.count < count;
+                      yield* requestInSession(session, WS_METHODS.serverReportClientActivity, {
+                        ...payload,
+                        ...(marker
+                          ? {
+                              // Some native input, including terminal keystrokes, bypasses the listener.
+                              ownerActivity: {
+                                instanceId,
+                                ...marker,
+                                coverageUnknown: true,
+                                ...(unreportedGap ? { coverageUnknownWhileHidden: true } : {}),
+                              },
+                            }
+                          : {}),
+                      });
+                      const latest = acknowledgedIntervals.get(environmentId);
+                      if (
+                        marker &&
+                        latest?.generation === marker.generation &&
+                        latest.count < count
+                      ) {
+                        acknowledgedIntervals.set(environmentId, {
+                          generation: marker.generation,
+                          count,
+                        });
+                      }
+                    }),
+              ),
             ).pipe(
               // Not `ignore`: tearing down an environment mid-request interrupts its report,
               // and an interrupt leaking out here would end the reporting loop for good.
@@ -582,7 +656,7 @@ export function makeBackgroundActivity<R>(options: {
         },
       );
 
-      const report = Effect.gen(function* () {
+      const report = Effect.fn("client.backgroundActivity.report")(function* (ownerOnly = false) {
         const entries = yield* SubscriptionRef.get(registry.entries);
         const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
         const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
@@ -590,19 +664,35 @@ export function makeBackgroundActivity<R>(options: {
         if (enabledEntries.length === 0) return;
         const clientId = yield* getClientId;
         for (const [environmentId, entry] of enabledEntries) {
-          yield* forkEnvironmentReport(environmentId, entry, clientId);
+          if (!ownerOnly || collection.isEnrolled(environmentId)) {
+            yield* forkEnvironmentReport(environmentId, entry, clientId, {
+              renewOwner: ownerOnly,
+            });
+          }
         }
-      }).pipe(Effect.withSpan("client.backgroundActivity.report"));
+      });
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           const removeScopeListener = onRetainedScopesChange(scheduleCurrentStateReport);
+          const removeInteractionListener = options.onInteraction?.(() => {
+            if (!isForeground(appState)) return;
+            const now = clock.currentTimeMillisUnsafe();
+            const wasIdle =
+              lastInteractionAtMs === undefined ||
+              now < lastInteractionAtMs ||
+              now - lastInteractionAtMs > 45_000;
+            lastInteractionAtMs = now;
+            interactionSequence += 1;
+            if (wasIdle) requestReport();
+          });
           const removeAppStateListener = options.appState.onChange((nextState) => {
             const changed = isForeground(appState) !== isForeground(nextState);
             appState = nextState;
             if (!changed) return;
             lifecycleVersion += 1;
             if (!isForeground(nextState)) {
+              closedForegroundIntervals += 1;
               cancelAllPendingRetries();
             }
             scheduleCurrentStateReport();
@@ -614,6 +704,7 @@ export function makeBackgroundActivity<R>(options: {
               cancelPendingLookup(environmentId);
             }
             removeScopeListener();
+            removeInteractionListener?.();
             removeAppStateListener();
           };
         }),
@@ -628,16 +719,23 @@ export function makeBackgroundActivity<R>(options: {
       );
       yield* Stream.fromQueue(reportRequests).pipe(
         Stream.debounce("250 millis"),
-        Stream.runForEach(() => (isForeground(appState) ? report : Effect.void)),
+        Stream.runForEach(() => (isForeground(appState) ? report() : Effect.void)),
         Effect.forkScoped,
       );
       yield* Stream.fromQueue(backgroundReports).pipe(
-        Stream.runForEach(() => (!isForeground(appState) ? report : Effect.void)),
+        Stream.runForEach(() => (!isForeground(appState) ? report() : Effect.void)),
         Effect.forkScoped,
       );
       yield* Effect.sync(() => {
         if (isForeground(appState)) requestReport();
       }).pipe(Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)), Effect.forkScoped);
+      if (instanceId !== undefined) {
+        yield* Effect.sleep(OWNER_ACTIVITY_REPORT_INTERVAL_MS).pipe(
+          Effect.andThen(() => (isForeground(appState) ? report(true) : Effect.void)),
+          Effect.forever,
+          Effect.forkScoped,
+        );
+      }
     }),
   );
 

@@ -1,5 +1,11 @@
 // @effect-diagnostics globalTimers:off globalDate:off - The tracker runs in atom subscriptions, outside an Effect runtime.
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadAnnotation,
+  ThreadId,
+} from "@t3tools/contracts";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -24,6 +30,7 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly annotation?: ThreadAnnotation | null | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -291,6 +298,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
         if (
           retryPending ||
           hasUnseenCompletion ||
+          isThreadAnnotationRevealUnseen(shell.annotation, shell.lastVisitedAt) ||
           hasUnseenWake ||
           elapsed >= VISIT_DISPATCH_THROTTLE_MS
         ) {

@@ -208,12 +208,12 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
         title: awaitingApproval
           ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is waiting to approve this device`
           : environmentReconnecting
-            ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-            : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+            ? gt`Reconnecting to ${{ environment: activeEnvironmentUnavailableState.label }}…`
+            : gt`Can't connect to ${{ environment: activeEnvironmentUnavailableState.label }}`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+          <ConnectionDiagnosisHeadline environment={activeEnvironment} showNextStep />
         ) : undefined,
         actions: (
           <>
@@ -230,6 +230,13 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
                 {environmentReconnecting ? gt`Retry now` : gt`Reconnect`}
               </Button>
             ) : null}
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void navigate({ to: "/settings/connections" })}
+            >
+              <T>Open Environments</T>
+            </Button>
             {disconnectAction}
           </>
         ),

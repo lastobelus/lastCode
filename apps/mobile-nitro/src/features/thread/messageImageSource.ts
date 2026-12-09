@@ -1,6 +1,6 @@
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import type { AssetResource, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { classifyMarkdownImageSource } from "@t3tools/shared/markdownImages";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,

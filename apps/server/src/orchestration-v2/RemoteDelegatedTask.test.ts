@@ -10,6 +10,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -233,8 +234,273 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         type: "thread.archive",
         commandId: CommandId.make("command:archive:records"),
         threadId: parent.threadId,
+        childDisposition: "stop_and_archive",
+      });
+      // This records-only fixture has no worker to complete the accepted archive.
+      yield* orchestrator.dispatch({
+        type: "thread.archive.complete",
+        commandId: CommandId.make("command:archive-complete:records"),
+        threadId: parent.threadId,
+        requestId: CommandId.make("command:archive:records"),
       });
       assert.isNotNull((yield* orchestrator.getThreadShell(parent.threadId))?.archivedAt);
+    }),
+  );
+
+  it.effect.each(["local", "remote"] as const)(
+    "reports a remote approval once, clears it, and preserves the running task (%s)",
+    (parentKind) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const parent = yield* seedLiveParent(`approval-${parentKind}`);
+        const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+        const enclosingDelegation = {
+          delegationId: "delegation:outer",
+          parentEnvironmentId: EnvironmentId.make("environment:outer"),
+          parentThreadId: ThreadId.make("thread:outer"),
+          sourceTaskId: NodeId.make("task:outer"),
+        };
+        if (parentKind === "remote") {
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const now = yield* DateTime.now;
+          yield* projections.apply({
+            id: EventId.make("approval:outer-thread"),
+            type: "thread.metadata-updated",
+            threadId: parent.threadId,
+            occurredAt: now,
+            payload: {
+              ...projection.thread,
+              linkOrigin: { sessionId: "outer-link", label: "Workstation", access: "full-access" },
+              remoteDelegations: [
+                { ...enclosingDelegation, linkSessionId: "outer-link", stage: "active" },
+              ],
+            },
+          });
+          yield* projections.apply({
+            id: EventId.make("approval:outer-run"),
+            type: "run.updated",
+            threadId: parent.threadId,
+            occurredAt: now,
+            payload: { ...projection.runs[0]!, remoteDelegation: enclosingDelegation },
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.request",
+          commandId: CommandId.make(`command:delegate:approval:${parentKind}`),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task: "Run a check.",
+          driver,
+          modelSelection,
+          remoteChild,
+        });
+        const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+        const pendingApproval = {
+          requestId: RuntimeRequestId.make("request:remote-approval"),
+          kind: "command" as const,
+          runId: RunId.make("run:remote"),
+        };
+        for (const attempt of [1, 2]) {
+          yield* orchestrator.dispatch({
+            type: "delegated_task.remote.interaction",
+            commandId: CommandId.make(`command:approval:${parentKind}:${attempt}`),
+            parentThreadId: parent.threadId,
+            taskId: task.id,
+            interaction: { pendingApproval, hasPendingQuestion: false },
+          });
+        }
+        const blocked = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.deepEqual(
+          blocked.subagents[0]?.remoteChild?.interaction?.pendingApproval,
+          pendingApproval,
+        );
+        assert.equal(blocked.subagents[0]?.result, null);
+        assert.equal(blocked.subagents[0]?.status, "waiting");
+        assert.equal(
+          blocked.messages.filter((message) => message.text.includes("waiting for approval"))
+            .length,
+          1,
+        );
+        const notice = blocked.runs.find((run) =>
+          run.userMessageId.startsWith(`remote-interaction:${task.id}:`),
+        )!;
+        assert.equal(notice.status, "queued");
+        assert.deepEqual(
+          notice.remoteDelegation,
+          parentKind === "remote" ? enclosingDelegation : undefined,
+        );
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.interaction",
+          commandId: CommandId.make(`command:approval:question:${parentKind}`),
+          parentThreadId: parent.threadId,
+          taskId: task.id,
+          interaction: {
+            pendingApproval,
+            hasPendingQuestion: true,
+            pendingQuestionIds: [RuntimeRequestId.make("question:with-approval")],
+          },
+        });
+        const changed = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.equal(
+          changed.messages.filter((message) => message.text.includes("waiting for approval"))
+            .length,
+          2,
+        );
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.interaction",
+          commandId: CommandId.make(`command:approval:clear:${parentKind}`),
+          parentThreadId: parent.threadId,
+          taskId: task.id,
+          interaction: { pendingApproval: null, hasPendingQuestion: false },
+        });
+        const cleared = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.equal(cleared.subagents[0]?.remoteChild?.interaction?.pendingApproval, null);
+        assert.equal(cleared.subagents[0]?.result, null);
+        assert.equal(cleared.subagents[0]?.status, "running");
+        assert.equal(cleared.messages.length, changed.messages.length);
+        assert.equal(cleared.runs.find((run) => run.id === notice.id)?.status, "cancelled");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.interaction",
+          commandId: CommandId.make(`command:approval:another:${parentKind}`),
+          parentThreadId: parent.threadId,
+          taskId: task.id,
+          interaction: {
+            pendingApproval: { ...pendingApproval, requestId: RuntimeRequestId.make("another") },
+            hasPendingQuestion: false,
+          },
+        });
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.complete",
+          commandId: CommandId.make(`command:approval:finished:${parentKind}`),
+          parentThreadId: parent.threadId,
+          taskId: task.id,
+          status: "completed",
+          result: "Finished.",
+        });
+        const finished = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.isTrue(
+          finished.runs
+            .filter((run) => run.userMessageId.startsWith(`remote-interaction:${task.id}:`))
+            .every((run) => run.status === "cancelled"),
+        );
+      }),
+  );
+
+  it.effect("keeps a newer stop recoverable after an older acknowledgement", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = yield* seedLiveParent("stop-generation");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:stop-generation"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run a check.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+      });
+      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+      const openFor = projections.getOpenRemoteDelegatedTasks.pipe(
+        Effect.map((open) => open.filter((entry) => entry.parentThreadId === parent.threadId)),
+      );
+      const complete = {
+        type: "delegated_task.remote.complete" as const,
+        parentThreadId: parent.threadId,
+        taskId: task.id,
+        status: "completed" as const,
+        result: "Original result.",
+      };
+      yield* orchestrator.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:result:stop-generation"),
+        stoppedThere: "ran-out",
+      });
+      for (const count of [1, 2]) {
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.stop",
+          parentThreadId: parent.threadId,
+          taskId: task.id,
+          commandId: CommandId.make(`command:stop-generation:${count}`),
+        });
+      }
+      // Reports from before generation tracking cannot clear a later numbered Stop either.
+      for (const stopCount of [undefined, 1]) {
+        const rejected = yield* orchestrator
+          .dispatch({
+            ...complete,
+            commandId: CommandId.make(`command:stale-stop:${stopCount}`),
+            stoppedThere: "stopped",
+            ...(stopCount === undefined ? {} : { stopCount }),
+          })
+          .pipe(Effect.flip);
+        assert.equal(rejected._tag, "OrchestratorDispatchError");
+        assert.deepEqual(yield* openFor, [{ parentThreadId: parent.threadId, taskId: task.id }]);
+      }
+      yield* orchestrator.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:current-stop:2"),
+        stoppedThere: "stopped",
+        stopCount: 2,
+      });
+      const settled = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+      assert.equal(settled.result, "Original result.");
+      assert.equal(settled.status, "completed");
+      assert.equal(settled.remoteChild?.stoppedThere, true);
+      assert.deepEqual(yield* openFor, []);
+    }),
+  );
+
+  it.effect("owes a stop there for a Stop here that loses the race to its result", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const parent = yield* seedLiveParent("stop-after-result");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:stop-after-result"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run a check.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+      });
+      const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+      const complete = {
+        type: "delegated_task.remote.complete" as const,
+        parentThreadId: parent.threadId,
+        taskId: task.id,
+      };
+      yield* orchestrator.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:result:stop-after-result"),
+        status: "completed",
+        result: "Done there.",
+        stoppedThere: "ran-out",
+      });
+      // The parent's Stop read the task before its result landed.
+      yield* orchestrator.dispatch({
+        ...complete,
+        commandId: CommandId.make("command:parent-stop:stop-after-result"),
+        status: "interrupted",
+        result: "Stopped with its parent.",
+      });
+
+      const stopped = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+      assert.equal(stopped.status, "completed");
+      assert.equal(stopped.result, "Done there.");
+      assert.equal(stopped.remoteChild?.stoppedThere, false);
+      assert.equal(stopped.remoteChild?.stopCount, 1);
+      const open = yield* projections.getOpenRemoteDelegatedTasks;
+      assert.deepEqual(
+        open.filter((entry) => entry.parentThreadId === parent.threadId),
+        [{ parentThreadId: parent.threadId, taskId: task.id }],
+      );
     }),
   );
 

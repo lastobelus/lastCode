@@ -4,11 +4,20 @@ import {
   groupRowsEqual,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import { msg, plural, part as gtPart } from "gt-react-native";
+import type { MenuAction } from "@react-native-menu/menu";
+import { threadRecoveryStatusLabel } from "@t3tools/client-runtime/state/thread-recovery";
+import {
+  getArchiveRecoveryRows,
+  presentThreadArchive,
+} from "@t3tools/client-runtime/state/thread-archive";
+import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import {
   canSnooze,
   effectiveSnoozed,
   hasQueuedTurnStart,
+  hasUnseenRunFailure,
   pickSnoozePreset,
   QUEUED_TURN_START_GRACE_MS,
   resolveSnoozePresets,
@@ -17,13 +26,21 @@ import {
   type SnoozePreset,
 } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
+import {
+  resolveThreadProviderStack,
+  threadShellIsCleanupRecovery,
+  threadShellIsVisible,
+} from "@t3tools/client-runtime/state/models";
 import {
   filterSearchableThreads,
   threadSearchMatchKey,
 } from "@t3tools/client-runtime/state/thread-search";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
-import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  createInboxReturnTracker,
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "@t3tools/client-runtime/state/thread-inbox";
 import {
   buildProjectFolderSections,
   createMemoizedSettledThreadSorter,
@@ -44,7 +61,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
-  resolveThreadListRowStatus,
+  type ThreadListRowStatusInput,
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -56,7 +73,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
@@ -86,7 +102,12 @@ export function resolveThreadListV2ProviderStack(
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
 }
 
-export type ThreadListV2Status = ThreadListStatus;
+export type ThreadListV2Status =
+  | ThreadListStatus
+  | "archiving"
+  | "archive-failed"
+  | "not-responding"
+  | "needs-repair";
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
 /**
@@ -96,7 +117,7 @@ export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooz
  */
 export function resolveThreadListV2SnoozePresets(
   input: {
-    readonly secondary: "snooze" | null;
+    readonly secondary: "snooze" | "archive" | null;
     readonly now: string;
     readonly presets: ReadonlyArray<SnoozePresetSetting> | undefined;
   },
@@ -135,6 +156,15 @@ function presetOptions(presets: ReadonlyArray<SnoozePresetSetting> | undefined) 
   return presets ? { presets } : {};
 }
 
+export type ThreadListV2CleanupAction = "retry-worktree-cleanup" | "keep-worktree";
+
+/** Failed cleanup tombstones keep their recovery actions reachable. */
+export function resolveThreadListV2CleanupActions(
+  cleanup: EnvironmentThreadShell["worktreeCleanup"],
+): readonly ThreadListV2CleanupAction[] {
+  return cleanup?.status === "failed" ? ["retry-worktree-cleanup", "keep-worktree"] : [];
+}
+
 export function resolveThreadListV2SnoozeMenuSelection(input: {
   readonly event: string;
   readonly displayedPresets: ReadonlyArray<SnoozePreset>;
@@ -155,18 +185,84 @@ export function resolveThreadListV2SnoozeMenuSelection(input: {
   return preset ? { _tag: "selected", preset } : { _tag: "expired" };
 }
 
+type ArchiveAttempt = Pick<
+  NonNullable<EnvironmentThreadShell["archivePending"]>,
+  "threadId" | "commandId" | "status"
+>;
+
+/** Bind a native menu selection to the failed attempt displayed when it opened. */
+export function threadListV2ArchiveFailureActionId(
+  attempt: ArchiveAttempt,
+  action: "dismiss" | "retry" = "dismiss",
+) {
+  return `${action}-archive-failure:${JSON.stringify([attempt.threadId, attempt.commandId])}`;
+}
+
+/** Archive stays available beside settlement; the handler reads the authoritative family. */
+export function withThreadListV2ArchiveAction(
+  actions: ReadonlyArray<MenuAction>,
+  input: {
+    readonly archiveFamiliesSupported: boolean;
+    readonly archivePending?: ArchiveAttempt | null;
+  },
+  resolve: MessageResolver = m,
+): MenuAction[] {
+  const archive: MenuAction = {
+    id:
+      input.archivePending?.status === "failed"
+        ? threadListV2ArchiveFailureActionId(input.archivePending, "retry")
+        : "archive",
+    title: !input.archiveFamiliesSupported
+      ? resolve(msg("Archive (update server first)"))
+      : input.archivePending?.status === "failed"
+        ? resolve(msg("Retry archive"))
+        : input.archivePending?.status === "stopping"
+          ? resolve(msg("Archiving…"))
+          : resolve(msg({ context: "verb, thread action" })`Archive`),
+    image: "archivebox",
+    attributes: {
+      disabled: !input.archiveFamiliesSupported || input.archivePending?.status === "stopping",
+    },
+  };
+  const archiveActions = [
+    archive,
+    ...(input.archivePending?.status === "failed"
+      ? [
+          {
+            id: threadListV2ArchiveFailureActionId(input.archivePending),
+            title: resolve(msg("Dismiss archive failure")),
+            image: "xmark.circle",
+            attributes: { disabled: !input.archiveFamiliesSupported },
+          },
+        ]
+      : []),
+  ];
+  if (actions.some((action) => action.id === "archive"))
+    return actions.flatMap((action) => (action.id === "archive" ? archiveActions : [action]));
+  const deleteIndex = actions.findIndex((action) => action.id === "delete");
+  const insertionIndex = deleteIndex < 0 ? actions.length : deleteIndex;
+  return [...actions.slice(0, insertionIndex), ...archiveActions, ...actions.slice(insertionIndex)];
+}
+
 export function resolveThreadListV2SwipeActions(input: {
   readonly variant: ThreadListV2Variant;
   readonly settlementSupported: boolean;
+  readonly archiveFamiliesSupported: boolean;
+  readonly persistent: boolean;
+  readonly archivePendingStatus?: "stopping" | "failed";
   readonly snoozeSupported: boolean;
   readonly snoozable: boolean;
   readonly snoozed?: boolean;
 }): {
   readonly primary: Exclude<ThreadListV2SwipeAction, "snooze">;
-  readonly secondary: "snooze" | null;
+  readonly secondary: "snooze" | "archive" | null;
 } {
+  const canArchive =
+    input.archiveFamiliesSupported &&
+    !input.persistent &&
+    input.archivePendingStatus !== "stopping";
   if (input.snoozed === true) {
-    return { primary: "unsnooze", secondary: null };
+    return { primary: "unsnooze", secondary: canArchive ? "archive" : null };
   }
   const primary = input.settlementSupported
     ? input.variant === "slim"
@@ -175,7 +271,12 @@ export function resolveThreadListV2SwipeActions(input: {
     : "archive";
   return {
     primary,
-    secondary: input.snoozeSupported && input.snoozable ? "snooze" : null,
+    secondary:
+      input.snoozeSupported && input.snoozable
+        ? "snooze"
+        : primary !== "archive" && canArchive
+          ? "archive"
+          : null,
   };
 }
 
@@ -292,7 +393,25 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
-export const resolveThreadListV2Status = resolveThreadListStatus;
+type MobileThreadListStatusInput = Parameters<typeof resolveThreadListStatus>[0] &
+  Pick<EnvironmentThreadShell, "actionResume" | "archivePending" | "recovery">;
+
+export function resolveThreadListV2Status(thread: MobileThreadListStatusInput): ThreadListV2Status {
+  const archive = presentThreadArchive(thread);
+  if (archive) return archive.status;
+  const recoveryLabel = threadRecoveryStatusLabel(thread.recovery);
+  if (recoveryLabel) return recoveryLabel === "Needs repair" ? "needs-repair" : "not-responding";
+  const status = resolveThreadListStatus(thread);
+  if (
+    thread.actionResume?.outcome === "running" &&
+    (status === "ready" ||
+      (status === "waiting" && thread.runtime?.status === "idle") ||
+      (status === "working" && thread.runtime === null && thread.remoteWorking))
+  ) {
+    return actionRunningPresentation(thread.actionResume).state;
+  }
+  return status;
+}
 
 export function threadListV2ShowMoreAccessibilityLabel(
   hiddenCount: number,
@@ -341,7 +460,29 @@ export function threadListV2RowAccessibilityLabel(
     .join(", ");
 }
 
-export const resolveThreadListV2RowStatus = resolveThreadListRowStatus;
+export function resolveThreadListV2RowStatus(
+  thread: ThreadListRowStatusInput & MobileThreadListStatusInput,
+): ThreadListV2Status {
+  const status = resolveThreadListV2Status(thread);
+  if (status !== "failed" || thread.latestRun?.status !== "failed") return status;
+  return hasUnseenRunFailure(thread) ? status : "ready";
+}
+
+function threadListRecoveryRows(
+  threads: readonly EnvironmentThreadShell[],
+  delegatedUnderParent: ReadonlySet<string> | undefined,
+) {
+  const rows = getArchiveRecoveryRows(threads);
+  for (const thread of threads) {
+    if (threadShellIsCleanupRecovery(thread)) rows.add(thread);
+  }
+  if (threads.some((thread) => thread.worktreeCleanup != null && !rows.has(thread))) {
+    for (const thread of filterVisibleThreadListThreads(threads, { delegatedUnderParent })) {
+      if (thread.worktreeCleanup != null && threadShellIsVisible(thread)) rows.add(thread);
+    }
+  }
+  return rows;
+}
 
 export function getThreadListV2OrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
@@ -354,10 +495,15 @@ export function getThreadListV2OrderedSection(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const visible = filterVisibleThreadListThreads(input.threads, {
-    delegatedUnderParent: input.delegatedUnderParent,
-  });
-  const threads = visible.filter((thread) => {
+  const recoveryRows = threadListRecoveryRows(input.threads, input.delegatedUnderParent);
+  const visible = new Set(
+    filterVisibleThreadListThreads(input.threads, {
+      delegatedUnderParent: input.delegatedUnderParent,
+    }),
+  );
+  const threads = input.threads.filter((thread) => {
+    if (recoveryRows.has(thread)) return input.section === "active";
+    if (!threadShellIsVisible(thread) || !visible.has(thread)) return false;
     const snoozed =
       (input.snoozeEnvironmentIds?.has(thread.environmentId) ?? true) &&
       effectiveSnoozed(thread, { now: input.now });
@@ -551,7 +697,8 @@ function resolveThreadListV2ItemTimeLabel(
     variant !== "slim" &&
     (resolveThreadListV2RowStatus(thread) !== "ready" ||
       item.wokeAt !== null ||
-      hasUnseenCompletion(thread))
+      hasUnseenCompletion(thread) ||
+      isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt))
   )
     return "";
   const settledTimestamp =
@@ -740,8 +887,17 @@ export function buildThreadListV2Items(input: {
     : null;
   const projectFolders = input.projectFolders ?? null;
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
+  const recoveryRows = threadListRecoveryRows(input.threads, input.delegatedUnderParent);
+  const recoveries = [...recoveryRows].filter(
+    (thread) =>
+      (input.environmentId === null || thread.environmentId === input.environmentId) &&
+      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+  );
   const partition = partitionThreadList({
-    threads: input.threads,
+    threads: input.threads.filter(
+      (thread) => threadShellIsVisible(thread) && !recoveryRows.has(thread),
+    ),
     now,
     environmentId: input.environmentId,
     scopedProjectKeys,
@@ -755,13 +911,24 @@ export function buildThreadListV2Items(input: {
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
   });
+  const activeThreads =
+    recoveries.length === 0
+      ? partition.activeThreads
+      : projectFolders !== null
+        ? sortWorkingThreadsBySend([...partition.activeThreads, ...recoveries])
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(
+              [...partition.activeThreads, ...recoveries],
+              input.inboxReturnAt,
+            )
+          : sortActiveThreadsByOrderKey([...partition.activeThreads, ...recoveries]);
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
     // Searching lists every match by rank across shelves, as the palette and
     // the web sidebar do, then threads listed for their messages in the
     // server's order. Each row keeps its shelf's look.
     const { titleMatches, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      [...filterSearchableThreads(partition.searchableThreads), ...recoveries],
       input.searchQuery,
       input.matchedThreadKeys,
       Date.parse(now),
@@ -817,8 +984,8 @@ export function buildThreadListV2Items(input: {
   );
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
-      ? partition.activeThreads
-      : adjacentGroupMembers(applyPendingThreadOrder(partition.activeThreads, "active", pending));
+      ? activeThreads
+      : adjacentGroupMembers(applyPendingThreadOrder(activeThreads, "active", pending));
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,

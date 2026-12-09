@@ -1,11 +1,13 @@
 import {
   EnvironmentId,
   isListedThreadLineage,
-  OrchestrationSearchThreadsInput,
+  THREAD_SEARCH_QUERY_MAX_LENGTH,
   ProjectId,
+  ThreadId,
   type OrchestrationThreadSearchMatch,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
+  type OrchestrationV2ThreadMentionCandidate,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
@@ -73,11 +75,23 @@ export interface ThreadSearchResultsState {
    * environment failing beside another that answered still counts as an answer.
    */
   readonly failed: boolean;
+  /** Some of the environments with threads in a message search scope could not answer. */
+  readonly partialFailure?: boolean;
   /** Rows of matching older settled threads, which shells that omit them do not hold. */
   readonly rows: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly read: OrchestrationV2ThreadFamily;
   }>;
+  /** Scoped lightweight candidates from universal thread-reference searches. */
+  readonly mentionCandidates?: ReadonlyArray<EnvironmentThreadMentionCandidate>;
+  readonly mentionFailures?: ReadonlyArray<EnvironmentId>;
+  /** Environments that completed the mention request, including an exact-ID miss. */
+  readonly mentionResolvedEnvironments?: ReadonlyArray<EnvironmentId>;
+  readonly mentionsTruncated?: boolean;
+}
+
+export interface EnvironmentThreadMentionCandidate extends OrchestrationV2ThreadMentionCandidate {
+  readonly environmentId: EnvironmentId;
 }
 
 /**
@@ -112,6 +126,9 @@ export const ThreadSearchScope = Schema.Struct({
   ),
   environmentLabels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
   titlesOnly: Schema.optionalKey(Schema.Boolean),
+  mode: Schema.optionalKey(Schema.Literal("thread-mention")),
+  threadIds: Schema.optionalKey(Schema.Array(ThreadId)),
+  messageThreadIds: Schema.optionalKey(Schema.Record(EnvironmentId, Schema.Array(ThreadId))),
 });
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
@@ -138,12 +155,8 @@ export function groupProjectIdsByEnvironment(
 
 const ThreadSearchKey = Schema.fromJsonString(
   Schema.Union([
-    Schema.Tuple([Schema.Array(EnvironmentId), OrchestrationSearchThreadsInput.fields.query]),
-    Schema.Tuple([
-      Schema.Array(EnvironmentId),
-      OrchestrationSearchThreadsInput.fields.query,
-      ThreadSearchScope,
-    ]),
+    Schema.Tuple([Schema.Array(EnvironmentId), Schema.String]),
+    Schema.Tuple([Schema.Array(EnvironmentId), Schema.String, ThreadSearchScope]),
   ]),
 );
 const decodeThreadSearchKey = Schema.decodeUnknownOption(ThreadSearchKey);
@@ -190,34 +203,53 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
       }
 
       const [environmentIds, query, scope = {}] = parsedKey.value;
+      if (query.length > THREAD_SEARCH_QUERY_MAX_LENGTH) {
+        return { matches: [], isLoading: false, failed: false, rows: EMPTY_SEARCH_ROWS };
+      }
       // The server needs a word of three or more letters to match messages.
       const searchMessages =
         scope.titlesOnly !== true && messageSearchTokens(query).long.length > 0;
+      const mentionMode = scope.mode === "thread-mention";
       const matches: EnvironmentThreadSearchMatch[] = [];
+      const mentionCandidates: EnvironmentThreadMentionCandidate[] = [];
+      const mentionFailures: EnvironmentId[] = [];
+      const mentionResolvedEnvironments: EnvironmentId[] = [];
+      let mentionsTruncated = false;
       const rows: Array<ThreadSearchResultsState["rows"][number]> = [];
       let isLoading = false;
       let asked = 0;
       let failures = 0;
 
       for (const environmentId of environmentIds) {
-        const before = options.olderSettledBefore
-          ? get(options.olderSettledBefore(environmentId))
-          : null;
-        if (!searchMessages && before === null) continue;
+        const messageThreadIds = scope.messageThreadIds?.[environmentId];
+        if (!mentionMode && scope.messageThreadIds !== undefined && !messageThreadIds?.length)
+          continue;
+        const before =
+          scope.messageThreadIds === undefined && options.olderSettledBefore
+            ? get(options.olderSettledBefore(environmentId))
+            : null;
+        if (!mentionMode && !searchMessages && before === null) continue;
         const label = scope.environmentLabels?.[environmentId];
         const envProjectIds = scope.projectIdsByEnvironment?.[environmentId];
-        if (scope.projectIdsByEnvironment !== undefined && (envProjectIds?.length ?? 0) === 0) {
+        if (
+          !mentionMode &&
+          scope.projectIdsByEnvironment !== undefined &&
+          (envProjectIds?.length ?? 0) === 0
+        ) {
           continue;
         }
         const result = get(
           options.getSearchAtom(environmentId, {
             query,
-            ...(envProjectIds === undefined ? {} : { projectIds: envProjectIds }),
-            ...(before === null
+            ...(!mentionMode && envProjectIds !== undefined ? { projectIds: envProjectIds } : {}),
+            ...(mentionMode ? { mode: "thread-mention" as const } : {}),
+            ...(scope.threadIds === undefined ? {} : { threadIds: scope.threadIds }),
+            ...(messageThreadIds === undefined ? {} : { messageThreadIds }),
+            ...(label === undefined ? {} : { environmentLabel: label }),
+            ...(mentionMode || before === null
               ? {}
               : {
                   olderSettledBefore: before,
-                  ...(label === undefined ? {} : { environmentLabel: label }),
                   ...(searchMessages ? {} : { titlesOnly: true }),
                 }),
           }),
@@ -227,7 +259,15 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
         if (AsyncResult.isFailure(result)) failures += 1;
         const value = AsyncResult.getOrElse(result, () => null);
         if (value !== null) {
+          if (mentionMode && result._tag === "Success" && !result.waiting)
+            mentionResolvedEnvironments.push(environmentId);
           matches.push(...value.matches.map((match) => ({ ...match, environmentId })));
+          if (value.mentionCandidates !== undefined) {
+            mentionCandidates.push(
+              ...value.mentionCandidates.map((candidate) => ({ ...candidate, environmentId })),
+            );
+          }
+          mentionsTruncated ||= value.mentionsTruncated === true;
           if (value.threads !== undefined && value.threads.length > 0) {
             rows.push({
               environmentId,
@@ -235,13 +275,20 @@ export function createThreadSearchResultsAtomFamily<E>(options: {
             });
           }
         }
+        if (mentionMode && result._tag === "Failure") mentionFailures.push(environmentId);
       }
 
       return {
         matches,
         isLoading,
         failed: asked > 0 && failures === asked,
+        ...(scope.messageThreadIds !== undefined && failures > 0 && failures < asked
+          ? { partialFailure: true }
+          : {}),
         rows: rows.length === 0 ? EMPTY_SEARCH_ROWS : rows,
+        ...(mentionMode
+          ? { mentionCandidates, mentionFailures, mentionResolvedEnvironments, mentionsTruncated }
+          : {}),
       };
     }).pipe(Atom.withLabel(`${options.labelPrefix}:${key}`)),
   );
@@ -275,20 +322,22 @@ export type ThreadSearchShell = Pick<
   | "createdAt"
   | "updatedAt"
   | "latestUserMessageAt"
-  | "latestUserAuthoredMessageAt"
   | "opens"
 > &
   Partial<
     Pick<
       EnvironmentThreadShell,
       | "projectId"
+      | "latestUserAuthoredMessageAt"
       | "settledOverride"
       | "pinnedAt"
       | "pullRequests"
       | "linkedPullRequest"
       | "branchPullRequest"
     >
-  >;
+  > & {
+    readonly searchPullRequests?: OrchestrationV2ThreadMentionCandidate["searchPullRequests"];
+  };
 
 /**
  * What the web and mobile palettes rank a thread shell by. Pass the
@@ -360,7 +409,7 @@ function buildThreadSearchSubject(
     branch: thread.branch,
     projectTitle: projectTitle ?? null,
     environmentLabel: environmentLabel ?? null,
-    pullRequests: threadSearchPullRequests(thread),
+    pullRequests: thread.searchPullRequests ?? threadSearchPullRequests(thread),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
     opens,
     ...(untouchedAutomated ? { untouchedAutomated: true } : {}),

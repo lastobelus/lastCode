@@ -1,3 +1,4 @@
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off - CLI integration exercises the filesystem boundary.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -29,7 +30,8 @@ const runCommand: (
   void,
   Exclude<Command.Error<typeof cli>, QuitError> | CliError,
   NodeServices.NodeServices | Layer.Success<typeof NodeCrypto.layer> | NetService.NetService
-> = Command.runWith(cli, { version: "0.0.0" });
+> = (args) =>
+  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(ManagedPolicy.layerTest()));
 const runCli = (
   args: ReadonlyArray<string>,
 ): Effect.Effect<void, Effect.Error<ReturnType<typeof runCommand>>> =>

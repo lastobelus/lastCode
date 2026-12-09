@@ -1062,6 +1062,7 @@ describe("CursorAdapterV2", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly agentFeedback?: ProviderAdapter.ProviderAdapterV2TurnInput["agentFeedback"];
         },
       ) {
         runOrdinal += 1;
@@ -1074,6 +1075,7 @@ describe("CursorAdapterV2", () => {
           providerThread,
           modelSelection: turnModelSelection,
           runtimePolicy,
+          ...(options?.agentFeedback === undefined ? {} : { agentFeedback: options.agentFeedback }),
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
           runId: RunId.make(`cursor-device-run-${runOrdinal}`),
           runOrdinal,
@@ -1245,16 +1247,19 @@ describe("CursorAdapterV2", () => {
       // block to be found, and told, on the next turn.
       teamBlocksT3 = true;
       outage = true;
-      yield* Effect.flip(send(false, false));
+      const feedbackTurn = { agentFeedback: "on-request" } as const;
+      yield* Effect.flip(send(false, false, feedbackTurn));
       assert.deepEqual(
-        yield* send(false, false),
+        yield* send(false, false, feedbackTurn),
         told(false, false, true),
         "a turn without T3's server leaves out its instructions",
       );
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "t3-code");
+      assert.include(sentMessages.at(-2)!, "`t3_feedback`");
+      assert.notInclude(sentMessages.at(-1)!, "`t3_feedback`");
       assert.equal(notices, 1);
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(false, undefined, feedbackTurn), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
     }).pipe(
@@ -3052,6 +3057,7 @@ describe("CursorAdapterV2", () => {
         });
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
+        const sendCaptured = new Error("Captured Cursor MCP server options");
         const adapter = yield* makeCursorAdapterV2({
           instanceId,
           environment: {
@@ -3072,7 +3078,7 @@ describe("CursorAdapterV2", () => {
                   close: Effect.void,
                   send: (sendInput) => {
                     sentWith.push(sendInput.options?.mcpServers);
-                    return Effect.die("sent");
+                    return Effect.die(sendCaptured);
                   },
                 };
               }),
@@ -3140,7 +3146,9 @@ describe("CursorAdapterV2", () => {
               },
             })
             .pipe(
-              Effect.exit,
+              Effect.catchDefect((defect) =>
+                defect === sendCaptured ? Effect.void : Effect.die(defect),
+              ),
               Effect.provideService(HostProcess.HomeDirectory, home),
               Effect.provideService(HostProcess.Environment, {}),
             );

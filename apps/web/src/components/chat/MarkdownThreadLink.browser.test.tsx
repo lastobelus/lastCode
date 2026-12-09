@@ -1,8 +1,23 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -14,41 +29,78 @@ import { MarkdownThreadLink } from "./MarkdownThreadLink";
 const HERE = scopeThreadRef(EnvironmentId.make("environment"), ThreadId.make("here"));
 const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, HERE);
 
-const state = vi.hoisted(() => ({
-  reply: null as unknown,
-  remote: null as unknown,
-  cached: null as unknown,
-  linked: new Map<string, string>(),
-  connected: [] as Array<string>,
+type Shell = Pick<OrchestrationV2ThreadShell, "id" | "title" | "projectId" | "lineage"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+const state = await vi.hoisted(async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    reply: null as unknown,
+    identitiesAtom: Atom.make<ReadonlyArray<{ environmentId: EnvironmentId }>>([
+      { environmentId: "environment" as EnvironmentId },
+      { environmentId: "remote" as EnvironmentId },
+      { environmentId: "saved-vm" as EnvironmentId },
+    ]).pipe(Atom.keepAlive),
+    linked: new Map<string, string>(),
+    connected: [] as Array<string>,
+    threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive),
+    threadShellAtom: Atom.family((_key: string) =>
+      Atom.make<Shell | null>(null).pipe(Atom.keepAlive),
+    ),
+  };
+});
+vi.mock(import("../../state/threads"), () => ({
+  environmentThreadShells: {
+    threadRefsAtom: state.threadRefsAtom,
+    threadShellAtom: (ref: ScopedThreadRef) =>
+      state.threadShellAtom(JSON.stringify([ref.environmentId, ref.threadId])),
+  } as never,
 }));
-vi.mock(import("../../state/entities"), () => ({
-  useThreadShell: ((ref: { environmentId: string } | null) =>
-    ref?.environmentId === "remote"
-      ? state.remote
-      : ref?.environmentId === "saved-vm"
-        ? state.cached
-        : null) as never,
-  useThreadRefs: (enabled = true) =>
-    enabled
-      ? [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("older-thread") }]
-      : [],
-  useProject: (ref: { projectId: string } | null) =>
-    ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
+vi.mock(import("../../state/entities"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useProject: (ref) => (ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null),
 }));
 vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
+  useConnectedEnvironmentIds: () => state.connected as never,
   useEnvironmentIdentities: () => [
     { environmentId: EnvironmentId.make("environment"), label: "Here" },
     { environmentId: EnvironmentId.make("remote"), label: "Remote" },
-    { environmentId: EnvironmentId.make("saved-vm"), label: "Saved VM" },
+    { environmentId: EnvironmentId.make("saved-vm"), label: "Saved machine" },
   ],
-  useConnectedEnvironmentIds: () => state.connected as never,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: ((environmentId: string | null) =>
     environmentId === null ? new Map() : state.linked) as never,
+}));
+vi.mock(import("../../state/presentation"), () => ({
+  environmentSummaries: { identitiesAtom: state.identitiesAtom } as never,
+  useEnvironmentPresentation: () =>
+    ({
+      isReady: true,
+      presentation: {
+        connection: { phase: "connected" },
+        serverConfig: { environment: { capabilities: { universalThreadReferences: true } } },
+      },
+    }) as never,
+}));
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/queries"), () => ({
+  useThreadSearch: () => ({
+    matches: [],
+    query: "",
+    isPending: false,
+    isSettled: false,
+    failed: false,
+    mentionCandidates: [],
+    mentionResolvedEnvironments: [],
+  }),
 }));
 vi.mock(import("../ProjectFavicon"), () => ({
   ProjectFavicon: () => (
@@ -71,10 +123,9 @@ function setup() {
   >(AsyncResult.initial());
   state.reply = reply;
   state.linked = new Map();
-  state.cached = null;
   state.connected = ["environment", "remote"];
   useRightPanelStore.setState({ byThreadKey: {} });
-  state.remote = {
+  const remote: Shell = {
     environmentId: EnvironmentId.make("remote"),
     id: ThreadId.make("older-thread"),
     title: "Remote thread",
@@ -85,23 +136,64 @@ function setup() {
       relationshipToParent: null,
     },
   };
-  return { reply, registry: AtomRegistry.make() };
+  const registry = AtomRegistry.make();
+  const remoteRef = { environmentId: remote.environmentId, threadId: remote.id };
+  registry.set(state.threadRefsAtom, [remoteRef]);
+  registry.set(
+    state.threadShellAtom(JSON.stringify([remoteRef.environmentId, remoteRef.threadId])),
+    remote,
+  );
+  return { reply, registry };
 }
 
-it.each([{ legacy: false, encoded: false }])(
+async function renderThreadLink(ui: ReactNode) {
+  const root = createRootRoute({ component: () => ui });
+  const index = createRoute({ getParentRoute: () => root, path: "/" });
+  const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+  const thread = createRoute({
+    getParentRoute: () => chat,
+    path: "$environmentId/$threadId",
+  });
+  const linkedThread = createRoute({
+    getParentRoute: () => chat,
+    path: "linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([index, chat.addChildren([thread, linkedThread])]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    disableGlobalCatchBoundary: true,
+  });
+  await router.load();
+  return Object.assign(
+    await render(<RouterProvider router={router} />, {
+      // The chip validates its destination against the matching thread route.
+      router: false,
+    }),
+    { router },
+  );
+}
+
+it.each([
+  { legacy: false, encoded: false },
+  { legacy: true, encoded: false },
+  { legacy: false, encoded: true },
+])(
   "resolves an unloaded thread with its icon and the correct destination, %j",
   async ({ legacy, encoded }) => {
     const { reply, registry } = setup();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     const environmentId = EnvironmentId.make("environment");
-    const threadId = ThreadId.make(encoded ? "older%2Dthread" : "older-thread");
-    await using screen = await render(
+    const linkTarget = parseThreadLinkHref(
+      legacy
+        ? "t3-thread://v1/older-thread"
+        : encoded
+          ? "t3-thread://v1/environment/older%2Dthread"
+          : "t3-thread://v2/environment/older-thread",
+    )!;
+    const { threadId } = linkTarget;
+    await using screen = await renderThreadLink(
       <RegistryContext value={registry}>
-        <MarkdownThreadLink
-          environmentId={environmentId}
-          link={{ environmentId: legacy ? null : environmentId, threadId }}
-          label={null}
-        />
+        <MarkdownThreadLink environmentId={environmentId} link={linkTarget} label={null} />
       </RegistryContext>,
     );
     await expect
@@ -176,7 +268,7 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     state.linked = new Map([[linkedId, "fs-17"]]);
     const environmentId = EnvironmentId.make("environment");
     const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
-    await using screen = await render(
+    await using screen = await renderThreadLink(
       <RegistryContext value={registry}>
         <MarkdownThreadLink
           environmentId={environmentId}
@@ -210,3 +302,25 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     expect(panel().surfaces).toHaveLength(1);
   },
 );
+
+it("opens a linked machine's thread directly once this client is connected to it", async () => {
+  const { registry, reply } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  state.linked = new Map([["saved-vm", "fs-17"]]);
+  state.connected = ["environment", "saved-vm"];
+  registry.set(reply, AsyncResult.success({ there: { title: "Fix the build", projectId: null } }));
+  await using screen = await renderThreadLink(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={EnvironmentId.make("environment")}
+        threadRef={HERE}
+        link={parseThreadLinkHref("t3-thread://v2/saved-vm/there")!}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("Fix the build")).toBeVisible();
+  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+  await screen.getByRole("link", { name: "Thread, Fix the build" }).click();
+  await vi.waitFor(() => expect(screen.router.state.location.pathname).toBe("/saved-vm/there"));
+});

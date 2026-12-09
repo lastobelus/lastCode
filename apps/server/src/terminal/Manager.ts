@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
+import * as WorkspaceAcquisition from "../workspace/WorkspaceAcquisition.ts";
 import {
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -13,6 +14,7 @@ import {
   TERMINAL_BRACKETED_PASTE_START,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
+  TrimmedNonEmptyString,
   TerminalCwdError,
   TerminalCwdNotDirectoryError,
   TerminalCwdNotFoundError,
@@ -32,7 +34,7 @@ import {
   type TerminalCloseInput,
   type TerminalEvent,
   type TerminalMetadataStreamEvent,
-  type TerminalOpenInput,
+  TerminalOpenInput,
   type TerminalObserveInput,
   type TerminalResizeInput,
   type ResourceMonitorProcessTableEntry,
@@ -43,12 +45,14 @@ import {
   ClaudeSettings,
   CodexSettings,
   ProviderInstanceId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { makeKeyedCoalescingWorker } from "@t3tools/shared/KeyedCoalescingWorker";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isLastCodeAgentStateDirEnv } from "@t3tools/shared/lastcodeAgentEnvironment";
 import { SpawnExecutableResolution, mergePathEntries } from "@t3tools/shared/shell";
 
 import { acpRegistryManagedBinaryDirectories } from "@t3tools/provider-acp-registry/server";
@@ -85,7 +89,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
-import type { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceRegistryHydration.ts";
+import type { deriveProviderInstanceConfigMap } from "../provider/providerInstanceConfig.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { increment, terminalSessionsTotal } from "../observability/Metrics.ts";
 import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion";
@@ -140,6 +144,7 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
+const DEFAULT_PROCESS_EXIT_WAIT_MS = 5_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
@@ -202,6 +207,26 @@ export class TerminalCwdRecovery extends Context.Reference<
   (error: TerminalCwdNotFoundError) => Effect.Effect<void, TerminalCwdNotFoundError>
 >("t3/terminal/TerminalCwdRecovery", { defaultValue: () => (error) => Effect.fail(error) }) {}
 
+class TerminalLaunchRequired extends Schema.TaggedError<TerminalLaunchRequired>()(
+  "TerminalLaunchRequired",
+  { input: TerminalOpenInput },
+) {}
+
+export class TerminalShutdownError extends Schema.TaggedError<TerminalShutdownError>()(
+  "TerminalShutdownError",
+  {
+    threadId: Schema.String,
+    terminalIds: Schema.Array(Schema.String),
+  },
+) {
+  override get message(): string {
+    return `Failed to stop terminals: ${this.terminalIds.join(", ")}.`;
+  }
+}
+
+/**
+ * TerminalManager - Service tag for terminal session orchestration.
+ */
 export class TerminalManager extends Context.Service<
   TerminalManager,
   {
@@ -275,12 +300,30 @@ export class TerminalManager extends Context.Service<
 
     /** Omit terminalId to close all sessions for the thread. */
     readonly close: (input: TerminalCloseInput) => Effect.Effect<void, TerminalError>;
+    /** Close and await this thread's terminals without allowing concurrent opens or restarts. */
+    readonly shutdownThread: (
+      threadId: string,
+    ) => Effect.Effect<void, TerminalError | TerminalShutdownError>;
+    /** Await already requested process cleanup for this thread and report failed termination. */
+    readonly waitForThreadShutdown: (
+      threadId: string,
+    ) => Effect.Effect<void, TerminalShutdownError>;
+    /** Archive cleanup also removes untracked histories, except retained preview terminals. */
+    readonly closeThreadExcept: (
+      threadId: string,
+      retainedTerminalIds: ReadonlyArray<string>,
+      retainedTerminalPrefixes?: ReadonlyArray<string>,
+    ) => Effect.Effect<void, TerminalError>;
 
-    readonly closeOnSettle: (input: { readonly threadId: string }) => Effect.Effect<void>;
+    readonly closeOnSettle: (input: {
+      readonly threadId: string;
+      readonly excludedTerminalIds?: ReadonlyArray<string>;
+    }) => Effect.Effect<void>;
 
     readonly closeIdle: (input: {
       readonly threadId: string;
       readonly terminalId?: string;
+      readonly excludedTerminalIds?: ReadonlyArray<string>;
     }) => Effect.Effect<void>;
 
     readonly hasActiveSubprocess: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
@@ -305,7 +348,7 @@ export class TerminalManager extends Context.Service<
     /** Read current terminal metadata without subscribing to runtime events. */
     readonly metadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
-    /** Refresh subprocess activity, then read current terminal metadata. */
+    /** Refresh subprocess activity and include detached processes awaiting confirmed exit. */
     readonly refreshMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
   }
 >()("t3/terminal/Manager/TerminalManager") {}
@@ -412,6 +455,7 @@ interface TerminalSessionState
   runtimeUnsetEnv: ReadonlyArray<string>;
   stopOnSettle: boolean;
   startupError: string | null;
+  terminalLinkProfileName: string | undefined;
 }
 
 interface TerminalGrid {
@@ -427,6 +471,12 @@ interface TerminalViewer {
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
 }
+
+const TerminalHistoryProfile = Schema.fromJsonString(
+  Schema.Struct({ terminalLinkProfileName: TrimmedNonEmptyString }),
+);
+const decodeTerminalHistoryProfile = Schema.decodeUnknownEffect(TerminalHistoryProfile);
+const encodeTerminalHistoryProfile = Schema.encodeSync(TerminalHistoryProfile);
 
 interface PersistHistoryRequest {
   history: BoundedTerminalHistory;
@@ -457,10 +507,15 @@ type DrainProcessEventAction =
       exitSignal: number | null;
     };
 
+interface TerminatingProcess {
+  readonly terminal: TerminalSummary;
+  readonly exited: Deferred.Deferred<void>;
+}
+
 interface TerminalManagerState {
   sessions: Map<string, TerminalSessionState>;
   killFibers: Map<PtyAdapter.PtyProcess, Fiber.Fiber<void, never>>;
-  terminatingProcesses: Map<PtyAdapter.PtyProcess, TerminalSummary>;
+  terminatingProcesses: Map<PtyAdapter.PtyProcess, TerminatingProcess>;
 }
 
 type TerminalMetadataChange = {
@@ -517,6 +572,9 @@ function snapshot(
     terminalId: session.terminalId,
     cwd: session.cwd,
     worktreePath: session.worktreePath,
+    ...(session.terminalLinkProfileName === undefined
+      ? {}
+      : { terminalLinkProfileName: session.terminalLinkProfileName }),
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
@@ -646,6 +704,9 @@ function summary(session: TerminalSessionState): TerminalSummary {
     terminalId: session.terminalId,
     cwd: session.cwd,
     worktreePath: session.worktreePath,
+    ...(session.terminalLinkProfileName === undefined
+      ? {}
+      : { terminalLinkProfileName: session.terminalLinkProfileName }),
     status: session.status,
     pid: session.pid,
     exitCode: session.exitCode,
@@ -2022,6 +2083,7 @@ function createTerminalSpawnEnv(
   spawnEnv.TERM_PROGRAM_VERSION = packageJson.version;
   if (runtimeEnv) {
     for (const [key, value] of Object.entries(runtimeEnv)) {
+      if (isLastCodeAgentStateDirEnv(key)) continue;
       const existingKey =
         platform === "win32"
           ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === key.toLowerCase())
@@ -2088,6 +2150,7 @@ interface TerminalManagerOptions {
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
+  processExitWaitMs?: number;
   maxRetainedInactiveSessions?: number;
   registerTerminalProcesses?: (input: {
     readonly threadId: string;
@@ -2184,7 +2247,8 @@ export const resolveProviderInstanceTerminalEnvironment = Effect.fn(
 export const make = Effect.fn("TerminalManager.make")(function* (
   deriveConfigMap: typeof deriveProviderInstanceConfigMap,
 ) {
-  const { terminalLogsDir, providerStatusCacheDir, baseDir, settingsPath } = yield* ServerConfig.ServerConfig;
+  const { terminalLogsDir, providerStatusCacheDir, baseDir, settingsPath } =
+    yield* ServerConfig.ServerConfig;
   const ptyAdapter = yield* PtyAdapter.PtyAdapter;
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const nativeTelemetry = yield* NativeTelemetryClient.NativeTelemetryClient;
@@ -2223,6 +2287,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const workspaceAcquisition = yield* WorkspaceAcquisition.WorkspaceAcquisition;
   const context = yield* Effect.context<never>();
   const runFork = Effect.runForkWith(context);
 
@@ -2256,13 +2321,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return Object.assign(resolved, { unsetEnv: unset });
     },
   );
+  const posixPsCommand = yield* Effect.cached(
+    resolvePosixPsCommand().pipe(Effect.provideService(FileSystem.FileSystem, fileSystem)),
+  );
   // Share one process table per poll; per-terminal scans can exhaust PIDs on busy hosts.
   // Timed on success and failure so the poll loop can pace the next query.
-  const posixPsCommand = platform === "win32" ? undefined : yield* resolvePosixPsCommand();
+  const fallbackPosixPsCommand = platform === "win32" ? undefined : yield* posixPsCommand;
   const fallbackProcessTableSnapshot = (timeout: Duration.Input) =>
-    (posixPsCommand === undefined
+    (fallbackPosixPsCommand === undefined
       ? windowsProcessTableSnapshot(timeout)
-      : posixProcessTableSnapshot(posixPsCommand, timeout)
+      : posixProcessTableSnapshot(fallbackPosixPsCommand, timeout)
     ).pipe(
       Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
       Effect.result,
@@ -2310,7 +2378,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           )
         : processRunner
             .run({
-              command: posixPsCommand ?? "ps",
+              command: fallbackPosixPsCommand ?? "ps",
               args: ["-o", "tpgid=", "-p", String(terminalPid)],
               timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
               timeoutBehavior: "timedOutResult",
@@ -2416,6 +2484,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const subprocessPollIntervalMs =
     options.subprocessPollIntervalMs ?? DEFAULT_SUBPROCESS_POLL_INTERVAL_MS;
   const processKillGraceMs = options.processKillGraceMs ?? DEFAULT_PROCESS_KILL_GRACE_MS;
+  const processExitWaitMs = options.processExitWaitMs ?? DEFAULT_PROCESS_EXIT_WAIT_MS;
   const maxRetainedInactiveSessions =
     options.maxRetainedInactiveSessions ?? DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS;
   const processSnapshotApplicationLock = yield* Semaphore.make(1);
@@ -2493,6 +2562,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const closedSessionKeys = new Set<string>();
   const reservedSessions = new Set<TerminalSessionState>();
   const threadLocks = yield* KeyedLock.make<string>();
+  // Includes queued Stops and remains active through thread-lock finalization.
+  const pendingThreadShutdowns = new Map<string, number>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
   const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
   const enqueueMetadataChange = (change: TerminalMetadataChange) => {
@@ -2655,6 +2726,85 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ? fileSystem.exists(filePath)
       : fileSystem.readDirectory(logsDir).pipe(Effect.map((entries) => entries.includes(name)));
   };
+
+  const historyProfilePath = (threadId: string, terminalId: string) => {
+    const transcriptPath = historyPath(threadId, terminalId);
+    const profileName = `${path.basename(transcriptPath)}.profile.json`;
+    if (Buffer.byteLength(profileName) <= MAX_HISTORY_FILENAME_BYTES)
+      return `${transcriptPath}.profile.json`;
+    return path.join(
+      logsDir,
+      `${joinHistoryFileName(
+        hashedHistoryThreadPart(threadId),
+        terminalId === DEFAULT_TERMINAL_ID ? null : hashId(terminalId),
+      )}.profile.json`,
+    );
+  };
+
+  const historyProfilePaths = (threadId: string, terminalId: string) => [
+    ...new Set([
+      historyProfilePath(threadId, terminalId),
+      ...historyPaths(threadId, terminalId).map((filePath) => `${filePath}.profile.json`),
+    ]),
+  ];
+
+  // Intent belongs to the retained transcript, including when its filename is compacted.
+  const readHistoryProfile = Effect.fn("terminal.readHistoryProfile")(function* (
+    threadId: string,
+    terminalId: string,
+  ) {
+    return yield* Effect.gen(function* () {
+      if (!(yield* fileSystem.exists(historyPath(threadId, terminalId)))) return undefined;
+      const nextPath = historyProfilePath(threadId, terminalId);
+      for (const sourcePath of historyProfilePaths(threadId, terminalId)) {
+        if (!(yield* historyExists(sourcePath))) continue;
+        const raw = yield* fileSystem.readFileString(sourcePath);
+        const profile = yield* decodeTerminalHistoryProfile(raw);
+        if (sourcePath !== nextPath) yield* fileSystem.rename(sourcePath, nextPath);
+        return profile.terminalLinkProfileName;
+      }
+      return undefined;
+    }).pipe(
+      Effect.mapError(
+        (cause) => new TerminalHistoryError({ operation: "read", threadId, terminalId, cause }),
+      ),
+    );
+  });
+
+  const persistHistoryProfile = Effect.fn("terminal.persistHistoryProfile")(function* (
+    session: TerminalSessionState,
+  ) {
+    const filePath = historyProfilePath(session.threadId, session.terminalId);
+    const write =
+      session.terminalLinkProfileName === undefined
+        ? Effect.forEach(
+            historyProfilePaths(session.threadId, session.terminalId),
+            (profilePath) =>
+              historyExists(profilePath).pipe(
+                Effect.flatMap((exists) =>
+                  exists ? fileSystem.remove(profilePath, { force: true }) : Effect.void,
+                ),
+              ),
+            { discard: true },
+          )
+        : fileSystem.writeFileString(
+            filePath,
+            encodeTerminalHistoryProfile({
+              terminalLinkProfileName: session.terminalLinkProfileName,
+            }),
+          );
+    yield* write.pipe(
+      Effect.mapError(
+        (cause) =>
+          new TerminalHistoryError({
+            operation: "write",
+            threadId: session.threadId,
+            terminalId: session.terminalId,
+            cause,
+          }),
+      ),
+    );
+  });
 
   const readManagerState = SynchronizedRef.get(managerStateRef);
 
@@ -2822,78 +2972,98 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     process: PtyAdapter.PtyProcess,
     threadId: string,
     terminalId: string,
-  ) {
-    // Subscribe before SIGTERM to catch immediate exits; Effect.ensuring releases even on interruption, unlike JS finally.
-    const exited = Deferred.makeUnsafe<void>();
-    const unsubscribeExit = process.onExit(() => {
-      Deferred.doneUnsafe(exited, Effect.void);
-    });
-    return yield* Effect.gen(function* () {
-      // Interactive shells ignore SIGTERM but pass SIGHUP to their background jobs, skipping nohup'd and disowned ones.
-      // Windows ignores the signal and node-pty kills the whole tree there.
-      if (platform !== "win32") {
-        yield* Effect.sync(() => {
-          try {
-            process.kill("SIGHUP");
-          } catch {
-            // The SIGTERM below reports a shell that can no longer be signalled.
+    retainedExit?: Deferred.Deferred<void>,
+  ): Effect.fn.Return<boolean> {
+    const observedExit =
+      retainedExit ?? (yield* readManagerState).terminatingProcesses.get(process)?.exited;
+    const exited = observedExit ?? (yield* Deferred.make<void>());
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() =>
+        observedExit !== undefined
+          ? () => {}
+          : process.onExit(() => {
+              Deferred.doneUnsafe(exited, Effect.void);
+            }),
+      ),
+      () =>
+        Effect.gen(function* () {
+          if (yield* Deferred.isDone(exited)) return true;
+
+          // Interactive shells ignore SIGTERM but pass SIGHUP to their background jobs, skipping nohup'd and disowned ones.
+          // Windows ignores the signal and node-pty kills the whole tree there.
+          if (platform !== "win32") {
+            yield* Effect.sync(() => {
+              try {
+                process.kill("SIGHUP");
+              } catch {
+                // The SIGTERM below reports a shell that can no longer be signalled.
+              }
+            });
           }
-        });
-      }
-      const terminated = yield* Effect.try({
-        try: () => process.kill("SIGTERM"),
-        catch: (cause) =>
-          new TerminalProcessSignalError({
-            cause,
-            signal: "SIGTERM",
-            terminalPid: process.pid,
-          }),
-      }).pipe(
-        Effect.as(true),
-        Effect.catch((error) =>
-          Effect.logWarning("failed to kill terminal process", {
+          if (yield* Deferred.isDone(exited)) return true;
+
+          const signal = (name: "SIGTERM" | "SIGKILL") =>
+            Effect.try({
+              try: () => process.kill(name),
+              catch: (cause) =>
+                new TerminalProcessSignalError({
+                  cause,
+                  signal: name,
+                  terminalPid: process.pid,
+                }),
+            }).pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning("failed to kill terminal process", {
+                  threadId,
+                  terminalId,
+                  signal: name,
+                  cause: error,
+                }).pipe(Effect.as(false)),
+              ),
+            );
+
+          if (!(yield* signal("SIGTERM"))) return yield* Deferred.isDone(exited);
+          if (yield* Deferred.isDone(exited)) return true;
+          const gracefulExit = yield* Deferred.await(exited).pipe(
+            Effect.timeoutOption(processKillGraceMs),
+          );
+          if (Option.isSome(gracefulExit) || (yield* Deferred.isDone(exited))) return true;
+
+          if (!(yield* signal("SIGKILL"))) return yield* Deferred.isDone(exited);
+          if (yield* Deferred.isDone(exited)) return true;
+          const forcedExit = yield* Deferred.await(exited).pipe(
+            Effect.timeoutOption(processExitWaitMs),
+          );
+          if (Option.isSome(forcedExit) || (yield* Deferred.isDone(exited))) return true;
+          yield* Effect.logWarning("terminal process exit was not confirmed", {
             threadId,
             terminalId,
-            signal: "SIGTERM",
-            cause: error,
-          }).pipe(Effect.as(false)),
-        ),
-      );
-      if (!terminated) {
-        return false;
-      }
-
-      const exitedBeforeGrace = yield* Deferred.await(exited).pipe(
-        Effect.as(true),
-        Effect.timeoutOrElse({
-          duration: processKillGraceMs,
-          orElse: () => Effect.succeed(false),
+            terminalPid: process.pid,
+          });
+          return false;
         }),
-      );
-      if (exitedBeforeGrace) {
-        return true;
-      }
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+  });
 
-      return yield* Effect.try({
-        try: () => process.kill("SIGKILL"),
-        catch: (cause) =>
-          new TerminalProcessSignalError({
-            cause,
-            signal: "SIGKILL",
-            terminalPid: process.pid,
-          }),
-      }).pipe(
-        Effect.as(true),
-        Effect.catch((error) =>
-          Effect.logWarning("failed to force-kill terminal process", {
-            threadId,
-            terminalId,
-            signal: "SIGKILL",
-            cause: error,
-          }).pipe(Effect.as(false)),
-        ),
-      );
-    }).pipe(Effect.ensuring(Effect.sync(unsubscribeExit)));
+  const completeProcessShutdown = Effect.fn("terminal.completeProcessShutdown")(function* (
+    process: PtyAdapter.PtyProcess,
+  ): Effect.fn.Return<void> {
+    yield* modifyManagerState((state) => {
+      const terminating = state.terminatingProcesses.get(process);
+      if (terminating === undefined) return [undefined, state] as const;
+      const terminatingProcesses = new Map(state.terminatingProcesses);
+      terminatingProcesses.delete(process);
+      const { threadId, terminalId } = terminating.terminal;
+      const session = state.sessions.get(toSessionKey(threadId, terminalId));
+      if (session === undefined) {
+        enqueueMetadataChange({ type: "removed", threadId, terminalId });
+      } else {
+        enqueueMetadataChange({ type: "changed", threadId, terminalId });
+      }
+      return [undefined, { ...state, terminatingProcesses }] as const;
+    });
   });
 
   const startKillEscalation = Effect.fn("terminal.startKillEscalation")(function* (
@@ -2901,19 +3071,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     threadId: string,
     terminalId: string,
   ) {
+    const existing = (yield* readManagerState).killFibers.get(process);
+    if (existing !== undefined && existing.pollUnsafe() === undefined) return;
+
     const fiber = yield* runKillEscalation(process, threadId, terminalId).pipe(
-      Effect.tap((completed) =>
-        completed
-          ? modifyManagerState((state) => {
-              if (!state.terminatingProcesses.has(process)) {
-                return [undefined, state] as const;
-              }
-              const terminatingProcesses = new Map(state.terminatingProcesses);
-              terminatingProcesses.delete(process);
-              return [undefined, { ...state, terminatingProcesses }] as const;
-            })
-          : Effect.void,
-      ),
+      Effect.tap((completed) => (completed ? completeProcessShutdown(process) : Effect.void)),
       Effect.asVoid,
       Effect.ensuring(
         modifyManagerState((state) => {
@@ -3146,7 +3308,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     terminalId: string,
   ) {
     yield* Effect.forEach(
-      historyPaths(threadId, terminalId),
+      [...historyPaths(threadId, terminalId), ...historyProfilePaths(threadId, terminalId)],
       (filePath) =>
         Effect.gen(function* () {
           if (yield* historyExists(filePath)) {
@@ -3167,16 +3329,46 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const deleteAllHistoryForThread = Effect.fn("terminal.deleteAllHistoryForThread")(function* (
     threadId: string,
+    retainedTerminalIds: ReadonlyArray<string> = [],
+    retainedTerminalPrefixes: ReadonlyArray<string> = [],
   ) {
+    const retainedPaths = new Set(
+      retainedTerminalIds.flatMap((terminalId) => [
+        ...historyPaths(threadId, terminalId),
+        ...historyProfilePaths(threadId, terminalId),
+      ]),
+    );
     const threadParts = [encodedHistoryThreadPart(threadId), hashedHistoryThreadPart(threadId)];
+    const threadPrefix = `${encodedHistoryThreadPart(threadId)}_`;
+    const retainedByPrefix = (entry: string) => {
+      const name = entry.endsWith(".profile.json")
+        ? entry.slice(0, -".profile.json".length)
+        : entry;
+      if (retainedTerminalPrefixes.length === 0 || !name.endsWith(".log")) return false;
+      // A hashed terminal name cannot prove it falls outside a retained prefix.
+      if (name.startsWith(`${hashedHistoryThreadPart(threadId)}_`)) return true;
+      if (!name.startsWith(threadPrefix)) return false;
+      const decoded = Base64Url.decodeString(name.slice(threadPrefix.length, -4));
+      return (
+        decoded._tag === "Success" &&
+        retainedTerminalPrefixes.some((prefix) => decoded.success.startsWith(prefix))
+      );
+    };
     const entries = yield* fileSystem
       .readDirectory(logsDir, { recursive: false })
       .pipe(Effect.orElseSucceed(() => [] as Array<string>));
     yield* Effect.forEach(
       entries.filter(
         (name) =>
-          (hasLegacyHistoryName(threadId) && name === legacyHistoryName(threadId)) ||
-          threadParts.some((part) => name === `${part}.log` || name.startsWith(`${part}_`)),
+          !retainedPaths.has(path.join(logsDir, name)) &&
+          !retainedByPrefix(name) &&
+          ((hasLegacyHistoryName(threadId) && name === legacyHistoryName(threadId)) ||
+            threadParts.some(
+              (part) =>
+                name === `${part}.log` ||
+                name === `${part}.log.profile.json` ||
+                name.startsWith(`${part}_`),
+            )),
       ),
       (name) =>
         fileSystem.remove(path.join(logsDir, name), { force: true }).pipe(
@@ -3406,27 +3598,45 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!process) return;
 
     const updatedAt = yield* nowIso;
-    yield* modifyManagerState((state) => {
-      const terminatingProcesses = new Map(state.terminatingProcesses);
-      terminatingProcesses.set(process, {
-        ...summary(session),
-        status: "running",
-        hasRunningSubprocess: true,
-      });
-      cleanupProcessHandles(session);
-      session.process = null;
-      releasePaste(process);
-      session.pid = null;
-      session.hasRunningSubprocess = false;
-      session.childCommandLabel = null;
-      session.status = "exited";
-      session.pendingHistoryControlSequence = "";
-      session.pendingProcessEvents = [];
-      session.pendingProcessEventIndex = 0;
-      session.processEventDrainRunning = false;
-      session.updatedAt = updatedAt;
-      return [undefined, { ...state, terminatingProcesses }] as const;
-    });
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        const exited = yield* Deferred.make<void>();
+        // Keep an exit witness after detaching the session, including between
+        // failed cleanup attempts. A late exit clears the drain blocker.
+        const unsubscribe = process.onExit(() => {
+          Deferred.doneUnsafe(exited, Effect.void);
+        });
+        yield* modifyManagerState((state) => {
+          const terminatingProcesses = new Map(state.terminatingProcesses);
+          terminatingProcesses.set(process, {
+            terminal: {
+              ...summary(session),
+              status: "running",
+              hasRunningSubprocess: true,
+            },
+            exited,
+          });
+          cleanupProcessHandles(session);
+          session.process = null;
+          releasePaste(process);
+          session.pid = null;
+          session.hasRunningSubprocess = false;
+          session.childCommandLabel = null;
+          session.status = "exited";
+          session.pendingHistoryControlSequence = "";
+          session.pendingProcessEvents = [];
+          session.pendingProcessEventIndex = 0;
+          session.processEventDrainRunning = false;
+          session.updatedAt = updatedAt;
+          return [undefined, { ...state, terminatingProcesses }] as const;
+        });
+        yield* Deferred.await(exited).pipe(
+          Effect.andThen(completeProcessShutdown(process)),
+          Effect.ensuring(Effect.sync(unsubscribe)),
+          Effect.forkIn(workerScope),
+        );
+      }),
+    );
 
     yield* clearKillFiber(process);
     yield* unregisterTerminal({
@@ -3564,6 +3774,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     eventType: "started" | "restarted",
   ) {
     yield* stopProcess(session);
+    yield* persistHistoryProfile(session);
     yield* Effect.annotateCurrentSpan({
       "terminal.thread_id": session.threadId,
       "terminal.id": session.terminalId,
@@ -3591,8 +3802,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
       session.updatedAt = startingAt;
-      return [undefined, state] as const;
+      const sessions = new Map(state.sessions);
+      sessions.set(toSessionKey(session.threadId, session.terminalId), session);
+      closedSessionKeys.delete(toSessionKey(session.threadId, session.terminalId));
+      return [undefined, { ...state, sessions }] as const;
     });
+    yield* evictInactiveSessionsIfNeeded();
 
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
@@ -3621,6 +3836,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             );
             if (options.localCiSettingsPath !== undefined) {
               terminalEnv.T3CODE_LOCAL_CI_SETTINGS_PATH = options.localCiSettingsPath;
+              terminalEnv.T3CODE_PR_WATCH_SETTINGS_PATH = options.localCiSettingsPath;
             }
             // Append managed install directories so agent commands resolve without shadowing user/system tools.
             if (
@@ -3839,6 +4055,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const quiet = quietSessions.get(session);
     if (
       quiet === undefined ||
+      session.pendingInputCount !== 0 ||
       quiet.idleSnapshots < 2 ||
       quiet.process !== session.process ||
       quiet.mark !== terminalActivityMark(session)
@@ -4023,6 +4240,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         snapshotSucceeded &&
         TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation) &&
         next.hasRunningSubprocess === session.hasRunningSubprocess &&
+        session.pendingInputCount === 0 &&
         session.status === "running" &&
         session.pid === terminalPid &&
         session.process === process &&
@@ -4058,7 +4276,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const result = yield* pollSubprocessActivity();
       if (result === undefined) {
         subprocessSnapshotFailureCount = 0;
-        return yield* sessionStarted.await;
+        yield* sessionStarted.await;
+        // Keep the periodic scan on its cadence when waking from idle.
+        return yield* Effect.sleep(subprocessPollIntervalMs);
       }
       subprocessSnapshotFailureCount = result.snapshotSucceeded
         ? 0
@@ -4109,9 +4329,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           Fiber.awaitAll(pendingKills),
           Effect.forEach(
             terminatingProcesses,
-            ([process, terminal]) =>
+            ([process, { terminal, exited }]) =>
               clearKillFiber(process).pipe(
-                Effect.andThen(runKillEscalation(process, terminal.threadId, terminal.terminalId)),
+                Effect.andThen(
+                  runKillEscalation(process, terminal.threadId, terminal.terminalId, exited),
+                ),
               ),
             { concurrency: "unbounded", discard: true },
           ),
@@ -4155,6 +4377,36 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         ),
         historyByteLimit,
       );
+      const retainedProfile = yield* readHistoryProfile(input.threadId, terminalId).pipe(
+        Effect.result,
+      );
+      if (retainedProfile._tag === "Failure" && input.terminalLinkProfileName === undefined)
+        return yield* retainedProfile.failure;
+      const retainedProfileName =
+        retainedProfile._tag === "Success" ? retainedProfile.success : undefined;
+      const terminalLinkProfileName =
+        input.terminalLinkProfileName === undefined
+          ? retainedProfileName
+          : (input.terminalLinkProfileName ?? undefined);
+      // Explicit intent replaces unreadable intent without reinterpreting its retained output.
+      if (
+        input.terminalLinkProfileName !== undefined &&
+        (retainedProfile._tag === "Failure" || terminalLinkProfileName !== retainedProfileName)
+      ) {
+        // Replacement must clear the transcript before storing new intent or spawning.
+        yield* fileSystem.writeFileString(historyPath(input.threadId, terminalId), "").pipe(
+          Effect.mapError(
+            (cause) =>
+              new TerminalHistoryError({
+                operation: "write",
+                threadId: input.threadId,
+                terminalId,
+                cause,
+              }),
+          ),
+        );
+        history.clear();
+      }
       const cols = input.cols ?? DEFAULT_OPEN_COLS;
       const rows = input.rows ?? DEFAULT_OPEN_ROWS;
       const session: TerminalSessionState = {
@@ -4201,35 +4453,28 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
         startupError: null,
+        terminalLinkProfileName,
       };
 
-      const createdSession = session;
-      // Once the session is visible as starting, finish startup even if the opener disconnects.
-      yield* modifyManagerState((state) => {
-        const sessions = new Map(state.sessions);
-        sessions.set(sessionKey, createdSession);
-        closedSessionKeys.delete(sessionKey);
-        return [undefined, { ...state, sessions }] as const;
-      }).pipe(
-        Effect.andThen(() =>
-          startSession(
-            session,
-            {
-              cwd: input.cwd,
-              ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
-              cols,
-              rows,
-            },
-            "started",
-          ),
-        ),
-        Effect.uninterruptible,
+      yield* startSession(
+        session,
+        {
+          cwd: input.cwd,
+          ...(input.worktreePath !== undefined ? { worktreePath: input.worktreePath } : {}),
+          cols,
+          rows,
+        },
+        "started",
       );
       return session;
     }
 
     const liveSession = existing;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
+    const nextTerminalLinkProfileName =
+      input.terminalLinkProfileName === undefined
+        ? liveSession.terminalLinkProfileName
+        : (input.terminalLinkProfileName ?? undefined);
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const nextRuntimeUnsetEnv = normalizedRuntimeUnsetEnv(input.unsetEnv, platform);
     const currentRuntimeEnv = liveSession.runtimeEnv;
@@ -4243,7 +4488,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const launchContextChanged =
       liveSession.cwd !== input.cwd ||
       runtimeEnvChanged ||
-      liveSession.worktreePath !== nextWorktreePath;
+      liveSession.worktreePath !== nextWorktreePath ||
+      liveSession.terminalLinkProfileName !== nextTerminalLinkProfileName;
 
     if (launchContextChanged) {
       yield* stopProcess(liveSession);
@@ -4251,6 +4497,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.worktreePath = nextWorktreePath;
       liveSession.runtimeEnv = nextRuntimeEnv;
       liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
+      liveSession.terminalLinkProfileName = nextTerminalLinkProfileName;
       liveSession.history.clear();
       liveSession.pendingHistoryControlSequence = "";
       liveSession.pendingProcessEvents = [];
@@ -4261,6 +4508,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     } else if (liveSession.status === "exited" || liveSession.status === "error") {
       liveSession.runtimeEnv = nextRuntimeEnv;
       liveSession.runtimeUnsetEnv = nextRuntimeUnsetEnv;
+      liveSession.terminalLinkProfileName = nextTerminalLinkProfileName;
       liveSession.worktreePath = nextWorktreePath;
       liveSession.history.clear();
       liveSession.pendingHistoryControlSequence = "";
@@ -4293,28 +4541,78 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return liveSession;
   });
 
+  const resolveAcquiredLaunchInput = <Input extends TerminalOpenInput>(
+    input: Input,
+    root: string,
+    acquired: WorkspaceAcquisition.AcquiredWorkspace,
+  ): Input => ({
+    ...input,
+    cwd:
+      input.worktreePath == null
+        ? acquired.path
+        : path.resolve(acquired.path, path.relative(root, input.cwd)),
+    ...(input.worktreePath == null ? {} : { worktreePath: acquired.path }),
+    ...(input.env?.T3CODE_WORKTREE_PATH === undefined
+      ? {}
+      : { env: { ...input.env, T3CODE_WORKTREE_PATH: acquired.path } }),
+  });
+
+  // Take the workspace and terminal leases before the thread lock. Actions and setup
+  // may already hold the workspace lease when they open a terminal.
+  const withLaunchWorkspaceLease = <Input extends TerminalOpenInput, A, E, R>(
+    input: Input,
+    use: (resolved: Input) => Effect.Effect<A, E, R>,
+  ) => {
+    const root = input.worktreePath ?? input.cwd;
+    return WorkspaceAcquisition.withAcquiredWorkspace(
+      workspaceAcquisition,
+      { path: root, threadId: ThreadId.make(input.threadId), purpose: "terminal" },
+      (acquired, mode) => {
+        const launch = use(resolveAcquiredLaunchInput(input, root, acquired));
+        // Legacy recovery can recreate the checkout, which requires an exclusive lease.
+        const guardedLaunch =
+          mode === "shared"
+            ? launch.pipe(Effect.provideService(TerminalCwdRecovery, Effect.fail))
+            : launch;
+        return withTerminalLease(acquired.path, guardedLaunch).pipe(Effect.result);
+      },
+      {
+        requiresExclusive: (acquired) =>
+          fileSystem.exists(resolveAcquiredLaunchInput(input, root, acquired).cwd).pipe(
+            Effect.map((exists) => !exists),
+            Effect.orElseSucceed(() => false),
+          ),
+      },
+    ).pipe(
+      Effect.mapError((cause) => new TerminalCwdStatError({ cwd: input.cwd, cause })),
+      Effect.flatMap(Effect.fromResult),
+    );
+  };
+
   const openLocked = (
     input: TerminalOpenInput & LaunchEnvironmentUnset,
     supportsSnapshotSequenceState?: boolean,
   ) =>
-    withTerminalLease(
-      path.resolve(input.worktreePath ?? input.cwd),
-      openWithWorkspaceLease(input).pipe(
-        Effect.scoped,
-        Effect.map((session) => openSnapshot(session, supportsSnapshotSequenceState)),
-      ),
+    openWithWorkspaceLease(input).pipe(
+      Effect.scoped,
+      Effect.map((session) => openSnapshot(session, supportsSnapshotSequenceState)),
     );
 
   const open: TerminalManager["Service"]["open"] = (input, options) =>
-    withThreadLock(
-      input.threadId,
-      resolveLaunchInputEnvironment(input).pipe(
-        Effect.flatMap(openLocked),
-        options?.closeOnInterrupt
-          ? Effect.onInterrupt(() =>
-              closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),
-            )
-          : (effect) => effect,
+    withLaunchWorkspaceLease(input, (resolved) =>
+      withThreadLock(
+        input.threadId,
+        resolveLaunchInputEnvironment(resolved).pipe(
+          Effect.flatMap((launchInput) =>
+            openLocked(launchInput).pipe(
+              options?.closeOnInterrupt
+                ? Effect.onInterrupt(() =>
+                    closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),
+                  )
+                : (effect) => effect,
+            ),
+          ),
+        ),
       ),
     );
 
@@ -4326,35 +4624,85 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return session.shell;
   });
 
-  const openOrAttachForStream = Effect.fnUntraced(function* (
+  const observeAttachment = (input: TerminalAttachInput) => {
+    const state = SynchronizedRef.getUnsafe(managerStateRef);
+    const session = state.sessions.get(toSessionKey(input.threadId, input.terminalId));
+    return {
+      session,
+      terminating:
+        pendingThreadShutdowns.has(input.threadId) ||
+        ((session === undefined || session.process === null) &&
+          [...state.terminatingProcesses.values()].some(
+            ({ terminal, exited }) =>
+              terminal.threadId === input.threadId &&
+              terminal.terminalId === input.terminalId &&
+              !Deferred.isDoneUnsafe(exited),
+          )),
+    };
+  };
+
+  const openOrAttachForStream = Effect.fnUntraced(function* <E>(
     requestedInput: TerminalAttachInput,
-    startIfNeeded = true,
-  ) {
+    startIfNeeded: boolean | undefined,
+    observed: ReturnType<typeof observeAttachment>,
+    launch: (input: TerminalOpenInput) => Effect.Effect<TerminalSessionSnapshot, E>,
+  ): Effect.fn.Return<TerminalSessionSnapshot | null, TerminalError | E> {
     const terminalId = requestedInput.terminalId;
     const input = withSharedGrid(toSessionKey(requestedInput.threadId, terminalId), requestedInput);
     const existing = yield* getSession(input.threadId, terminalId);
 
-    if (Option.isNone(existing)) {
-      if (input.resume && closedSessionKeys.has(toSessionKey(input.threadId, terminalId))) {
-        return null;
+    if (
+      Option.isNone(existing) &&
+      input.resume &&
+      closedSessionKeys.has(toSessionKey(input.threadId, terminalId))
+    ) {
+      return null;
+    }
+
+    // A queued attachment belongs to the lifecycle it observed before
+    // waiting, even if Stop has removed its metadata by lock acquisition.
+    if (
+      observed.terminating ||
+      (observed.session !== undefined &&
+        (Option.isNone(existing) || existing.value !== observed.session))
+    ) {
+      return yield* new TerminalNotRunningError({
+        threadId: input.threadId,
+        terminalId,
+      });
+    }
+
+    if (Option.isNone(existing) || existing.value.process === null) {
+      const terminating = (yield* readManagerState).terminatingProcesses.values();
+      // Attaching to a closed session must not start a new process before confirmed exit.
+      if (
+        [...terminating].some(
+          ({ terminal, exited }) =>
+            terminal.threadId === input.threadId &&
+            terminal.terminalId === terminalId &&
+            !Deferred.isDoneUnsafe(exited),
+        )
+      ) {
+        return yield* new TerminalNotRunningError({
+          threadId: input.threadId,
+          terminalId,
+        });
       }
-      if (!input.cwd || !startIfNeeded) {
+    }
+
+    if (Option.isNone(existing)) {
+      if (!input.cwd || startIfNeeded === false) {
         return yield* new TerminalSessionLookupError({
           threadId: input.threadId,
           terminalId,
         });
       }
 
-      const resolvedInput = yield* resolveLaunchInputEnvironment({
+      return yield* launch({
         ...input,
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState).pipe(
-          Effect.map(publicSnapshot),
-        ),
-      );
     }
 
     const session = existing.value;
@@ -4366,18 +4714,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       !session.process &&
       input.cwd &&
       input.restartIfNotRunning === true &&
-      startIfNeeded
+      startIfNeeded !== false
     ) {
-      const resolvedInput = yield* resolveLaunchInputEnvironment({
+      return yield* launch({
         ...input,
+        ...(input.terminalLinkProfileName !== undefined ||
+        session.terminalLinkProfileName === undefined
+          ? {}
+          : { terminalLinkProfileName: session.terminalLinkProfileName }),
         terminalId,
         cwd: input.cwd,
       });
-      return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState).pipe(
-          Effect.map(publicSnapshot),
-        ),
-      );
     }
 
     if (
@@ -4418,7 +4765,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             summary(session),
           ]),
         );
-        for (const terminal of state.terminatingProcesses.values()) {
+        for (const { terminal } of state.terminatingProcesses.values()) {
           terminals.set(toSessionKey(terminal.threadId, terminal.terminalId), terminal);
         }
         return [...terminals.values()].sort(
@@ -4443,9 +4790,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   // Subscribe after taking the lock so contention cannot accumulate an unbounded replay.
   // Snapshot listeners run under that lock and must not block.
-  const streamSession = (
+  const streamSession = <E>(
     input: TerminalObserveInput,
-    initial: Effect.Effect<TerminalSessionSnapshot | null, TerminalError>,
+    initial: Effect.Effect<TerminalSessionSnapshot | null, E>,
     rawListener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
   ) => {
@@ -4516,7 +4863,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
       yield* listener(
         initialSnapshot === null
-          ? { type: "closed", threadId: input.threadId, terminalId: input.terminalId }
+          ? {
+              type: "closed",
+              threadId: input.threadId,
+              terminalId: input.terminalId,
+              deleteHistory: false,
+            }
           : { type: "snapshot", snapshot: initialSnapshot },
       );
 
@@ -4564,37 +4916,67 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     registerCleanup,
     viewerId,
     startIfNeeded,
-  ) => {
-    const viewer = viewerId ?? `stream:${++anonymousViewerCount}`;
-    let detach = () => {};
-    const initial = Effect.suspend(() => {
-      detach = retainViewerOnce(
+  ) =>
+    Effect.suspend(() => {
+      const viewer = viewerId ?? `stream:${++anonymousViewerCount}`;
+      const detach = retainViewerOnce(
         input,
         viewer,
         input.cols !== undefined && input.rows !== undefined
           ? { cols: input.cols, rows: input.rows }
           : null,
       );
-      return openOrAttachForStream(input, startIfNeeded);
-    });
-    return streamSession(
-      input,
-      initial,
-      listener,
-      registerCleanup &&
-        ((stop) =>
+      const registerStreamCleanup =
+        registerCleanup &&
+        ((stop: () => void) =>
           registerCleanup(() => {
             stop();
             detach();
-          })),
-    ).pipe(
-      Effect.map((stop) => () => {
-        stop();
-        detach();
-      }),
-      Effect.onError(() => Effect.sync(detach)),
-    );
-  };
+          }));
+      const observed = observeAttachment(input);
+      return streamSession(
+        input,
+        openOrAttachForStream(input, startIfNeeded, observed, (launchInput) =>
+          Effect.fail(new TerminalLaunchRequired({ input: launchInput })),
+        ),
+        listener,
+        registerStreamCleanup,
+      ).pipe(
+        Effect.catchTags({
+          TerminalLaunchRequired: ({ input: launchInput }) =>
+            withLaunchWorkspaceLease(launchInput, (acquired) =>
+              streamSession(
+                input,
+                openOrAttachForStream(input, startIfNeeded, observed, (current) =>
+                  resolveLaunchInputEnvironment({
+                    ...current,
+                    cwd: acquired.cwd,
+                    ...(acquired.worktreePath === undefined
+                      ? {}
+                      : { worktreePath: acquired.worktreePath }),
+                    ...(acquired.env === undefined ? {} : { env: acquired.env }),
+                  }).pipe(
+                    Effect.flatMap((resolved) =>
+                      Effect.uninterruptible(
+                        openLocked(resolved, input.supportsSnapshotSequenceState).pipe(
+                          Effect.map(publicSnapshot),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                listener,
+                registerStreamCleanup,
+              ),
+            ),
+        }),
+        Effect.map((stop) => () => {
+          stop();
+          detach();
+        }),
+        Effect.onError(() => Effect.sync(detach)),
+      );
+    });
 
   const observeStream: TerminalManager["Service"]["observeStream"] = (
     input,
@@ -4693,7 +5075,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         metadataListeners.add(offer);
 
         // Buffer changes during snapshot delivery and drain them before later arrivals.
-        const snapshot = listMetadata.pipe(
+        const snapshot = readDrainTerminalMetadata().pipe(
           Effect.flatMap((terminals) => listener({ type: "snapshot", terminals, managerId })),
         );
 
@@ -4713,15 +5095,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           ),
         );
         const deliverChange = ({ type, threadId, terminalId }: TerminalMetadataChange) =>
-          getSession(threadId, terminalId).pipe(
-            Effect.flatMap((session) => {
-              if (type === "removed") {
-                return Option.isNone(session)
-                  ? listener({ type: "remove", threadId, terminalId })
-                  : Effect.void;
+          readManagerState.pipe(
+            Effect.flatMap((state) => {
+              const key = toSessionKey(threadId, terminalId);
+              const session = state.sessions.get(key);
+              if (type === "removed" && session !== undefined) return Effect.void;
+
+              let retained: TerminalSummary | undefined;
+              for (const { terminal } of state.terminatingProcesses.values()) {
+                if (toSessionKey(terminal.threadId, terminal.terminalId) === key)
+                  retained = terminal;
               }
-              return Option.isSome(session)
-                ? listener({ type: "upsert", terminal: summary(session.value) })
+              const terminal = retained ?? (session === undefined ? undefined : summary(session));
+              if (terminal !== undefined) return listener({ type: "upsert", terminal });
+              return type === "removed"
+                ? listener({ type: "remove", threadId, terminalId })
                 : Effect.void;
             }),
           );
@@ -4794,7 +5182,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : new TerminalNotRunningError(target);
     const attemptWrite = (
       write: () =>
-        TerminalWriteError | TerminalProcessChangedError | TerminalNotRunningError | void,
+        | TerminalWriteError
+        | TerminalProcessChangedError
+        | TerminalNotRunningError
+        | void,
     ) =>
       Effect.try({ try: write, catch: writeError }).pipe(
         Effect.flatMap((error) => (error ? Effect.fail(error) : Effect.void)),
@@ -5082,43 +5473,73 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }),
     );
 
-  const close: TerminalManager["Service"]["close"] = (input) =>
-    withThreadLock(
-      input.threadId,
-      Effect.gen(function* () {
-        if (input.terminalId) {
-          yield* closeSession(input.threadId, input.terminalId, input.deleteHistory === true);
-          return;
-        }
-
-        const threadSessions = yield* sessionsForThread(input.threadId);
-        yield* Effect.forEach(
-          threadSessions,
-          (session) => closeSession(input.threadId, session.terminalId, false),
-          { discard: true },
-        );
-
-        if (input.deleteHistory) {
-          // Wait for pending saves of evicted/closed terminals before erasing the thread's logs.
-          const keyPrefix = `${input.threadId}\u0000`;
-          const pendingKeys: Array<string> = [];
-          for (const key of closedSessionKeys) {
-            if (key.startsWith(keyPrefix)) {
-              pendingKeys.push(key);
-            }
-          }
-          yield* Effect.forEach(
-            pendingKeys,
-            (key) => persistWorker.flushKey(key).pipe(Effect.andThen(persistWorker.drainKey(key))),
-            { discard: true },
-          );
-          yield* deleteAllHistoryForThread(input.threadId);
-        }
-      }),
+  const closeUnlocked = Effect.fn("terminal.closeUnlocked")(function* (
+    input: TerminalCloseInput,
+    retainedTerminalIds: ReadonlyArray<string> = [],
+    retainedTerminalPrefixes: ReadonlyArray<string> = [],
+  ): Effect.fn.Return<void, TerminalError> {
+    // Failed handles outlive their sessions. A later close retries them,
+    // while startKillEscalation leaves any current cleanup fiber alone.
+    const terminating = [...(yield* readManagerState).terminatingProcesses.entries()].filter(
+      ([, { terminal }]) =>
+        terminal.threadId === input.threadId &&
+        (input.terminalId === undefined || terminal.terminalId === input.terminalId) &&
+        !retainedTerminalIds.includes(terminal.terminalId) &&
+        !retainedTerminalPrefixes.some((prefix) => terminal.terminalId.startsWith(prefix)),
+    );
+    yield* Effect.forEach(
+      terminating,
+      ([process, { terminal }]) =>
+        startKillEscalation(process, terminal.threadId, terminal.terminalId),
+      { discard: true },
     );
 
-  const closeIdle: TerminalManager["Service"]["closeIdle"] = (input) =>
-    Effect.gen(function* () {
+    if (input.terminalId) {
+      yield* closeSession(input.threadId, input.terminalId, input.deleteHistory === true);
+      return;
+    }
+
+    const threadSessions = yield* sessionsForThread(input.threadId);
+    yield* Effect.forEach(
+      threadSessions.filter(
+        (session) =>
+          !retainedTerminalIds.includes(session.terminalId) &&
+          !retainedTerminalPrefixes.some((prefix) => session.terminalId.startsWith(prefix)),
+      ),
+      (session) => closeSession(input.threadId, session.terminalId, false),
+      { discard: true },
+    );
+
+    if (input.deleteHistory) {
+      // Closed and evicted terminals can still have a write in flight.
+      const keyPrefix = `${input.threadId}\u0000`;
+      const pendingKeys = [...closedSessionKeys].filter((key) => key.startsWith(keyPrefix));
+      yield* Effect.forEach(
+        pendingKeys,
+        (key) => persistWorker.flushKey(key).pipe(Effect.andThen(persistWorker.drainKey(key))),
+        { discard: true },
+      );
+      yield* deleteAllHistoryForThread(
+        input.threadId,
+        retainedTerminalIds,
+        retainedTerminalPrefixes,
+      );
+    }
+  });
+
+  const close = (
+    input: TerminalCloseInput,
+    retainedTerminalIds: ReadonlyArray<string> = [],
+    retainedTerminalPrefixes: ReadonlyArray<string> = [],
+  ) =>
+    withThreadLock(
+      input.threadId,
+      closeUnlocked(input, retainedTerminalIds, retainedTerminalPrefixes),
+    );
+
+  const closeIdle: TerminalManager["Service"]["closeIdle"] = Effect.fn("terminal.closeIdle")(
+    function* (input) {
+      const excludedTerminalIds = new Set(input.excludedTerminalIds ?? []);
       const candidates = yield* withThreadLock(
         input.threadId,
         sessionsForThread(input.threadId).pipe(
@@ -5129,7 +5550,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                   session.status === "running" &&
                   !hasPendingInput(session) &&
                   Number.isInteger(session.pid) &&
-                  (input.terminalId === undefined || session.terminalId === input.terminalId),
+                  (input.terminalId === undefined || session.terminalId === input.terminalId) &&
+                  !excludedTerminalIds.has(session.terminalId),
               )
               .map((session) => ({
                 session,
@@ -5145,11 +5567,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       );
       if (candidates.length === 0) return;
 
-      // Process inspection can stall. Release the thread lock while it runs,
-      // so input and lifecycle operations do not wait for the monitor.
-      // A poll started after the last write may still have sampled the shell
-      // before a quiet command began. Cleanup needs a scan started after its
-      // candidates were captured, even when no output invalidated the poll.
+      // Inspect outside the thread lock so input and lifecycle operations can continue.
+      // Use a scan started after candidate capture: an older poll can miss a quiet command
+      // even when no output invalidates its result.
       const { inspector: inspectorResult } = yield* acquireSubprocessInspector(
         platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
         true,
@@ -5188,25 +5608,78 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           { discard: true },
         ),
       );
-    }).pipe(
-      // The process check failed, so every terminal stays open.
-      Effect.catch((error) =>
-        Effect.logWarning("failed to close idle terminals", {
-          threadId: input.threadId,
-          error: error.message,
-        }),
+    },
+    // The process check failed, so every terminal stays open.
+    (effect, input) =>
+      effect.pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("failed to close idle terminals", {
+            threadId: input.threadId,
+            error: error.message,
+          }),
+        ),
       ),
+  );
+
+  const waitForThreadShutdownUnlocked = Effect.fn("terminal.waitForThreadShutdown")(function* (
+    threadId: string,
+  ): Effect.fn.Return<void, TerminalShutdownError> {
+    const state = yield* readManagerState;
+    const fibers = [...state.terminatingProcesses.entries()].flatMap(([process, { terminal }]) => {
+      const fiber = state.killFibers.get(process);
+      return terminal.threadId === threadId && fiber !== undefined ? [fiber] : [];
+    });
+    yield* Effect.forEach(fibers, Fiber.await, { concurrency: "unbounded", discard: true });
+    const remaining = [...(yield* readManagerState).terminatingProcesses.values()]
+      .map(({ terminal }) => terminal)
+      .filter((terminal) => terminal.threadId === threadId);
+    if (remaining.length > 0) {
+      return yield* new TerminalShutdownError({
+        threadId,
+        terminalIds: [...new Set(remaining.map((terminal) => terminal.terminalId))],
+      });
+    }
+  });
+
+  const waitForThreadShutdown: TerminalManager["Service"]["waitForThreadShutdown"] = (threadId) =>
+    withThreadLock(threadId, waitForThreadShutdownUnlocked(threadId));
+
+  const shutdownThread: TerminalManager["Service"]["shutdownThread"] = (threadId) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        pendingThreadShutdowns.set(threadId, (pendingThreadShutdowns.get(threadId) ?? 0) + 1);
+      }),
+      () =>
+        withThreadLock(
+          threadId,
+          Effect.gen(function* () {
+            const closeResult = yield* closeUnlocked({ threadId }).pipe(Effect.result);
+            const shutdown = yield* waitForThreadShutdownUnlocked(threadId).pipe(Effect.result);
+            if (closeResult._tag === "Failure") return yield* closeResult.failure;
+            if (shutdown._tag === "Failure") return yield* shutdown.failure;
+          }),
+        ),
+      () =>
+        Effect.sync(() => {
+          const remaining = (pendingThreadShutdowns.get(threadId) ?? 1) - 1;
+          if (remaining === 0) pendingThreadShutdowns.delete(threadId);
+          else pendingThreadShutdowns.set(threadId, remaining);
+        }),
     );
 
   const closeOnSettle = Effect.fn("terminal.closeOnSettle")(function* (input: {
     readonly threadId: string;
+    readonly excludedTerminalIds?: ReadonlyArray<string>;
   }) {
+    const excludedTerminalIds = new Set(input.excludedTerminalIds ?? []);
     yield* withThreadLock(
       input.threadId,
       Effect.gen(function* () {
         const sessions = yield* sessionsForThread(input.threadId);
         yield* Effect.forEach(
-          sessions.filter((session) => session.stopOnSettle),
+          sessions.filter(
+            (session) => session.stopOnSettle && !excludedTerminalIds.has(session.terminalId),
+          ),
           (session) => closeSession(input.threadId, session.terminalId, false),
           { discard: true },
         );
@@ -5253,9 +5726,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const process = session.process;
     const terminalPid = session.pid;
     const shellName = session.observedShellName ?? session.spawnedShellName;
-    if (posixPsCommand === undefined) return true;
     const busy = yield* posixPsOutput(
-      posixPsCommand,
+      yield* posixPsCommand,
       "pid=,pgid=,tpgid=,comm=",
       CLOSE_IDLE_QUERY_TIMEOUT.posix,
     ).pipe(
@@ -5289,6 +5761,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     clear,
     history,
     close,
+    shutdownThread,
+    waitForThreadShutdown,
+    closeThreadExcept: Effect.fn("TerminalManager.closeThreadExcept")(
+      (threadId, retainedTerminalIds, retainedTerminalPrefixes) =>
+        close({ threadId, deleteHistory: true }, retainedTerminalIds, retainedTerminalPrefixes),
+    ),
     closeIdle,
     closeOnSettle,
     hasActiveSubprocess,
@@ -5296,7 +5774,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     subscribe,
     listMetadata,
     subscribeMetadata,
-    metadata: listMetadata,
+    metadata: readDrainTerminalMetadata(),
     refreshMetadata: pollSubprocessActivity(true).pipe(Effect.andThen(readDrainTerminalMetadata())),
   });
 });

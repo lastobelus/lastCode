@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -17,6 +17,7 @@ import { DraftId, readComposerDraftPrompt, useComposerDraftStore } from "~/compo
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -489,13 +490,11 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   await open(other.id, "Answer 2 for other.");
   for (let round = 0; round < 6; round++) {
     await open(updated.id, round === 0 ? "Answer 2 for updated." : `Update ${round - 1}.`);
-    const update = assistantItem(
-      updated.id,
-      RunId.make("updated-run-2"),
-      `updated-update-${round}`,
-      6 + round,
-      `Update ${round}.`,
-    );
+    const update = assistantItem(updated.runs[2]!, {
+      id: `updated-update-${round}`,
+      ordinal: 6 + round,
+      text: `Update ${round}.`,
+    });
     items.push(update);
     await act(() => emitThreadEvent(updated.id, { type: "turn-item.updated", payload: update }));
     await expect.element(page.getByText(`Update ${round}.`)).toBeVisible();
@@ -511,6 +510,10 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
       .flatMap((structure, round) => (structure.deref() ? [round] : []));
     expect(kept).toEqual([]);
   });
+  // The config subscription outlives its mounted app.
+  appAtomRegistry.refresh(
+    serverEnvironment.configProjection({ environmentId: ENVIRONMENT_ID, input: {} }),
+  );
 });
 
 it("/side sends the draft's attachments and context, and keeps them when it does not start", async () => {

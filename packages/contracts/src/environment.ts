@@ -92,6 +92,8 @@ export const ServerSelfUpdateCapability = Schema.Literals([
 export type ServerSelfUpdateCapability = typeof ServerSelfUpdateCapability.Type;
 
 export const ExecutionEnvironmentCapabilities = Schema.Struct({
+  universalThreadReferences: Schema.optionalKey(Schema.Boolean),
+  environmentPause: Schema.optionalKey(Schema.Boolean),
   repositoryIdentity: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   connectionProbe: Schema.optionalKey(Schema.Boolean),
   /** A DPoP session from a pairing link renews at /oauth/token; pair with a bearer where absent. */
@@ -113,10 +115,18 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   inlineMessageContext: Schema.optionalKey(Schema.Boolean),
   requiredWorktreeBootstrap: Schema.optionalKey(Schema.Boolean),
   threadSettlement: Schema.optionalKey(Schema.Boolean),
+  /** Server reads recursive owned families and enforces archive consent and
+      provider shutdown. Missing support requires an update before archiving. */
+  threadArchiveFamilies: Schema.optionalKey(Schema.Boolean),
+  /** Server returns active/unread family members and accepts archive_after_review.
+      Clients requiring this policy must not query older archive-family payloads. */
+  threadArchiveFamiliesV2: Schema.optionalKey(Schema.Boolean),
+  /** Server evaluates merge and inactivity settlement without a client. */
   threadAutoSettlement: Schema.optionalKey(Schema.Boolean),
   /** Server persists the environment-owned Local CI policy. */
   lastcodeLocalCi: Schema.optionalKey(Schema.Boolean),
   storageCleanup: Schema.optionalKey(Schema.Boolean),
+  storageCleanupScheduling: Schema.optionalKey(Schema.Boolean),
   storageCleanupRun: Schema.optionalKey(Schema.Boolean),
   databaseStorage: Schema.optionalKey(Schema.Boolean),
   otlpEndpointCheck: Schema.optionalKey(Schema.Boolean),
@@ -136,6 +146,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Whole-worktree cleanup preserves unknown, untracked, and ignored local files
       regardless of `worktreeKeepWhen`. Missing on servers with the legacy policy. */
   worktreeLocalPreservation: Schema.optionalKey(Schema.Boolean),
+  worktreeSuspension: Schema.optionalKey(Schema.Boolean),
   /** Server persists the opt-in for continuing interrupted threads after restarts. */
   threadRestartContinuation: Schema.optionalKey(Schema.Boolean),
   projectSettingsOverrides: Schema.optionalKey(Schema.Boolean),
@@ -156,6 +167,15 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   usagePriceOverrides: Schema.optionalKey(Schema.Boolean),
   usageModelAliases: Schema.optionalKey(Schema.Boolean),
   threadPinning: Schema.optionalKey(Schema.Boolean),
+  /** Server understands thread.persistence.set and enforces archive/delete protection. */
+  threadPersistence: Schema.optionalKey(Schema.Boolean),
+  /** Server streams hosted preview lifetimes and can stop a thread's previews and terminals. */
+  previewHostingProcessControl: Schema.optionalKey(Schema.Boolean),
+  /** Clients request these operations only when the owning environment advertises them. */
+  previewHostingActivity: Schema.optionalKey(Schema.Boolean),
+  previewAssetRecovery: Schema.optionalKey(Schema.Boolean),
+  /** Server understands thread.pin.reorder (and orderKey on thread.pin).
+      Same version-skew contract as threadSettlement. */
   threadPinReorder: Schema.optionalKey(Schema.Boolean),
   threadActiveReorder: Schema.optionalKey(Schema.Boolean),
   threadAutoSettleOptOut: Schema.optionalKey(Schema.Boolean),
@@ -171,7 +191,14 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   previewTunnelSetting: Schema.optionalKey(Schema.Boolean),
   threadPullRequests: Schema.optionalKey(Schema.Boolean),
   threadPullRequestWatch: Schema.optionalKey(Schema.Boolean),
+  pullRequestWatchQuietDeadline: Schema.optionalKey(Schema.Boolean),
   pullRequestStackActions: Schema.optionalKey(Schema.Boolean),
+  /** Server understands thread annotation create/edit/resolve/reopen commands
+      and exposes annotation state in thread shell/detail snapshots. */
+  threadAnnotations: Schema.optionalKey(Schema.Boolean),
+  /** Server preserves annotation history and enforces one active note. */
+  threadAnnotationHistory: Schema.optionalKey(Schema.Boolean),
+  threadAnnotationHideUntil: Schema.optionalKey(Schema.Boolean),
   /** Server durably owns thread worktree cleanup after deletion and understands
       deleteWorktree plus cleanup retry/abandon commands. */
   threadWorktreeCleanup: Schema.optionalKey(Schema.Boolean),
@@ -230,6 +257,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkClientPairing: Schema.optionalKey(Schema.Boolean),
   /** The same route also mints a pairing code for a link from another environment. */
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
+  linkUsageObservationsVersion: Schema.optionalKey(Schema.Number),
   /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Mints pairing codes that approve one agent sign-in at a set level (`AUTO-…`). */
@@ -299,6 +327,8 @@ export const RepositoryOrigin = Schema.Struct({
   canonicalKey: TrimmedNonEmptyString,
   remoteUrl: Schema.optionalKey(TrimmedNonEmptyString),
   displayName: Schema.optionalKey(TrimmedNonEmptyString),
+  provider: Schema.optionalKey(SourceControlProviderKind),
+  webUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type RepositoryOrigin = typeof RepositoryOrigin.Type;
 
@@ -313,6 +343,8 @@ export const RepositoryIdentity = Schema.Struct({
   owner: Schema.optionalKey(TrimmedNonEmptyString),
   name: Schema.optionalKey(TrimmedNonEmptyString),
   origin: Schema.optionalKey(RepositoryOrigin),
+  /** A configured origin points to a local repository. Its path stays on the server. */
+  originIsLocal: Schema.optionalKey(Schema.Literal(true)),
 });
 export type RepositoryIdentity = typeof RepositoryIdentity.Type;
 

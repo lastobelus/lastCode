@@ -1,0 +1,112 @@
+import { TextSelection } from "@tiptap/pm/state";
+import type { EditorView } from "@tiptap/pm/view";
+
+import { caretLineDirection } from "~/composer-text-direction";
+import { isThreadNavigationShortcut } from "~/keybindings";
+import { isMacPlatform } from "~/lib/utils";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { primaryServerKeybindingsAtom } from "~/state/server";
+
+type SelectionBoundary = "lineboundary" | "documentboundary";
+
+const macCommandBoundaries = new Map<string, SelectionBoundary>([
+  ["ArrowLeft", "lineboundary"],
+  ["ArrowRight", "lineboundary"],
+  ["ArrowUp", "documentboundary"],
+  ["ArrowDown", "documentboundary"],
+]);
+
+function macBoundaryForKey(event: KeyboardEvent): SelectionBoundary | undefined {
+  if (event.altKey || event.ctrlKey || event.isComposing) return;
+  if (event.metaKey) return macCommandBoundaries.get(event.key);
+  if (event.key === "Home" || event.key === "End") return "lineboundary";
+}
+
+function backwardArrow(view: EditorView) {
+  return caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+}
+
+function moveToMacBoundary(
+  view: EditorView,
+  event: KeyboardEvent,
+  boundary: SelectionBoundary,
+): boolean | undefined {
+  if (
+    isThreadNavigationShortcut(event, appAtomRegistry.get(primaryServerKeybindingsAtom), {
+      context: { editableFocus: true },
+    })
+  ) {
+    return false;
+  }
+  const selection = window.getSelection();
+  if (!selection?.anchorNode || !view.dom.contains(selection.anchorNode)) return;
+  if (typeof selection.modify !== "function") return;
+
+  const backward =
+    event.key === "Home" || event.key === "ArrowUp" || event.key === backwardArrow(view);
+  event.preventDefault();
+  event.stopPropagation();
+  selection.modify(event.shiftKey ? "extend" : "move", backward ? "backward" : "forward", boundary);
+  if (selection.anchorNode && selection.focusNode) {
+    const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
+    const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
+    const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head));
+    view.dispatch(tr.scrollIntoView());
+  }
+  return true;
+}
+
+function stepAcrossChip(view: EditorView, event: KeyboardEvent): true | undefined {
+  if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+
+  const { $from } = view.state.selection;
+  const direction = event.key === backwardArrow(view) ? -1 : 1;
+  const adjacent = direction === -1 ? $from.nodeBefore : $from.nodeAfter;
+  if (!adjacent?.type.name.startsWith("composer-")) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  const target = $from.pos + direction * adjacent.nodeSize;
+  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, target));
+  view.dispatch(tr.scrollIntoView());
+  return true;
+}
+
+function focusPreviousCitationComment(view: EditorView, event: KeyboardEvent): true | undefined {
+  if (event.key !== "Tab") return;
+
+  const { $from } = view.state.selection;
+  const $citationEnd =
+    $from.pos === $from.end() && $from.nodeBefore?.text === " "
+      ? view.state.doc.resolve($from.pos - 1)
+      : $from;
+  const citation = $citationEnd.nodeBefore;
+  if (citation?.type.name !== "composer-citation") return;
+
+  const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
+  if (!(chip instanceof HTMLElement)) return;
+  const button = chip.querySelector<HTMLElement>("[data-citation-comment-trigger]");
+  if (!button) return;
+
+  event.preventDefault();
+  event.stopPropagation();
+  button.focus();
+  return true;
+}
+
+// False leaves a bound thread shortcut to the app. Undefined continues through the editor's handlers.
+export function handleComposerNavigationKey(
+  view: EditorView,
+  event: KeyboardEvent,
+): boolean | undefined {
+  const boundary = macBoundaryForKey(event);
+  if (boundary && isMacPlatform(navigator.platform))
+    return moveToMacBoundary(view, event, boundary);
+
+  if (event.altKey || event.metaKey || event.ctrlKey) return;
+  if (!view.state.selection.empty) return;
+  // Native tab order skips citation comment buttons inside the editor.
+  if (event.shiftKey) return focusPreviousCitationComment(view, event);
+  if (event.isComposing) return;
+  return stepAcrossChip(view, event);
+}
