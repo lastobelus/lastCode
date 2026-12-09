@@ -18,7 +18,7 @@ import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";
-import { page, userEvent } from "vite-plus/test/browser";
+import { page, userEvent, type Locator, type LocatorSelectors } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -50,9 +50,8 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
   return { ...actual, layer: Layer.succeed(actual.ConnectionDriver, fakeDriver) };
 });
 
-it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
-  await page.viewport(1480, 900);
-  const main = threadWithHistory("main-pane-host", 1);
+// A thread whose first work item hides a second one behind a deferred-work cursor.
+function deferredWorkThread() {
   const history = threadWithHistory("ordinary-pane-target", 1);
   const run = history.runs[0]!;
   const template = assistantItem(run, { id: "work-template", ordinal: 1, text: "" });
@@ -77,24 +76,17 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
       { ...history.items[1]!, ordinal: 3 },
     ],
   };
-  // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
-  const cached = {
-    ...threadWithHistory("disk-cached-pane-target", 1),
-    olderSettled: true as const,
-  };
-  const restored = {
-    ...threadWithHistory("restored-ordinary-pane", 1),
-    olderSettled: true as const,
-  };
-  const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
-  const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
-  using _environment = installFakeEnvironment([main, target, restored, cached]);
-  const workRequest = Promise.withResolvers<URL>();
+  return { target, run, work, restoredWork, cursor };
+}
+
+// Answers the deferred-work history read with `restoredWork` and reports the requested URL.
+function stubWorkHistory(target: { readonly id: string }, restoredWork: { readonly id: string }) {
+  const request = Promise.withResolvers<URL>();
   const fetchWithFixture = globalThis.fetch;
-  using _fetchWork = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+  const stub = stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : String(input), location.href);
     if (!url.pathname.endsWith("/history")) return fetchWithFixture(input, init);
-    workRequest.resolve(url);
+    request.resolve(url);
     return Promise.resolve(
       Response.json({
         snapshotSequence: 0,
@@ -112,6 +104,147 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
       }),
     );
   });
+  return { request: request.promise, [Symbol.dispose]: () => stub[Symbol.dispose]() };
+}
+
+// Resolves with the thread's loaded state once `matches` accepts it.
+function waitForThreadState(
+  threadId: Parameters<typeof environmentThreadStateAtom>[1],
+  matches: (state: EnvironmentThreadState) => boolean,
+) {
+  const loaded = Promise.withResolvers<EnvironmentThreadState>();
+  const unsubscribe = appAtomRegistry.subscribe(
+    environmentThreadStateAtom(ENVIRONMENT_ID, threadId),
+    (state) => {
+      if (AsyncResult.isSuccess(state) && matches(state.value)) loaded.resolve(state.value);
+    },
+    { immediate: true },
+  );
+  return { loaded: loaded.promise, [Symbol.dispose]: unsubscribe };
+}
+
+type ThreadStateAtom = ReturnType<typeof environmentThreadStateAtom>;
+type HostRef = ReturnType<typeof scopeThreadRef>;
+
+const UNAVAILABLE_MESSAGE = "This thread is no longer available.";
+
+function activeSurface(hostRef: HostRef) {
+  return selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef);
+}
+
+async function chooseFromContextMenu(target: Locator, item: string) {
+  await userEvent.click(target, { button: "right" });
+  await page.getByRole("menuitem", { name: item, exact: true }).click();
+}
+
+// Waits for the message first so the pane check runs against the unavailable state.
+async function expectUnavailable(screen: LocatorSelectors, pane: Locator) {
+  await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).toBeVisible();
+  await expect.element(pane).not.toBeInTheDocument();
+}
+
+// Serves the auth session without the orchestration read scope.
+function revokeReadScope() {
+  const fetchEnvironment = globalThis.fetch;
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const response = await fetchEnvironment(input, init);
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.pathname !== "/api/auth/session") return response;
+    return Response.json({
+      ...(await response.json()),
+      scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
+    });
+  });
+}
+
+function loadedProjection(threadState: ThreadStateAtom) {
+  const detail = appAtomRegistry.get(threadState);
+  if (!AsyncResult.isSuccess(detail) || Option.isNone(detail.value.data)) {
+    throw new Error("Thread detail did not load");
+  }
+  return detail.value.data.value;
+}
+
+type PaneView = { readonly screen: LocatorSelectors; readonly pane: Locator };
+
+// Unfolds the deferred work and waits for the page it fetches to reach the thread state.
+async function expectDeferredWorkLoads(
+  pane: Locator,
+  { target, work, restoredWork, cursor }: ReturnType<typeof deferredWorkThread>,
+  workRequest: Promise<URL>,
+) {
+  using restoredPage = waitForThreadState(target.id, (state) =>
+    Option.exists(state.data, (projection) =>
+      projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
+    ),
+  );
+  const fold = pane.getByRole("button", { name: /^Worked for/ });
+  await fold.click();
+  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
+  const historyUrl = await workRequest;
+  expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
+  expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
+    cursor,
+    view: "work",
+    throughEntryId: work.id,
+  });
+  await restoredPage.loaded;
+  await expect.element(fold).toHaveAttribute("aria-busy", "false");
+}
+
+// Refreshes `atom` while `deny` is in place, expects the pane to hide, then refreshes it again.
+async function expectHiddenWhileDenied(
+  { screen, pane }: PaneView,
+  atom: Parameters<typeof appAtomRegistry.refresh>[0],
+  deny: () => Disposable,
+) {
+  {
+    using _deny = deny();
+    await act(() => appAtomRegistry.refresh(atom));
+    await expectUnavailable(screen, pane);
+  }
+  await act(() => appAtomRegistry.refresh(atom));
+}
+
+// Opens a disk-cached thread whose subscription stays pending, then denies it.
+async function expectDiskCacheWaitsForAuthorization(
+  { screen, pane }: PaneView,
+  hostRef: HostRef,
+  cachedId: Parameters<typeof environmentThreadStateAtom>[1],
+  denial: EnvironmentAuthorizationError,
+) {
+  const reply = Deferred.makeUnsafe<never, EnvironmentAuthorizationError>();
+  using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
+    Stream.fromEffect(Deferred.await(reply)),
+  );
+  using readFromDisk = waitForThreadState(cachedId, (state) => Option.isSome(state.data));
+  await act(() => useRightPanelStore.getState().openThread(hostRef, cachedId));
+  expect((await readFromDisk.loaded).authorization).toBeUndefined();
+  expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: cachedId });
+  await expect.element(pane).not.toBeInTheDocument();
+  await expect.element(screen.getByText(UNAVAILABLE_MESSAGE)).not.toBeInTheDocument();
+  await act(() => Deferred.doneUnsafe(reply, Effect.fail(denial)));
+  await expectUnavailable(screen, pane);
+}
+
+it("opens an unrelated thread from the LastCode sidebar and follows it without a composer", async () => {
+  await page.viewport(1480, 900);
+  const main = threadWithHistory("main-pane-host", 1);
+  const deferredWork = deferredWorkThread();
+  const { target, run, restoredWork } = deferredWork;
+  // Keep this out of the sidebar's detail prewarmer so its first read starts from disk.
+  const cached = {
+    ...threadWithHistory("disk-cached-pane-target", 1),
+    olderSettled: true as const,
+  };
+  const restored = {
+    ...threadWithHistory("restored-ordinary-pane", 1),
+    olderSettled: true as const,
+  };
+  const hostRef = scopeThreadRef(ENVIRONMENT_ID, main.id);
+  const mainUrl = `/${ENVIRONMENT_ID}/${main.id}`;
+  using _environment = installFakeEnvironment([main, target, restored, cached]);
+  using workHistory = stubWorkHistory(target, restoredWork);
   using _familyRead = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, () =>
     Effect.fail(new OrchestrationV2GetShellSnapshotError({ message: "Family lookup failed" })),
   );
@@ -132,8 +265,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(pane.getByRole("textbox")).not.toBeInTheDocument();
 
   const row = screen.getByTestId(`thread-row-${target.id}`);
-  await userEvent.click(row, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
+  await chooseFromContextMenu(row, "Open in side panel");
 
   await expect.element(pane.getByText(`Answer 0 for ${target.id}.`, { exact: true })).toBeVisible();
   await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
@@ -142,35 +274,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect.element(mainEditor).toBeVisible();
   expect(router.state.location.pathname).toBe(mainUrl);
 
-  const restoredPage = Promise.withResolvers<void>();
-  using _workRead = {
-    [Symbol.dispose]: appAtomRegistry.subscribe(
-      environmentThreadStateAtom(ENVIRONMENT_ID, target.id),
-      (state) => {
-        if (
-          AsyncResult.isSuccess(state) &&
-          Option.exists(state.value.data, (projection) =>
-            projection.visibleTurnItems.some((row) => row.sourceItemId === restoredWork.id),
-          )
-        ) {
-          restoredPage.resolve();
-        }
-      },
-      { immediate: true },
-    ),
-  };
-  const fold = pane.getByRole("button", { name: /^Worked for/ });
-  await fold.click();
-  await expect.element(fold).toHaveAttribute("aria-expanded", "true");
-  const historyUrl = await workRequest.promise;
-  expect(historyUrl.pathname).toBe(`/api/orchestration/threads/${target.id}/history`);
-  expect(Object.fromEntries(historyUrl.searchParams)).toMatchObject({
-    cursor,
-    view: "work",
-    throughEntryId: work.id,
-  });
-  await restoredPage.promise;
-  await expect.element(fold).toHaveAttribute("aria-busy", "false");
+  await expectDeferredWorkLoads(pane, deferredWork, workHistory.request);
 
   const update = assistantItem(run, {
     id: `${target.id}-assistant-0`,
@@ -191,9 +295,7 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
     .toBeVisible();
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-  ).toMatchObject({ kind: "thread", threadId: target.id });
+  expect(activeSurface(hostRef)).toMatchObject({ kind: "thread", threadId: target.id });
 
   const fullChatUpdate = assistantItem(run, {
     id: update.id,
@@ -220,95 +322,37 @@ it("opens an unrelated thread from the LastCode sidebar and follows it without a
     requiredScope: AuthOrchestrationReadScope,
     message: "Thread subscription denied",
   });
-  {
-    using _denySubscription = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
-      Stream.fail(subscriptionDenied),
-    );
-    await act(() => appAtomRegistry.refresh(threadState));
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
-  }
-  await act(() => appAtomRegistry.refresh(threadState));
+  const view = { screen, pane };
+  await expectHiddenWhileDenied(view, threadState, () =>
+    answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () => Stream.fail(subscriptionDenied)),
+  );
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
-  const fetchEnvironment = globalThis.fetch;
-  {
-    using _denyRead = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
-      const response = await fetchEnvironment(input, init);
-      const url = new URL(input instanceof Request ? input.url : String(input), location.href);
-      if (url.pathname !== "/api/auth/session") return response;
-      return Response.json({
-        ...(await response.json()),
-        scopes: AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationReadScope),
-      });
-    });
-    await act(() => appAtomRegistry.refresh(session));
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
-  }
-  await act(() => appAtomRegistry.refresh(session));
+  await expectHiddenWhileDenied(view, session, revokeReadScope);
   await expect.element(pane.getByText(`Answer 0 for ${restored.id}.`)).toBeVisible();
 
-  const detail = appAtomRegistry.get(threadState);
-  if (!AsyncResult.isSuccess(detail) || Option.isNone(detail.value.data)) {
-    throw new Error("Restored thread detail did not load");
-  }
-  const projection = detail.value.data.value;
+  const projection = loadedProjection(threadState);
   await act(() =>
     emitThreadEvent(restored.id, {
       type: "thread.deleted",
       payload: { ...projection.thread, deletedAt: DateTime.nowUnsafe() },
     }),
   );
-  await expect.element(pane).not.toBeInTheDocument();
-  await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
+  await expectUnavailable(screen, pane);
 
   await cacheThreadFixture(cached);
-  {
-    const reply = Deferred.makeUnsafe<never, EnvironmentAuthorizationError>();
-    using _denyDiskCache = answerRpc(ORCHESTRATION_V2_WS_METHODS.subscribeThread, () =>
-      Stream.fromEffect(Deferred.await(reply)),
-    );
-    const coldThreadState = environmentThreadStateAtom(ENVIRONMENT_ID, cached.id);
-    const readFromDisk = Promise.withResolvers<EnvironmentThreadState>();
-    using _watchRead = {
-      [Symbol.dispose]: appAtomRegistry.subscribe(
-        coldThreadState,
-        (state) => {
-          if (AsyncResult.isSuccess(state) && Option.isSome(state.value.data))
-            readFromDisk.resolve(state.value);
-        },
-        { immediate: true },
-      ),
-    };
-    await act(() => useRightPanelStore.getState().openThread(hostRef, cached.id));
-    expect((await readFromDisk.promise).authorization).toBeUndefined();
-    expect(
-      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-    ).toMatchObject({ kind: "thread", threadId: cached.id });
-    await expect.element(pane).not.toBeInTheDocument();
-    await expect
-      .element(screen.getByText("This thread is no longer available."))
-      .not.toBeInTheDocument();
-    await act(() => Deferred.doneUnsafe(reply, Effect.fail(subscriptionDenied)));
-    await expect.element(screen.getByText("This thread is no longer available.")).toBeVisible();
-    await expect.element(pane).not.toBeInTheDocument();
-  }
+  await expectDiskCacheWaitsForAuthorization(view, hostRef, cached.id, subscriptionDenied);
 
   const targetTab = screen.getByRole("button", { name: target.title, exact: true });
   await targetTab.click();
   await expect.element(row).toHaveAttribute("data-in-side-panel", "true");
   await screen.getByRole("button", { name: `Close ${target.title}`, exact: true }).click();
   await expect.element(row).not.toHaveAttribute("data-in-side-panel");
-  expect(
-    selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, hostRef),
-  ).not.toMatchObject({ kind: "thread", threadId: target.id });
+  expect(activeSurface(hostRef)).not.toMatchObject({ kind: "thread", threadId: target.id });
   expect(dispatchedCommands().some((command) => command.type === "thread.delete")).toBe(false);
 
-  await userEvent.click(row, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in side panel", exact: true }).click();
-  await userEvent.click(targetTab, { button: "right" });
-  await page.getByRole("menuitem", { name: "Open in main view", exact: true }).click();
+  await chooseFromContextMenu(row, "Open in side panel");
+  await chooseFromContextMenu(targetTab, "Open in main view");
   await expect
     .element(screen.getByRole("textbox", { name: `Message ${target.title}`, exact: true }))
     .toBeVisible();
