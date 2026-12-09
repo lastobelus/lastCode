@@ -1448,32 +1448,7 @@ async function executeLocalCi(
       }
     }
     if (reportPath) console.log(`[lastcode:ci] Validation report: ${reportPath}`);
-    const executeStep = async (step: LocalCiStep, index: number) => {
-      signal.throwIfAborted();
-      console.log(`\n[lastcode:ci] ${index + 1}/${steps.length} ${step.label}`);
-      lastCodeAction.progress({
-        state: "working",
-        phase: step.kind,
-        summary: step.label,
-        current: index + 1,
-        total: steps.length,
-        unit: "step",
-      });
-      if (step.kind === "verify-preload") {
-        try {
-          verifyPreloadBundle(repoRoot);
-        } catch (error) {
-          throw new CiCommandFailure(error instanceof Error ? error.message : String(error), {
-            cause: error,
-          });
-        }
-        return;
-      }
-      if (step.kind === "diff-whitespace") {
-        runProcess(repoRoot, "git", ["diff", "--check", `${baseCommit!}...${commitBefore}`]);
-        return;
-      }
-
+    const executeCommandStep = async (step: CommandStep, index: number) => {
       const inheritedEnv = resolveCiCommandEnvironment(
         step,
         repoRoot,
@@ -1526,6 +1501,33 @@ async function executeLocalCi(
         debugStage?.discard();
         noteDependencyUse();
       }
+    };
+    const executeStep = async (step: LocalCiStep, index: number) => {
+      signal.throwIfAborted();
+      console.log(`\n[lastcode:ci] ${index + 1}/${steps.length} ${step.label}`);
+      lastCodeAction.progress({
+        state: "working",
+        phase: step.kind,
+        summary: step.label,
+        current: index + 1,
+        total: steps.length,
+        unit: "step",
+      });
+      if (step.kind === "verify-preload") {
+        try {
+          verifyPreloadBundle(repoRoot);
+        } catch (error) {
+          throw new CiCommandFailure(error instanceof Error ? error.message : String(error), {
+            cause: error,
+          });
+        }
+        return;
+      }
+      if (step.kind === "diff-whitespace") {
+        runProcess(repoRoot, "git", ["diff", "--check", `${baseCommit!}...${commitBefore}`]);
+        return;
+      }
+      await executeCommandStep(step, index);
     };
     const assertCandidateUnchanged = async () => {
       // Synchronous scope/Git-only runs must also dispatch pending cancellation
