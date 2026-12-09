@@ -477,30 +477,34 @@ function readWorkspaceCiTasks(
   return parseViteTaskListing(result.stdout, workspaceNames);
 }
 
-export function parseViteTaskListing(
-  listing: string,
-  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
-): WorkspaceCiTask[] {
+function readViteTaskRows(listing: string) {
   const rows: { specifier: string; command: string }[] = [];
   for (const line of listing.split(/\r?\n/)) {
     if (!line.trim()) continue;
     const match = /^ {2}(\S+):(?: (.*)|$)/.exec(line);
+    if (match) {
+      rows.push({ specifier: match[1]!, command: match[2] ?? "" });
+      continue;
+    }
+    // Commands are printed raw, including unindented lines after a newline.
     const current = rows.at(-1);
-    if (!match) {
-      // Commands are printed raw, including unindented lines after a newline.
-      if (current && !line.startsWith("  ")) {
-        current.command += `\n${line}`;
-        continue;
-      }
+    if (!current || line.startsWith("  ")) {
       throw new Error(
         "Full CI cannot read the Vite+ task listing; check the `vp run` output format.",
       );
     }
-    rows.push({ specifier: match[1]!, command: match[2] ?? "" });
+    current.command += `\n${line}`;
   }
+  return rows;
+}
+
+export function parseViteTaskListing(
+  listing: string,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+): WorkspaceCiTask[] {
   const tasks: WorkspaceCiTask[] = [];
   const seen = new Set<string>();
-  for (const { specifier, command } of rows) {
+  for (const { specifier, command } of readViteTaskRows(listing)) {
     const separator = specifier.indexOf("#");
     if (separator < 0) {
       if (
