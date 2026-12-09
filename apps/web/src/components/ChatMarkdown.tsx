@@ -457,6 +457,36 @@ function markdownUrlTransform(href: string) {
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
 }
 
+function authoredMarkdownLink(node: HastElement | undefined, text: string) {
+  // Words gives the link a source range. Its text children have no source positions.
+  const start = node?.position?.start.offset;
+  const end = node?.position?.end.offset;
+  if (start === undefined || end === undefined || text[start] !== "[") return undefined;
+  const source = text.slice(start, end);
+  let depth = 1;
+  for (let index = 1; index < source.length; index++) {
+    if (source[index] === "\\") {
+      index++;
+    } else if (source[index] === "`") {
+      const marker = /^`+/.exec(source.slice(index))![0];
+      const closing = new RegExp("(?<!`)" + marker + "(?!`)", "g");
+      closing.lastIndex = index + marker.length;
+      const match = closing.exec(source);
+      index = match ? match.index + marker.length - 1 : index + marker.length - 1;
+    } else if (source[index] === "[") {
+      depth++;
+    } else if (source[index] === "]" && --depth === 0) {
+      const label = source.slice(1, index);
+      if (!label.trim()) return undefined;
+      return {
+        label,
+        inline: source[index + 1] === "(" ? source : undefined,
+      };
+    }
+  }
+  return undefined;
+}
+
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
 
 type MarkdownServerConfigFields = ReturnType<typeof markdownServerConfigFields>;
@@ -1403,16 +1433,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
     }
-    const threadLink = href ? parseThreadLinkHref(href) : null;
-    if (threadLink) {
+    const linkedThread = href ? parseThreadLinkHref(href) : null;
+    if (linkedThread) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
       const label = written && parseThreadLinkHref(written) === null ? written : null;
-      return environmentId ? (
+      const messageEnvironmentId = environmentId ?? linkedThread.environmentId;
+      return messageEnvironmentId ? (
         <MarkdownThreadLink
-          environmentId={environmentId}
+          environmentId={messageEnvironmentId}
           threadRef={threadRef}
-          link={threadLink}
+          link={linkedThread}
           label={label}
         />
       ) : (
@@ -1725,20 +1756,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
 
     const label = nodeToPlainText(children);
-    const start = node?.position?.start.offset;
-    const end = node?.position?.end.offset;
-    const source = start !== undefined && end !== undefined ? text.slice(start, end) : "";
+    const authoredLink = authoredMarkdownLink(node, text);
+    // Drive paths keep backslash escapes literally, so character references stand in.
+    const escapedLabel = (label.trim() ? label : fileLinkMeta.basename).replace(
+      /[\\[\]]/g,
+      (char) => `&#${char.charCodeAt(0)};`,
+    );
     const copyMarkdown =
-      source.startsWith("[") && source.includes("](")
-        ? source
-        : // Drive paths keep backslash escapes literally, so character references stand in.
-          `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${normalizedHref})`;
-    // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
+      authoredLink?.inline ?? `[${authoredLink?.label ?? escapedLabel}](${normalizedHref})`;
     const labelledWithFile = isMarkdownFileLinkLabel(label, normalizedHref);
     const chip = fileLinkChip(
       fileLinkMeta,
       copyMarkdown,
       labelledWithFile,
+      // Media previews resolve the parsed host path; they do not understand the sandbox: scheme.
       parseMarkdownSandboxFileLink(normalizedHref) ? undefined : normalizedHref,
     );
     return labelledWithFile ? (

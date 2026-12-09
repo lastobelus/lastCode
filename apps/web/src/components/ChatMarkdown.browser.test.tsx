@@ -1,5 +1,7 @@
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { readAloudText } from "@t3tools/shared/read-aloud";
+import { searchableMessageSegments } from "@t3tools/shared/threadFindText";
+import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -13,6 +15,8 @@ import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
+import { MarkdownFindContext } from "./chat/markdownFindContext";
+import { collectThreadFindRanges } from "./chat/threadFindHighlights";
 
 const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
@@ -110,6 +114,27 @@ vi.mock(import("../remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
+// File-label tests exercise authored media and copy text without depending on external requests.
+vi.mock(import("@t3tools/client-runtime/markdown-images"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    classifyMarkdownImageSource: (
+      ...args: Parameters<typeof actual.classifyMarkdownImageSource>
+    ) => {
+      if (args[0] === "https://example.com/preview.png" || args[0] === "https://example.com/a.png") {
+        return {
+          _tag: "Direct" as const,
+          uri: "data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20width=%221%22%20height=%221%22/%3E",
+        };
+      }
+      if (args[0] === "https://example.com/preview.mp4") {
+        return { _tag: "Direct" as const, uri: "data:video/mp4;base64," };
+      }
+      return actual.classifyMarkdownImageSource(...args);
+    },
+  };
+});
 const { renderDiagram } = vi.hoisted(() => ({
   renderDiagram: vi.fn<(source: string) => Promise<string> | undefined>(),
 }));
@@ -666,6 +691,165 @@ describe("ChatMarkdown workspace file opens", () => {
         undefined,
       ),
     );
+  });
+});
+
+describe("ChatMarkdown file-link labels", () => {
+  function copySelection(container: HTMLElement) {
+    const range = document.createRange();
+    range.selectNodeContents(container);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+    try {
+      return chatMarkdownClipboardPayload(selection)?.text;
+    } finally {
+      selection.removeAllRanges();
+    }
+  }
+
+  it.each([
+    [String.raw`read \] here`, "read ] here"],
+    [String.raw`read \[ here`, "read [ here"],
+    [String.raw`read \\\] here`, String.raw`read \] here`],
+    [String.raw`read \*this\*`, "read *this*"],
+    [String.raw`read \_this\_`, "read _this_"],
+  ])("round-trips copied file-link label %s", async (sourceLabel, label) => {
+    const source = `[${sourceLabel}](/repo/example.ts:12)`;
+    setup();
+    await using screen = await render(<ChatMarkdown cwd="/repo" text={source} />);
+    const { container, rerender } = screen;
+    expect(container.textContent).toContain(label);
+    const copied = copySelection(container);
+    expect(copied).toBe(source);
+    await rerender(<ChatMarkdown cwd="/repo" text={copied!} />);
+    expect(copySelection(container)).toBe(source);
+  });
+
+  it.each(["diagram", "example.ts", ""])(
+    "copies image-only file labels with alt %s",
+    async (alt) => {
+      const source = `[![${alt}](https://example.com/preview.png)](/repo/example.ts)`;
+      setup();
+      await using screen = await renderText(source, { cwd: "/repo" });
+      const { container } = screen;
+      expect(container.querySelector("img")).toBeNull();
+      expect(container.querySelector(".chat-markdown-file-link")?.textContent).toBe("example.ts");
+      expect(container.querySelectorAll("button")).toHaveLength(1);
+      expect(container.querySelectorAll('[role="button"]')).toHaveLength(0);
+      expect(container.querySelector("button button, button a")).toBeNull();
+      expect(copySelection(container)).toBe(source);
+    },
+  );
+
+  it("copies the source for a file link with a video-only label", async () => {
+    const source = "[![clip](https://example.com/preview.mp4)](/repo/example.ts)";
+    setup();
+    await using screen = await renderText(source, { cwd: "/repo" });
+    const { container } = screen;
+    expect(container.querySelector("video")).toBeNull();
+    expect(container.querySelectorAll("button")).toHaveLength(1);
+    expect(container.querySelectorAll(".chat-markdown-file-link")).toHaveLength(1);
+    expect(copySelection(container)).toBe(source);
+  });
+
+  it("copies the filename for a whitespace-only link label", async () => {
+    setup();
+    await using screen = await renderText("[   ](/repo/example.ts:12)", { cwd: "/repo" });
+    const { container } = screen;
+    expect(copySelection(container)).toBe("[example.ts](/repo/example.ts:12)");
+  });
+
+  it.each([false, true])(
+    "preserves soft-break file labels with lineBreaks=%s",
+    async (lineBreaks) => {
+      const source = "[my\nfile.ts](/repo/my%20file.ts)";
+      setup();
+      await using screen = await renderText(source, { cwd: "/repo", lineBreaks });
+      const { container } = screen;
+      const link = container.querySelector(".chat-markdown-file-link")!;
+      const prose = link.previousElementSibling as HTMLElement;
+      expect(link.textContent).toBe("my file.ts");
+      expect(prose.innerText.trim()).toBe(lineBreaks ? "my\nfile.ts" : "my file.ts");
+      expect(prose.querySelectorAll("br")).toHaveLength(lineBreaks ? 1 : 0);
+      expect(copySelection(container)).toBe(source);
+    },
+  );
+
+  it.each(["\n", "  \n", "\\\n"])(
+    "preserves line breaks in file labels (%j)",
+    async (lineBreak) => {
+      const source = `[src/${lineBreak}example.ts](/repo/src/example.ts)`;
+      setup();
+      await using screen = await renderText(source, { cwd: "/repo", lineBreaks: true });
+      const { container } = screen;
+      const link = container.querySelector(".chat-markdown-file-link")!;
+      const prose = link.previousElementSibling as HTMLElement;
+      expect(prose.querySelectorAll("br")).toHaveLength(1);
+      expect(prose.innerText).toMatch(/src\/\n+example\.ts/);
+      expect(copySelection(container)).toBe(source);
+    },
+  );
+
+  it.each([
+    "src/\n**example.ts**",
+    String.raw`src/\]` + "\nexample.ts",
+    "src/[nested]\nexample.ts",
+    "src/`bracket ]`\nexample.ts",
+    "src/![diagram](https://example.com/preview.png)\nexample.ts",
+  ])("preserves authored multiline file label %s", async (sourceLabel) => {
+    const source = `[${sourceLabel}](/repo/src/example.ts)`;
+    setup();
+    await using screen = await renderText(source, { cwd: "/repo", lineBreaks: true });
+    const { container } = screen;
+    expect(copySelection(container)).toBe(source);
+  });
+
+  it("retains descriptive prose, emphasis, destinations, and copy text", async () => {
+    const source = "This function [**validates** the input](/repo/src/example.ts:12).";
+    setup();
+    await using screen = await renderText(source, { cwd: "/repo" });
+    const { container } = screen;
+    const link = container.querySelector(".chat-markdown-file-link")!;
+    const prose = link.previousElementSibling!;
+    expect(prose.querySelector("strong")?.textContent).toBe("validates");
+    expect(prose.textContent).toBe("validates the input ");
+    expect(link.textContent).toBe("example.ts · L12");
+    expect(copySelection(container)).toBe(source);
+  });
+});
+
+describe("ChatMarkdown authored file-label search", () => {
+  it.each([
+    { text: "[Guide](/tmp/file.ts)", query: "Guide file.ts", count: 1 },
+    {
+      text: "[![diagram](https://example.com/a.png)](/tmp/file.ts)",
+      query: "file.ts",
+      count: 1,
+    },
+    {
+      text: "[![diagram](https://example.com/a.png)](/tmp/file.ts)",
+      query: "diagram",
+      count: 0,
+    },
+  ])("finds the indexed occurrences of $query in $text", async ({ text, query, count }) => {
+    setup();
+    await using screen = await render(
+      <div data-timeline-row-id="row">
+        <div data-thread-find-text>
+          <MarkdownFindContext value={true}>
+            <ChatMarkdown text={text} cwd={undefined} />
+          </MarkdownFindContext>
+        </div>
+      </div>,
+    );
+    expect(
+      collectThreadFindRanges(screen.container, query).map((match) => match.range.toString()),
+    ).toEqual(Array.from({ length: count }, () => query));
+    const segments = searchableMessageSegments({ role: "assistant", text, streaming: false }) ?? [];
+    expect(
+      segments.reduce((sum, segment) => sum + countThreadSearchOccurrences(segment, query), 0),
+    ).toBe(count);
   });
 });
 
