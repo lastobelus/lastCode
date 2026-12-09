@@ -559,12 +559,7 @@ function assertWorkspaceTaskCoverage(
   }
 }
 
-/** Recursive task execution stops at the first failed workspace, even with --parallel. */
-export function resolveCollectedCiSteps(
-  repoRoot: string,
-  steps: ReadonlyArray<LocalCiStep>,
-  listingTimeoutMs = VITE_TASK_LISTING_TIMEOUT_MS,
-): ReadonlyArray<LocalCiStep> {
+function readWorkspaceManifestScripts(repoRoot: string) {
   const patterns = readWorkspacePatterns(
     NodeFS.readFileSync(NodePath.join(repoRoot, "pnpm-workspace.yaml"), "utf8"),
   );
@@ -586,21 +581,31 @@ export function resolveCollectedCiSteps(
       return { name: manifest.name, scripts: manifest.scripts };
     });
   if (workspaces.length === 0) throw new Error("Full CI found no workspace packages.");
-  const names = new Map<string, ReadonlySet<string>>();
-  for (const manifest of workspaces) {
-    if (typeof manifest.name !== "string" || names.has(manifest.name)) {
+  const workspaceScripts = new Map<string, ReadonlySet<string>>();
+  for (const { name, scripts } of workspaces) {
+    if (workspaceScripts.has(name)) {
       throw new Error("Full CI requires uniquely named workspaces.");
     }
-    names.set(
-      manifest.name,
+    workspaceScripts.set(
+      name,
       new Set(
-        Object.entries(manifest.scripts ?? {})
+        Object.entries(scripts ?? {})
           .filter(([, command]) => typeof command === "string")
           .map(([task]) => task),
       ),
     );
   }
-  const tasks = readWorkspaceCiTasks(repoRoot, names, listingTimeoutMs);
+  return workspaceScripts;
+}
+
+/** Recursive task execution stops at the first failed workspace, even with --parallel. */
+export function resolveCollectedCiSteps(
+  repoRoot: string,
+  steps: ReadonlyArray<LocalCiStep>,
+  listingTimeoutMs = VITE_TASK_LISTING_TIMEOUT_MS,
+): ReadonlyArray<LocalCiStep> {
+  const workspaceScripts = readWorkspaceManifestScripts(repoRoot);
+  const tasks = readWorkspaceCiTasks(repoRoot, workspaceScripts, listingTimeoutMs);
   const listed = new Set(tasks.map(({ packageName, task }) => `${packageName}#${task}`));
   const uncovered = tasks.filter(
     ({ task }) =>
@@ -615,6 +620,7 @@ export function resolveCollectedCiSteps(
       `Full CI task coverage is incomplete: ${uncovered.map(({ packageName, task }) => `${packageName}#${task}`).join(", ")}.`,
     );
   }
+  const workspaceNames = [...workspaceScripts.keys()];
   return steps.flatMap((step): LocalCiStep[] => {
     const task =
       step.label === "Workspace tests"
@@ -623,23 +629,23 @@ export function resolveCollectedCiSteps(
           ? "typecheck"
           : undefined;
     if (!task || step.kind !== "command") return [step];
-    return workspaces
-      .filter((manifest) => listed.has(`${manifest.name}#${task}`))
-      .map((manifest) => ({
+    return workspaceNames
+      .filter((name) => listed.has(`${name}#${task}`))
+      .map((name) => ({
         ...step,
         command: "vp",
-        label: `${step.label} (${manifest.name})`,
+        label: `${step.label} (${name})`,
         args: [
           "run",
           "--filter",
-          manifest.name,
+          name,
           "--fail-if-no-match",
           "--concurrency-limit",
           "1",
           task,
           ...(task === "test" ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
         ],
-        ...(task === "test" && manifest.name === "@t3tools/desktop"
+        ...(task === "test" && name === "@t3tools/desktop"
           ? { dependsOn: ["Ensure Electron runtime"] }
           : {}),
       }));
