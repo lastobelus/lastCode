@@ -526,29 +526,37 @@ export function parseViteTaskListing(
     seen.add(specifier);
     tasks.push({ packageName, task });
   }
+  assertWorkspaceTaskCoverage(tasks, workspaceNames, seen);
+  return tasks;
+}
+
+function assertWorkspaceTaskCoverage(
+  tasks: ReadonlyArray<WorkspaceCiTask>,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+  seen: ReadonlySet<string>,
+): void {
   if (!tasks.length)
     throw new Error("Full CI found no workspace typecheck or test tasks in Vite+.");
-  for (const task of ["typecheck", "test"] as const) {
-    if (!tasks.some((entry) => entry.task === task)) {
-      throw new Error(`Full CI Vite+ task listing has no workspace ${task} tasks.`);
-    }
+  const requiredTasks = ["typecheck", "test"] as const;
+  const missingKind = requiredTasks.find((task) => !tasks.some((entry) => entry.task === task));
+  if (missingKind) {
+    throw new Error(`Full CI Vite+ task listing has no workspace ${missingKind} tasks.`);
   }
   // Manifest scripts are independently known tasks; anchors also cover config-only tasks.
   for (const [name, scripts] of workspaceNames) {
-    for (const task of ["typecheck", "test"] as const) {
-      if (scripts.has(task) && !seen.has(`${name}#${task}`)) {
-        throw new Error(`Full CI Vite+ task listing is missing ${name}#${task}.`);
-      }
+    const missingTask = requiredTasks.find(
+      (task) => scripts.has(task) && !seen.has(`${name}#${task}`),
+    );
+    if (missingTask) {
+      throw new Error(`Full CI Vite+ task listing is missing ${name}#${missingTask}.`);
     }
   }
   for (const name of FULL_CI_ANCHOR_WORKSPACES) {
-    for (const task of ["typecheck", "test"] as const) {
-      if (!seen.has(`${name}#${task}`)) {
-        throw new Error(`Full CI Vite+ task listing is missing required ${name}#${task}.`);
-      }
+    const missingTask = requiredTasks.find((task) => !seen.has(`${name}#${task}`));
+    if (missingTask) {
+      throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
     }
   }
-  return tasks;
 }
 
 /** Recursive task execution stops at the first failed workspace, even with --parallel. */
