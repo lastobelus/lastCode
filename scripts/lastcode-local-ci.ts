@@ -297,6 +297,10 @@ function resolveCheckpointCandidate(
   if (mode !== "full" || checkpointTag) {
     throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
   }
+  return readCheckpointCandidate(values);
+}
+
+function readCheckpointCandidate(values: ReadonlyMap<string, string>): CheckpointCiCandidate {
   const missingFlag = CANDIDATE_FLAGS.find((flag) => !values.has(flag));
   if (missingFlag) throw new Error(`--candidate requires ${missingFlag}.`);
   const tag = values.get(CANDIDATE_FLAG_BY_FIELD.checkpointTag)!;
