@@ -271,8 +271,13 @@ const PRELOAD_EXPECTED_EXPORTS = [
   "__clerk_internal_electron_passkeys",
 ] as const;
 
-const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
-const CANDIDATE_FLAGS = ["--candidate", ...CANDIDATE_COMMIT_FLAGS];
+const CANDIDATE_FLAG_BY_FIELD = {
+  checkpointTag: "--candidate",
+  commit: "--candidate-commit",
+  upstreamCommit: "--upstream-commit",
+  sourceCommit: "--source-commit",
+} satisfies Record<keyof CheckpointCiCandidate, string>;
+const CANDIDATE_FLAGS = Object.values(CANDIDATE_FLAG_BY_FIELD);
 const VALUE_FLAGS = ["--checkpoint", ...CANDIDATE_FLAGS];
 const MODE_BY_FLAG = new Map<string, LocalCiMode>([
   ["--full", "full"],
@@ -294,22 +299,24 @@ function resolveCheckpointCandidate(
   }
   const missingFlag = CANDIDATE_FLAGS.find((flag) => !values.has(flag));
   if (missingFlag) throw new Error(`--candidate requires ${missingFlag}.`);
-  const tag = values.get("--candidate")!;
+  const tag = values.get(CANDIDATE_FLAG_BY_FIELD.checkpointTag)!;
   if (!parseLastCodeInstallableTag(tag)) {
     throw new Error(`Invalid LastCode candidate tag '${tag}'.`);
   }
-  const invalidCommitFlag = CANDIDATE_COMMIT_FLAGS.find(
-    (flag) => !/^[\da-f]{40}$/i.test(values.get(flag)!),
-  );
-  if (invalidCommitFlag) {
-    throw new Error(`${invalidCommitFlag} requires a full commit ID.`);
-  }
   return {
     checkpointTag: tag,
-    commit: values.get("--candidate-commit")!,
-    upstreamCommit: values.get("--upstream-commit")!,
-    sourceCommit: values.get("--source-commit")!,
+    commit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.commit),
+    upstreamCommit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.upstreamCommit),
+    sourceCommit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.sourceCommit),
   };
+}
+
+function readCandidateCommit(values: ReadonlyMap<string, string>, flag: string): string {
+  const commit = values.get(flag)!;
+  if (!/^[\da-f]{40}$/i.test(commit)) {
+    throw new Error(`${flag} requires a full commit ID.`);
+  }
+  return commit;
 }
 
 function requireLocalCiFlagValue(flag: string, value: string | undefined): string {
