@@ -473,6 +473,32 @@ const expectBoundedReplayFallbacks = Effect.fnUntraced(function* (
   expect(requireSnapshot(resynced).snapshot.incremental).toBeUndefined();
 });
 
+const expectReplayAfterEvictionAndClear = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  process: FakePtyProcess,
+  replayInput: TerminalAttachInput,
+) {
+  // Both writes together exceed the 64-byte replay buffer.
+  yield* emitOutputAndWait(manager, process, "x".repeat(40));
+  const lastOutput = "y".repeat(40);
+  const seqAfterOverflow = yield* emitOutputAndWait(manager, process, lastOutput);
+  const evicted = yield* readAttachSnapshot(manager, replayInput);
+  expect(evicted.incremental).toBeUndefined();
+  expect(evicted.history.endsWith(lastOutput)).toBe(true);
+
+  const caughtUpInput = { ...replayInput, afterSequence: seqAfterOverflow };
+  yield* expectIncrementalAttach(manager, caughtUpInput, "");
+
+  // Clear rotates the generation and invalidates the previously caught-up cursor.
+  const { threadId, terminalId, sessionGeneration } = replayInput;
+  yield* manager.clear({ threadId, terminalId });
+  yield* emitOutputAndWait(manager, process, "after-clear\n");
+  const afterClear = yield* readAttachSnapshot(manager, caughtUpInput);
+  expect(afterClear.incremental).toBeUndefined();
+  expect(afterClear.history).toBe("after-clear\n");
+  expect(afterClear.sessionGeneration).not.toBe(sessionGeneration);
+});
+
 terminalManagerTests("TerminalManager observer snapshots", (it) => {
   it.effect(
     "keeps a title update hidden when the history limit cuts through the previous title",
@@ -644,22 +670,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           latestSequence: seqDelta,
         });
 
-        // Eviction past the 64-byte delta ring falls back to full snapshot.
-        yield* emitOutputAndWait(manager, process, "x".repeat(40));
-        const seqAfterOverflow = yield* emitOutputAndWait(manager, process, "y".repeat(40));
-        const evicted = yield* readAttachSnapshot(manager, replayInput);
-        expect(evicted.incremental).toBeUndefined();
-        expect(evicted.history.endsWith("y".repeat(40))).toBe(true);
-        const afterOverflowInput = { ...replayInput, afterSequence: seqAfterOverflow };
-        yield* expectIncrementalAttach(manager, afterOverflowInput, "");
-
-        // Clear rotates sessionGeneration so stale cursors always receive a clean full reset.
-        yield* manager.clear({ threadId: input.threadId, terminalId: input.terminalId });
-        yield* emitOutputAndWait(manager, process, "after-clear\n");
-        const afterClear = yield* readAttachSnapshot(manager, afterOverflowInput);
-        expect(afterClear.incremental).toBeUndefined();
-        expect(afterClear.history).toBe("after-clear\n");
-        expect(afterClear.sessionGeneration).not.toBe(gen1);
+        yield* expectReplayAfterEvictionAndClear(manager, process, replayInput);
       }),
   );
 
