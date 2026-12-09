@@ -272,7 +272,7 @@ const PRELOAD_EXPECTED_EXPORTS = [
 ] as const;
 
 const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
-const CANDIDATE_FLAGS = new Set(["--candidate", ...CANDIDATE_COMMIT_FLAGS]);
+const CANDIDATE_FLAGS = ["--candidate", ...CANDIDATE_COMMIT_FLAGS];
 
 function resolveCheckpointCandidate(
   values: ReadonlyMap<string, string>,
@@ -283,17 +283,17 @@ function resolveCheckpointCandidate(
   if (mode !== "full" || checkpointTag) {
     throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
   }
-  for (const flag of CANDIDATE_FLAGS) {
-    if (!values.has(flag)) throw new Error(`--candidate requires ${flag}.`);
-  }
+  const missingFlag = CANDIDATE_FLAGS.find((flag) => !values.has(flag));
+  if (missingFlag) throw new Error(`--candidate requires ${missingFlag}.`);
   const tag = values.get("--candidate")!;
   if (!parseLastCodeInstallableTag(tag)) {
     throw new Error(`Invalid LastCode candidate tag '${tag}'.`);
   }
-  for (const flag of CANDIDATE_COMMIT_FLAGS) {
-    if (!/^[\da-f]{40}$/i.test(values.get(flag)!)) {
-      throw new Error(`${flag} requires a full commit ID.`);
-    }
+  const invalidCommitFlag = CANDIDATE_COMMIT_FLAGS.find(
+    (flag) => !/^[\da-f]{40}$/i.test(values.get(flag)!),
+  );
+  if (invalidCommitFlag) {
+    throw new Error(`${invalidCommitFlag} requires a full commit ID.`);
   }
   return {
     checkpointTag: tag,
@@ -328,7 +328,7 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
         mode = "quick";
         continue;
     }
-    if (arg === "--checkpoint" || CANDIDATE_FLAGS.has(arg!)) {
+    if (arg === "--checkpoint" || CANDIDATE_FLAGS.includes(arg!)) {
       const value = argv[index + 1];
       if (!value) throw new Error(`Missing value for ${arg}.`);
       if (arg === "--checkpoint") checkpointTag = value;
