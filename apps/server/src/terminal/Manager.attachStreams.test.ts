@@ -49,11 +49,13 @@ const emitOutputAndWait = Effect.fnUntraced(function* (
   return event.sequence ?? 0;
 });
 
-const collectInitialEvents = Effect.fnUntraced(function* <Input, Error>(
-  subscribe: (
-    input: Input,
-    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
-  ) => Effect.Effect<() => void, Error>,
+type StreamSubscriber<Input, Error> = (
+  input: Input,
+  listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+) => Effect.Effect<() => void, Error>;
+
+const recordStreamEvents = Effect.fnUntraced(function* <Input, Error>(
+  subscribe: StreamSubscriber<Input, Error>,
   input: Input,
 ) {
   const events: TerminalAttachStreamEvent[] = [];
@@ -62,9 +64,14 @@ const collectInitialEvents = Effect.fnUntraced(function* <Input, Error>(
       events.push(event);
     }),
   );
-  stop();
+  yield* Effect.addFinalizer(() => Effect.sync(stop));
   return events;
 });
+
+const collectInitialEvents = <Input, Error>(
+  subscribe: StreamSubscriber<Input, Error>,
+  input: Input,
+) => Effect.scoped(recordStreamEvents(subscribe, input));
 
 const requireSnapshot = (
   event: TerminalAttachStreamEvent | undefined,
@@ -141,11 +148,7 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("keeps attach streams live when a terminal id is closed and reopened", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const attachEvents = yield* Ref.make<ReadonlyArray<TerminalAttachStreamEvent>>([]);
-      const unsubscribe = yield* manager.attachStream(openInput(), (event) =>
-        Ref.update(attachEvents, (events) => [...events, event]),
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
+      const events = yield* recordStreamEvents(manager.attachStream, openInput());
 
       yield* manager.close({
         threadId: "thread-1",
@@ -154,7 +157,6 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       });
       yield* manager.open(openInput());
 
-      const events = yield* Ref.get(attachEvents);
       expect(events.map((event) => event.type)).toEqual(["snapshot", "closed", "snapshot"]);
       expect(
         events.filter((event) => event.type === "snapshot").map((event) => event.snapshot.status),
@@ -168,20 +170,14 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("tells every attached stream the shared PTY size when attaches disagree", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const wideEvents: TerminalAttachStreamEvent[] = [];
-      const narrowEvents: TerminalAttachStreamEvent[] = [];
-      const stopWide = yield* manager.attachStream(openInput({ cols: 130, rows: 15 }), (event) =>
-        Effect.sync(() => {
-          wideEvents.push(event);
-        }),
+      const wideEvents = yield* recordStreamEvents(
+        manager.attachStream,
+        openInput({ cols: 130, rows: 15 }),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(stopWide));
-      const stopNarrow = yield* manager.attachStream(openInput({ cols: 54, rows: 15 }), (event) =>
-        Effect.sync(() => {
-          narrowEvents.push(event);
-        }),
+      const narrowEvents = yield* recordStreamEvents(
+        manager.attachStream,
+        openInput({ cols: 54, rows: 15 }),
       );
-      yield* Effect.addFinalizer(() => Effect.sync(stopNarrow));
 
       const spawned = ptyAdapter.spawnInputs[0]!;
       const ptySize = ptyAdapter.processes[0]!.resizeCalls.at(-1) ?? {
