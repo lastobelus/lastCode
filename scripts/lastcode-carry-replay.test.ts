@@ -225,6 +225,17 @@ function firstActionContribution(groups: ReadonlyArray<CarryGroupResult>) {
   return contribution;
 }
 
+function assertReplayStoppedWithoutRerere(repo: string): void {
+  const plan = readCarryReplayPlan(repo);
+  assert.equal(plan?.phase, "replay");
+  assert.equal(plan?.status, "running");
+  const gitDirectory = git(repo, ["rev-parse", "--absolute-git-dir"]);
+  assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "rebase-merge")), true);
+  assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "MERGE_RR")), false);
+  assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "MERGE_RR.lock")), false);
+  assert.throws(() => completeCarryReplay(repo), /unresolved rebase state/u);
+}
+
 function prepareCrossBaseConflicts(repo: string) {
   const contents = Array.from({ length: 40 }, (_, i) => `line-${i}\n`).join("");
   write(repo, ".gitattributes", "* merge=fixture\n");
@@ -1306,13 +1317,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       const conflictingUpstream = commit(repo, "upstream conflicts with actions");
       checkout(repo, "replay-conflict", compact);
       assert.throws(() => replayOnto(conflictingUpstream));
-      assert.equal(readCarryReplayPlan(repo)?.phase, "replay");
-      assert.equal(readCarryReplayPlan(repo)?.status, "running");
-      const gitDirectory = git(repo, ["rev-parse", "--absolute-git-dir"]);
-      assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "rebase-merge")), true);
-      assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "MERGE_RR")), false);
-      assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "MERGE_RR.lock")), false);
-      assert.throws(() => completeCarryReplay(repo), /unresolved rebase state/u);
+      assertReplayStoppedWithoutRerere(repo);
       write(
         repo,
         "shared.txt",
