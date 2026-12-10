@@ -38,19 +38,12 @@ export function useThreadRowState(props: ThreadRowProps) {
   const multiSelected = selectionMode && props.multiSelected === true;
   const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
   const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
-  const { providerStack, providerIconUrl, providerInstance, providerNameLabel } =
-    useThreadRowProviderPresentation(props);
-  const { pr, prBadgeLabel, handleOpenPullRequests } = useThreadRowPullRequests(props, m);
+  const provider = useThreadRowProviderPresentation(props);
+  const pullRequests = useThreadRowPullRequests(props, m);
 
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
-  const {
-    rowAppearance,
-    multiSelectedBackgroundColor,
-    selectedForegroundColor,
-    foregroundColor,
-    mutedForegroundColor,
-  } = useThreadRowAppearance(sidebarPane, selected);
+  const appearance = useThreadRowAppearance(sidebarPane, selected);
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
   const archiveStatus = presentThreadArchive(thread, m);
@@ -83,9 +76,9 @@ export function useThreadRowState(props: ThreadRowProps) {
   const isRegeneratingTitle = thread.titleRegeneration != null;
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
-  const { issueBadgeLabel, showsSlimIssues, handleOpenIssues } = useThreadRowIssues(props, gt);
+  const issues = useThreadRowIssues(props, gt);
 
-  const { recede, fadeCard } = resolveThreadRowEmphasis({
+  const emphasis = resolveThreadRowEmphasis({
     status,
     isUnread,
     isRevealUnread,
@@ -101,20 +94,11 @@ export function useThreadRowState(props: ThreadRowProps) {
     actionPresentation,
     cleanupFailed,
     cleanupPending,
-    providerStack,
-    providerIconUrl,
-    providerInstance,
-    providerNameLabel,
-    pr,
-    prBadgeLabel,
-    handleOpenPullRequests,
+    ...provider,
+    ...pullRequests,
     sidebarPane,
     selected,
-    rowAppearance,
-    multiSelectedBackgroundColor,
-    selectedForegroundColor,
-    foregroundColor,
-    mutedForegroundColor,
+    ...appearance,
     rawStatus,
     status,
     archiveStatus,
@@ -124,13 +108,10 @@ export function useThreadRowState(props: ThreadRowProps) {
     syncDimmed,
     statusEntry,
     statusLabel,
-    recede,
-    fadeCard,
+    ...emphasis,
     pendingSync,
     pendingLabel,
-    issueBadgeLabel,
-    showsSlimIssues,
-    handleOpenIssues,
+    ...issues,
     isRegeneratingTitle,
     timeLabel,
     slimStatusLabel,
