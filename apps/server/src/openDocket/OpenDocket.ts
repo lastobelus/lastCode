@@ -18,7 +18,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import { getThreadOwner } from "@t3tools/shared/threadOwnership";
+import { findOwnedRemoteTask, getThreadOwner } from "@t3tools/shared/threadOwnership";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -559,11 +559,28 @@ const make = Effect.gen(function* () {
       canJumpToMessage:
         message.notification === undefined && message.delegatedCompletion === undefined,
     };
-    if (message.linkedSender !== undefined) {
-      return { ...base, sender: "child-callback", senderTitle: message.linkedSender.title || null };
-    }
     const source = message.notification?.source;
     const fromChild = source?.kind === "delegated_task" || source?.kind === "subagent";
+    const { linkedSender } = message;
+    if (linkedSender !== undefined) {
+      const isChildThread =
+        fromChild ||
+        message.delegatedCompletion !== undefined ||
+        (yield* threads.getThreadRecords(threadId, ["subagents"]).pipe(
+          Effect.map(
+            ({ subagents }) =>
+              findOwnedRemoteTask(subagents, linkedSender.environmentId, linkedSender.threadId) !==
+              undefined,
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
+      return {
+        ...base,
+        sender: "child-callback",
+        senderTitle: linkedSender.title || null,
+        isChildThread,
+      };
+    }
     const senderThreadId = message.senderThreadId ?? (fromChild ? source.childThreadId : undefined);
     if (senderThreadId !== undefined) {
       const sender = yield* threads

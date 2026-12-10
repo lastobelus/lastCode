@@ -1,6 +1,7 @@
 import { readCurrentQueueWait } from "./LastCodeQueueWait.ts";
 import { resolveBatchLaunchOwnership } from "./threadLaunchOwnership.ts";
 import { assertRemoteDelegation } from "./linkOrigin.ts";
+import { findOwnedRemoteTask } from "@t3tools/shared/threadOwnership";
 import {
   getArchiveFamilyParentThreadId,
   getInteractiveThreadParentThreadId,
@@ -4439,14 +4440,7 @@ const make = Effect.gen(function* () {
         const records = yield* threadManagement
           .getThreadRecords(scope.thread.threadId, ["subagents"])
           .pipe(Effect.mapError(threadManagementFailure));
-        const tracked = records.subagents.find(
-          (task) =>
-            task.origin === "app_owned" &&
-            task.remoteChild?.delegation !== undefined &&
-            task.ownershipReleased !== true &&
-            task.remoteChild?.environmentId === environmentId &&
-            task.remoteChild?.threadId === input.threadId,
-        );
+        const tracked = findOwnedRemoteTask(records.subagents, environmentId, input.threadId);
         if (tracked === undefined) return undefined;
         if (input.outputSchema !== undefined)
           return yield* failure(

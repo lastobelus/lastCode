@@ -14,6 +14,7 @@ import {
   OrchestrationV2ConversationMessageJson,
   ProviderDriverKind,
   OrchestrationMessageContext,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
@@ -24,6 +25,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -69,6 +71,8 @@ import * as Rpc from "./OpenDocketRpc.ts";
 
 const threadId = ThreadId.make("thread:asks");
 const childId = ThreadId.make("thread:schedule-research");
+const peerEnvironmentId = EnvironmentId.make("environment:peer");
+const peerThreadId = ThreadId.make("thread:preview");
 const runId = RunId.make("run:mcp-test");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const shell = liveThreadShell(threadId);
@@ -188,7 +192,7 @@ const fixture = (
     readonly childQuestion?: true;
     readonly readRequests?: OpenDocketRequests["Service"]["read"];
     readonly sourceArchived?: () => boolean;
-    readonly peerMessage?: true;
+    readonly peerMessage?: "independent" | "owned" | "released";
     readonly ordinaryChild?: "owned" | "promoted";
   },
 ) =>
@@ -280,8 +284,8 @@ const fixture = (
           : options?.peerMessage
             ? message({
                 linkedSender: {
-                  environmentId: EnvironmentId.make("environment:peer"),
-                  threadId: ThreadId.make("thread:preview"),
+                  environmentId: peerEnvironmentId,
+                  threadId: peerThreadId,
                   title: "Preview report",
                 },
                 text: "The documentation preview finished.",
@@ -306,6 +310,40 @@ const fixture = (
         : options?.activeFinal
           ? { ...run, status: "running" as const, completedAt: null }
           : run;
+      const remoteTaskId = NodeId.make("task:preview");
+      const remoteTask: OrchestrationV2Subagent = {
+        id: remoteTaskId,
+        threadId,
+        runId,
+        parentNodeId: NodeId.make("node:preview-owner"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        remoteChild: {
+          environmentId: peerEnvironmentId,
+          threadId: peerThreadId,
+          label: "Preview environment",
+          delegation: {
+            parentEnvironmentId: invocation.environmentId,
+            parentThreadId: threadId,
+            sourceTaskId: remoteTaskId,
+            delegationId: "preview-task",
+          },
+        },
+        nativeTaskRef: null,
+        prompt: "Preview the documentation.",
+        title: "Preview report",
+        model: null,
+        ownershipReleased: options?.peerMessage === "released",
+        status: "completed",
+        result: "The documentation preview finished.",
+        startedAt: createdAt,
+        completedAt: createdAt,
+        updatedAt: createdAt,
+      };
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.succeed(
@@ -332,6 +370,10 @@ const fixture = (
           Effect.succeed({
             ...idleThreadProjection(shell),
             runs: filter?.runStatuses === undefined ? [currentRun] : [],
+            subagents:
+              options?.peerMessage === "owned" || options?.peerMessage === "released"
+                ? [remoteTask]
+                : [],
             turnItems: options?.activeFinal
               ? [settledReportItem(final)]
               : options?.commentaryOnly
@@ -787,14 +829,16 @@ it.effect("attributes a delegated question to the child named by the notificatio
   }).pipe(Effect.provide(layerFixture(undefined, { childQuestion: true }))),
 );
 
-it.effect("does not attribute a peer message to a child", () =>
-  Effect.gen(function* () {
-    const docket = yield* OpenDocket.OpenDocket;
-    const id = yield* openAsk();
-    const { trigger } = yield* docket.origin(id);
-    expect(trigger?.senderTitle).toBe("Preview report");
-    expect(trigger?.isChildThread).not.toBe(true);
-  }).pipe(Effect.provide(layerFixture(undefined, { peerMessage: true }))),
+it.effect.each(["independent", "owned", "released"] as const)(
+  "uses current ownership for a linked %s sender",
+  (peerMessage) =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk();
+      const { trigger } = yield* docket.origin(id);
+      expect(trigger?.senderTitle).toBe("Preview report");
+      expect(trigger?.isChildThread).toBe(peerMessage === "owned");
+    }).pipe(Effect.provide(layerFixture(undefined, { peerMessage }))),
 );
 
 it.effect.each(["owned", "promoted"] as const)(
@@ -811,8 +855,9 @@ it.effect("checks the ask at message commit even after a browser read or confirm
   Effect.gen(function* () {
     const docket = yield* OpenDocket.OpenDocket;
     const sql = yield* SqlClient.SqlClient;
+    const projection = yield* ProjectionStore.ProjectionStoreV2;
     const askId = yield* openAsk({ state: "waiting" });
-    const check = (confirmedVersion?: number) => {
+    const replyMessage = (confirmedVersion?: number, askVersion = 1) => {
       const context = decodeMessageContext({
         version: 1,
         records: [
@@ -823,7 +868,7 @@ it.effect("checks the ask at message commit even after a browser read or confirm
             label: "Choose a launch date?",
             ask: {
               askId,
-              askVersion: 1,
+              askVersion,
               threadId,
               environmentId: invocation.environmentId,
               ...(confirmedVersion === undefined ? {} : { confirmedVersion }),
@@ -831,32 +876,51 @@ it.effect("checks the ask at message commit even after a browser read or confirm
           },
         ],
       });
+      return message({
+        text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
+        context,
+      });
+    };
+    const check = (
+      payload: OrchestrationV2ConversationMessage,
+      commandType = "message.dispatch",
+    ) => {
       const event: OrchestrationV2DomainEvent = {
         id: EventId.make("event:ask-reply"),
         type: "message.updated",
         threadId,
         occurredAt: createdAt,
-        payload: message({
-          text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
-          context,
-        }),
+        payload,
       };
       return sql.withTransaction(
-        admitOpenDocketReplies(sql, {
-          commandType: "message.dispatch",
+        admitOpenDocketReplies(sql, projection.getMessagesById, {
+          commandType,
           events: [event],
         }),
       );
     };
+    const original = replyMessage();
     expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: true, version: 1 });
-    yield* check();
+    yield* check(original);
+    yield* writeMessage(original);
     yield* docket.act({ askId, action: "dismiss", expectedVersion: 1 });
     expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: false, version: 2 });
-    expect((yield* check().pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
-    yield* check(2);
+    expect((yield* check(original).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
+    yield* check(
+      { ...original, text: original.text.replace("Friday", "Saturday") },
+      "queued-run.edit",
+    );
+    expect(
+      (yield* check(replyMessage(undefined, 2), "queued-run.edit").pipe(Effect.flip))._tag,
+    ).toBe("OpenDocketReplyChanged");
+    yield* check(replyMessage(2), "queued-run.edit");
     yield* docket.act({ askId, action: "undo", expectedVersion: 2 });
-    expect((yield* check(2).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
-  }).pipe(Effect.provide(layerFixture())),
+    expect((yield* check(replyMessage(2)).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
+  }).pipe(
+    Effect.provide(ProjectionStore.layer),
+    Effect.provide(layerFixture()),
+    Effect.provide(NodeCrypto.layer),
+  ),
 );
 
 it("carries the ask version into provider context without a transcript message", () => {

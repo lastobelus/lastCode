@@ -10,7 +10,7 @@ import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { ReplyIcon } from "lucide-react";
 import { composerDraftContentChanged } from "~/components/chat/composerSend.logic";
 import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
@@ -77,7 +77,15 @@ export function prepareOpenDocketReply(
       },
       { reportFailure: false },
     );
-    if (composerDraftContentChanged(draft, runtime.readDraft())) return false;
+    if (composerDraftContentChanged(draft, runtime.readDraft())) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: m(msg("Your message changed, so it wasn't sent.")),
+        }),
+      );
+      return false;
+    }
     if (result._tag !== "Success") {
       warnAboutReply(false);
       return false;

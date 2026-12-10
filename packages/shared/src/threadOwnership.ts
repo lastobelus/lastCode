@@ -1,4 +1,10 @@
-import type { EnvironmentId, OrchestrationV2AppThread, ThreadOwner } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2AppThread,
+  OrchestrationV2Subagent,
+  ThreadId,
+  ThreadOwner,
+} from "@t3tools/contracts";
 
 export type { ThreadOwner } from "@t3tools/contracts";
 
@@ -32,5 +38,20 @@ export function getRecordedThreadOwner(
   return getThreadOwner(
     { ...thread, lineage: { ...thread.lineage, independent: false } },
     environmentId,
+  );
+}
+
+export function findOwnedRemoteTask(
+  tasks: ReadonlyArray<OrchestrationV2Subagent>,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+) {
+  return tasks.find(
+    ({ origin, remoteChild, ownershipReleased }) =>
+      origin === "app_owned" &&
+      ownershipReleased !== true &&
+      remoteChild?.delegation !== undefined &&
+      remoteChild.environmentId === environmentId &&
+      remoteChild.threadId === threadId,
   );
 }

@@ -4435,6 +4435,7 @@ export default function ChatView(props: ChatViewProps) {
                       threadRef={activeThreadRef}
                       listRef={legendListRef}
                       replyToAsk={replyToResponseStable}
+                      threadFindActive={isThreadFindActive}
                     />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

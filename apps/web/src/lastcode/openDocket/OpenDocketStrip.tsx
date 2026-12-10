@@ -222,14 +222,7 @@ function AskDetails(props: {
         </div>
       ) : null}
       <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
-      <div className="space-y-2 rounded-md border border-border px-3 py-2">
-        <p className="font-medium">
-          {m(
-            props.ask.source === "detector"
-              ? openDocketExchangeCopy.detected
-              : openDocketExchangeCopy.opened,
-          )}
-        </p>
+      <div className="space-y-2 rounded-md border border-border px-3 pt-6 pb-2">
         <div>
           <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
             {m(openDocketExchangeCopy.turnStartedBy)}
@@ -495,12 +488,8 @@ function OpenDocketContent({
   listing,
   listRef,
   replyToAsk,
-}: {
-  thread: ScopedThreadRef;
-  listing: LastCodeOpenDocketListing;
-  listRef: ListRef;
-  replyToAsk: Reply;
-}) {
+  threadFindActive,
+}: OpenDocketThreadProps & { listing: LastCodeOpenDocketListing }) {
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
   const act = useAtomCommand(atoms.act, { reportFailure: false });
@@ -533,6 +522,7 @@ function OpenDocketContent({
     const panel = panelRef.current;
     if (
       !panel ||
+      threadFindActive ||
       event.key !== "Escape" ||
       event.defaultPrevented ||
       event.isComposing ||
@@ -713,6 +703,7 @@ type OpenDocketThreadProps = {
   thread: ScopedThreadRef;
   listRef: ListRef;
   replyToAsk: Reply;
+  threadFindActive: boolean;
 };
 
 function OpenDocketSubscription(props: OpenDocketThreadProps) {
@@ -735,19 +726,9 @@ function AuthorizedOpenDocket(props: OpenDocketThreadProps) {
 
 export function OpenDocketStrip({
   threadRef,
-  listRef,
-  replyToAsk,
-}: {
-  threadRef: ScopedThreadRef | null;
-  listRef: ListRef;
-  replyToAsk: Reply;
-}) {
+  ...props
+}: Omit<OpenDocketThreadProps, "thread"> & { threadRef: ScopedThreadRef | null }) {
   return threadRef === null ? null : (
-    <AuthorizedOpenDocket
-      key={scopedThreadKey(threadRef)}
-      thread={threadRef}
-      listRef={listRef}
-      replyToAsk={replyToAsk}
-    />
+    <AuthorizedOpenDocket key={scopedThreadKey(threadRef)} thread={threadRef} {...props} />
   );
 }
