@@ -113,6 +113,20 @@ function checkout(repo: string, branch: string, commit: string): void {
   git(repo, ["checkout", "--quiet", "-B", branch, commit]);
 }
 
+function prepareCompiledBootstrap(repo: string, branch: string) {
+  const bootstrap = prepareBootstrap(repo);
+  const { base, historicalSource, partition } = bootstrap;
+  checkout(repo, branch, historicalSource);
+  const { head } = compileCarrySetSameBase({
+    repo,
+    worktree: repo,
+    base,
+    source: historicalSource,
+    preparedPartition: { base, source: historicalSource, head: partition },
+  });
+  return { bootstrap, head };
+}
+
 function prepareCrossBaseConflicts(repo: string) {
   const contents = Array.from({ length: 40 }, (_, i) => `line-${i}\n`).join("");
   write(repo, ".gitattributes", "* merge=fixture\n");
@@ -1230,19 +1244,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
     (partitioned) => {
       const { repo, cleanup } = initRepo();
       try {
-        const bootstrap = prepareBootstrap(repo);
-        checkout(repo, "selected-repair", bootstrap.historicalSource);
-        const initial = compileCarrySetSameBase({
-          repo,
-          worktree: repo,
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          preparedPartition: {
-            base: bootstrap.base,
-            source: bootstrap.historicalSource,
-            head: bootstrap.partition,
-          },
-        });
+        const { bootstrap, head: initialHead } = prepareCompiledBootstrap(repo, "selected-repair");
         write(repo, "committed-repair.txt", "preserve the operator's repair\n");
         const repaired = commit(
           repo,
@@ -1277,7 +1279,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         );
         assert.equal(readCarryReplayPlan(repo)?.resultHead, refreshed.head);
         assert.equal(completeCarryReplay(repo).head, refreshed.head);
-        assert.equal(git(repo, ["show", `${initial.head}:new-name.txt`]), "rename me");
+        assert.equal(git(repo, ["show", `${initialHead}:new-name.txt`]), "rename me");
       } finally {
         cleanup();
       }
@@ -1287,25 +1289,13 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
   it("retains nested provenance when recompiling a prepared compact bootstrap", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "initial-compile", bootstrap.historicalSource);
-      const initial = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      });
-      const initialActions = readCarryGroupChain(repo, initial.head, bootstrap.base).find(
+      const { bootstrap, head: initialHead } = prepareCompiledBootstrap(repo, "initial-compile");
+      const initialActions = readCarryGroupChain(repo, initialHead, bootstrap.base).find(
         ({ group }) => group === "resumable-actions",
       );
       assert.equal(initialActions?.contributions.length, 1);
 
-      const pr = makePartitionedSquash(repo, initial.head, () => {
+      const pr = makePartitionedSquash(repo, initialHead, () => {
         write(repo, "second-generation.txt", "compiled bootstrap remains attributable\n");
       });
       checkout(repo, "recompile-bootstrap", pr.squash);
@@ -1316,8 +1306,8 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         source: pr.squash,
         preparedPartition: {
           base: bootstrap.base,
-          source: initial.head,
-          head: initial.head,
+          source: initialHead,
+          head: initialHead,
         },
       });
 
@@ -1352,19 +1342,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
     try {
       git(repo, ["config", "rerere.enabled", "true"]);
       git(repo, ["config", "rerere.autoupdate", "true"]);
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "compile", bootstrap.historicalSource);
-      const compact = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      }).head;
+      const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile");
 
       checkout(repo, "upstream-adopts-actions", bootstrap.base);
       git(repo, ["read-tree", "--reset", "-u", bootstrap.historicalSource]);
@@ -1465,19 +1443,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
   it("verifies an A-based squash before folding it into an unpromoted B compact chain", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "compile-a", bootstrap.historicalSource);
-      const compactA = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      }).head;
+      const { bootstrap, head: compactA } = prepareCompiledBootstrap(repo, "compile-a");
 
       checkout(repo, "upstream-b", bootstrap.base);
       write(repo, "upstream-only.txt", "preserve B\n");
@@ -1529,19 +1495,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
   it("accepts an exact carry squash after its base advances", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "compile-a", bootstrap.historicalSource);
-      const compact = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      }).head;
+      const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile-a");
 
       checkout(repo, "reviewed-source", compact);
       write(repo, "reviewed-source.txt", "reviewed carry delta\n");
@@ -1623,19 +1577,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
   it("rejects a partition whose recorded base is not the squash parent", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "compile-a", bootstrap.historicalSource);
-      const compact = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      }).head;
+      const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile-a");
       const alternateBase = commitTree(
         repo,
         git(repo, ["rev-parse", `${compact}^{tree}`]),
@@ -1742,19 +1684,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
   it("historical rollback starts from the latest compact result and appends the current tail", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const bootstrap = prepareBootstrap(repo);
-      checkout(repo, "compile-a", bootstrap.historicalSource);
-      const compactA = compileCarrySetSameBase({
-        repo,
-        worktree: repo,
-        base: bootstrap.base,
-        source: bootstrap.historicalSource,
-        preparedPartition: {
-          base: bootstrap.base,
-          source: bootstrap.historicalSource,
-          head: bootstrap.partition,
-        },
-      }).head;
+      const { bootstrap, head: compactA } = prepareCompiledBootstrap(repo, "compile-a");
       checkout(repo, "upstream-b", bootstrap.base);
       write(repo, "resolved-on-b.txt", "semantic repair B\n");
       const upstreamB = commit(repo, "upstream B with resolution context");
