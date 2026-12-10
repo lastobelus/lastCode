@@ -499,6 +499,19 @@ export function toOpenCodePermissionReply(
   }
 }
 
+export function fromOpenCodePermissionReply(
+  reply: ReturnType<typeof toOpenCodePermissionReply>,
+): ProviderApprovalDecision {
+  switch (reply) {
+    case "once":
+      return "accept";
+    case "always":
+      return "acceptAlways";
+    case "reject":
+      return "decline";
+  }
+}
+
 export function toOpenCodeQuestionAnswers(
   request: QuestionRequest,
   answers: Record<string, unknown>,
