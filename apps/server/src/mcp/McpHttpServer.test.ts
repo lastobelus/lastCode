@@ -1,4 +1,3 @@
-import * as OpenDocket from "../openDocket/OpenDocket.ts";
 import * as EnvironmentTheme from "../environmentTheme.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as PromptSnippets from "../promptSnippets/PromptSnippets.ts";
@@ -217,7 +216,6 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
             }),
             Layer.mock(GitManager.GitManager)({}),
             Layer.mock(ActionResume)({}),
-            Layer.mock(OpenDocket.OpenDocket)({}),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             Layer.mock(TerminalManager.TerminalManager)({}),

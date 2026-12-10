@@ -3,16 +3,18 @@ import {
   AuthOrchestrationReadScope,
   CommandId,
   EnvironmentId,
+  LastCodeOpenDocketAskId,
   MessageId,
   OPEN_DOCKET_RPC_METHODS,
   OrchestrationV2ConversationMessageJson,
   ProviderInstanceId,
   RunId,
   ThreadId,
-  WsRpcGroup,
+  TurnItemId,
   type LastCodeOpenDocketAgentInput,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
@@ -21,12 +23,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
-import { RpcGroup, RpcTest } from "effect/rpc";
+import { RpcTest } from "effect/rpc";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -39,9 +43,11 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as Receipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import { ServerActivation } from "../serverActivation.ts";
 import * as OpenDocket from "./OpenDocket.ts";
 import * as Detector from "./OpenDocketDetector.ts";
 import * as ModelContext from "./OpenDocketModelContext.ts";
+import { closingItems } from "./OpenDocketReportText.ts";
 import * as Rpc from "./OpenDocketRpc.ts";
 
 const threadId = ThreadId.make("thread:asks");
@@ -114,10 +120,52 @@ function message(
   };
 }
 
+const asMessageJson = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
+);
+const writeMessage = Effect.fnUntraced(function* (entry: OrchestrationV2ConversationMessage) {
+  const sql = yield* SqlClient.SqlClient;
+  const payload = yield* asMessageJson(entry);
+  const time = DateTime.formatIso(entry.createdAt);
+  yield* sql`INSERT INTO orchestration_v2_projection_messages
+    (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
+    VALUES (${entry.id}, ${entry.threadId}, ${entry.runId}, ${entry.role},
+      ${Number(entry.streaming)}, ${time}, ${time}, ${payload})`;
+});
+
 type Send = ThreadManagement.ThreadManagementService["Service"]["sendToThread"];
 type SendResult = Effect.Success<ReturnType<Send>>;
 
-const fixture = (mode?: "unknown" | "rejected" | "queued") =>
+const settledReportItem = (
+  entry: OrchestrationV2ConversationMessage,
+): Extract<OrchestrationV2TurnItem, { type: "assistant_message" }> => ({
+  id: TurnItemId.make(`item:${entry.id}`),
+  type: "assistant_message",
+  phase: "final_answer",
+  threadId: entry.threadId,
+  runId: entry.runId,
+  messageId: entry.id,
+  text: entry.text,
+  streaming: false,
+  nodeId: null,
+  providerThreadId: null,
+  providerTurnId: null,
+  nativeItemRef: null,
+  parentItemId: null,
+  ordinal: 1,
+  status: "completed",
+  title: null,
+  startedAt: entry.createdAt,
+  completedAt: entry.updatedAt,
+  updatedAt: entry.updatedAt,
+});
+
+const fixture = (
+  mode?: "unknown" | "rejected" | "queued" | "reject-on-retry",
+  options?: {
+    readonly activeFinal?: true;
+  },
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -132,7 +180,8 @@ const fixture = (mode?: "unknown" | "rejected" | "queued") =>
             threadId,
             mode: "steer",
           });
-          if (mode === "rejected" && delivered.size === 0) {
+          if (mode === "reject-on-retry" && calls.length === 1) return yield* lost;
+          if ((mode === "rejected" || mode === "reject-on-retry") && delivered.size === 0) {
             yield* receipts
               .upsert({
                 commandId: input.commandId,
@@ -163,16 +212,26 @@ const fixture = (mode?: "unknown" | "rejected" | "queued") =>
           return result;
         });
 
-      const messages = [
-        message({}),
-        message({
-          id: MessageId.make("message:response"),
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "provider",
-          text: "Which day works?",
-        }),
-      ];
+      const final = message({
+        id: MessageId.make("message:response"),
+        role: "assistant",
+        createdBy: "agent",
+        creationSource: "provider",
+        text: "Which day works?",
+      });
+      const messages = [message({}), final];
+      if (options?.activeFinal === true) {
+        messages.push(
+          message({
+            ...final,
+            id: MessageId.make("message:later-progress"),
+            text: "Still updating the board.",
+          }),
+        );
+      }
+      const currentRun = options?.activeFinal
+        ? { ...run, status: "running" as const, completedAt: null }
+        : run;
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(shell),
         getThreadRecords: <K extends ProjectionStore.ProjectionRecordField>(
@@ -182,7 +241,8 @@ const fixture = (mode?: "unknown" | "rejected" | "queued") =>
         ) =>
           Effect.succeed({
             ...idleThreadProjection(shell),
-            runs: filter?.runStatuses === undefined ? [run] : [],
+            runs: filter?.runStatuses === undefined ? [currentRun] : [],
+            turnItems: options?.activeFinal === true ? [settledReportItem(final)] : [],
             messages: messages.filter(
               (entry) =>
                 (filter?.messageRoles === undefined || filter.messageRoles.includes(entry.role)) &&
@@ -204,20 +264,18 @@ class DeliveryLog extends Context.Service<
   }
 >()("t3/openDocket/OpenDocket.test/DeliveryLog") {}
 
-const rpcTags = Object.values(OPEN_DOCKET_RPC_METHODS);
-type OpenDocketRpc = Extract<RpcGroup.Rpcs<typeof WsRpcGroup>, { _tag: (typeof rpcTags)[number] }>;
-const rpcGroup = RpcGroup.make(
-  ...Array.from(WsRpcGroup.requests.values()).filter((rpc): rpc is OpenDocketRpc =>
-    rpcTags.some((tag) => rpc._tag === tag),
-  ),
-);
+const rpcGroup = Rpc.group;
 const layerMcp = McpHttpServer.toolkitRegistration(Toolkit.toolkit, Toolkit.layer).pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
 );
-const layerFixture = (mode?: Parameters<typeof fixture>[0]) =>
-  Layer.mergeAll(Rpc.layer, layerMcp, ModelContext.layer).pipe(
+const layerFixture = (...args: Parameters<typeof fixture>) =>
+  Layer.mergeAll(
+    Rpc.group.toLayer(Rpc.handlers),
+    layerMcp,
+    ModelContext.layer.pipe(Layer.provide(McpAppModelContext.layer)),
+  ).pipe(
     Layer.provideMerge(OpenDocket.layer),
-    Layer.provideMerge(fixture(mode)),
+    Layer.provideMerge(fixture(...args)),
     Layer.provideMerge(CommandReceiptStore.layerFromApplicationReceipts),
     Layer.provideMerge(Receipts.layer),
     Layer.provide(
@@ -243,30 +301,53 @@ const openAsk = Effect.fnUntraced(function* (
   return id;
 });
 
-it.effect("a caller-only MCP write reaches the already subscribed RPC client", () =>
+it.effect("caller-only MCP open and resolve reach the subscribed RPC client and History", () =>
   Effect.gen(function* () {
+    expect(advertisedJsonSchema(Toolkit.toolkit.tools.t3_ask)).toMatchObject({
+      properties: {
+        asStated: {
+          description:
+            "The verbatim sentence in your report that states this ask, used for deduplication.",
+        },
+      },
+    });
     const rpc = yield* RpcTest.makeClient(rpcGroup).pipe(
       Effect.provide(RpcAuthorization.layer([AuthOrchestrationReadScope])),
     );
     const mcp = yield* McpServer.McpServer;
     const initial = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<LastCodeOpenDocketAskId>();
     const updates = yield* rpc[OPEN_DOCKET_RPC_METHODS.subscribe]({ threadId }).pipe(
-      Stream.tap(() => Deferred.succeed(initial, undefined)),
-      Stream.take(2),
+      Stream.tap((listing) => {
+        const first = listing.asks[0];
+        return first === undefined
+          ? Deferred.succeed(initial, undefined)
+          : Deferred.succeed(opened, first.id);
+      }),
+      Stream.take(3),
       Stream.runCollect,
       Effect.forkScoped,
     );
     yield* Deferred.await(initial);
-    const response = yield* mcp
-      .callTool({ name: "t3_ask", arguments: baseInput })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(response.isError).not.toBe(true);
+    const call = (input: LastCodeOpenDocketAgentInput) =>
+      mcp
+        .callTool({ name: "t3_ask", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    expect((yield* call(baseInput)).isError).not.toBe(true);
+    const id = yield* Deferred.await(opened);
+    expect((yield* call({ action: "resolve", askId: id, outcome: "answered" })).isError).not.toBe(
+      true,
+    );
     expect(yield* Fiber.join(updates)).toMatchObject([
       { asks: [], closedCount: 0 },
       { asks: [{ title: baseInput.title, state: "ready", version: 1 }], closedCount: 0 },
+      { asks: [], closedCount: 1 },
+    ]);
+    expect(yield* rpc[OPEN_DOCKET_RPC_METHODS.history]({ threadId })).toMatchObject([
+      { id, state: "resolved", notificationFailed: false },
     ]);
   }).pipe(Effect.provide(layerFixture())),
 );
@@ -398,6 +479,198 @@ it.effect("reads an orchestrator rejection receipt before deciding not to retry 
   }).pipe(Effect.provide(layerFixture("rejected"))),
 );
 
+it.effect("publishes a rejected Done retry and suppresses the owed Undo correction", () =>
+  Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const id = yield* openAsk({ blocking: true });
+    const done = { askId: id, action: "done" as const, expectedVersion: 1 };
+    expect((yield* docket.act(done)).notification).toBe("owed");
+    expect(yield* docket.listClosed(threadId)).toMatchObject([{ notificationFailed: false }]);
+    const waiting = yield* Deferred.make<void>();
+    const observed = yield* docket.subscribe(threadId).pipe(
+      Stream.tap(() => Deferred.succeed(waiting, undefined)),
+      Stream.filter((listing) => listing.hasUndeliveredNotice),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(waiting);
+
+    expect(
+      (yield* docket.act({ askId: id, action: "undo", expectedVersion: 2 })).notification,
+    ).toBe("not-delivered");
+    expect(yield* Fiber.join(observed)).toMatchObject({
+      value: { asks: [{ id, state: "ready" }], hasUndeliveredNotice: true },
+    });
+    expect((yield* docket.origin(id)).changes.slice(1)).toMatchObject([
+      { kind: "done", notification: "not-delivered" },
+      { kind: "undone", notification: "not-delivered" },
+    ]);
+    const log = yield* DeliveryLog;
+    expect(log.calls.map(({ commandId }) => commandId)).toEqual([
+      `open-docket:${id}:2`,
+      `open-docket:${id}:2`,
+    ]);
+  }).pipe(
+    Effect.provide(
+      layerFixture("reject-on-retry").pipe(
+        Layer.provide(Layer.succeed(ServerActivation, Effect.never)),
+      ),
+    ),
+  ),
+);
+
+it.effect(
+  "retries an owed notification on startup and exposes a persisted rejection in History",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      expect(yield* sql`PRAGMA foreign_keys`).toEqual([{ foreign_keys: 1 }]);
+      const activate = yield* Deferred.make<void>();
+      const id = LastCodeOpenDocketAskId.make("startup-done");
+      const time = DateTime.formatIso(createdAt);
+      yield* sql`
+      INSERT INTO lastcode_open_docket_asks
+        (id, thread_id, run_id, state, version, title, detail, blocking, source, created_at, updated_at)
+      VALUES (${id}, ${threadId}, ${runId}, 'done', 2, 'Approve timing', 'Choose a date.',
+        1, 'agent', ${time}, ${time})
+    `;
+      const messageId = `open-docket:${id}:2`;
+      yield* sql`
+      INSERT INTO lastcode_open_docket_changes
+        (ask_id, version, actor, kind, previous_state, message_id, created_at,
+         notification, notification_text)
+      VALUES (${id}, 2, 'owner', 'done', 'ready', ${messageId}, ${time},
+        'owed', 'The owner marked this ask done.')
+    `;
+
+      yield* Effect.gen(function* () {
+        const docket = yield* OpenDocket.OpenDocket;
+        const log = yield* DeliveryLog;
+        const prior = yield* docket.listOpen(threadId);
+        expect(prior).toMatchObject({ asks: [], closedCount: 1, hasUndeliveredNotice: false });
+        expect(log.calls).toHaveLength(0);
+        const waiting = yield* Deferred.make<void>();
+        const observed = yield* docket.subscribe(threadId).pipe(
+          Stream.tap(() => Deferred.succeed(waiting, undefined)),
+          Stream.filter((listing) => listing.hasUndeliveredNotice),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Deferred.await(waiting);
+        yield* Deferred.succeed(activate, undefined);
+        const updated = Option.getOrThrow(yield* Fiber.join(observed));
+        expect(updated).toMatchObject({ asks: [], closedCount: 1, hasUndeliveredNotice: true });
+        expect(updated.historyRevision).not.toBe(prior.historyRevision);
+        expect(log.calls.map((entry) => entry.messageId)).toEqual([messageId]);
+        expect(yield* docket.listClosed(threadId)).toMatchObject([
+          { id, state: "done", notificationFailed: true },
+        ]);
+      }).pipe(
+        Effect.provide(
+          OpenDocket.layer.pipe(
+            Layer.provideMerge(fixture("rejected")),
+            Layer.provide(Layer.succeed(ServerActivation, Deferred.await(activate))),
+          ),
+        ),
+      );
+    }).pipe(
+      Effect.provide(
+        CommandReceiptStore.layerFromApplicationReceipts.pipe(
+          Layer.provideMerge(Receipts.layer),
+          Layer.provideMerge(Sqlite.layerMemory),
+          Layer.provideMerge(NodeCrypto.layer),
+          Layer.provideMerge(
+            Layer.mock(EventSink.EventSinkV2)({
+              latestSequence: () => Effect.succeed(0),
+              stream: () => Stream.empty,
+            }),
+          ),
+        ),
+      ),
+    ),
+);
+
+it.effect("shows the settled final answer while its run is active and identifies the sender", () =>
+  Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const id = yield* openAsk();
+    expect(yield* docket.origin(id)).toMatchObject({
+      trigger: { sender: "owner", senderTitle: null },
+      response: { text: "Which day works?" },
+      missingResponse: false,
+    });
+  }).pipe(Effect.provide(layerFixture(undefined, { activeFinal: true }))),
+);
+
+it.each([
+  ["heading", "# Progress\n- Checked logs.\n## Decisions\n- Choose a date.", ["Choose a date."]],
+  ["bold line", "- Checked logs.\n**Decisions**\n1. Choose a date.", ["Choose a date."]],
+  [
+    "inline lead-in",
+    "- Checked logs.\n**Decisions:** One remains.\n1. Choose a date.",
+    ["Choose a date."],
+  ],
+  ["no section", "Progress is up to date.\n- Checked logs.", []],
+  [
+    "continued item",
+    "## Decisions\n1. Choose a date\n   for the rehearsal.\n    - Use business hours.\n2. Review the copy.",
+    ["Choose a date for the rehearsal. - Use business hours.", "Review the copy."],
+  ],
+  [
+    "code fences",
+    "## Decisions\n~~~md\n# Example heading\n- Ignore this.\n~~~\n- Choose a date.",
+    ["Choose a date."],
+  ],
+] as const)("parses a closing section with %s", (_shape, report, expected) => {
+  expect(closingItems(report)).toEqual(expected);
+});
+
+it.effect(
+  "drafts repeated items from the provider's final answer even after a later progress message",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const docket = yield* OpenDocket.OpenDocket;
+      const detect = yield* Detector.make;
+      for (const ordinal of [1, 2]) {
+        const id = RunId.make(`run:child-report:${ordinal}`);
+        const time = DateTime.add(createdAt, { minutes: ordinal });
+        const at = DateTime.formatIso(time);
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+          VALUES (${id}, ${threadId}, ${ordinal}, 'codex', 'completed', ${at}, ${at}, '{}')`;
+        const final = message({
+          id: MessageId.make(`message:final:${ordinal}`),
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "provider",
+          runId: id,
+          createdAt: time,
+          updatedAt: time,
+          text: "**Decisions:** One choice remains.\n1. Pick a backup window.",
+        });
+        yield* writeMessage(final);
+        const item = settledReportItem(final);
+        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+          VALUES (${item.id}, ${threadId}, ${id}, ${item.ordinal}, ${item.type}, ${item.status},
+            ${at}, ${JSON.stringify(item)})`;
+        const later = DateTime.add(time, { seconds: 5 });
+        yield* writeMessage({
+          ...final,
+          id: MessageId.make(`message:progress:${ordinal}`),
+          createdAt: later,
+          updatedAt: later,
+          text: "## Progress\n- Backup test passed.",
+        });
+        yield* detect(threadId, id, ordinal);
+      }
+      expect((yield* docket.listOpen(threadId)).asks.map(({ title }) => title)).toEqual([
+        "Pick a backup window.",
+      ]);
+    }).pipe(Effect.provide(layerFixture())),
+);
+
 it.effect(
   "provides stable, bounded snapshot text and clears the model copy on the last close",
   () =>
@@ -442,16 +715,6 @@ it.effect(
       const sql = yield* SqlClient.SqlClient;
       const docket = yield* OpenDocket.OpenDocket;
       const detect = yield* Detector.make;
-      const asMessageJson = Schema.encodeEffect(
-        Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
-      );
-      const writeMessage = Effect.fnUntraced(function* (entry: OrchestrationV2ConversationMessage) {
-        const payload = yield* asMessageJson(entry);
-        const time = DateTime.formatIso(entry.createdAt);
-        yield* sql`INSERT INTO orchestration_v2_projection_messages
-        (message_id, thread_id, run_id, role, streaming, created_at, updated_at, payload_json)
-        VALUES (${entry.id}, ${entry.threadId}, ${entry.runId}, ${entry.role}, 0, ${time}, ${time}, ${payload})`;
-      });
       yield* docket.open(caller, { ...baseInput, title: "Choose a name" });
       yield* docket.open(caller, {
         ...baseInput,
@@ -495,6 +758,27 @@ it.effect(
               createdBy: ordinal === 3 ? "agent" : "user",
               creationSource: source,
               ...(ordinal === 3 ? { senderThreadId: ThreadId.make("thread:child") } : {}),
+            }),
+          );
+        }
+        if (ordinal === 3) {
+          const inputTime = DateTime.subtract(time, { seconds: 8 });
+          yield* writeMessage(
+            message({
+              id: MessageId.make("message:delegated-completion"),
+              runId: id,
+              createdAt: inputTime,
+              updatedAt: inputTime,
+              delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] },
+            }),
+          );
+          yield* writeMessage(
+            message({
+              id: MessageId.make("message:notification"),
+              runId: id,
+              createdAt: inputTime,
+              updatedAt: inputTime,
+              notification: { source: { kind: "system" }, outcome: "completed", summary: "Done." },
             }),
           );
         }

@@ -14567,7 +14567,9 @@
   "1ab119761e56e578": "Define as aparências clara e escura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Aparência ", ["mode"]],
-  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem.",
+  "82e51b23022c7c0d": "Proprietário",
+  "e9b9744cb4396133": "Conversa filha",
+  "0462710704f77d56": "Sistema",
   "1005e2b11261fb18": "Detectada pela primeira vez",
   "5d91deb6e6c5cb88": "Pronta",
   "58d2f89f470f1f63": "Dispensada",
@@ -14590,5 +14592,6 @@
         "other": [["count"], " solicitações abertas"]
       }
     ]
-  ]
+  ],
+  "8d545d54c0a9e950": "Oculta os comandos, edições e pesquisas que os agentes executam. \"Ocultar bem-sucedidas\" mantém as falhas. Zen mostra só as respostas finais. Aprovações, perguntas e erros sempre aparecem."
 }

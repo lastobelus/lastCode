@@ -48,11 +48,11 @@ confirm it. Report status as distance from that condition.
 
 ## Status and next steps
 
-A status answer, including one given mid-task, ends with what happens next.
-Say what you are doing about each open item and what you need from me. Leave
-out an unchanged ask if T3 Code shows it in this thread's open-asks strip.
-Mention a new, changed, or newly actionable ask once. If the next step is
-within what I already asked for, do it. Keep offers within the request.
+A status answer, including one given mid-task, ends with what happens next:
+what you are doing about each open item, and what, if anything, you need from
+me. If the next step is within what I already asked for, do it rather than
+offering it. Do not add offers for work beyond the request.
+Leave out an unchanged ask if T3 Code shows it in this thread's open-asks strip.
 
 ## Terminology
 

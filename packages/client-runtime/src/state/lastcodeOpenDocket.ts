@@ -1,5 +1,6 @@
-import { OPEN_DOCKET_RPC_METHODS } from "@t3tools/contracts";
-import type { Atom } from "effect/reactivity";
+import { OPEN_DOCKET_RPC_METHODS, type LastCodeOpenDocketSummary } from "@t3tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
+import * as Option from "effect/Option";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
@@ -18,6 +19,13 @@ export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<Environmen
     tag: OPEN_DOCKET_RPC_METHODS.history,
     idleTtlMs: 0,
     staleTimeMs: 0,
+    refreshTrigger: ({ environmentId, input }) =>
+      Atom.make((get) =>
+        AsyncResult.value(get(open({ environmentId, input }))).pipe(
+          Option.map((listing) => listing.historyRevision),
+          Option.getOrNull,
+        ),
+      ),
   });
   const origin = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "open-asks:origin",
@@ -30,4 +38,15 @@ export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<Environmen
     tag: OPEN_DOCKET_RPC_METHODS.act,
   });
   return { open, history, origin, act };
+}
+
+const order = { ready: 0, waiting: 1, draft: 2, resolved: 3, done: 3, dismissed: 3, dropped: 3 };
+
+export function orderOpenAsks(asks: ReadonlyArray<LastCodeOpenDocketSummary>) {
+  return [...asks].sort(
+    (a, b) =>
+      order[a.state] - order[b.state] ||
+      a.createdAt.localeCompare(b.createdAt) ||
+      a.id.localeCompare(b.id),
+  );
 }

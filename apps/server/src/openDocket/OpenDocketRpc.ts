@@ -1,21 +1,18 @@
-import { OPEN_DOCKET_RPC_METHODS, WsRpcGroup } from "@t3tools/contracts";
+import { OPEN_DOCKET_RPC_METHODS, OPEN_DOCKET_RPCS } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-import * as OpenDocket from "./OpenDocket.ts";
+import * as Stream from "effect/Stream";
+import { RpcGroup } from "effect/rpc";
+import { requireOpenDocket } from "./OpenDocket.ts";
 
-export const layer = Layer.unwrap(
-  Effect.map(OpenDocket.OpenDocket, (docket) =>
-    Layer.mergeAll(
-      WsRpcGroup.toLayerHandler(OPEN_DOCKET_RPC_METHODS.subscribe, ({ threadId }) =>
-        docket.subscribe(threadId),
-      ),
-      WsRpcGroup.toLayerHandler(OPEN_DOCKET_RPC_METHODS.history, ({ threadId }) =>
-        docket.listClosed(threadId),
-      ),
-      WsRpcGroup.toLayerHandler(OPEN_DOCKET_RPC_METHODS.origin, ({ askId }) =>
-        docket.origin(askId),
-      ),
-      WsRpcGroup.toLayerHandler(OPEN_DOCKET_RPC_METHODS.act, (input) => docket.act(input)),
-    ),
-  ),
-);
+export const group = RpcGroup.make(...OPEN_DOCKET_RPCS);
+
+export const handlers = group.of({
+  [OPEN_DOCKET_RPC_METHODS.subscribe]: ({ threadId }) =>
+    Stream.unwrap(Effect.map(requireOpenDocket, (docket) => docket.subscribe(threadId))),
+  [OPEN_DOCKET_RPC_METHODS.history]: ({ threadId }) =>
+    Effect.flatMap(requireOpenDocket, (docket) => docket.listClosed(threadId)),
+  [OPEN_DOCKET_RPC_METHODS.origin]: ({ askId }) =>
+    Effect.flatMap(requireOpenDocket, (docket) => docket.origin(askId)),
+  [OPEN_DOCKET_RPC_METHODS.act]: (input) =>
+    Effect.flatMap(requireOpenDocket, (docket) => docket.act(input)),
+});

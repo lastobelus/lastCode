@@ -7,9 +7,9 @@ import {
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAgentInput,
   type LastCodeOpenDocketAgentResult,
+  type LastCodeOpenDocketHistoryAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
-  type LastCodeOpenDocketSummary,
   type OrchestrationV2ConversationMessage,
   type RunId,
   type ThreadId,
@@ -71,7 +71,7 @@ export class OpenDocket extends Context.Service<
     ) => Effect.Effect<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
     readonly listClosed: (
       threadId: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<LastCodeOpenDocketSummary>, LastCodeOpenDocketError>;
+    ) => Effect.Effect<ReadonlyArray<LastCodeOpenDocketHistoryAsk>, LastCodeOpenDocketError>;
     readonly origin: (
       askId: LastCodeOpenDocketAskId,
     ) => Effect.Effect<LastCodeOpenDocketOrigin, LastCodeOpenDocketError>;
@@ -84,6 +84,14 @@ export class OpenDocket extends Context.Service<
 const titleBytes = 56;
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const invalid = (message: string) => new LastCodeOpenDocketError({ message });
+export const requireOpenDocket = Effect.serviceOption(OpenDocket).pipe(
+  Effect.flatMap(
+    Option.match({
+      onNone: () => Effect.fail(invalid("Open asks are unavailable.")),
+      onSome: Effect.succeed,
+    }),
+  ),
+);
 const isOpenDocketError = Schema.is(LastCodeOpenDocketError);
 const encodeTitle = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const operationError = (cause: { readonly message: string }) =>
@@ -123,10 +131,8 @@ function detectorTitle(item: string) {
   return title.trimEnd();
 }
 
-function originMessage(message: OrchestrationV2ConversationMessage | undefined) {
-  return message === undefined
-    ? null
-    : { id: message.id, text: message.text, createdAt: DateTime.formatIso(message.createdAt) };
+function originMessage(message: OrchestrationV2ConversationMessage) {
+  return { id: message.id, text: message.text, createdAt: DateTime.formatIso(message.createdAt) };
 }
 
 const make = Effect.gen(function* () {
@@ -155,9 +161,10 @@ const make = Effect.gen(function* () {
     Effect.mapError(operationError),
   );
 
-  const listClosed = Effect.fn("OpenDocket.listClosed")(function* (threadId: ThreadId) {
-    return (yield* store.listClosed(threadId)).map(summary);
-  }, Effect.mapError(operationError));
+  const listClosed = Effect.fn("OpenDocket.listClosed")(
+    (threadId: ThreadId) => store.listClosed(threadId),
+    Effect.mapError(operationError),
+  );
 
   const subscribe: OpenDocket["Service"]["subscribe"] = (threadId) =>
     Stream.unwrap(
@@ -174,7 +181,7 @@ const make = Effect.gen(function* () {
     ).pipe(
       Stream.changesWith(
         (a, b) =>
-          a.closedCount === b.closedCount &&
+          a.historyRevision === b.historyRevision &&
           a.asks.length === b.asks.length &&
           a.asks.every((ask, index) => {
             const other = b.asks[index];
@@ -425,26 +432,68 @@ const make = Effect.gen(function* () {
       );
   }, Effect.mapError(operationError));
 
+  const triggerMessage = Effect.fn("OpenDocket.triggerMessage")(function* (
+    message: OrchestrationV2ConversationMessage | undefined,
+  ): Effect.fn.Return<LastCodeOpenDocketOrigin["trigger"]> {
+    if (message === undefined) return null;
+    const base = originMessage(message);
+    if (message.linkedSender !== undefined) {
+      return { ...base, sender: "child-callback", senderTitle: message.linkedSender.title || null };
+    }
+    if (message.senderThreadId !== undefined) {
+      const child = yield* threads
+        .getThreadShell(message.senderThreadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      return { ...base, sender: "child-callback", senderTitle: child?.title ?? null };
+    }
+    if (message.delegatedCompletion !== undefined) {
+      return { ...base, sender: "child-callback", senderTitle: null };
+    }
+    if (message.scheduledTaskId !== undefined) {
+      return { ...base, sender: "scheduled-task", senderTitle: null };
+    }
+    const owner =
+      message.notification === undefined &&
+      message.createdBy === "user" &&
+      (message.creationSource === "web" || message.creationSource === "mobile");
+    return { ...base, sender: owner ? "owner" : "system", senderTitle: null };
+  });
+
   const origin = Effect.fn("OpenDocket.origin")(function* (askId: LastCodeOpenDocketAskId) {
     const ask = yield* getAsk(askId);
     const { threadId, runId } = ask;
-    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    const { runs, messages, turnItems } = yield* threads.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      {
+        runIds: [runId],
+        messageRunIds: [runId],
+        messageRoles: ["assistant"],
+        turnItemRunIds: [runId],
+        turnItemTypes: ["assistant_message"],
+      },
+    );
     const run = runs[0];
-    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
-      messageRunIds: [runId],
-      messageRoles: ["assistant"],
-    });
     const triggers =
       run === undefined
         ? []
         : (yield* threads.getThreadRecords(threadId, ["messages"], {
             messageIds: [run.userMessageId],
           })).messages;
-    const trigger = originMessage(triggers[0]);
-    const finished = run === undefined || run.completedAt !== null;
-    const response = finished
-      ? originMessage(messages.findLast((message) => !message.streaming))
-      : null;
+    const trigger = yield* triggerMessage(triggers[0]);
+    const finalAnswerIds = new Set(
+      turnItems.flatMap((item) =>
+        item.type === "assistant_message" && item.phase === "final_answer" && !item.streaming
+          ? [item.messageId]
+          : [],
+      ),
+    );
+    const settled = messages.filter((message) => !message.streaming);
+    const finished = run === undefined || ThreadManagement.isTerminalRunStatus(run.status);
+    const report =
+      settled.findLast((message) => finalAnswerIds.has(message.id)) ??
+      (finished ? settled.at(-1) : undefined);
+    const response = report === undefined ? null : originMessage(report);
     return {
       runId,
       detail: ask.detail,
@@ -511,6 +560,7 @@ const make = Effect.gen(function* () {
           const receipt = yield* receipts.getByCommandId(commandId);
           if (Option.isSome(receipt) && receipt.value.status === "rejected") {
             yield* store.finishNotice(change, null);
+            yield* PubSub.publish(changes, ask.threadId);
             continue;
           }
           yield* Effect.logWarning("Open ask notification remains owed.", {
@@ -524,6 +574,7 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Revisit retrying if delivery becomes unreliable: https://github.com/lastobelus/lastCode/issues/1057
   const flush = Effect.fn("OpenDocket.flush")(
     function* (threadId: ThreadId | undefined) {
       const ids = yield* store.noticeIds(threadId);

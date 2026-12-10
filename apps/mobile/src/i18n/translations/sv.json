@@ -14429,7 +14429,9 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
-  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid.",
+  "82e51b23022c7c0d": "Ägare",
+  "e9b9744cb4396133": "Undertråd",
+  "0462710704f77d56": "System",
   "1005e2b11261fb18": "Upptäckt för första gången",
   "5d91deb6e6c5cb88": "Redo",
   "58d2f89f470f1f63": "Avfärdad",
@@ -14452,5 +14454,6 @@
         "other": [["count"], " öppna förfrågningar"]
       }
     ]
-  ]
+  ],
+  "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }

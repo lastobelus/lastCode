@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  createOpenDocketAtoms,
+  orderOpenAsks,
+} from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
   type LastCodeOpenDocketSummary,
@@ -17,6 +20,13 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Child thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
+
 const statuses = {
   draft: msg("First detected"),
   ready: msg("Ready"),
@@ -52,6 +62,12 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
       <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
         {m(msg("What started it"))}
       </Text>
+      {origin.trigger === null ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {m(triggerSenders[origin.trigger.sender])}
+          {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
+        </Text>
+      )}
       <Text fontSize={12} color={theme.muted}>
         {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
       </Text>
@@ -118,7 +134,7 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
           isNestedScrollingEnabled
         >
           <ScrollViewContent layout={{ gap: 4 }}>
-            {result.value.asks.map((ask) => (
+            {orderOpenAsks(result.value.asks).map((ask) => (
               <View key={ask.id}>
                 <Pressable
                   layout={{ minHeight: 36, flexDirection: "row", alignItems: "center", gap: 6 }}

@@ -32,9 +32,17 @@ export const make = Effect.gen(function* () {
       ORDER BY ordinal DESC LIMIT ${limit}
     ) run
     LEFT JOIN orchestration_v2_projection_messages message ON message.message_id = (
-      SELECT message_id FROM orchestration_v2_projection_messages
-      WHERE run_id = run.run_id AND role = 'assistant' AND streaming = 0
-      ORDER BY created_at DESC, message_id DESC LIMIT 1
+      SELECT candidate.message_id FROM orchestration_v2_projection_messages candidate
+      WHERE candidate.run_id = run.run_id AND candidate.role = 'assistant'
+        AND candidate.streaming = 0
+      ORDER BY EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_turn_items item
+        WHERE item.run_id = candidate.run_id AND item.type = 'assistant_message'
+          AND json_extract(item.payload_json, '$.messageId') = candidate.message_id
+          AND json_extract(item.payload_json, '$.phase') = 'final_answer'
+          AND json_extract(item.payload_json, '$.streaming') = 0
+      ) DESC, candidate.created_at DESC, candidate.message_id DESC
+      LIMIT 1
     )
     ORDER BY run.ordinal DESC
   `.pipe(NodeSqliteClient.readOnly);
@@ -51,6 +59,8 @@ export const make = Effect.gen(function* () {
         AND json_extract(payload_json, '$.senderThreadId') IS NULL
         AND json_extract(payload_json, '$.linkedSender') IS NULL
         AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+        AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
+        AND json_extract(payload_json, '$.notification') IS NULL
     ) AS spoke
   `.pipe(
       NodeSqliteClient.readOnly,
@@ -126,4 +136,4 @@ export const layer = Layer.effectDiscard(
       ),
     );
   }),
-);
+).pipe(Layer.provideMerge(OpenDocket.layer));

@@ -1,22 +1,7 @@
-import type {
-  LastCodeOpenDocketAskId,
-  LastCodeOpenDocketListing,
-  LastCodeOpenDocketSummary,
-} from "@t3tools/contracts";
-
-const order = { ready: 0, waiting: 1, draft: 2, resolved: 3, done: 3, dismissed: 3, dropped: 3 };
-
-export function orderOpenAsks(asks: ReadonlyArray<LastCodeOpenDocketSummary>) {
-  return asks.toSorted(
-    (a, b) =>
-      order[a.state] - order[b.state] ||
-      a.createdAt.localeCompare(b.createdAt) ||
-      a.id.localeCompare(b.id),
-  );
-}
+import type { LastCodeOpenDocketAskId, LastCodeOpenDocketListing } from "@t3tools/contracts";
 
 export function stripRevision(
-  listing: LastCodeOpenDocketListing,
+  listing: Pick<LastCodeOpenDocketListing, "asks" | "closedCount">,
   except?: LastCodeOpenDocketAskId,
 ) {
   return JSON.stringify([
@@ -26,7 +11,7 @@ export function stripRevision(
 }
 
 export function afterCloseRevision(
-  listing: LastCodeOpenDocketListing,
+  listing: Pick<LastCodeOpenDocketListing, "asks" | "closedCount">,
   askId: LastCodeOpenDocketAskId,
 ) {
   const open = listing.asks.some((ask) => ask.id === askId);

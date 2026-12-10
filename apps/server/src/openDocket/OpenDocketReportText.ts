@@ -17,7 +17,7 @@ export function normalizeClosingItem(item: string): string {
 export function closingItems(report: string): ReadonlyArray<string> {
   const lines = report.split(/\r?\n/u);
   let fence: string | null = null;
-  let section: string[] = [];
+  let section: string[] | null = null;
   let inItem = false;
   for (const line of lines) {
     const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
@@ -28,11 +28,15 @@ export function closingItems(report: string): ReadonlyArray<string> {
       continue;
     }
     if (fence !== null) continue;
-    if (/^ {0,3}#{1,6}\s+\S|^\s*(?:\*\*.+\*\*|__.+__):?\s*$/u.test(line)) {
+    if (
+      /^ {0,3}#{1,6}\s+\S|^\s*(?:\*\*.+\*\*|__.+__):?\s*$/u.test(line) ||
+      /^\s*(?:\*\*[^*\n]+(?::\*\*|\*\*:)|__[^_\n]+(?::__|__:))(?:\s|$)/u.test(line)
+    ) {
       section = [];
       inItem = false;
       continue;
     }
+    if (section === null) continue;
     const item = /^ {0,3}(?:[-*+]|\d+[.)])\s+(.+?)\s*$/u.exec(line)?.[1];
     if (item !== undefined) {
       section.push(item);
@@ -44,5 +48,5 @@ export function closingItems(report: string): ReadonlyArray<string> {
       inItem = false;
     }
   }
-  return section;
+  return section ?? [];
 }

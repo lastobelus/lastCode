@@ -219,9 +219,10 @@ const layerThreadRecoveryProvided = ThreadRecovery.layer.pipe(
 );
 
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(
-      OpenDocketModelContext.layer,
+      McpAppModelContext.layer,
       PreviewAgentActivity.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
@@ -253,10 +254,11 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(
       layerEventSink,
-      OpenDocketModelContext.layer,
+      McpAppModelContext.layer,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
     ),

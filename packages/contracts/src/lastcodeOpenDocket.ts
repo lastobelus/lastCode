@@ -1,4 +1,10 @@
+import { Rpc } from "effect/rpc";
 import * as Schema from "effect/Schema";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  EnvironmentAuthorizationError,
+} from "./auth.ts";
 import {
   isNonBlank,
   IsoDateTime,
@@ -68,9 +74,17 @@ export const LastCodeOpenDocketSummary = Schema.Struct({
 });
 export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
 
+export const LastCodeOpenDocketHistoryAsk = Schema.Struct({
+  ...LastCodeOpenDocketSummary.fields,
+  notificationFailed: Schema.Boolean,
+});
+export type LastCodeOpenDocketHistoryAsk = typeof LastCodeOpenDocketHistoryAsk.Type;
+
 export const LastCodeOpenDocketListing = Schema.Struct({
   asks: Schema.Array(LastCodeOpenDocketSummary),
   closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  historyRevision: Schema.String,
+  hasUndeliveredNotice: Schema.Boolean,
 });
 export type LastCodeOpenDocketListing = typeof LastCodeOpenDocketListing.Type;
 
@@ -90,11 +104,16 @@ export const LastCodeOpenDocketChange = Schema.Struct({
 export type LastCodeOpenDocketChange = typeof LastCodeOpenDocketChange.Type;
 
 const OriginMessage = Schema.Struct({ id: MessageId, text: Schema.String, createdAt: IsoDateTime });
+const OriginTrigger = Schema.Struct({
+  ...OriginMessage.fields,
+  sender: Schema.Literals(["owner", "child-callback", "scheduled-task", "system"]),
+  senderTitle: Schema.NullOr(Schema.String),
+});
 export const LastCodeOpenDocketOrigin = Schema.Struct({
   runId: RunId,
   detail: Schema.String,
   unblocks: Schema.NullOr(Schema.String),
-  trigger: Schema.NullOr(OriginMessage),
+  trigger: Schema.NullOr(OriginTrigger),
   response: Schema.NullOr(OriginMessage),
   missingTrigger: Schema.Boolean,
   missingResponse: Schema.Boolean,
@@ -134,7 +153,10 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   blocking: Schema.optionalKey(Schema.Boolean),
   asStated: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
-  ),
+  ).annotate({
+    description:
+      "The verbatim sentence in your report that states this ask, used for deduplication.",
+  }),
   note: Schema.optionalKey(LastCodeOpenDocketNote),
   outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
 });
@@ -150,3 +172,53 @@ export const LastCodeOpenDocketAgentResult = Schema.Struct({
   ),
 });
 export type LastCodeOpenDocketAgentResult = typeof LastCodeOpenDocketAgentResult.Type;
+
+export const OPEN_DOCKET_RPC_METHODS = {
+  subscribe: "openDocket.subscribe",
+  history: "openDocket.history",
+  origin: "openDocket.origin",
+  act: "openDocket.act",
+} as const;
+
+const OpenDocketRpcError = Schema.Union([LastCodeOpenDocketError, EnvironmentAuthorizationError]);
+
+export const OPEN_DOCKET_RPCS = [
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.subscribe, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: LastCodeOpenDocketListing,
+    error: OpenDocketRpcError,
+    stream: true,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.history, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: Schema.Array(LastCodeOpenDocketHistoryAsk),
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.origin, {
+    payload: LastCodeOpenDocketOriginInput,
+    success: LastCodeOpenDocketOrigin,
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.act, {
+    payload: LastCodeOpenDocketActInput,
+    success: LastCodeOpenDocketActResult,
+    error: OpenDocketRpcError,
+  }),
+] as const;
+
+export const OPEN_DOCKET_RPC_READ_SCOPES = {
+  [OPEN_DOCKET_RPC_METHODS.subscribe]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.history]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.origin]: AuthOrchestrationReadScope,
+} as const;
+
+export const OPEN_DOCKET_RPC_WRITE_SCOPES = {
+  [OPEN_DOCKET_RPC_METHODS.act]: AuthOrchestrationOperateScope,
+} as const;
+
+export const OPEN_DOCKET_RPC_AGGREGATES = {
+  [OPEN_DOCKET_RPC_METHODS.subscribe]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.history]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.origin]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.act]: "orchestration",
+} as const;

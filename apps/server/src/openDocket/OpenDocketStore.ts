@@ -51,6 +51,12 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     message_id AS "messageId", note, created_at AS "createdAt", notification,
     notification_text AS "notificationText", delivery, corrects_version AS "correctsVersion"
   `;
+  const failedNotices = sql`
+    c.notification = 'not-delivered' AND (c.corrects_version IS NULL OR EXISTS (
+      SELECT 1 FROM ${changes} original WHERE original.ask_id = c.ask_id
+        AND original.version = c.corrects_version AND original.notification = 'sent'
+    ))
+  `;
   const decodeAsk = (row: AskRow): Ask => ({ ...row, blocking: row.blocking === 1 });
 
   return {
@@ -81,28 +87,51 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
         })),
       ),
     listClosed: (threadId: ThreadId) =>
-      sql<AskRow>`
-        SELECT ${askFields} FROM ${asks} a
+      sql<AskRow & { readonly notificationFailed: number }>`
+        SELECT ${askFields}, EXISTS (
+          SELECT 1 FROM ${changes} c WHERE c.ask_id = a.id AND ${failedNotices}
+        ) AS "notificationFailed"
+        FROM ${asks} a
         WHERE a.thread_id = ${threadId} AND a.state NOT IN ${openStates}
         ORDER BY a.updated_at DESC, a.id DESC LIMIT 50
       `.pipe(
         NodeSqliteClient.readOnly,
-        Effect.map((rows) => rows.map(decodeAsk)),
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            ...summary(decodeAsk(row)),
+            notificationFailed: row.notificationFailed === 1,
+          })),
+        ),
       ),
     listing: (threadId: ThreadId) =>
-      sql<AskRow & { readonly closedCount: number }>`
-        WITH closed AS (
-          SELECT COUNT(*) AS "closedCount" FROM ${asks} WHERE thread_id = ${threadId}
-            AND state NOT IN ${openStates}
+      sql<
+        AskRow & {
+          readonly closedCount: number;
+          readonly historyRevision: string;
+          readonly failures: number;
+        }
+      >`
+        WITH thread_asks AS (
+          SELECT id, state, version FROM ${asks} WHERE thread_id = ${threadId}
+        ), counts AS (
+          SELECT COUNT(*) FILTER (WHERE state NOT IN ${openStates}) AS "closedCount",
+            COALESCE(SUM(version), 0) AS versions
+          FROM thread_asks
+        ), failures AS (
+          SELECT COUNT(*) AS count FROM thread_asks a JOIN ${changes} c ON c.ask_id = a.id
+          WHERE ${failedNotices}
         )
-        SELECT closed."closedCount", ${askFields}
-        FROM closed LEFT JOIN ${asks} a
+        SELECT counts."closedCount", counts.versions || ':' || failures.count AS "historyRevision",
+          failures.count AS failures, ${askFields}
+        FROM counts CROSS JOIN failures LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
         ORDER BY a.created_at, a.id
       `.pipe(
         NodeSqliteClient.readOnly,
         Effect.map((rows) => ({
           closedCount: rows[0]?.closedCount ?? 0,
+          historyRevision: rows[0]?.historyRevision ?? "0:0",
+          hasUndeliveredNotice: (rows[0]?.failures ?? 0) > 0,
           asks: rows.flatMap((row) => (row.id === null ? [] : [summary(decodeAsk(row))])),
         })),
       ),

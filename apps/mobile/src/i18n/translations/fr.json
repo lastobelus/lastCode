@@ -14628,7 +14628,9 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "82e51b23022c7c0d": "Propriétaire",
+  "e9b9744cb4396133": "Fil enfant",
+  "0462710704f77d56": "Système",
   "1005e2b11261fb18": "Première détection",
   "5d91deb6e6c5cb88": "Prête",
   "58d2f89f470f1f63": "Écartée",
@@ -14651,5 +14653,6 @@
         "other": [["count"], " demandes ouvertes"]
       }
     ]
-  ]
+  ],
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
 }

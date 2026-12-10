@@ -1,6 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  createOpenDocketAtoms,
+  orderOpenAsks,
+} from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
   type LastCodeOpenDocketSummary,
@@ -15,6 +18,13 @@ import { connectionAtomRuntime } from "../../connection/runtime";
 import { useEnvironmentScope } from "../../state/session";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Child thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
 
 const statuses = {
   draft: msg("First detected"),
@@ -48,6 +58,12 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
       <AppText className="font-t3-bold text-xs text-foreground">
         {m(msg("What started it"))}
       </AppText>
+      {origin.trigger === null ? null : (
+        <AppText className="text-xs text-muted-foreground">
+          {m(triggerSenders[origin.trigger.sender])}
+          {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
+        </AppText>
+      )}
       <AppText className="text-xs text-muted-foreground">
         {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
       </AppText>
@@ -111,7 +127,7 @@ function Listing({
           keyboardShouldPersistTaps="handled"
           style={{ maxHeight: 220 }}
         >
-          {result.value.asks.map((ask) => (
+          {orderOpenAsks(result.value.asks).map((ask) => (
             <View key={ask.id} className="gap-1 px-2 pb-1">
               <Pressable
                 accessibilityRole="button"

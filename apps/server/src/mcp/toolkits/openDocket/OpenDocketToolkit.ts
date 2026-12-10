@@ -21,7 +21,6 @@ const Ask = Tool.make("t3_ask", {
   dependencies: [
     McpInvocationContext.McpInvocationContext,
     ThreadManagement.ThreadManagementService,
-    OpenDocket.OpenDocket,
   ],
 })
   .annotate(Tool.Title, "Record or change an open ask")
@@ -37,7 +36,7 @@ export const layer = McpToolAccess.toLayer(toolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const invocation = yield* McpInvocationContext.requireThreadScope(scope, "t3_ask");
-      const docket = yield* OpenDocket.OpenDocket;
+      const docket = yield* OpenDocket.requireOpenDocket;
       return yield* docket[input.action](invocation.thread, input);
     }),
   ),

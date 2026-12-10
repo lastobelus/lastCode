@@ -52,4 +52,4 @@ export const layer = Layer.effect(
 
     return McpAppModelContext.McpAppModelContext.of({ set: base.set, forThread });
   }),
-).pipe(Layer.provide(McpAppModelContext.layer));
+);

@@ -52,7 +52,6 @@ import * as Stream from "effect/Stream";
 import { rpcInitialItems } from "./rpcInitialItems.ts";
 import { subscribeChatGptHandoff } from "./provider/CodexChatGptHandoff.ts";
 import {
-  OPEN_DOCKET_RPC_METHODS,
   THREAD_TAG_RPC_METHODS,
   AcpRegistryOperationError,
   AgentToolsListError,
@@ -1245,7 +1244,6 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 // Keep complex handlers separate so the main table stays within TypeScript's inference limit.
 const CoreServerWsRpcGroup = ServerWsRpcGroup.omit(
-  ...Object.values(OPEN_DOCKET_RPC_METHODS),
   ...Object.values(THREAD_TAG_RPC_METHODS),
   ...Object.values(ORCHESTRATION_V2_WS_METHODS),
   WS_METHODS.assetsCreateUrl,
@@ -3462,6 +3460,7 @@ const layerCoreWsRpc = (
       );
 
       const handlers = CoreServerWsRpcGroup.of({
+        ...OpenDocketRpc.handlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -5215,7 +5214,6 @@ const layerCoreWsRpc = (
         layerOrchestrationRpc,
         layerThreadDeletionRpc,
         layerWorkspaceHoldRpc,
-        OpenDocketRpc.layer,
       );
     }),
   ).pipe(

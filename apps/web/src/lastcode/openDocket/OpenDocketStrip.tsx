@@ -1,7 +1,10 @@
-import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  createOpenDocketAtoms,
+  orderOpenAsks,
+} from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -21,7 +24,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { msg, part, plural, useMessages } from "gt-react";
 import { ChevronDownIcon, HistoryIcon } from "lucide-react";
-import { useContext, useState, type MouseEvent, type RefObject } from "react";
+import { useState, type MouseEvent, type RefObject } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
@@ -30,15 +33,16 @@ import { connectionAtomRuntime } from "~/connection/runtime";
 import { useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
-import {
-  afterCloseRevision,
-  orderOpenAsks,
-  stripRevision,
-  undoRowVisible,
-} from "./OpenDocketStrip.logic";
+import { afterCloseRevision, stripRevision, undoRowVisible } from "./OpenDocketStrip.logic";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
 const isDocketError = Schema.is(LastCodeOpenDocketError);
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Child thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
 
 const stateNames = {
   draft: msg("First detected"),
@@ -147,7 +151,15 @@ function AskDetails(props: {
       <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
       <div className="space-y-2 rounded-md border border-border px-3 py-2">
         <div>
-          <p className="font-medium">{m(msg("What started it"))}</p>
+          <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
+            {m(msg("What started it"))}
+            {origin.trigger === null ? null : (
+              <span className="font-normal text-muted-foreground">
+                {m(triggerSenders[origin.trigger.sender])}
+                {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
+              </span>
+            )}
+          </p>
           <p className="whitespace-pre-wrap break-words text-muted-foreground">
             {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
           </p>
@@ -256,6 +268,7 @@ function AskDetails(props: {
 function AskRow(props: {
   ask: LastCodeOpenDocketSummary;
   selected: boolean;
+  notificationFailed?: boolean;
   onSelect: () => void;
 }) {
   const m = useMessages();
@@ -274,6 +287,9 @@ function AskRow(props: {
         <span aria-hidden className="shrink-0 text-muted-foreground">
           {m(stateNames.draft)}
         </span>
+      ) : null}
+      {props.notificationFailed ? (
+        <span className="shrink-0 text-warning-foreground">{m(msg("Agent not notified"))}</span>
       ) : null}
       <span className="shrink-0 text-muted-foreground">
         <RelativeTime timestamp={props.ask.createdAt} />
@@ -311,10 +327,14 @@ function History(props: {
   }
   return (
     <div className="p-1.5">
+      {result.value.length === 0 ? (
+        <p className="px-2 py-1 text-muted-foreground">{m(msg("No closed asks."))}</p>
+      ) : null}
       {result.value.map((ask) => (
         <div key={ask.id}>
           <AskRow
             ask={ask}
+            notificationFailed={ask.notificationFailed}
             selected={ask.id === props.selection}
             onSelect={() => props.onSelect(ask.id)}
           />
@@ -351,7 +371,6 @@ function OpenDocketContent({
   listRef: ListRef;
 }) {
   const m = useMessages();
-  const registry = useContext(RegistryContext);
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
   const act = useAtomCommand(atoms.act, { reportFailure: false });
   const [selection, setSelection] = useState<LastCodeOpenDocketAskId | null>(null);
@@ -372,7 +391,7 @@ function OpenDocketContent({
   const count = asks.length;
   const ready = asks.filter(({ state }) => state === "ready").length;
   const waiting = asks.filter(({ state }) => state === "waiting").length;
-  if (count === 0 && listing.closedCount === 0 && !visibleUndo) return null;
+  if (count === 0 && listing.closedCount === 0 && !visibleUndo && !history) return null;
 
   const chooseAsk = (id: LastCodeOpenDocketAskId) => {
     setSelection(selection === id ? null : id);
@@ -403,12 +422,6 @@ function OpenDocketContent({
           : { message },
       );
     }
-    registry.refresh(
-      atoms.history({
-        environmentId: thread.environmentId,
-        input: { threadId: thread.threadId },
-      }),
-    );
   };
   return (
     <section
@@ -446,7 +459,7 @@ function OpenDocketContent({
             msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })} · ${{ ready }} ready · ${{ waiting }} waiting`,
           )}
         </span>
-        {listing.closedCount > 0 ? (
+        {listing.closedCount > 0 || history ? (
           <Button
             size="micro"
             variant="ghost-muted"
@@ -484,9 +497,6 @@ function OpenDocketContent({
           className="flex flex-wrap items-center gap-2 border-t border-border px-2 py-1 text-muted-foreground"
         >
           <span>{m(visibleUndo.ask.state === "done" ? msg("Marked done") : msg("Dismissed"))}</span>
-          {visibleUndo.notification === "not-delivered" ? (
-            <span>{m(msg("The agent was not notified and will see this on its next turn."))}</span>
-          ) : null}
           {canAct ? (
             <Button
               size="micro"
@@ -500,6 +510,11 @@ function OpenDocketContent({
             </Button>
           ) : null}
         </div>
+      ) : null}
+      {listing.hasUndeliveredNotice ? (
+        <p role="status" className="px-2 py-1 text-warning-foreground">
+          {m(msg("The agent was not notified and will see this on its next turn."))}
+        </p>
       ) : null}
       {error ? (
         <p role="alert" className="px-2 py-1 text-destructive">

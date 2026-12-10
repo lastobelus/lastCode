@@ -26677,7 +26677,9 @@
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "ca14743711c0ef6a": "Nie udało się przywrócić ustawień motywu",
-  "922783a6b2755f58": "Instalacja nie powiodła się.",
+  "82e51b23022c7c0d": "Właściciel",
+  "e9b9744cb4396133": "Wątek podrzędny",
+  "7fb67bd2033ffe8f": "Zaplanowane zadanie",
   "1005e2b11261fb18": "Wykryto po raz pierwszy",
   "58d2f89f470f1f63": "Odrzucono",
   "2263d9174fc07d1d": "Rozwiązano",
@@ -26697,8 +26699,10 @@
   "9d34080fea9a6747": "Gotowe",
   "2d72c0064c464437": "Przejdź do wiadomości",
   "59a81ea93ad75a39": "Ta wiadomość jest niedostępna w rozmowie.",
+  "71296a02601c5f0a": "Nie powiadomiono agenta",
   "14a924c2a3dd6356": "Nie udało się wczytać historii próśb.",
   "bf0a30f365f984a3": "Wczytywanie historii…",
+  "016fa91d044e5afa": "Brak zamkniętych próśb.",
   "eb78ea12f58d7d35": "Nie udało się zmienić prośby.",
   "91a926d60dc815cb": "Otwarte prośby",
   "1a53a5e6b27f58c4": [
@@ -26720,5 +26724,6 @@
   ],
   "9ae12fc65690d29d": "Historia",
   "923e27bb7b057899": "Oznaczono jako gotowe",
-  "fe0e69e281e165e7": "Agent nie otrzymał powiadomienia. Zobaczy zmianę w następnej turze."
+  "fe0e69e281e165e7": "Agent nie otrzymał powiadomienia. Zobaczy zmianę w następnej turze.",
+  "922783a6b2755f58": "Instalacja nie powiodła się."
 }
