@@ -1,17 +1,22 @@
 // @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
+import { matchesThreadLinkPopup } from "@t3tools/shared/server/threadLinkGesture";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
   DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES,
   DESKTOP_BROWSER_DOWNLOAD_CHUNK_BYTES,
-  DesktopBrowserCommand,
+  type DesktopBrowserCommand,
   DesktopBrowserTransportError,
   DEFAULT_BROWSER_PROFILE_ID,
   resolveBrowserProfiles,
-  DesktopBrowserEvent,
+  type DesktopBrowserEvent,
   type DesktopBrowserSurfaceRequest,
   type DesktopBrowserSurfaceResponse,
-  type DesktopBrowserEvent as DesktopBrowserEventType,
   type PreviewAutomationLoadError,
+  type DesktopBrowserPresentationInput,
+  type DesktopBrowserRendererRequest,
+  type PreviewViewportSetting,
+  type PreviewThreadLinkIntent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -24,14 +29,29 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
-import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { createNativeBrowserLifetime } from "./NativeBrowserLifetime.ts";
+import { createNativeThreadLinkNavigation } from "./NativeThreadLinkNavigation.ts";
+import * as Semaphore from "effect/Semaphore";
 
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
-import { DESKTOP_BROWSER_SURFACE_REQUEST_CHANNEL } from "../ipc/channels.ts";
+import type { resolvePartitionScope } from "./BrowserProfileScope.ts";
+import { makeBoundedSurfaceCommand } from "./BrowserSurfaceCommandDeadline.ts";
+import {
+  DESKTOP_BROWSER_EVENT_CHANNEL,
+  DESKTOP_BROWSER_SURFACE_REQUEST_CHANNEL,
+  DESKTOP_BROWSER_RENDERER_REQUEST_CHANNEL,
+} from "../ipc/channels.ts";
 
 import { createCdpRelayConnection, type CdpRelayConnection } from "./CdpRelay.ts";
 import { holdBackgroundThrottlingOff } from "../window/backgroundThrottling.ts";
+import {
+  browserTabEventKey,
+  createDesktopBrowserEnvironmentBindings,
+  createDesktopBrowserTransport,
+  recordCdpInput,
+  type ResolveDesktopBrowserProfile,
+} from "./DesktopBrowserTransport.ts";
 import {
   type FrameDetachWatch,
   type PointerRoute,
@@ -40,12 +60,7 @@ import {
   sendPageCommand,
 } from "./GuestInput.ts";
 
-const encodeEvent = Schema.encodeSync(Schema.fromJsonString(DesktopBrowserEvent));
-const decodeCommand = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopBrowserCommand));
-const lineEncoder = new TextEncoder();
-const AGENT_INPUT_COMMAND =
-  /"method":"(?:Input\.|Page\.navigate"|Runtime\.(?:evaluate|callFunctionOn)")/;
-/** The same commands as above, by method, for the relay's sends. */
+/** Agent commands, by method, for the relay's sends. */
 const AGENT_INPUT_METHOD = /^(?:Input\.|Page\.navigate$|Runtime\.(?:evaluate|callFunctionOn)$)/;
 const AGENT_INPUT_WINDOW_MS = 5_000;
 /** A viewer's pointer travelling over the stream activates nothing on the page. */
@@ -63,34 +78,11 @@ const PAINT_NUDGE_FIRST_MS = 250;
 const PAINT_NUDGE_LONGEST_MS = 2_000;
 /** Electron's capture has no deadline and a cold guest can stall one, so a second may follow. */
 const PAINT_NUDGE_IN_FLIGHT = 2;
-/** Well inside the server's 10 s DESKTOP_ATTACH_TIMEOUT, for a first page that never reports it is up. */
+/** Well inside the server's attachment deadline, for a first page that never reports it is up. */
 const FIRST_PAGE_TIMEOUT = "5 seconds";
 const DOWNLOAD_COPY_TIMEOUT = "30 seconds";
 const ERR_ABORTED = -3;
-
-const BOUNDED_SURFACE_COMMANDS = new Set([
-  "Page.captureScreenshot",
-  "Page.getLayoutMetrics",
-  "DOMSnapshot.captureSnapshot",
-  "Page.startScreencast",
-  "Page.stopScreencast",
-]);
-
-class DesktopBrowserCommandError extends Schema.TaggedError<DesktopBrowserCommandError>()(
-  "DesktopBrowserCommandError",
-  {
-    method: Schema.String,
-    reason: Schema.Literals(["command-failed", "timeout"]),
-    timeoutMs: Schema.Number,
-    cause: Schema.Defect(),
-  },
-) {
-  override get message() {
-    return this.reason === "timeout"
-      ? `Desktop browser ${this.method} exceeded its ${this.timeoutMs}ms deadline.`
-      : `Desktop browser ${this.method} failed: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
-  }
-}
+const SURFACE_LAYOUT_TIMEOUT_MS = 2_500;
 
 export interface DesktopBrowserTabKey {
   readonly threadId: string;
@@ -161,6 +153,12 @@ const watchFrameDetach =
     };
   };
 
+const liveHostWebContents = (guest: Electron.WebContents) => {
+  if (guest.isDestroyed()) return undefined;
+  const host = guest.hostWebContents;
+  return host && !host.isDestroyed() ? host : undefined;
+};
+
 type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
 interface AttachedTab {
@@ -168,7 +166,7 @@ interface AttachedTab {
   readonly debuggee: DesktopBrowserTabDebugger;
   readonly runtimeTabId: string;
   readonly popup: NativePopup | undefined;
-  readonly surfaceLeases: Map<string, number | null>;
+  readonly surfaceLeases: Map<string, { readonly deadline: number | null }>;
   readonly renderingLeases: Map<string, () => void>;
   relay: CdpRelayConnection | null;
   screenshotTurn: object | null;
@@ -179,6 +177,9 @@ interface AttachedTab {
     held: boolean;
   }>;
   presented: boolean;
+  rendering: boolean;
+  lifecycle: Promise<void>;
+  frozen: boolean | undefined;
   downloadDirectory: string | null;
   pendingDownloadGuid: string | null;
   readonly downloadCompletions: Map<string, (() => void) | null>;
@@ -198,7 +199,7 @@ interface AttachedTab {
     object,
     { readonly owner: string | undefined; readonly sessionId: string | undefined }
   >;
-  /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
+  /** Screenshots taking their turn, including readiness waits; each keeps painting until settled. */
   readonly capturing: Set<object>;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
   readonly frameWaits: Set<() => boolean>;
@@ -243,15 +244,33 @@ interface AttachedTab {
   ) => void;
   /** Stops waiting for the first page; set until the tab is announced. */
   stopWaiting: (() => void) | null;
+  readonly restoreThreadLinks: () => Promise<void>;
+  readonly cancelThreadLink: () => void;
+  threadLinkWindow: string | undefined;
 }
 
 interface NativePopup {
+  readonly kind: "popup" | "root";
+  readonly creation:
+    | {
+        readonly profileId: string;
+        readonly environmentId: string;
+        readonly serverEpoch: string;
+        readonly url: string;
+        readonly requestId: string;
+        // Cancellation ends when the server commits tab ownership; no page backing ever migrates.
+        stage: "created" | "accepted" | "published";
+      }
+    | undefined;
   readonly id: string;
   readonly source: DesktopBrowserTabKey;
   readonly window: Electron.BrowserWindow;
   readonly contents: Electron.WebContents;
   readonly release: () => void;
+  lifecycle: Promise<void>;
+  frozen: boolean | undefined;
   boundKey: DesktopBrowserTabKey | undefined;
+  closing: boolean;
   closeRequest: { readonly requestId: string; canceled: boolean } | undefined;
 }
 
@@ -261,25 +280,41 @@ export class DesktopBrowserHost extends Context.Service<
     readonly events: Stream.Stream<Uint8Array>;
     readonly remoteEvents: Stream.Stream<{
       readonly desktopHostId: string;
-      readonly event: DesktopBrowserEventType;
+      readonly event: DesktopBrowserEvent;
     }>;
     readonly handleRemoteCommand: (input: {
       readonly desktopHostId: string;
       readonly command: DesktopBrowserCommand;
     }) => Effect.Effect<void>;
     readonly handleCommandLine: (line: string) => Effect.Effect<void>;
+    readonly bindEnvironment: (
+      desktopHostId: string,
+      environmentId: string,
+      resolveProfile: ResolveDesktopBrowserProfile,
+    ) => Effect.Effect<void, DesktopBrowserTransportError>;
+    readonly setRootFactory: (
+      create: (input: {
+        readonly environmentId: string;
+        readonly profileId: string;
+        readonly partition: ReturnType<typeof resolvePartitionScope>;
+        readonly viewport?: PreviewViewportSetting;
+      }) => Effect.Effect<Electron.BrowserWindow, DesktopBrowserTransportError>,
+    ) => void;
     readonly attach: (
       key: DesktopBrowserTabKey,
       debuggee: DesktopBrowserTabDebugger,
       runtimeTabId: string,
     ) => void;
+    readonly reserveTab: (runtimeTabId: string, key: DesktopBrowserTabKey) => boolean;
+    readonly releaseReservation: (runtimeTabId: string) => void;
     /** Registers only the actual child window delivered by Electron's did-create-window. */
-    readonly registerPopup: (source: DesktopBrowserTabKey, window: Electron.BrowserWindow) => void;
-    readonly surfaceResponse: (response: DesktopBrowserSurfaceResponse, senderId: number) => void;
-    readonly setPresentation: (
-      input: { readonly runtimeTabId: string; readonly presented: boolean },
-      senderId: number,
+    readonly registerPopup: (
+      source: DesktopBrowserTabKey,
+      window: Electron.BrowserWindow,
+      url?: string,
     ) => void;
+    readonly surfaceResponse: (response: DesktopBrowserSurfaceResponse, senderId: number) => void;
+    readonly setPresentation: (input: DesktopBrowserPresentationInput, senderId: number) => void;
     readonly setMainWindow: (window: Electron.BrowserWindow) => void;
     readonly setPictureInPictureWindow: (
       runtimeTabId: string,
@@ -325,7 +360,7 @@ export const make = Effect.gen(function* () {
   const now = () => Number(clock.monotonicTimeNanosUnsafe()) / 1_000_000;
   const outbox = yield* PubSub.unbounded<{
     desktopHostId: string;
-    event: DesktopBrowserEventType;
+    event: DesktopBrowserEvent;
   }>();
   const pointers = yield* PubSub.sliding<{
     readonly key: DesktopBrowserTabKey;
@@ -341,51 +376,9 @@ export const make = Effect.gen(function* () {
     readonly key: DesktopBrowserTabKey;
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
-  const context = yield* Effect.context<never>();
-  const runFork = Effect.runForkWith(context);
-  const runPromise = Effect.runPromiseWith(context);
-  /** Native capture and stream commands must settle before the server releases their surface. */
-  const sendBoundedSurfaceCommand = <T>(
-    tab: AttachedTab,
-    method: string,
-    send: (signal?: AbortSignal) => Promise<T>,
-  ): Promise<T> => {
-    if (!BOUNDED_SURFACE_COMMANDS.has(method)) return send();
-    const deadlines = [...tab.surfaceLeases.values()].filter((deadline) => deadline !== null);
-    const remainingMs = Math.max(
-      0,
-      Math.min(8000, ...deadlines.map((deadline) => deadline - now())),
-    );
-    // Leave the relay time to report failure before the server's request deadline releases the surface.
-    const timeoutMs =
-      deadlines.length === 0
-        ? remainingMs
-        : Math.max(0, remainingMs - Math.min(25, remainingMs / 10));
-    const timeout = () =>
-      Effect.fail(
-        new DesktopBrowserCommandError({ method, reason: "timeout", cause: null, timeoutMs }),
-      );
-    return runPromise(
-      timeoutMs <= 0
-        ? timeout()
-        : Effect.tryPromise({
-            try: (signal) => send(signal),
-            catch: (cause) =>
-              new DesktopBrowserCommandError({
-                method,
-                reason: "command-failed",
-                cause,
-                timeoutMs,
-              }),
-          }).pipe(
-            Effect.timeoutOrElse({
-              duration: timeoutMs,
-              orElse: timeout,
-            }),
-          ),
-    );
-  };
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
   const tabs = new Map<string, AttachedTab>();
+  let disposed = false;
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Map<string, Set<string>>();
   // Visibility can arrive before attachment and must survive debugger detachment.
@@ -394,11 +387,135 @@ export const make = Effect.gen(function* () {
   const drawnTabs = new Set<string>();
   const drawWaiters = new Map<string, Set<() => void>>();
   const popups = new Map<string, NativePopup>();
+  const environmentBindings = createDesktopBrowserEnvironmentBindings();
+  let createRootWindow: Parameters<DesktopBrowserHost["Service"]["setRootFactory"]>[0] | undefined;
+  const rootCreationLock = yield* Semaphore.make(1);
+  const canceledCreations = new Set<string>();
+  const pendingRootCreations = new Map<
+    string,
+    DesktopBrowserTabKey & { readonly serverEpoch: string; readonly requestId: string }
+  >();
+  const creationKey = (key: DesktopBrowserTabKey, requestId: string, profileId: string) =>
+    JSON.stringify([keyOf(key), requestId, profileId]);
   const presentedSlots = new Map<string, number>();
-  const emit = (event: DesktopBrowserEventType, desktopHostId = "local") =>
+  const renderingSlots = new Map<string, number>();
+  const emit = (event: DesktopBrowserEvent, desktopHostId = "local") =>
     runFork(PubSub.publish(outbox, { desktopHostId, event }));
   let mainWindow: Electron.BrowserWindow | null = null;
+  const sendThreadLink = (
+    key: DesktopBrowserTabKey,
+    href: string,
+    intent?: PreviewThreadLinkIntent["intent"],
+  ) => {
+    const tab = tabs.get(keyOf(key));
+    if (!tab) return false;
+    const renderer =
+      liveHostWebContents(tab.debuggee.webContents) ??
+      (mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined);
+    const link = { threadId: key.threadId, tabId: key.tabId, href };
+    renderer?.send(DESKTOP_BROWSER_EVENT_CHANNEL, {
+      desktopHostId: key.desktopHostId ?? "local",
+      event: intent
+        ? { type: "threadLinkIntent", ...link, intent }
+        : { type: "threadLink", ...link },
+    });
+    return renderer !== undefined;
+  };
+  const sendRendererRequest = (key: DesktopBrowserTabKey, action: "wake" | "unload") => {
+    const desktopHostId = key.desktopHostId ?? "local";
+    const binding = environmentBindings.get(desktopHostId);
+    if (!binding || !mainWindow || mainWindow.isDestroyed()) return;
+    const request: DesktopBrowserRendererRequest = {
+      threadId: key.threadId,
+      tabId: key.tabId,
+      environmentId: binding.environmentId,
+      desktopHostId,
+      action,
+    };
+    mainWindow.webContents.send(DESKTOP_BROWSER_RENDERER_REQUEST_CHANNEL, request);
+  };
+  let residentIds: ReadonlySet<string> = new Set();
+  const pendingSlots = new Map<string, DesktopBrowserTabKey>();
+  const unboundPopups = new Map<string, NativePopup>();
+  const lifetime = createNativeBrowserLifetime({
+    now,
+    schedule: (delayMs, task) => {
+      const fiber = runFork(Effect.sleep(delayMs).pipe(Effect.andThen(Effect.sync(task))));
+      return () => {
+        runFork(Fiber.interrupt(fiber));
+      };
+    },
+    changed: (next) => {
+      const removed = [...residentIds].filter((id) => !next.has(id));
+      residentIds = next;
+      for (const id of removed) {
+        const tab = tabs.get(id);
+        if (!tab) {
+          const reservation = [...pendingSlots].find(([, key]) => keyOf(key) === id);
+          const popup = reservation ? unboundPopups.get(reservation[0]) : undefined;
+          if (popup) {
+            popups.delete(popup.id);
+            popup.release();
+            emit(
+              {
+                type: "dormant",
+                threadId: popup.source.threadId,
+                tabId: popup.source.tabId,
+                popupId: popup.id,
+              },
+              popup.source.desktopHostId,
+            );
+            if (!popup.window.isDestroyed()) popup.window.destroy();
+          }
+          continue;
+        }
+        const popup = tab.popup;
+        // Policy unloading retires Chromium, never the saved preview. Detach the
+        // destructive native-close listeners before destroying an owned window.
+        emit(
+          {
+            type: "dormant",
+            threadId: tab.key.threadId,
+            tabId: tab.key.tabId,
+            ...(popup?.kind === "root" ? { rootId: popup.id } : {}),
+            ...(popup?.kind === "popup" ? { popupId: popup.id } : {}),
+          },
+          tab.key.desktopHostId,
+        );
+        if (popup) {
+          popups.delete(popup.id);
+          popup.release();
+        } else sendRendererRequest(tab.key, "unload");
+        detach(tab.key);
+        if (popup && !popup.window.isDestroyed()) popup.window.destroy();
+      }
+    },
+  });
   let releaseMainWindow: (() => void) | undefined;
+  const makeAutomationLifetime = () => ({
+    closed: false,
+    windows: new Set<Electron.BrowserWindow>(),
+  });
+  let automationLifetime = makeAutomationLifetime();
+  const closeAutomationLifetime = (lifetime: ReturnType<typeof makeAutomationLifetime>) => {
+    lifetime.closed = true;
+    for (const window of lifetime.windows) {
+      if (!window.isDestroyed()) window.destroy();
+    }
+    lifetime.windows.clear();
+  };
+  const ownAutomationWindow = (
+    lifetime: ReturnType<typeof makeAutomationLifetime>,
+    window: Electron.BrowserWindow,
+  ) => {
+    if (lifetime.closed) {
+      if (!window.isDestroyed()) window.destroy();
+      return false;
+    }
+    lifetime.windows.add(window);
+    window.once("closed", () => lifetime.windows.delete(window));
+    return true;
+  };
   const pictureInPictureWindows = new Map<
     string,
     { window: Electron.BrowserWindow; release: () => void }
@@ -419,13 +536,105 @@ export const make = Effect.gen(function* () {
   const updatePresentation = (tab: AttachedTab) => {
     const presented = tab.popup
       ? windowVisible(tab.popup.window)
-      : nativePresented(tab.runtimeTabId, tab.debuggee.webContents.hostWebContents?.id);
-    if (tab.presented === presented) return;
+      : nativePresented(tab.runtimeTabId, liveHostWebContents(tab.debuggee.webContents)?.id);
+    if (tab.presented === presented) {
+      syncNativeLifetime();
+      return;
+    }
     tab.presented = presented;
     emit(
       { type: "presentation", threadId: tab.key.threadId, tabId: tab.key.tabId, presented },
       tab.key.desktopHostId,
     );
+    syncNativeLifetime();
+  };
+  const rendererRenderingActive = (tab: AttachedTab) =>
+    renderingSlots.get(tab.runtimeTabId) === liveHostWebContents(tab.debuggee.webContents)?.id &&
+    renderingSlots.has(tab.runtimeTabId);
+  const renderingActive = (tab: AttachedTab) =>
+    tab.presented ||
+    tab.focusEmulated ||
+    tab.painting ||
+    tab.renderingLeases.size > 0 ||
+    rendererRenderingActive(tab) ||
+    (tab.popup?.creation !== undefined && tab.popup.creation.stage !== "published");
+  const syncNativeLifetime = () => {
+    if (disposed) return;
+    const pendingIds = [...pendingSlots.values()].map(keyOf);
+    const demanded = new Set<string>(
+      [...pendingSlots]
+        .filter(
+          ([slot]) => !unboundPopups.has(slot) || windowVisible(unboundPopups.get(slot)?.window),
+        )
+        .map(([, key]) => keyOf(key)),
+    );
+    for (const [id, tab] of tabs) {
+      if (tab.debuggee.webContents.isDestroyed()) continue;
+      const active = renderingActive(tab);
+      // Server surface leases already protect their process through the server's activity owner.
+      const rendererActive = rendererRenderingActive(tab);
+      if (tab.rendering !== rendererActive) {
+        tab.rendering = rendererActive;
+        emit(
+          {
+            type: "rendering",
+            threadId: tab.key.threadId,
+            tabId: tab.key.tabId,
+            active: rendererActive,
+          },
+          tab.key.desktopHostId,
+        );
+      }
+      if (active) demanded.add(id);
+      const update = tab.lifecycle.then(async () => {
+        if (disposed || tabs.get(id) !== tab || tab.debuggee.webContents.isDestroyed()) return;
+        const frozen = !renderingActive(tab);
+        if (tab.frozen === frozen) return;
+        await tab.debuggee.debugger.sendCommand("Page.setWebLifecycleState", {
+          state: frozen ? "frozen" : "active",
+        });
+        tab.frozen = frozen;
+      });
+      tab.lifecycle = update.catch(() => undefined);
+    }
+    for (const popup of unboundPopups.values()) {
+      popup.lifecycle = popup.lifecycle
+        .then(async () => {
+          if (disposed) return;
+          const frozen = !windowVisible(popup.window);
+          if (popup.boundKey || popup.contents.isDestroyed() || popup.frozen === frozen) return;
+          await popup.contents.debugger.sendCommand("Page.setWebLifecycleState", {
+            state: frozen ? "frozen" : "active",
+          });
+          popup.frozen = frozen;
+        })
+        .catch(() => undefined);
+    }
+    // New attachments were created by actual viewer or automation demand.
+    // Admit them once even when their first presentation update is still in flight.
+    for (const id of tabs.keys()) if (!residentIds.has(id)) demanded.add(id);
+    lifetime.update(new Set([...tabs.keys(), ...pendingIds]), demanded);
+  };
+  const reserveTab = (runtimeTabId: string, key: DesktopBrowserTabKey) => {
+    syncNativeLifetime();
+    if (!lifetime.reserve(keyOf(key))) return false;
+    pendingSlots.set(runtimeTabId, key);
+    syncNativeLifetime();
+    return true;
+  };
+  const releaseReservation = (runtimeTabId: string) => {
+    pendingSlots.delete(runtimeTabId);
+    unboundPopups.delete(runtimeTabId);
+    scheduleNativeLifetime();
+  };
+  let syncQueued = false;
+  const scheduleNativeLifetime = () => {
+    if (disposed || syncQueued) return;
+    syncQueued = true;
+    queueMicrotask(() => {
+      syncQueued = false;
+      syncNativeLifetime();
+    });
   };
   const observeWindow = (window: Electron.BrowserWindow, changed: () => void) => {
     window.on("show", changed);
@@ -443,11 +652,15 @@ export const make = Effect.gen(function* () {
   };
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
+      disposed = true;
       releaseMainWindow?.();
+      lifetime.dispose();
+      closeAutomationLifetime(automationLifetime);
       for (const entry of pictureInPictureWindows.values()) entry.release();
       for (const popup of popups.values()) {
         if (popup.boundKey) detach(popup.boundKey);
         popup.release();
+        if (popup.kind === "root" && !popup.window.isDestroyed()) popup.window.destroy();
       }
       popups.clear();
     }),
@@ -479,7 +692,7 @@ export const make = Effect.gen(function* () {
   };
   const acquireRendering = (tab: AttachedTab) => {
     const guest = tab.debuggee.webContents;
-    const host = guest.hostWebContents;
+    const host = liveHostWebContents(guest);
     if (guest.isDestroyed() || (!tab.popup && (!host || host.isDestroyed()))) return null;
     const releases: Array<() => void> = [];
     try {
@@ -497,6 +710,7 @@ export const make = Effect.gen(function* () {
     tab.surfaceLeases.delete(leaseId);
     tab.renderingLeases.get(leaseId)?.();
     tab.renderingLeases.delete(leaseId);
+    scheduleNativeLifetime();
   };
   let nextSurfaceRequest = 0;
   const pendingSurfaces = new Map<
@@ -511,7 +725,7 @@ export const make = Effect.gen(function* () {
   >();
   const sendSurface = (tab: AttachedTab, request: DesktopBrowserSurfaceRequest) => {
     if (tab.popup) return false;
-    const host = tab.debuggee.webContents.hostWebContents;
+    const host = liveHostWebContents(tab.debuggee.webContents);
     if (!host || host.isDestroyed()) return false;
     try {
       host.send(DESKTOP_BROWSER_SURFACE_REQUEST_CHANNEL, request);
@@ -634,6 +848,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    syncNativeLifetime();
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
       .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
@@ -702,6 +917,8 @@ export const make = Effect.gen(function* () {
         tab.waitingScreenshots.some((waiting) => waiting.live()));
     if (tab.painting === active) return;
     tab.painting = active;
+    // A screenshot can still need frames after its focus hold is released.
+    syncNativeLifetime();
     runFork(PubSub.publish(painting, { key: tab.key, active }));
   };
 
@@ -836,8 +1053,11 @@ export const make = Effect.gen(function* () {
   };
 
   const dropRelay = (tab: AttachedTab) => {
+    const hadRelay = tab.relay !== null;
     tab.relay = null;
     tab.downloadCompletions.clear();
+    if (hadRelay && !tab.debuggee.webContents.isDestroyed())
+      void tab.restoreThreadLinks().catch(() => undefined);
     tab.screencasts.clear();
     tab.agentUsed = false;
     setViewerSize(tab, null);
@@ -885,8 +1105,10 @@ export const make = Effect.gen(function* () {
     }
   };
 
+  const sendBoundedSurfaceCommand = yield* makeBoundedSurfaceCommand(now);
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
+    tab.cancelThreadLink();
     const { webContents, debugger: debuggee, cookiesCleared } = tab.debuggee;
     const routeHidden = routeMouseToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
     const routeKeys = routeKeysToFrame(debuggee, tab.frameSessions, watchFrameDetach(tab));
@@ -959,23 +1181,8 @@ export const make = Effect.gen(function* () {
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
         send: async (method, params, sessionId, owner, received) => {
-          let localParams = params;
-          if (
-            tab.key.desktopHostId &&
-            tab.key.desktopHostId !== "local" &&
-            method === "Browser.setDownloadBehavior"
-          ) {
-            if (typeof params.downloadPath === "string" && params.behavior !== "deny") {
-              tab.remoteDownloadDirectory ??= NodeFSP.mkdtemp(
-                NodePath.join(NodeOS.tmpdir(), "t3-browser-download-"),
-              );
-              const directory = await tab.remoteDownloadDirectory;
-              tab.downloadDirectory = directory;
-              localParams = { ...params, downloadPath: directory };
-            }
-          }
           if (annotated(method)) return Promise.reject(new Error(ANNOTATING_MESSAGE));
-          return sendBoundedSurfaceCommand(tab, method, (signal) => {
+          return sendBoundedSurfaceCommand(tab.surfaceLeases, method, (signal) => {
             // A child session's screencast is not the page's, such as a late one on a detached session.
             const stream =
               sessionId === undefined && method === "Page.startScreencast"
@@ -1003,20 +1210,14 @@ export const make = Effect.gen(function* () {
             // Waits for focus emulation; insertText and other non-CDP input would not queue behind it.
             const forward = async (current?: () => boolean) => {
               const change = tab.focusChange;
-              const stale = () => tab.relay !== relay || (current !== undefined && !current());
-              const sendUnlessStale = async () => {
-                signal?.throwIfAborted();
-                return stale()
-                  ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                  : send(method, localParams, sessionId, received);
-              };
               const run = () => {
                 signal?.throwIfAborted();
-                return current === undefined || stale()
-                  ? sendUnlessStale()
-                  : paintUntilAnswered(tab, sendUnlessStale);
+                return tab.relay !== relay || (current !== undefined && !current())
+                  ? Promise.reject(new Error("The page this screenshot was for has moved on."))
+                  : send(method, params, sessionId, received);
               };
-              return change === null ? run() : change.then(run);
+              const ready = () => Promise.all([tab.lifecycle, change]).then(run);
+              return current === undefined ? ready() : paintUntilAnswered(tab, ready);
             };
             return method === "Page.captureScreenshot"
               ? takeScreenshot(
@@ -1024,7 +1225,9 @@ export const make = Effect.gen(function* () {
                   relay,
                   () => owner === undefined || !detachedOwners.has(owner),
                   (current, held) =>
-                    held ? holdFocus(tab, owner, sessionId, () => forward(current)) : forward(current),
+                    held
+                      ? holdFocus(tab, owner, sessionId, () => forward(current))
+                      : forward(current),
                   signal,
                 ).then((result) => flattenScreenshot(result, params))
               : method === "Page.startScreencast"
@@ -1076,7 +1279,13 @@ export const make = Effect.gen(function* () {
         url: () => webContents.getURL(),
         title: () => webContents.getTitle(),
         userAgent: () => webContents.getUserAgent(),
-        setDownloadDirectory: (directory) => {
+        setDownloadDirectory: async (directory) => {
+          if (directory !== null && tab.key.desktopHostId && tab.key.desktopHostId !== "local") {
+            tab.remoteDownloadDirectory ??= NodeFSP.mkdtemp(
+              NodePath.join(NodeOS.tmpdir(), "t3-browser-download-"),
+            );
+            directory = await tab.remoteDownloadDirectory;
+          }
           tab.downloadDirectory = directory;
         },
       },
@@ -1147,78 +1356,77 @@ export const make = Effect.gen(function* () {
     return true;
   };
 
-  const transferDownload = (tab: AttachedTab, guid: unknown, relay: CdpRelayConnection | null) =>
-    Effect.gen(function* () {
-      const directory = tab.downloadDirectory;
-      if (!directory || typeof guid !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(guid)) {
-        return yield* Effect.fail(
-          new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-        );
+  const transferDownload = Effect.fn("DesktopBrowserHost.transferDownload")(function* (
+    tab: AttachedTab,
+    guid: unknown,
+    relay: CdpRelayConnection | null,
+  ) {
+    const directory = tab.downloadDirectory;
+    if (!directory || typeof guid !== "string" || !/^[a-zA-Z0-9-]{1,128}$/.test(guid)) {
+      return yield* new DesktopBrowserTransportError({ reason: "download-transfer-failed" });
+    }
+    const path = NodePath.join(directory, guid);
+    const file = yield* Effect.acquireRelease(
+      Effect.tryPromise({
+        try: () => NodeFSP.open(path, "r"),
+        catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
+      }),
+      (file) => Effect.promise(() => file.close().catch(() => undefined)),
+    );
+    const stat = yield* Effect.tryPromise({
+      try: () => file.stat(),
+      catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
+    });
+    if (stat.size > DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES)
+      return yield* new DesktopBrowserTransportError({ reason: "download-transfer-failed" });
+    const buffer = Buffer.alloc(DESKTOP_BROWSER_DOWNLOAD_CHUNK_BYTES);
+    let offset = 0;
+    do {
+      const { bytesRead } = yield* Effect.tryPromise({
+        try: () => file.read(buffer, 0, buffer.length, offset),
+        catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
+      });
+      if (
+        offset + bytesRead > DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES ||
+        tabs.get(keyOf(tab.key)) !== tab ||
+        tab.relay !== relay ||
+        (bytesRead === 0 && offset < stat.size)
+      ) {
+        return yield* new DesktopBrowserTransportError({ reason: "download-transfer-failed" });
       }
-      const path = NodePath.join(directory, guid);
-      const file = yield* Effect.acquireRelease(
-        Effect.tryPromise({
-          try: () => NodeFSP.open(path, "r"),
-          catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-        }),
-        (file) => Effect.promise(() => file.close().catch(() => undefined)),
-      );
-      const stat = yield* Effect.tryPromise({
-        try: () => file.stat(),
-        catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
+      yield* PubSub.publish(outbox, {
+        desktopHostId: tab.key.desktopHostId!,
+        event: {
+          type: "download",
+          threadId: tab.key.threadId,
+          tabId: tab.key.tabId,
+          guid,
+          offset,
+          data: buffer.subarray(0, bytesRead).toString("base64"),
+          done: offset + bytesRead >= stat.size,
+        },
       });
-      if (stat.size > DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES)
-        return yield* Effect.fail(
-          new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-        );
-      const buffer = Buffer.alloc(DESKTOP_BROWSER_DOWNLOAD_CHUNK_BYTES);
-      let offset = 0;
-      do {
-        const { bytesRead } = yield* Effect.tryPromise({
-          try: () => file.read(buffer, 0, buffer.length, offset),
-          catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-        });
-        if (
-          offset + bytesRead > DESKTOP_BROWSER_DOWNLOAD_MAX_BYTES ||
-          tabs.get(keyOf(tab.key)) !== tab ||
-          tab.relay !== relay ||
-          (bytesRead === 0 && offset < stat.size)
-        ) {
-          return yield* Effect.fail(
-            new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-          );
-        }
-        yield* PubSub.publish(outbox, {
-          desktopHostId: tab.key.desktopHostId!,
-          event: {
-            type: "download",
-            threadId: tab.key.threadId,
-            tabId: tab.key.tabId,
-            guid,
-            offset,
-            data: buffer.subarray(0, bytesRead).toString("base64"),
-            done: offset + bytesRead >= stat.size,
-          },
-        });
-        offset += bytesRead;
-        if (bytesRead === 0) break;
-      } while (offset < stat.size);
-      yield* Effect.tryPromise({
-        try: () => NodeFSP.rm(path, { force: true }),
-        catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
-      });
-    }).pipe(Effect.scoped);
+      offset += bytesRead;
+      if (bytesRead === 0) break;
+    } while (offset < stat.size);
+    yield* Effect.tryPromise({
+      try: () => NodeFSP.rm(path, { force: true }),
+      catch: () => new DesktopBrowserTransportError({ reason: "download-transfer-failed" }),
+    });
+  }, Effect.scoped);
 
   const detach = (key: DesktopBrowserTabKey) => {
     const id = keyOf(key);
     const tab = tabs.get(id);
     if (!tab) return;
-    clearSurfaceLeases(tab);
+    tab.cancelThreadLink();
     tabs.delete(id);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
     tab.downloadCompletions.clear();
+    clearSurfaceLeases(tab);
+    scheduleNativeLifetime();
     if (tab.remoteDownloadDirectory) {
       void tab.remoteDownloadDirectory
         .then((directory) => NodeFSP.rm(directory, { recursive: true, force: true }))
@@ -1236,8 +1444,7 @@ export const make = Effect.gen(function* () {
     for (const listener of listeners) listener();
     syncPainting(tab);
     setViewerSize(tab, null);
-    if (announced)
-      emit({ type: "detached", threadId: key.threadId, tabId: key.tabId }, key.desktopHostId);
+    if (announced) emit({ type: "detached", ...browserTabEventKey(key) }, key.desktopHostId);
   };
 
   const attach = (
@@ -1247,8 +1454,36 @@ export const make = Effect.gen(function* () {
     popup?: NativePopup,
   ) => {
     const id = keyOf(key);
-    if (tabs.get(id)?.debuggee.webContents === debuggee.webContents) return;
+    const existing = tabs.get(id);
+    if (existing?.debuggee.webContents === debuggee.webContents) return;
+    if (existing?.popup?.kind === "root" && existing.popup !== popup) return;
     detach(key);
+    const resumeDeclined = (href: string, kind: "navigation" | "window") => {
+      if (
+        tabs.get(id) === tab &&
+        tab.relay === null &&
+        kind === "navigation" &&
+        href.startsWith("https:")
+      )
+        void debuggee.webContents.loadURL(href).catch(() => undefined);
+    };
+    const navigation = createNativeThreadLinkNavigation(
+      (href, kind, click) => {
+        if (tabs.get(id) !== tab || tab.relay !== null) return;
+        if (!sendThreadLink(key, href, click && { ...click, state: "pending" })) {
+          resumeDeclined(href, kind);
+          return;
+        }
+        if (kind === "window") tab.threadLinkWindow = href;
+        if (click) {
+          return () => {
+            if (tabs.get(id) === tab) sendThreadLink(key, href, { ...click, state: "cancelled" });
+          };
+        }
+      },
+      resumeDeclined,
+      () => tabs.get(id) === tab && tab.relay === null,
+    );
     const tab: AttachedTab = {
       key,
       debuggee,
@@ -1261,7 +1496,10 @@ export const make = Effect.gen(function* () {
       waitingScreenshots: [],
       presented: popup
         ? windowVisible(popup.window)
-        : nativePresented(runtimeTabId, debuggee.webContents.hostWebContents?.id),
+        : nativePresented(runtimeTabId, liveHostWebContents(debuggee.webContents)?.id),
+      rendering: false,
+      lifecycle: popup?.lifecycle ?? Promise.resolve(),
+      frozen: popup?.frozen,
       downloadDirectory: null,
       pendingDownloadGuid: null,
       downloadCompletions: new Map(),
@@ -1283,7 +1521,15 @@ export const make = Effect.gen(function* () {
       focusReleasing: false,
       screencasts: new Map(),
       remoteDownloadDirectory: null,
+      threadLinkWindow: undefined,
+      cancelThreadLink: navigation.cancelPending,
+      restoreThreadLinks: () =>
+        navigation.install((method, params, sessionId) =>
+          debuggee.debugger.sendCommand(method, params, sessionId),
+        ),
       onMessage: (_event, method, params, sessionId) => {
+        if (!sessionId && method === "Page.windowOpen") tab.threadLinkWindow = undefined;
+        navigation.receive(method, params, sessionId);
         if (method === "Page.downloadWillBegin") {
           const guid = (params as { guid?: unknown } | undefined)?.guid;
           tab.pendingDownloadGuid = typeof guid === "string" ? guid : null;
@@ -1367,8 +1613,14 @@ export const make = Effect.gen(function* () {
       },
       stopWaiting: null,
     };
+    tab.rendering = rendererRenderingActive(tab);
     tabs.set(id, tab);
+    for (const [slot, pending] of pendingSlots)
+      if (keyOf(pending) === id) pendingSlots.delete(slot);
+    syncNativeLifetime();
+    scheduleNativeLifetime();
     debuggee.debugger.on("message", tab.onMessage);
+    void tab.restoreThreadLinks().catch(() => undefined);
     debuggee.webContents.on("did-navigate", tab.onNewDocument);
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
@@ -1380,12 +1632,13 @@ export const make = Effect.gen(function* () {
           tabId: key.tabId,
           supportsNativeSurface: true,
           ...(tab.presented ? { presented: true } : {}),
+          ...(tab.rendering ? { rendering: true } : {}),
         },
         key.desktopHostId,
       );
       const shown = shownTabs.get(id);
       if (shown !== undefined)
-        emit({ type: "shown", threadId: key.threadId, tabId: key.tabId, shown }, key.desktopHostId);
+        emit({ type: "shown", ...browserTabEventKey(key), shown }, key.desktopHostId);
     };
     if (!debuggee.webContents.isLoadingMainFrame()) {
       announce();
@@ -1435,7 +1688,7 @@ export const make = Effect.gen(function* () {
     if (shownTabs.get(id) === shown) return;
     shownTabs.set(id, shown);
     if (tabs.get(id)?.stopWaiting === null)
-      emit({ type: "shown", threadId: key.threadId, tabId: key.tabId, shown }, key.desktopHostId);
+      emit({ type: "shown", ...browserTabEventKey(key), shown }, key.desktopHostId);
   };
 
   const setCaptureDrawn = (key: DesktopBrowserTabKey, drawn: boolean | undefined) => {
@@ -1457,10 +1710,24 @@ export const make = Effect.gen(function* () {
       );
   };
 
-  const registerPopup = (source: DesktopBrowserTabKey, window: Electron.BrowserWindow) => {
-    if (!tabs.has(keyOf(source)) || window.isDestroyed()) return;
+  const registerNativePage = (
+    source: DesktopBrowserTabKey,
+    window: Electron.BrowserWindow,
+    creation?: NonNullable<NativePopup["creation"]>,
+    requestedUrl?: string,
+  ) => {
+    if ((!creation && !tabs.has(keyOf(source))) || window.isDestroyed()) return;
     const contents = window.webContents;
     if (contents.isDestroyed()) return;
+    const opener = tabs.get(keyOf(source));
+    if (
+      !creation &&
+      matchesThreadLinkPopup(opener?.threadLinkWindow, requestedUrl ?? contents.getURL())
+    ) {
+      if (opener) opener.threadLinkWindow = undefined;
+      window.destroy();
+      return;
+    }
     if ([...popups.values()].some((popup) => popup.contents === contents)) return;
     const debuggee = contents.debugger;
     // Do not take over a debugger owned by DevTools or another controller.
@@ -1471,19 +1738,47 @@ export const make = Effect.gen(function* () {
       return;
     }
     const id = NodeCrypto.randomUUID();
+    if (!creation && !reserveTab(`popup:${id}`, { ...source, tabId: `popup:${id}` })) {
+      debuggee.detach();
+      if (!window.isDestroyed()) window.destroy();
+      return;
+    }
     const cleanup = () => {
       if (popups.get(id) !== popup) return;
+      const deliberate =
+        popup.closing || (popup.closeRequest !== undefined && !popup.closeRequest.canceled);
+      const retain =
+        !deliberate && (popup.kind === "popup" || popup.creation?.stage === "published");
       popups.delete(id);
+      if (popup.kind === "root") {
+        if (popup.boundKey) detach(popup.boundKey);
+        popup.release();
+        // A debugger detach can precede BrowserWindow's closed event. This hidden
+        // window belongs to automation, so confirm its destruction before acknowledging close.
+        if (!window.isDestroyed()) window.destroy();
+      }
       emit(
-        { type: "popupClosed", threadId: source.threadId, tabId: source.tabId, popupId: id },
+        retain
+          ? {
+              type: "dormant",
+              threadId: source.threadId,
+              tabId: source.tabId,
+              ...(popup.kind === "root" ? { rootId: id } : { popupId: id }),
+            }
+          : popup.kind === "root"
+            ? { type: "rootClosed", threadId: source.threadId, tabId: source.tabId, rootId: id }
+            : { type: "popupClosed", threadId: source.threadId, tabId: source.tabId, popupId: id },
         source.desktopHostId,
       );
-      if (popup.boundKey) detach(popup.boundKey);
-      popup.release();
+      if (popup.kind === "popup") {
+        if (popup.boundKey) detach(popup.boundKey);
+        popup.release();
+      }
     };
     const changed = () => {
       const tab = popup.boundKey ? tabs.get(keyOf(popup.boundKey)) : undefined;
       if (tab) updatePresentation(tab);
+      else syncNativeLifetime();
     };
     const canceled = (requestId: string | undefined) => {
       const request = popup.closeRequest;
@@ -1495,39 +1790,61 @@ export const make = Effect.gen(function* () {
       )
         return;
       request.canceled = true;
+      popup.closing = false;
       emit(
-        {
-          type: "popupCloseCanceled",
-          threadId: source.threadId,
-          tabId: source.tabId,
-          popupId: id,
-          requestId: request.requestId,
-        },
+        popup.kind === "root"
+          ? {
+              type: "rootCloseCanceled",
+              threadId: source.threadId,
+              tabId: source.tabId,
+              rootId: id,
+              requestId: request.requestId,
+            }
+          : {
+              type: "popupCloseCanceled",
+              threadId: source.threadId,
+              tabId: source.tabId,
+              popupId: id,
+              requestId: request.requestId,
+            },
         source.desktopHostId,
       );
     };
     const windowClosing = (event: Electron.Event) => {
+      popup.closing = true;
       const requestId = popup.closeRequest?.requestId;
       queueMicrotask(() => {
-        if (event.defaultPrevented) canceled(requestId);
+        if (event.defaultPrevented) {
+          popup.closing = false;
+          canceled(requestId);
+        }
       });
     };
     const unloadPrevented = (event: Electron.Event) => {
       const requestId = popup.closeRequest?.requestId;
       queueMicrotask(() => {
         // Electron reverses preventDefault here: it permits the unload.
-        if (!event.defaultPrevented) canceled(requestId);
+        if (!event.defaultPrevented) {
+          popup.closing = false;
+          canceled(requestId);
+        }
       });
     };
     const stopObserving = observeWindow(window, changed);
     const popup: NativePopup = {
+      kind: creation ? "root" : "popup",
+      creation,
       id,
       source: { ...source },
       window,
       contents,
-      boundKey: undefined,
+      boundKey: creation ? source : undefined,
       closeRequest: undefined,
+      closing: false,
+      lifecycle: Promise.resolve(),
+      frozen: undefined,
       release: () => {
+        releaseReservation(`popup:${id}`);
         stopObserving();
         window.off("closed", cleanup);
         window.off("close", windowClosing);
@@ -1538,22 +1855,237 @@ export const make = Effect.gen(function* () {
       },
     };
     popups.set(id, popup);
+    if (!creation) unboundPopups.set(`popup:${id}`, popup);
+    scheduleNativeLifetime();
     window.on("closed", cleanup);
     window.on("close", windowClosing);
     contents.on("destroyed", cleanup);
     contents.on("will-prevent-unload", unloadPrevented);
     debuggee.on("detach", cleanup);
-    emit(
-      {
-        type: "popupCreated",
-        threadId: source.threadId,
-        tabId: source.tabId,
-        popupId: id,
-        url: contents.getURL(),
-      },
-      source.desktopHostId,
-    );
+    if (!creation)
+      emit(
+        {
+          type: "popupCreated",
+          threadId: source.threadId,
+          tabId: source.tabId,
+          popupId: id,
+          url: contents.getURL(),
+        },
+        source.desktopHostId,
+      );
+    return popup;
   };
+  const registerPopup = (
+    source: DesktopBrowserTabKey,
+    window: Electron.BrowserWindow,
+    url?: string,
+  ) => {
+    registerNativePage(source, window, undefined, url);
+  };
+  const discardNativePage = (page: NativePopup) => {
+    page.closing = true;
+    if (!page.window.isDestroyed()) page.window.destroy();
+  };
+
+  const configureAutomationPage = (
+    page: NativePopup,
+    lifetime: ReturnType<typeof makeAutomationLifetime>,
+  ) => {
+    page.contents.on("will-frame-navigate", (event) => {
+      if (event.isMainFrame && parseThreadLinkHref(event.url)) event.preventDefault();
+    });
+    page.contents.setWindowOpenHandler((details) => {
+      const threadLink = parseThreadLinkHref(details.url);
+      if (threadLink && !details.url.startsWith("https:")) return { action: "deny" };
+      // Auth callers may obtain their URL after creating a blank child with an opener.
+      try {
+        if (
+          details.url === "" ||
+          details.url === "about:blank" ||
+          threadLink ||
+          (["new-window", "foreground-tab", "background-tab"].includes(details.disposition) &&
+            ["https:", "http:"].includes(new URL(details.url).protocol))
+        )
+          return {
+            action: "allow",
+            overrideBrowserWindowOptions: {
+              show: false,
+              focusable: false,
+              skipTaskbar: true,
+              webPreferences: {
+                contextIsolation: true,
+                nodeIntegration: false,
+                sandbox: true,
+              },
+            },
+          };
+      } catch {
+        /* Invalid native navigation is rejected below. */
+      }
+      void page.contents.loadURL(details.url).catch(() => undefined);
+      return { action: "deny" };
+    });
+    page.contents.on("did-create-window", (child, details) => {
+      if (!ownAutomationWindow(lifetime, child)) return;
+      child.webContents.setIgnoreMenuShortcuts(true);
+      const registered = registerNativePage(
+        page.boundKey ?? page.source,
+        child,
+        undefined,
+        details.url,
+      );
+      if (registered) configureAutomationPage(registered, lifetime);
+      else if (!child.isDestroyed()) child.destroy();
+    });
+  };
+
+  const createRoot = (
+    command: Extract<DesktopBrowserCommand, { type: "createRoot" }>,
+    desktopHostId: string,
+  ) =>
+    Effect.suspend(() => {
+      // Capture the owner before waiting on profile resolution or window creation.
+      // A replacement main window must not adopt an old owner's late result.
+      const lifetime = automationLifetime;
+      const key = { threadId: command.threadId, tabId: command.tabId, desktopHostId };
+      const attempt = creationKey(key, command.requestId, command.profileId);
+      pendingRootCreations.set(attempt, {
+        ...key,
+        serverEpoch: command.serverEpoch,
+        requestId: command.requestId,
+      });
+      return rootCreationLock
+        .withPermits(1)(
+          Effect.gen(function* () {
+            const binding = environmentBindings.get(desktopHostId);
+            const respond = (
+              rootId: string | null,
+              reason?: "guest-unavailable" | "profile-unavailable",
+            ) =>
+              emit(
+                {
+                  type: "rootCreated",
+                  ...key,
+                  requestId: command.requestId,
+                  profileId: command.profileId,
+                  rootId,
+                  ...(reason ? { reason } : {}),
+                },
+                desktopHostId,
+              );
+            if (canceledCreations.has(attempt)) return;
+            if (lifetime.closed || !binding || !createRootWindow) {
+              respond(null, "guest-unavailable");
+              return;
+            }
+            const { environmentId, resolveProfile } = binding;
+            const existing = tabs.get(keyOf(key));
+            if (existing) {
+              const root = existing.popup;
+              const matches =
+                root?.kind === "root" &&
+                root.creation?.environmentId === environmentId &&
+                root.creation.profileId === command.profileId &&
+                root.creation.serverEpoch === command.serverEpoch &&
+                root.creation.url === command.url &&
+                root.creation.requestId === command.requestId;
+              respond(matches ? root.id : null, matches ? undefined : "guest-unavailable");
+              return;
+            }
+            const settings = yield* clientSettings.get.pipe(Effect.option);
+            if (Option.isNone(settings)) {
+              respond(null, "profile-unavailable");
+              return;
+            }
+            const profiles = resolveBrowserProfiles(
+              Option.getOrUndefined(settings.value)?.browserProfiles ?? [],
+            );
+            if (!profiles.some((profile) => profile.id === command.profileId)) {
+              respond(null, "profile-unavailable");
+              return;
+            }
+            const partition = yield* resolveProfile(command.profileId).pipe(Effect.option);
+            if (Option.isNone(partition)) {
+              respond(null, "profile-unavailable");
+              return;
+            }
+            if (lifetime.closed) {
+              respond(null, "guest-unavailable");
+              return;
+            }
+            if (!reserveTab(`root-reservation:${attempt}`, key)) {
+              respond(null, "guest-unavailable");
+              return;
+            }
+            let window: Electron.BrowserWindow | undefined;
+            const created = yield* createRootWindow({
+              environmentId,
+              profileId: command.profileId,
+              partition: partition.value,
+              ...(command.viewport ? { viewport: command.viewport } : {}),
+            }).pipe(
+              Effect.flatMap((value) => {
+                window = value;
+                if (!ownAutomationWindow(lifetime, value))
+                  return Effect.fail(
+                    new DesktopBrowserTransportError({ reason: "host-unavailable" }),
+                  );
+                return Effect.tryPromise({
+                  try: () => value.loadURL("about:blank"),
+                  catch: () => new DesktopBrowserTransportError({ reason: "guest-unavailable" }),
+                });
+              }),
+              Effect.option,
+            );
+            if (Option.isNone(created) || canceledCreations.has(attempt) || lifetime.closed) {
+              if (window && !window.isDestroyed()) window.destroy();
+              if (!canceledCreations.has(attempt)) respond(null, "guest-unavailable");
+              return;
+            }
+            if (
+              !window ||
+              window.isDestroyed() ||
+              window.isVisible() ||
+              window.isFocused() ||
+              window.isFocusable()
+            ) {
+              if (window && !window.isDestroyed()) window.destroy();
+              respond(null, "guest-unavailable");
+              return;
+            }
+            const root = registerNativePage(key, window, {
+              environmentId,
+              serverEpoch: command.serverEpoch,
+              profileId: command.profileId,
+              url: command.url,
+              requestId: command.requestId,
+              stage: "created",
+            });
+            if (!root) {
+              window.destroy();
+              respond(null, "guest-unavailable");
+              return;
+            }
+            attach(
+              key,
+              { webContents: root.contents, debugger: root.contents.debugger },
+              `root:${root.id}`,
+              root,
+            );
+            configureAutomationPage(root, lifetime);
+            respond(root.id);
+          }),
+        )
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pendingRootCreations.delete(attempt);
+              releaseReservation(`root-reservation:${attempt}`);
+              canceledCreations.delete(attempt);
+            }),
+          ),
+        );
+    });
 
   const handleCommand = (command: DesktopBrowserCommand, desktopHostId = "local") =>
     Effect.suspend(() => {
@@ -1565,10 +2097,128 @@ export const make = Effect.gen(function* () {
         } else endAgentTurn(command.threadId, desktopHostId);
         return Effect.void;
       }
+      if (command.type === "wake") {
+        sendRendererRequest({ ...command, desktopHostId }, "wake");
+        return Effect.void;
+      }
       if (command.type === "resolveUrl") return Effect.void;
+      if (command.type === "createRoot") {
+        // Register the attempt before the next serial command can cancel it.
+        // Completion is acknowledged by rootCreated, not by command dispatch.
+        runFork(createRoot(command, desktopHostId));
+        return Effect.void;
+      }
+      if (command.type === "acceptRoot" || command.type === "publishRoot") {
+        const key = { threadId: command.threadId, tabId: command.tabId, desktopHostId };
+        const root = tabs.get(keyOf(key))?.popup;
+        const matches =
+          root?.kind === "root" &&
+          root.id === command.rootId &&
+          root.creation?.requestId === command.requestId &&
+          root.creation.profileId === command.profileId &&
+          !canceledCreations.has(creationKey(key, command.requestId, command.profileId)) &&
+          !root.window.isDestroyed();
+        if (matches && root.creation) {
+          if (command.type === "acceptRoot" && root.creation.stage === "created")
+            root.creation.stage = "accepted";
+          if (command.type === "publishRoot" && root.creation.stage === "accepted")
+            root.creation.stage = "published";
+          scheduleNativeLifetime();
+        }
+        if (command.type === "acceptRoot")
+          emit(
+            {
+              type: "rootAccepted",
+              ...key,
+              rootId: command.rootId,
+              requestId: command.requestId,
+              profileId: command.profileId,
+              accepted: matches,
+            },
+            desktopHostId,
+          );
+        return Effect.void;
+      }
+      if (command.type === "cancelRootCreation") {
+        const key = { threadId: command.threadId, tabId: command.tabId, desktopHostId };
+        const root = tabs.get(keyOf(key))?.popup;
+        if (
+          root?.kind === "root" &&
+          root.creation?.requestId === command.requestId &&
+          root.creation.profileId === command.profileId &&
+          root.creation.stage === "published"
+        )
+          return Effect.void;
+        const attempt = creationKey(key, command.requestId, command.profileId);
+        // Only an in-flight creation can still return a window after this acknowledgment.
+        if (pendingRootCreations.has(attempt)) canceledCreations.add(attempt);
+        if (
+          root?.kind === "root" &&
+          root.creation?.requestId === command.requestId &&
+          root.creation.profileId === command.profileId &&
+          root.creation.stage !== "published" &&
+          !root.window.isDestroyed()
+        )
+          discardNativePage(root);
+        emit(
+          {
+            type: "rootCreated",
+            ...key,
+            requestId: command.requestId,
+            profileId: command.profileId,
+            rootId: null,
+            reason: "guest-unavailable",
+          },
+          desktopHostId,
+        );
+        return Effect.void;
+      }
+      if (command.type === "discardRoot") {
+        const key = { threadId: command.threadId, tabId: command.tabId, desktopHostId };
+        const root = popups.get(command.rootId);
+        if (
+          root?.kind === "root" &&
+          keyOf(root.source) === keyOf(key) &&
+          !root.window.isDestroyed()
+        )
+          discardNativePage(root);
+        else emit({ type: "rootClosed", ...key, rootId: command.rootId }, desktopHostId);
+        return Effect.void;
+      }
+      if (command.type === "reconcileRoots") {
+        const retained = new Set(command.retainedRootRequestIds);
+        for (const [attempt, key] of pendingRootCreations)
+          if (
+            (key.desktopHostId ?? "local") === desktopHostId &&
+            (key.serverEpoch !== command.serverEpoch || !retained.has(key.requestId))
+          )
+            canceledCreations.add(attempt);
+        for (const root of popups.values())
+          if (
+            root.kind === "root" &&
+            (root.source.desktopHostId ?? "local") === desktopHostId &&
+            (root.creation === undefined ||
+              root.creation.serverEpoch !== command.serverEpoch ||
+              !retained.has(root.creation.requestId)) &&
+            !root.window.isDestroyed()
+          )
+            discardNativePage(root);
+        return Effect.void;
+      }
       if (command.type === "announce") return announceAll(desktopHostId);
       if (command.type === "disconnect") {
         agentTurns.delete(desktopHostId);
+        for (const [attempt, key] of pendingRootCreations)
+          if ((key.desktopHostId ?? "local") === desktopHostId) canceledCreations.add(attempt);
+        for (const root of popups.values())
+          if (
+            root.kind === "root" &&
+            (root.source.desktopHostId ?? "local") === desktopHostId &&
+            root.creation?.stage === "created" &&
+            !root.window.isDestroyed()
+          ) {
+            discardNativePage(root);
+          }
         for (const tab of tabs.values()) {
           if ((tab.key.desktopHostId ?? "local") !== desktopHostId) continue;
           clearSurfaceLeases(tab);
@@ -1582,6 +2232,15 @@ export const make = Effect.gen(function* () {
               .then((path) => NodeFSP.rm(path, { recursive: true, force: true }))
               .catch(() => undefined);
         }
+        return Effect.void;
+      }
+      if (command.type === "threadLink" || command.type === "threadLinkIntent") {
+        if (parseThreadLinkHref(command.href))
+          sendThreadLink(
+            { ...command, desktopHostId },
+            command.href,
+            command.type === "threadLinkIntent" ? command.intent : undefined,
+          );
         return Effect.void;
       }
       if (command.type === "profiles") {
@@ -1598,14 +2257,46 @@ export const make = Effect.gen(function* () {
             return { profiles, defaultProfileId };
           }),
           Effect.orElseSucceed(() => null),
+          // Read warnings may contain profile data. The marker executes after
+          // the read, outside its logging scope, and records availability only.
+          Effect.tap((profiles) =>
+            Effect.void.pipe(
+              Effect.withSpan("desktop.browser.readProfileSettings", {
+                attributes: { requestId, desktopHostId, available: profiles !== null },
+              }),
+            ),
+          ),
           Effect.flatMap((profiles) =>
             PubSub.publish(outbox, {
               desktopHostId,
-              event: { type: "profiles", requestId, profiles },
-            }),
+              event: { type: "profiles", requestId, profiles, supportsNativeRoots: true },
+            }).pipe(
+              Effect.withSpan("desktop.browser.publishProfiles", {
+                attributes: { requestId, desktopHostId, available: profiles !== null },
+              }),
+            ),
           ),
           Effect.asVoid,
         );
+      }
+      if (command.type === "probeRoot") {
+        const root = popups.get(command.rootId);
+        const source = { threadId: command.threadId, tabId: command.tabId, desktopHostId };
+        if (root && (root.kind !== "root" || keyOf(root.source) !== keyOf(source)))
+          return Effect.void;
+        emit(
+          {
+            type: "rootPresence",
+            threadId: command.threadId,
+            tabId: command.tabId,
+            rootId: command.rootId,
+            requestId: command.requestId,
+            present:
+              root !== undefined && !root.window.isDestroyed() && !root.contents.isDestroyed(),
+          },
+          desktopHostId,
+        );
+        return Effect.void;
       }
       if (command.type === "probePopup") {
         const popup = popups.get(command.popupId);
@@ -1628,46 +2319,67 @@ export const make = Effect.gen(function* () {
         );
         return Effect.void;
       }
-      if (command.type === "bindPopup" || command.type === "closePopup") {
-        const popup = popups.get(command.popupId);
+      if (
+        command.type === "bindPopup" ||
+        command.type === "closePopup" ||
+        command.type === "closeRoot"
+      ) {
+        const nativeId = command.type === "closeRoot" ? command.rootId : command.popupId;
+        const popup = popups.get(nativeId);
         const source = {
           threadId: command.threadId,
           tabId: command.type === "bindPopup" ? command.openerTabId : command.tabId,
           desktopHostId,
         };
-        if (!popup && command.type === "closePopup") {
+        if (!popup && command.type !== "bindPopup") {
           // A close acknowledgement can be lost while the owner is offline.
           // Repeated close confirms the registration is already withdrawn.
           emit(
-            {
-              type: "popupClosed",
-              threadId: source.threadId,
-              tabId: source.tabId,
-              popupId: command.popupId,
-            },
+            command.type === "closeRoot"
+              ? {
+                  type: "rootClosed",
+                  threadId: source.threadId,
+                  tabId: source.tabId,
+                  rootId: nativeId,
+                }
+              : {
+                  type: "popupClosed",
+                  threadId: source.threadId,
+                  tabId: source.tabId,
+                  popupId: nativeId,
+                },
             desktopHostId,
           );
           return Effect.void;
         }
         if (
           !popup ||
+          popup.kind !== (command.type === "closeRoot" ? "root" : "popup") ||
           keyOf(popup.source) !== keyOf(source) ||
           popup.window.isDestroyed() ||
           popup.contents.isDestroyed() ||
           !popup.contents.debugger.isAttached()
         )
           return Effect.void;
-        if (command.type === "closePopup") {
+        if (command.type !== "bindPopup") {
           if (popup.closeRequest?.requestId === command.requestId) {
             if (popup.closeRequest.canceled)
               emit(
-                {
-                  type: "popupCloseCanceled",
-                  threadId: source.threadId,
-                  tabId: source.tabId,
-                  popupId: popup.id,
-                  requestId: command.requestId,
-                },
+                command.type === "closeRoot"
+                  ? {
+                      type: "rootCloseCanceled",
+                      threadId: source.threadId,
+                      tabId: source.tabId,
+                      rootId: popup.id,
+                      requestId: command.requestId,
+                    }
+                  : {
+                      type: "popupCloseCanceled",
+                      threadId: source.threadId,
+                      tabId: source.tabId,
+                      popupId: popup.id,
+                      requestId: command.requestId,
+                    },
                 desktopHostId,
               );
             return Effect.void;
@@ -1681,13 +2393,21 @@ export const make = Effect.gen(function* () {
           } catch {
             request.canceled = true;
             emit(
-              {
-                type: "popupCloseCanceled",
-                threadId: source.threadId,
-                tabId: source.tabId,
-                popupId: popup.id,
-                requestId: command.requestId,
-              },
+              command.type === "closeRoot"
+                ? {
+                    type: "rootCloseCanceled",
+                    threadId: source.threadId,
+                    tabId: source.tabId,
+                    rootId: popup.id,
+                    requestId: command.requestId,
+                  }
+                : {
+                    type: "popupCloseCanceled",
+                    threadId: source.threadId,
+                    tabId: source.tabId,
+                    popupId: popup.id,
+                    requestId: command.requestId,
+                  },
               desktopHostId,
             );
           }
@@ -1698,6 +2418,9 @@ export const make = Effect.gen(function* () {
         if (popup.boundKey && keyOf(popup.boundKey) !== keyOf(key)) return Effect.void;
         const existing = tabs.get(keyOf(key));
         if (existing && existing.popup !== popup) return Effect.void;
+        releaseReservation(`popup:${popup.id}`);
+        syncNativeLifetime();
+        if (!reserveTab(`popup-bind:${popup.id}`, key)) return Effect.void;
         popup.boundKey = key;
         attach(
           key,
@@ -1709,7 +2432,7 @@ export const make = Effect.gen(function* () {
       }
       const tab = tabs.get(keyOf({ ...command, desktopHostId }));
       if (command.type === "surface") {
-        if (!tab) {
+        const unavailable = (reason: "guest-unavailable" | "layout-timeout") =>
           emit(
             {
               type: "surfaceReady",
@@ -1717,98 +2440,131 @@ export const make = Effect.gen(function* () {
               tabId: command.tabId,
               requestId: command.requestId,
               viewport: null,
-              reason: "guest-unavailable",
+              reason,
             },
             desktopHostId,
           );
+        if (!tab) {
+          unavailable("guest-unavailable");
           return Effect.void;
         }
+        const lease =
+          command.action === "acquire"
+            ? { deadline: command.timeoutMs === undefined ? null : now() + command.timeoutMs }
+            : undefined;
         cancelSurfaceRequests(tab, command.leaseId);
-        if (command.action === "release") {
+        if (lease === undefined) {
           releaseSurfaceLease(tab, command.leaseId);
         } else {
           if (!tab.renderingLeases.has(command.leaseId)) {
             const release = acquireRendering(tab);
             if (!release) {
-              emit(
-                {
-                  type: "surfaceReady",
-                  threadId: command.threadId,
-                  tabId: command.tabId,
-                  requestId: command.requestId,
-                  viewport: null,
-                  reason: "guest-unavailable",
-                },
-                desktopHostId,
-              );
+              unavailable("guest-unavailable");
               return Effect.void;
             }
             tab.renderingLeases.set(command.leaseId, release);
           }
-          tab.surfaceLeases.set(
-            command.leaseId,
-            command.timeoutMs === undefined ? null : now() + command.timeoutMs,
-          );
+          tab.surfaceLeases.set(command.leaseId, lease);
+          syncNativeLifetime();
         }
-        if (tab.popup) {
-          let viewport: DesktopBrowserSurfaceResponse["viewport"] = null;
-          try {
-            const [width, height] = tab.popup.window.getContentSize();
-            if (
-              !tab.popup.window.isDestroyed() &&
-              width !== undefined &&
-              height !== undefined &&
-              width > 0 &&
-              height > 0
-            )
-              viewport = { width, height };
-          } catch {
-            // The popup can close between the command and sampling its bounds.
-          }
-          if (viewport === null) releaseSurfaceLease(tab, command.leaseId);
-          emit(
-            {
-              type: "surfaceReady",
-              threadId: command.threadId,
-              tabId: command.tabId,
-              requestId: command.requestId,
-              viewport,
-              ...(viewport === null ? { reason: "guest-unavailable" as const } : {}),
-            },
-            desktopHostId,
-          );
-          return Effect.void;
-        }
-        // Renderer request IDs belong to this process, avoiding collisions between backends.
-        const requestId = `surface:${++nextSurfaceRequest}`;
-        const request = { ...command, requestId, runtimeTabId: tab.runtimeTabId };
-        const timer = runFork(
-          Effect.sleep(2500).pipe(
-            Effect.andThen(() =>
-              Effect.sync(() =>
+        const layoutDeadline = Math.min(
+          now() + SURFACE_LAYOUT_TIMEOUT_MS,
+          lease?.deadline ?? Infinity,
+        );
+        const layoutRemaining = () => Math.max(0, layoutDeadline - now());
+        const thaw =
+          lease === undefined
+            ? Effect.succeed(true)
+            : Effect.promise(() => tab.lifecycle).pipe(
+                Effect.timeoutOption(layoutRemaining()),
+                Effect.map(Option.isSome),
+              );
+        return thaw.pipe(
+          Effect.andThen((thawed) =>
+            Effect.sync(() => {
+              // Release, replacement and disconnect can overtake an acquisition waiting to thaw.
+              if (
+                tabs.get(keyOf(tab.key)) !== tab ||
+                tab.surfaceLeases.get(command.leaseId) !== lease
+              )
+                return;
+              const remaining = layoutRemaining();
+              if (lease !== undefined && (!thawed || remaining === 0 || tab.frozen !== false)) {
+                releaseSurfaceLease(tab, command.leaseId);
+                unavailable(!thawed || remaining === 0 ? "layout-timeout" : "guest-unavailable");
+                return;
+              }
+              if (tab.popup) {
+                let viewport: DesktopBrowserSurfaceResponse["viewport"] = null;
+                try {
+                  if (tab.popup.kind === "root" && command.action === "acquire") {
+                    const size =
+                      command.viewport && command.viewport._tag !== "fill"
+                        ? command.viewport
+                        : command.viewportSize;
+                    if (size) tab.popup.window.setContentSize(size.width, size.height);
+                    if (command.zoomFactor !== undefined)
+                      tab.popup.contents.setZoomFactor(command.zoomFactor);
+                  }
+                  const [width, height] = tab.popup.window.getContentSize();
+                  if (
+                    !tab.popup.window.isDestroyed() &&
+                    width !== undefined &&
+                    height !== undefined &&
+                    width > 0 &&
+                    height > 0
+                  )
+                    viewport = { width, height };
+                } catch {
+                  // The popup can close between the command and sampling its bounds.
+                }
+                if (viewport === null) releaseSurfaceLease(tab, command.leaseId);
+                emit(
+                  {
+                    type: "surfaceReady",
+                    threadId: command.threadId,
+                    tabId: command.tabId,
+                    requestId: command.requestId,
+                    viewport,
+                    ...(viewport === null ? { reason: "guest-unavailable" as const } : {}),
+                  },
+                  desktopHostId,
+                );
+                return;
+              }
+              // Renderer request IDs belong to this process, avoiding collisions between backends.
+              const requestId = `surface:${++nextSurfaceRequest}`;
+              const request = { ...command, requestId, runtimeTabId: tab.runtimeTabId };
+              const timer = runFork(
+                Effect.sleep(remaining).pipe(
+                  Effect.andThen(() =>
+                    Effect.sync(() =>
+                      finishSurface(requestId, {
+                        requestId,
+                        viewport: null,
+                        reason: "layout-timeout",
+                      }),
+                    ),
+                  ),
+                ),
+              );
+              pendingSurfaces.set(requestId, {
+                tab,
+                request,
+                serverRequestId: command.requestId,
+                senderId: liveHostWebContents(tab.debuggee.webContents)?.id ?? -1,
+                timer,
+              });
+              if (!sendSurface(tab, request))
                 finishSurface(requestId, {
                   requestId,
                   viewport: null,
-                  reason: "layout-timeout",
-                }),
-              ),
-            ),
+                  reason: "guest-unavailable",
+                });
+              return;
+            }),
           ),
         );
-        pendingSurfaces.set(requestId, {
-          tab,
-          request,
-          serverRequestId: command.requestId,
-          senderId: tab.debuggee.webContents.hostWebContents?.id ?? -1,
-          timer,
-        });
-        if (!sendSurface(tab, request))
-          finishSurface(requestId, {
-            requestId,
-            viewport: null,
-            reason: "guest-unavailable",
-          });
-        return Effect.void;
       }
       if (!tab) return Effect.void;
       if (command.type === "pointer") {
@@ -1825,7 +2581,7 @@ export const make = Effect.gen(function* () {
         setViewerSize(tab, command.size);
         return Effect.void;
       }
-      if (AGENT_INPUT_COMMAND.test(command.message)) tab.agentInputAt = performance.now();
+      recordCdpInput(tab, command);
       relayFor(tab).receive(command.message);
       return Effect.void;
     });
@@ -1860,6 +2616,7 @@ export const make = Effect.gen(function* () {
                 tabId: tab.key.tabId,
                 supportsNativeSurface: true,
                 ...(tab.presented ? { presented: true } : {}),
+                ...(tab.rendering ? { rendering: true } : {}),
               },
             }).pipe(
               Effect.andThen(
@@ -1880,7 +2637,8 @@ export const make = Effect.gen(function* () {
           { discard: true },
         );
         for (const popup of popups.values()) {
-          if ((popup.source.desktopHostId ?? "local") !== desktopHostId) continue;
+          if ((popup.source.desktopHostId ?? "local") !== desktopHostId || popup.kind === "root")
+            continue;
           yield* PubSub.publish(outbox, {
             desktopHostId,
             event: {
@@ -1896,20 +2654,18 @@ export const make = Effect.gen(function* () {
       }),
     );
 
+  const transport = createDesktopBrowserTransport(outbox, announceAll("local"), handleCommand);
+
   return DesktopBrowserHost.of({
     pointers: Stream.fromPubSub(pointers),
     painting: Stream.fromPubSub(painting),
     viewerSizes: Stream.fromPubSub(viewerSizes),
-    // Subscribes before announcing, so no attach falls between the two.
-    events: Stream.unwrap(
-      Effect.gen(function* () {
-        const subscription = yield* PubSub.subscribe(outbox);
-        yield* announceAll("local");
-        return Stream.fromSubscription(subscription);
-      }),
-    ).pipe(
-      Stream.filter((entry) => entry.desktopHostId === "local"),
-      Stream.map(({ event }) => lineEncoder.encode(`${encodeEvent(event)}\n`)),
+    bindEnvironment: environmentBindings.bindEnvironment,
+    setRootFactory: (create) => {
+      createRootWindow = create;
+    },
+    ...transport,
+    events: transport.events.pipe(
       Stream.ensuring(
         Effect.sync(() => {
           for (const tab of tabs.values()) {
@@ -1918,36 +2674,45 @@ export const make = Effect.gen(function* () {
         }),
       ),
     ),
-    remoteEvents: Stream.fromPubSub(outbox).pipe(
-      Stream.filter((entry) => entry.desktopHostId !== "local"),
-    ),
-    handleRemoteCommand: ({ desktopHostId, command }) =>
-      desktopHostId === "local" ? Effect.void : handleCommand(command, desktopHostId),
-    handleCommandLine: (line) => {
-      const decoded = decodeCommand(line);
-      return Option.isSome(decoded) ? handleCommand(decoded.value) : Effect.void;
-    },
     attach,
+    reserveTab,
+    releaseReservation,
     registerPopup,
     setPresentation: (input, senderId) => {
       const tab = [...tabs.values()].find((tab) => tab.runtimeTabId === input.runtimeTabId);
-      if (tab && (tab.popup || tab.debuggee.webContents.hostWebContents?.id !== senderId)) return;
+      if (tab && (tab.popup || liveHostWebContents(tab.debuggee.webContents)?.id !== senderId))
+        return;
       // Registration and relay attachment are asynchronous. Retain the slot
       // state so an attach cannot lose a presentation reported before it.
       if (input.presented) presentedSlots.set(input.runtimeTabId, senderId);
       else if (presentedSlots.get(input.runtimeTabId) === senderId)
         presentedSlots.delete(input.runtimeTabId);
+      if (input.rendering) renderingSlots.set(input.runtimeTabId, senderId);
+      else if (renderingSlots.get(input.runtimeTabId) === senderId)
+        renderingSlots.delete(input.runtimeTabId);
       if (!tab) return;
       updatePresentation(tab);
     },
     setMainWindow: (window) => {
       if (mainWindow === window) return;
       releaseMainWindow?.();
+      if (mainWindow !== null) {
+        closeAutomationLifetime(automationLifetime);
+        automationLifetime = makeAutomationLifetime();
+      }
       mainWindow = window;
+      const lifetime = automationLifetime;
       const changed = () => {
         for (const tab of tabs.values()) updatePresentation(tab);
       };
-      releaseMainWindow = observeWindow(window, changed);
+      const closed = () => closeAutomationLifetime(lifetime);
+      window.on("closed", closed);
+      const stopObserving = observeWindow(window, changed);
+      releaseMainWindow = () => {
+        stopObserving();
+        window.off("closed", closed);
+      };
+      if (window.isDestroyed()) closed();
       changed();
     },
     setPictureInPictureWindow: (runtimeTabId, window) => {

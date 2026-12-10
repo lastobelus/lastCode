@@ -2,6 +2,70 @@ import { Schema } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PreviewEvent, PreviewOpenInput } from "./preview.ts";
+import {
+  PreviewAutomationMcpOpenInput,
+  PreviewAutomationOpenInput,
+  PreviewAutomationHost,
+} from "./previewAutomation.ts";
+
+const decodeMcpOpenInput = Schema.decodeUnknownSync(PreviewAutomationMcpOpenInput);
+const decodeOpenInput = Schema.decodeUnknownSync(PreviewAutomationOpenInput);
+const decodeAutomationHost = Schema.decodeUnknownSync(PreviewAutomationHost);
+
+describe("PreviewAutomationOpenInput", () => {
+  it("accepts either an explicit profile ID or an exact name", () => {
+    expect(decodeOpenInput({ profileId: "work-id" })).toEqual({ profileId: "work-id" });
+    expect(decodeOpenInput({ profileName: "Work" })).toEqual({ profileName: "Work" });
+  });
+
+  it("rejects conflicting profile selectors and blank selectors", () => {
+    expect(() => decodeOpenInput({ profileId: "work-id", profileName: "Work" })).toThrow();
+    expect(() => decodeOpenInput({ profileName: " " })).toThrow();
+    expect(() => decodeOpenInput({ profileId: "" })).toThrow();
+  });
+
+  it.each([{ tabId: "existing" }, { reuseExistingTab: true }, { open: false }, { show: false }])(
+    "rejects user-facing opens that reuse or hide a tab: %j",
+    (options) => {
+      expect(() => decodeOpenInput({ purpose: "user", ...options })).toThrow();
+      expect(() => decodeMcpOpenInput({ purpose: "user", ...options })).toThrow();
+    },
+  );
+
+  it("accepts an own-thread published document target", () => {
+    expect(
+      decodeMcpOpenInput({ target: { kind: "published-document", path: "report.html" } }),
+    ).toEqual({
+      target: { kind: "published-document", path: "report.html" },
+    });
+  });
+
+  it("rejects ambiguous or desktop-hosted published document targets", () => {
+    const target = { kind: "published-document", path: "report.html" };
+    expect(() => decodeMcpOpenInput({ profileId: "work", profileName: "Work" })).toThrow();
+    expect(() => decodeMcpOpenInput({ tabId: "tab", reuseExistingTab: false })).toThrow();
+    expect(() => decodeMcpOpenInput({ target, url: "https://example.com" })).toThrow();
+    expect(() => decodeMcpOpenInput({ target, browserHost: "desktop" })).toThrow();
+    expect(() =>
+      decodeMcpOpenInput({ target: { kind: "published-document", path: " " } }),
+    ).toThrow();
+    expect(() =>
+      decodeMcpOpenInput({ target: { kind: "attachment", path: "report.html" } }),
+    ).toThrow();
+  });
+});
+
+describe("PreviewAutomationHost", () => {
+  it("advertises native profile operations directly", () => {
+    expect(
+      decodeAutomationHost({
+        clientId: "server-browser",
+        environmentId: "environment-1",
+        supportedOperations: ["profiles", "openWithProfile"],
+      }),
+    ).toMatchObject({ supportedOperations: ["profiles", "openWithProfile"] });
+  });
+});
 
 const decodePreviewEvent = Schema.decodeUnknownSync(PreviewEvent);
 const decodePreviewOpenInput = Schema.decodeUnknownSync(PreviewOpenInput);

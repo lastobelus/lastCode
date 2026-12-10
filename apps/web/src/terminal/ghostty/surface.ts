@@ -24,6 +24,15 @@ import { observeResize } from "../../lib/observeResize";
 import { msg, onCurrentMessagesChange } from "gt-react";
 import { m } from "../../i18n/messages";
 
+const HISTORY_KEYS = new Map<string, { jump: boolean; delta: (state: GhosttyScrollbar) => number }>(
+  [
+    ["Home", { jump: true, delta: (state) => -state.offset }],
+    ["End", { jump: true, delta: (state) => state.total - state.len - state.offset }],
+    ["PageUp", { jump: false, delta: (state) => -Math.max(1, state.len) }],
+    ["PageDown", { jump: false, delta: (state) => Math.max(1, state.len) }],
+  ],
+);
+
 const DEFAULT_TERMINAL_FONT_SIZE = 12;
 const MIN_TERMINAL_FONT_SIZE = 6;
 const MAX_TERMINAL_FONT_SIZE = 32;
@@ -734,14 +743,14 @@ export class GhosttyTerminalSurface {
 
     const scrollbar = document.createElement("div");
     scrollbar.className =
-      "group absolute top-1 right-px bottom-1 z-1 w-[var(--app-scrollbar-width)] cursor-default touch-none";
+      "group absolute top-1 right-[var(--app-scrollbar-margin)] bottom-1 z-1 w-[var(--app-scrollbar-width)] cursor-default touch-none";
     scrollbar.setAttribute("role", "scrollbar");
     scrollbar.setAttribute("aria-orientation", "vertical");
     scrollbar.tabIndex = 0;
     scrollbar.hidden = true;
     const scrollbarThumb = document.createElement("div");
     scrollbarThumb.className =
-      "absolute inset-x-px top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
+      "absolute inset-x-[var(--app-scrollbar-thumb-inset)] top-0 rounded-[3px] bg-[var(--app-scrollbar-thumb)] transition-[background-color] duration-[120ms] ease-[ease-out] group-hover:bg-[var(--app-scrollbar-thumb-hover)] group-focus-visible:bg-[var(--app-scrollbar-thumb-hover)]";
     scrollbar.append(scrollbarThumb);
     const updateAccessibleNames = () => {
       input.setAttribute("aria-label", m(msg("Terminal input")));
@@ -1159,110 +1168,7 @@ export class GhosttyTerminalSurface {
     if (isTerminalCompositionKey(event, this.composing)) {
       return;
     }
-    const mac = isMacPlatform(navigator.platform);
-    const primaryModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    const selectAllShortcut =
-      resolveEventKeys(event).has("a") &&
-      primaryModifier &&
-      !event.altKey &&
-      (mac ? !event.shiftKey : event.shiftKey);
-    if (selectAllShortcut) {
-      event.preventDefault();
-      event.stopPropagation();
-      this.selectAll();
-      return;
-    }
-    const pageHistory =
-      event.shiftKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      (event.key === "PageUp" || event.key === "PageDown");
-    const jumpHistory =
-      event.shiftKey &&
-      !event.altKey &&
-      primaryModifier &&
-      (event.key === "Home" || event.key === "End");
-    if ((pageHistory || jumpHistory) && !this.core.isAlternateScreen()) {
-      const state = this.readScrollbarState();
-      if (state !== null) {
-        event.preventDefault();
-        event.stopPropagation();
-        const delta =
-          event.key === "Home"
-            ? -state.offset
-            : event.key === "End"
-              ? state.total - state.len - state.offset
-              : Math.max(1, state.len) * (event.key === "PageUp" ? -1 : 1);
-        this.scrollViewport(delta);
-        return;
-      }
-    }
-    if (isTerminalCopyShortcut(event) && this.hasSelection()) {
-      // WebKit can omit copy without DOM selection. Ctrl+Shift+C and Ctrl+Insert need synthesized copy events.
-      const selection = this.getSelection();
-      this.primeCopy(selection);
-      if (event.shiftKey || event.key.toLowerCase() === "insert") {
-        event.preventDefault();
-        document.execCommand("copy");
-      } else {
-        // Clear after plain non-mac Ctrl+C so the next press sends SIGINT.
-        this.clearSelectionAfterCopy = !event.shiftKey && !isMacPlatform(navigator.platform);
-        const clipboard = navigator.clipboard;
-        if (typeof clipboard?.writeText === "function") {
-          // Defer fallback writes until native copy can claim the token; browsers may omit copy events.
-          const token = ++this.copyShortcutToken;
-          void Promise.resolve().then(() => {
-            if (this.disposed || this.copyShortcutToken !== token) return;
-            void clipboard.writeText(selection).then(
-              () => {
-                if (this.disposed || this.copyShortcutToken !== token) return;
-                if (this.clearSelectionAfterCopy) {
-                  this.clearSelectionAfterCopy = false;
-                  this.clearSelection();
-                }
-              },
-              () => {
-                if (this.copyShortcutToken === token) {
-                  this.clearSelectionAfterCopy = false;
-                }
-              },
-            );
-          });
-        }
-      }
-      return;
-    }
-    const copyChord =
-      primaryModifier &&
-      !event.altKey &&
-      (mac ? !event.shiftKey : event.shiftKey || event.key.toLowerCase() === "insert");
-    if (copyChord && isTerminalCopyShortcut(event)) {
-      event.preventDefault();
-      event.stopPropagation();
-      return;
-    }
-    if (isTerminalPasteShortcut(event)) {
-      const gesture = { code: event.code, readText: "" };
-      this.pasteShortcutGesture = gesture;
-      const clipboard = navigator.clipboard;
-      if (typeof clipboard?.readText === "function") {
-        // Keep native paste available if the read is denied. The token drops
-        // a late read; the gesture drops a native duplicate when the read wins.
-        const token = ++this.pasteShortcutToken;
-        void clipboard.readText().then(
-          (text) => {
-            if (this.disposed || this.pasteShortcutToken !== token) return;
-            this.pasteShortcutToken += 1;
-            if (text.length === 0) return;
-            if (this.pasteShortcutGesture === gesture) gesture.readText = text;
-            this.options.onData(this.core.encodePaste(text));
-          },
-          () => {},
-        );
-      }
-      return;
-    }
+    if (this.handleShortcut(event)) return;
     this.clearPrimedCopy();
     const data = this.core.encodeKey(event);
     if (data.length === 0) return;
@@ -1271,6 +1177,101 @@ export class GhosttyTerminalSurface {
     event.stopPropagation();
     this.options.onData(data);
   };
+
+  private handleShortcut(event: KeyboardEvent): boolean {
+    const mac = isMacPlatform(navigator.platform);
+    const primaryModifier = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    const primaryChord = primaryModifier && !event.altKey;
+    const selectionChord = primaryChord && event.shiftKey === !mac;
+    if (selectionChord && resolveEventKeys(event).has("a")) {
+      event.preventDefault();
+      event.stopPropagation();
+      this.selectAll();
+      return true;
+    }
+    if (this.handleHistoryKey(event, primaryModifier)) return true;
+    if (isTerminalCopyShortcut(event)) {
+      if (this.hasSelection()) {
+        this.copySelectionForKey(event, mac);
+        return true;
+      }
+      const insertChord = !mac && primaryChord && event.key.toLowerCase() === "insert";
+      if (selectionChord || insertChord) {
+        event.preventDefault();
+        event.stopPropagation();
+        return true;
+      }
+    }
+    if (!isTerminalPasteShortcut(event)) return false;
+    this.startPasteGesture(event);
+    return true;
+  }
+
+  private handleHistoryKey(event: KeyboardEvent, primaryModifier: boolean): boolean {
+    if (!event.shiftKey || event.altKey) return false;
+    const scroll = HISTORY_KEYS.get(event.key);
+    if (!scroll) return false;
+    const matches = scroll.jump ? primaryModifier : !event.ctrlKey && !event.metaKey;
+    if (!matches || this.core.isAlternateScreen()) return false;
+    const state = this.readScrollbarState();
+    if (!state) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    this.scrollViewport(scroll.delta(state));
+    return true;
+  }
+
+  private copySelectionForKey(event: KeyboardEvent, mac: boolean): void {
+    const selection = this.getSelection();
+    this.primeCopy(selection);
+    if (event.shiftKey || event.key.toLowerCase() === "insert") {
+      event.preventDefault();
+      document.execCommand("copy");
+      return;
+    }
+    this.clearSelectionAfterCopy = !mac;
+    const clipboard = navigator.clipboard;
+    if (typeof clipboard?.writeText !== "function") return;
+    const token = ++this.copyShortcutToken;
+    // Let the native copy event claim the token before falling back to an async write.
+    void Promise.resolve().then(() => this.writeCopyFallback(clipboard, selection, token));
+  }
+
+  private writeCopyFallback(clipboard: Clipboard, selection: string, token: number): void {
+    if (this.disposed || this.copyShortcutToken !== token) return;
+    void clipboard.writeText(selection).then(
+      () => {
+        if (this.disposed || this.copyShortcutToken !== token || !this.clearSelectionAfterCopy)
+          return;
+        this.clearSelectionAfterCopy = false;
+        this.clearSelection();
+      },
+      () => {
+        if (this.copyShortcutToken === token) this.clearSelectionAfterCopy = false;
+      },
+    );
+  }
+
+  private startPasteGesture(event: KeyboardEvent): void {
+    const gesture = { code: event.code, readText: "" };
+    this.pasteShortcutGesture = gesture;
+    const clipboard = navigator.clipboard;
+    if (typeof clipboard?.readText === "function") {
+      // Keep native paste available if the read is denied. The token drops
+      // a late read; the gesture drops a native duplicate when the read wins.
+      const token = ++this.pasteShortcutToken;
+      void clipboard.readText().then(
+        (text) => {
+          if (this.disposed || this.pasteShortcutToken !== token) return;
+          this.pasteShortcutToken += 1;
+          if (text.length === 0) return;
+          if (this.pasteShortcutGesture === gesture) gesture.readText = text;
+          this.options.onData(this.core.encodePaste(text));
+        },
+        () => {},
+      );
+    }
+  }
 
   private readonly onKeyUp = (event: KeyboardEvent) => {
     // macOS can omit V keyup while Command is held.

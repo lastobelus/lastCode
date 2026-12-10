@@ -695,8 +695,9 @@
   "aee4f63ebd0a7bc5": "无法将该会话标为已搞定。",
   "57e709214d46e57b": "无法恢复该会话。",
   "e45dcf348dd8213e": "此连接无法修改会话。",
+  "2e8abb07bdf07485": ["Archive \"", ["title"], "\"?"],
   "00fd39155f15d018": "此环境的服务器尚不支持“搞定”。请更新服务器后再使用。",
-  "1bc98082547bea7b": "此会话正在工作。请先中断它，然后重试。",
+  "1bc98082547bea7b": "此会话正在运行。请先中断它，然后重试。",
   "62665fcc9d0035d5": "无法撤销取消置顶",
   "462b43405ff77a6b": "无法撤销“搞定”",
   "d1d4186f433d5161": "无法恢复稍后处理状态",
@@ -2655,6 +2656,8 @@
   "537b13fd9a0e132a": "用量限制重置后自动继续会话。你可以在每个会话中取消自动继续。",
   "f969738f6417c716": "推迟到用量限制重置后处理",
   "a2311e0445c5d648": "将会话推迟到用量限制重置后处理。开启自动继续后，智能体会在重置后接着工作。",
+  "31228985da064155": "假定使用速率",
+  "2a5e05dfe0c2ebc0": "代理检查配额时，假定每个时间窗口的使用速率最高可达到均匀速率的这一倍数。数值越大，越早向提供商查询。",
   "c3f360650bc87130": "自动标为已搞定",
   "b30df6c651944a20": "合并后自动将会话标为已搞定",
   "2cbe9321e5d8acd4": "自动将不活跃的会话标为已搞定",
@@ -3791,6 +3794,8 @@
   "38a1344129f36659": "7 天",
   "ae0871f26313fba4": "30 天",
   "39c50a06a75ce971": "90 天",
+  "5261e23d30fab800": "刷新限额",
+  "530bd619b6afeced": "刷新外部来源",
   "59e2cb8caa77614c": ["在共享同一转录目录的环境之间只计一次：", ["sources"]],
   "4b827ffba959c157": "正在扫描提供方对话记录…",
   "7c77c69eb7aa0d05": "连接一个环境即可查看用量。",
@@ -4189,7 +4194,6 @@
   "2a91e070e09c10f2": "提交、分支、仓库",
   "0bd50ddaa62021e1": "提交、文件、分支",
   "ee478f4526b4ca8f": "会话",
-  "e059497cb4d3306a": [["machine"], " 上的会话"],
   "921d084f1108785b": "机器",
   "c3190af064a382a4": "已被用户停止",
   "0d152217ba893473": "已被提供方停止",
@@ -5739,6 +5743,86 @@
       }
     ]
   ],
+  "49f0f2b06f3fea4d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Checked environment pause status ", ["count"], " time"],
+        "other": ["Checked environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "9896bccee8f3ea31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to check environment pause status ", ["count"], " time"],
+        "other": ["Tried to check environment pause status ", ["count"], " times"]
+      }
+    ]
+  ],
+  "43e8e05dcdd58efa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment pause ", ["count"], " time"],
+        "other": ["Requested environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "6942ee45472c0834": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment pause ", ["count"], " time"],
+        "other": ["Tried to request environment pause ", ["count"], " times"]
+      }
+    ]
+  ],
+  "80e0ea1d4a822783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retried environment pause deliveries ", ["count"], " time"],
+        "other": ["Retried environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7387b61e480e2bf6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to retry environment pause deliveries ", ["count"], " time"],
+        "other": ["Tried to retry environment pause deliveries ", ["count"], " times"]
+      }
+    ]
+  ],
+  "47a9e01ec84607e0": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested environment resume ", ["count"], " time"],
+        "other": ["Requested environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
+  "7e780f9a028e29fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request environment resume ", ["count"], " time"],
+        "other": ["Tried to request environment resume ", ["count"], " times"]
+      }
+    ]
+  ],
   "26cb6119cdefb0ca": [
     [
       "count",
@@ -5940,6 +6024,66 @@
       "plural",
       {
         "other": ["已请求创建会话 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "ec4d4b028b174b49": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Inspected thread archive choices ", ["count"], " time"],
+        "other": ["Inspected thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "793096ef1ef3c300": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to inspect thread archive choices ", ["count"], " time"],
+        "other": ["Tried to inspect thread archive choices ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d3218a42ad6c964a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Opened repair conversations ", ["count"], " time"],
+        "other": ["Opened repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5070bebf719b37d3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to open repair conversations ", ["count"], " time"],
+        "other": ["Tried to open repair conversations ", ["count"], " times"]
+      }
+    ]
+  ],
+  "f2c13ecb42ab8783": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Requested recovery of ", ["count"], " thread"],
+        "other": ["Requested recovery of ", ["count"], " threads"]
+      }
+    ]
+  ],
+  "01638c456aad3a31": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to request recovery of ", ["count"], " thread"],
+        "other": ["Tried to request recovery of ", ["count"], " threads"]
       }
     ]
   ],
@@ -6455,6 +6599,9 @@
   "b069ded57ef01684": "审阅新手引导文案",
   "01f591cca48d38b4": "将编辑器升级到新 API",
   "10205cfa484b5416": "找出在分屏视图中调整窗口大小时侧边栏跳动的原因",
+  "5e4ba6ce03a0548c": "Group",
+  "8dcf6f51fc72a27a": "Delegated from",
+  "ae995bf13359c919": "Fork",
   "df4fdf30955a7955": "正在缓存过期前压缩…",
   "01072a167f10eb08": "正在压缩…",
   "cd7b04b6cf312a8e": "已在缓存过期前自动压缩",
@@ -6528,7 +6675,10 @@
   "c987a6d0235cc6c4": "此设备无法访问 T3 Connect",
   "8f820ec6dbabefd2": ["此设备无法访问 ", ["host"], " 的隧道"],
   "5ec39810fe974f5c": ["T3 Connect 无法访问 ", ["host"], " 的隧道"],
-  "51ae508ed80acee6": [["host"], " 上的 T3 Code 未接受此设备"],
+  "31aa5b06706e0244": [["host"], " is reachable, but didn't accept this device's sign-in"],
+  "26ceed7d1bd70d9c": [["host"], " is reachable, but didn't accept this device's saved pairing"],
+  "f7f77c94194775f1": [["host"], " is reachable, but didn't accept this device's saved access"],
+  "81625aa206ba5489": [["host"], " is reachable, but this device's access doesn't allow this"],
   "0bdc021cb93821d7": [["host"], " 上的 T3 Code 没有响应"],
   "bb54c41bcdcd711b": [
     "请在 ",
@@ -6574,15 +6724,25 @@
   "886730f4461ac81a": "此设备上的 VPN、防火墙或广告拦截器可能会阻止 T3 Connect 连接。",
   "78e71c35396e1200": "此设备上的 VPN、防火墙或 DNS 过滤器可能会阻止隧道连接。",
   "1a91e028fcc66d25": "请尝试其他网络，或添加 Tailscale 地址等直连线路。",
-  "a13e24621d73dee1": [
-    "此设备在 ",
-    ["host"],
-    " 上的登录已过期或被撤销。请使用 ",
-    ["host"],
-    " 提供的新配对链接重新配对。"
-  ],
   "af6e26f55b8534f4": ["请确认 ", ["host"], " 上的 T3 Code 正在运行。"],
   "908211dc25baaa25": "请重试。如果仍然失败，请复制诊断信息。",
+  "ea44467126e0f6e7": ["Pair this device with ", ["host"], " again."],
+  "79d6b053b72020f8": [
+    "Get a new pairing code from Settings > Sharing & access on ",
+    ["host"],
+    ", then choose Add environment here and enter the same address."
+  ],
+  "fc4579b053b40bf0": ["Your projects and threads on ", ["host"], " are unaffected."],
+  "d18f756efc698a7b": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access. If it needs more, pair again with a new pairing code."
+  ],
+  "88284c7064c70d24": [
+    "On ",
+    ["host"],
+    ", open Settings > Sharing & access and check this device's access."
+  ],
   "febd60fc49e52e52": [["host"], " 的隧道"],
   "77cf0dd437e97fc8": [["host"], " 上的 T3 Code"],
   "19525502f7f9d83d": "原因",
@@ -6683,6 +6843,7 @@
   "a9406cb603a18154": "附加的图片",
   "d18a37db2d462005": ["文件：", ["name"]],
   "9de35f14a75f98a8": "你在操作",
+  "d822b514de5360f4": "Taking control…",
   "643c9b87c32198a6": "智能体在操作",
   "d7e20b83b8345d80": "其他查看者在操作",
   "19dd7c79d1e9f4bd": "仅查看",
@@ -7037,6 +7198,37 @@
       }
     ]
   ],
+  "4dd093a7f993eb8f": "关联机器归档状态",
+  "7fecd7c77c5bf734": "此会话没有需要检查的关联机器",
+  "29a7db6b2fe1459b": "Retry archive",
+  "d2f7ebad236077a5": "重试恢复",
+  "356710416286ff44": "同时归档你写过的会话及其子会话",
+  "d83b5f3a9fe1d145": "如果某台关联机器尚未处理完毕，请前往已归档会话 → 关联机器归档状态查看或重试。",
+  "d99136a4ca38b013": "访问被拒绝",
+  "ef47c63b0e3dfad6": "请更新此设备以查看其会话",
+  "999ed2d945af36a0": "已取消关联",
+  "8334b6f35fa0ba28": "链接现已指向另一台机器",
+  "81ace0ac2d60443f": "归档选项已更改",
+  "2e64cc90d4775007": "待处理",
+  "ef9d8dfb2af74ca5": "已阻止",
+  "75a6bdec5d1f4eb2": "需要审核",
+  "512c0fd8ae5f4b68": "已归档",
+  "e77628b16b240545": "已恢复",
+  "5a880d5a7ba95979": "跳过压缩并发送",
+  "d66108db9bc55611": "将命令移到队首",
+  "c42b42d5e30a0e5b": "应用目标（可能停止本轮）",
+  "4fef0e5207bd5a12": "请求在启动后发送",
+  "5e0e283de648f186": "当前轮次等待输入",
+  "1d71de619ed453a1": "正在准备工作树",
+  "5fa69daed7481765": "当前轮次正在启动",
+  "2e0aa10d69c720d1": "当前轮次正在运行",
+  "4e02f974ba9ee999": "提供商不支持介入当前轮次",
+  "0b796045ebca55cf": "当前轮次即将结束",
+  "f9bd4a69092f25b6": "队列已暂停",
+  "26690e6582440adc": "等待启动",
+  "fd117ab71018b980": "刚刚加入队列",
+  "df7fdfaf0c99e003": ["已排队 ", ["duration"]],
+  "5af7323b1455e9c8": "已请求投递",
   "a338ec1b5745c745": [["count"], " 秒"],
   "416268289fa2ef0f": [["count"], " 分钟"],
   "87bf9917a9349f91": [["hours"], " 小时 ", ["minutes"], " 分钟"],
@@ -7066,11 +7258,9 @@
   "94e485621988ab44": ["路径：", ["path"]],
   "ff56417bdb195448": ["环境：", ["environment"]],
   "d4c2ae84e841347e": ["将移除 ", ["count"], " 个已分组的项目条目。"],
-  "883dcb0264d65bf1": "这些会话及所有已归档会话将从 T3 Code 中删除。提供方自身保存的对话记录会保留。",
-  "f8991a490732b907": "所有已归档会话将从 T3 Code 中删除。提供方自身保存的对话记录会保留。",
+  "03ad592f4a54cbc5": "This deletes all threads in the selected project entries, including archived threads, forks, independent threads, and subagents. This cannot be undone. Provider sessions are kept.",
   "bebcd316dae945d9": "仅移除项目条目，磁盘上的文件会保留。",
   "35dbd4fa0d95b57e": "此项目组中的其他条目不受影响。",
-  "0e54bead1984a4c7": "此操作无法撤销。",
   "fc2ffe5f298d89fa": "此环境的登录状态已失效（invalid_credential）。请刷新页面，或退出并重新打开 T3 Code。",
   "f35ed412353e4761": "环境未响应 PR 请求。",
   "fbd8f6c6e68baa18": "环境已被移除。",
@@ -7182,6 +7372,65 @@
   "775c4a4f12684201": "需要你的输入",
   "7648cd8201317d85": "失败",
   "cfc3f175863ddf0f": "已停止",
+  "f4cf6889cd6d40ae": "Update this environment's server before archiving thread families safely.",
+  "1eb02a90e51ae7a0": "这些临时项目及其会话记录将被删除。文件夹和文件会保留在磁盘上。取消归档无法恢复它们。",
+  "5ecf4ad2b003c0c6": "保持打开",
+  "d26a3bdf1c38294d": "Unread",
+  "12771b3d680392e2": "Persistent",
+  "a66701a4ae656ab2": "你在此会话中发过消息",
+  "60fa97302816cca5": [
+    ["title"],
+    " is persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "609fffec734a0183": "This thread is persistent and can't be archived. Remove persistent protection, then try again.",
+  "5ac1684afb57d092": [
+    ["count"],
+    " threads are persistent and can't be archived. Remove persistent protection, then try again."
+  ],
+  "2df5c9391f34baf9": "标记为归档的会话将被归档。仍在运行的会话会停止，其待批准请求和排队消息将被取消。",
+  "97a5392d70fabf0e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [
+          ["count"],
+          " thread is still working. Archiving stops it, cancels pending approvals and queued messages, and archives the whole family."
+        ],
+        "other": [
+          ["count"],
+          " threads are still working. Archiving stops them, cancels pending approvals and queued messages, and archives the whole family."
+        ]
+      }
+    ]
+  ],
+  "1e87100b2b644288": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread has replies you haven't read."],
+        "other": [["count"], " threads have replies you haven't read."]
+      }
+    ],
+    " Archiving closes the whole family. Replies stay in archived history."
+  ],
+  "4bb73d02945243ef": "Unread replies stay in archived history.",
+  "a378c726cfa704d8": "关联设备上的会话会保持打开。",
+  "ca5ea696ebe93aae": "Unarchiving reopens history. Stopped work won't restart.",
+  "051e8d7d18b5d2e7": "Stop active threads & archive",
+  "41fe586f38b42fd8": "归档会话",
+  "4fc7b8c643767b43": "Archive unread threads",
+  "85db6c2f67c430d1": "Archiving…",
+  "03c34c5f9ccdf2ba": "Stopping provider work before archiving this thread family.",
+  "a7f55ae92584ae6b": "Archive failed",
+  "9b4cefdd61305629": [
+    ["errorPrefix"],
+    "Conversations remain visible; some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are."
+  ],
+  "7a11c662eb3cbd9d": "此设备没有需要查看的内容",
+  "948667193768ba7f": "This agent is busy right now. Open its conversation, or stop active threads and archive.",
+  "059c7d2c81b070d1": "This agent can't be asked about this work. Review the listed threads, or stop active threads and archive.",
   "914c456caa0095e0": ["正在加载 ", ["provider"], " 插件"],
   "51922e4821d3a5fd": ["正在启动 ", ["provider"], " MCP 服务器"],
   "c357fbf49a743a2a": ["正在加载 ", ["provider"], " 钩子"],
@@ -7272,6 +7521,21 @@
   "9d8419ae066f8832": "重新排序",
   "912fa18b4e5bb780": "恢复会话",
   "1fd83569bffef27c": "现在处理",
+  "ca8cdc43965f7cf5": "Still waiting",
+  "0c2929c8027270be": "Check now",
+  "764833eac742f23b": "Run stopped responding",
+  "f1df46fcacf640fe": "Recover",
+  "4078cc4008441519": "Recovering run",
+  "7af75ffaf5f39287": "Recovering…",
+  "eeb4e04df711f42b": "Run recovered",
+  "71a36efea6059872": "Open the repair conversation to see its progress.",
+  "e4abed2a8ba6637e": "Open a repair conversation to continue investigating this run.",
+  "61d9c0ec865710cc": "Open a new repair conversation using this project’s default provider and model.",
+  "7aed9d37aabb7fd0": "Couldn't recover this run",
+  "aa9cf48190a78ad2": "View repair thread",
+  "945fdabb35553fcd": "Open repair thread",
+  "da3fd814b5664648": "Needs repair",
+  "cf246d5297ffb6fd": "Not responding",
   "ffb70d35dc17a8fa": "选择仓库",
   "3b547051bce84063": "无仓库",
   "89a13c7190850571": "所有仓库",
@@ -7490,6 +7754,8 @@
   "83d4b58f3b272668": "语音录制最长五分钟。",
   "e5dd1bc7e06d05c5": "无法发送麦克风音频。",
   "2aa7bc5b038bc9b2": "无法完成实时转写。",
+  "349269a196f4f10e": ["Codex 请求受限（", ["progress"], "）· 重试等待 ", ["duration"]],
+  "2df72e1a2d7b1fdc": "Codex 的模型提供商正在限制请求频率（HTTP 429）。",
   "35bce3e0c031e2f9": "上下文压缩失败",
   "e6f8df86f9a695b1": "上下文压缩已停止",
   "652d49a870f94e28": ["上下文已压缩：", ["before"], " → ", ["after"], " token"],
@@ -9533,6 +9799,11 @@
   "41368b7c175d0079": "打开或分享附件",
   "ccf2eaa2a0d8c2af": "附件不可用。请重新连接后重试。",
   "d0014927278c92ef": "源码",
+  "15594e98b4702a92": "Check read permission for the source and selected machines, or remove this reference.",
+  "436542c071f8beb6": "Check the connections to the source and selected machines to read this reference.",
+  "905723a230e95d44": "Check for server updates on the source and selected machines to read this reference.",
+  "5a1a1f1bb8a643a2": "This thread was not found in its source environment. Its saved title is shown.",
+  "ef63d8d7e4f61adf": "Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.",
   "88e62b27bfc8fb32": "草稿",
   "63e273eb1ff6ddca": "页面",
   "c9891dc3d7c338f5": "URL",
@@ -9544,6 +9815,8 @@
   "b75ae5933cbf7748": "样式",
   "2b4bba10fa47d233": "路径",
   "f9c26ab7f31b864b": "会话",
+  "f966c20ff2e9ff3a": "Source",
+  "e796c428f6934b8b": "Availability",
   "9387a8d2fa579d7d": "机器",
   "4430660a0919afca": "技能",
   "0b63f56d3b1ca80b": "这个技能没有描述。",
@@ -9734,6 +10007,10 @@
   "ee22957b5fbb641a": "此连接无法搜索主机文件。",
   "7ecfc36e54bf413d": "该消息已开始处理。你的编辑已放回输入框。",
   "0bb45e49433354bd": "该消息已开始处理，因此编辑已被丢弃。",
+  "9fd11a45bfe51f12": "Stopping all previews and processes…",
+  "e1f6ed4e2f930189": "All previews and processes stopped",
+  "847f42590c95b622": "Could not confirm previews and processes stopped",
+  "7c02129844ddc56a": [["count"], " stopping"],
   "463fcb12d9b63828": "无法应用所选模型",
   "7e29ccd5cb6fa639": ["此模型选择未保存。", ["detail"]],
   "9d0c24b338fe5036": [
@@ -9951,6 +10228,22 @@
   ],
   "d11234c744676a1e": ["显示 ", ["label"]],
   "7a1900b7ac10f58e": ["打开 ", ["label"]],
+  "ff492a8b7bef5c9f": "its machine",
+  "c487703f49108958": [
+    "Attached thread unavailable. Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "31dec52c55b34010": [
+    "Attached thread unavailable. Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "e983e87b319623de": [
+    "Attached thread unavailable. Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
+  ],
   "7c2deafa0f649acf": [
     "恢复此消息前，请先从草稿中移除附件。每条消息最多可包含 ",
     ["max"],
@@ -9987,6 +10280,21 @@
         "other": ["有 ", ["count"], " 个评论附件未添加。每条消息最多可包含 ", ["max"], " 个附件。"]
       }
     ]
+  ],
+  "c666fa6c1e750977": [
+    "Check that you have read access to ",
+    ["owner"],
+    " and to the machine you're sending to. The reference is still in your draft."
+  ],
+  "bbc6cf36755809b9": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to. The reference is still in your draft."
+  ],
+  "01445ca96aa800c0": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending. The reference is still in your draft."
   ],
   "ee73f305272c8fa9": "无法保存排队消息",
   "023ea5007bca3f66": "请等待草稿更改完成后再保存。",
@@ -10045,8 +10353,12 @@
   "6a23e2b2e563f467": "智能体提醒",
   "8483b7ab8af1d10a": "已归档会话选项",
   "28c0be74dd5fad3b": "刷新已归档的会话",
+  "2ed420c2d4519556": ["Restore ", ["title"], " and its archived thread family"],
+  "51be0c46cbfc88ed": "Restore family",
   "ef5fd3138f95f318": "无法加载全部归档",
   "26a8e439cedbce61": "正在加载归档...",
+  "487572ed0f8e7a6c": "Review",
+  "dcc89ec4135da5fd": "会话组已更改。请重新查看归档确认。",
   "b95d1b796e53bf8f": "关闭浏览器",
   "08155183d8929aa3": "后退",
   "31e04598b19a2d2d": "地址",
@@ -10280,6 +10592,7 @@
   "d7b9e42894b5f221": "正在准备图片预览...",
   "1ab7e046a358fe79": "环境",
   "8ee720af9d54a762": "预览不可用",
+  "e84dc5292fbdadf7": "The preview could not be restored. Tap the link to retry.",
   "39b2599ab56ad7c3": "此文件可能不存在、不受支持，或在此环境上不可用。",
   "0db4c2630cd8e7d9": "正在准备预览...",
   "4999654db9f660b2": "返回文档",
@@ -10333,10 +10646,27 @@
   "f046283284b14165": "打开环境设置",
   "c690eb4cecfe1ee0": "显示所有环境的会话",
   "95777969dc4e701b": "显示所有项目的会话",
+  "48d819eee122a20e": "Server update required",
+  "785b9bf07dac760a": "The archive owner is no longer available. Refresh the thread list before retrying.",
+  "1b38a951c3fdb028": "This thread is persistent. Remove its persistent protection before archiving it.",
+  "d20a11b52a5dd921": "Back",
+  "57a3fc414db4922a": "Review agent",
+  "c11f30de6787dae8": "Ask the agent",
+  "414264a09319b5b3": "The question could not be sent. Try again.",
+  "32ee2d4c0c7933ca": "Review before archiving",
+  "942d37aab93a9c3c": "Review family",
+  "aa503a2e88e7bebd": "Review agent work",
+  "45403e0b093408a9": "Next agent",
+  "76a79fdd08201548": "Close",
   "c9490daa2b447b64": "丢弃草稿？",
   "002002033d8524aa": ["“", ["title"], "”将被移除。"],
   "1abf6226cbbaa6cb": "放弃",
   "12a912f709be37d3": "无法移除待发送的任务。",
+  "d048b0d28776c264": [
+    "“",
+    ["title"],
+    "” and any of its subagents, including archived ones, will be deleted; other forks and independent threads are kept. This cannot be undone."
+  ],
   "6a66deb361123960": "正在发布评论",
   "75a44bdd14d5f8f2": "评论",
   "77a81425efc4d055": "评论可见范围",
@@ -10890,6 +11220,9 @@
   "e53efea34895f488": "更新已就绪",
   "e0f68c2e11d6a0a1": "正在重启…",
   "18040c4f55f3b533": "版本",
+  "b694104ea13ec147": "Project icons",
+  "e65550d232b06eb0": "Rounded project icons",
+  "68a7d36ec7e4b9cd": "Round favicon corners instead of preserving each icon's original shape.",
   "89607fc089432360": ["清除 ", ["environment"], " 的缓存？"],
   "439396cf73bd66d6": "这会移除此环境的离线会话、服务器元数据和缓存的分支。已保存的连接和凭据保持不变。",
   "8c213eeb0e2cd68e": "清除缓存",
@@ -11069,10 +11402,59 @@
       "v": "v"
     }
   ],
+  "94263a5633bbe4cf": "Custom",
+  "cb202db1d23c43ae": "Use each environment's automatic cleanup rules.",
+  "f05020f0ca11f238": "Off",
+  "527e9e5118c78ef7": "Disable all automatic worktree and dependency cleanup for this project.",
+  "698c4b66b25c90e8": "Use this project's automatic cleanup rules.",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
+  "ad35914203cbbcf8": "Automatic worktree cleanup",
+  "0033447e646087ce": "Worktree dependencies",
+  "bb23133af9f75962": "1 to 3650 days",
   "3df28e6504fad0c4": "使用上方的筛选选择一个已连接的环境。",
+  "6b5c95d1f04eefbe": "Environment pause is not supported by the selected environments.",
+  "27763bbf63ea526a": "Pause to go offline",
+  "045d29bd1deddf9c": "Show environment pause button",
+  "5f147cb22690653f": "Show pause and resume controls on this environment's Connections card.",
+  "8ee83c144379a3eb": [
+    "Applies to ",
+    ["environments"],
+    ". This setting applies to the whole environment."
+  ],
+  "fb103ba375700ac7": "This connection does not have permission to change settings on every selected environment.",
+  "7c785ec68fc205f5": "Saving…",
   "5debd2174f396089": "所选项目工作副本使用的值不同",
   "2e07ac73a545eb58": "所选环境使用的值不同",
+  "f6349c7bc12ef520": [
+    "Select ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to change this project's dependency cleanup."
+  ],
+  "02fce5a5056b500a": "Update the selected environments to configure project worktree and dependency cleanup.",
+  "4e84af440058cc36": [
+    "Choose updated ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " or ",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " environments to use dependency cleanup."
+  ],
+  "ad8ab6077a1d2586": [
+    "Update older servers to configure ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
   "3c65f5fcf5915911": "各不相同",
   "373a91e6afc23b7b": [
     "部分设置由 ",
@@ -11121,6 +11503,8 @@
   "1c86fec6cd534e04": ["将 ", ["item"], " 后移"],
   "7a9aecbb0df4bf6b": ["将", ["item"], "移到", ["line"]],
   "2c1b72057929c0eb": ["移除", ["item"]],
+  "1da5390b7fc0b145": "减少",
+  "fb81ab8ccef840ae": "增加",
   "c8c52fccfab3ed12": "不活跃天数",
   "bd1801b4c1402c9f": "自动搞定默认值不一致",
   "a39859173ceced06": "将正在执行和监控的会话收起到“工作中”分组。需要你处理时，它们会回到列表顶部。开启后，活跃会话按时间排序，且无法移动。",
@@ -11257,6 +11641,8 @@
   ],
   "43c5fbd02c6f330a": "收起",
   "918cd5477d0c0e9b": "显示完整消息",
+  "8952c7b5414527c2": "Add to message",
+  "203a1db0f6e55a8e": "Common Prompts",
   "4be158f9c86c2b99": "没有匹配的提及。",
   "9202658afc17a39b": "未找到技能。",
   "4381c94345c4140e": "没有匹配的命令。",
@@ -11283,6 +11669,50 @@
   ],
   "cd33167e7c49cac0": "此操作需要已保存的会话。",
   "bd011a70a5d3a000": "无法拉取",
+  "ddd34bf2e7c3e4f2": ["Resume ", ["environment"]],
+  "9097ff73884fd961": ["Pause ", ["environment"]],
+  "4199451a0f652495": "Reconnect to check whether all work is quiet.",
+  "7c7b341d7d13cd99": "Could not check the environment. Reconnect or try again.",
+  "3d1269852c3ba0d1": "Checking the environment…",
+  "664a291a6ff05ded": "Resuming paused threads",
+  "cd754ae24ec253b7": [
+    "Sending “",
+    ["resume"],
+    "” to the threads that received Pause. Automatic thread wake-ups are back on."
+  ],
+  "391a560ceadf91fa": "Waiting for environment work to finish",
+  "fc0cc18dc51e4c25": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " active thread"],
+        "other": [["count"], " active threads"]
+      }
+    ],
+    " remaining"
+  ],
+  "8327e8234ec51e5f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread"],
+        "other": [["count"], " threads"]
+      }
+    ],
+    " in this pause. You can resume at any time; only threads that got the pause message receive “",
+    ["resume"],
+    "”."
+  ],
+  "627d4f73a016d239": "Message not delivered.",
+  "fde3b1b75b543ad3": "Close",
+  "651d2bae4b357bd2": "Retry pause",
+  "f5acd748fe4a876e": "Pause remaining threads",
+  "a48c9db9a533068d": "Resume",
+  "99d408235cb29c77": "Not paused.",
+  "78061839e2d45797": "All work is quiet. Ready to go offline.",
+  "3fb7792cdaf56507": "Automatic thread wake-ups are held until you resume.",
   "4e0710d19dfc2e7e": "将这份报告发送给 T3 团队？",
   "bddfc683c21e1362": "只有这些内容会从你的机器发送出去。轻点“发送”前，不会发送任何内容。",
   "bf19826f81484328": "包含对话",
@@ -11294,6 +11724,10 @@
   "8ecb601325fea12b": ["打开 ", ["title"]],
   "d9209e3f3cade31a": ["重新加载 ", ["title"]],
   "12f0890f800baa7a": "页面不可用",
+  "c057295727f318ca": [["action"], "，队列中的第 ", ["number"], " 条消息"],
+  "fc96d553515f4515": "跳转到最后一条用户消息",
+  "607cd9cb391252b3": "在可见区域上方",
+  "7dfbc7644edbdfe2": "在可见区域下方",
   "481373fbd4042755": "只有在这里拥有访问管理权限的连接才能处理此请求。",
   "a5df4321e1820773": "之后，此处的智能体可以在那里启动会话、发送消息并等待会话。它会显示在该机器“共享与访问”的“已授权客户端”下，可在那里撤销。",
   "9cab5bd6475291cf": "请核对此地址",
@@ -11442,19 +11876,24 @@
     }
   ],
   "bfa67bf6b0dd1bdf": "正在切换分支...",
-  "2bc2042ad0d9099f": "附加的会话不可用",
-  "e0739762afd0b0ff": [
-    "“",
-    ["title"],
-    "”位于另一台机器上。请切换回其所在机器，或将其从草稿中移除。"
-  ],
-  "53224e9bbdc3dd86": [
-    "“",
-    ["title"],
-    "”位于另一台机器上。请切换回 ",
+  "3dfcbf0c43b7deb5": "its machine",
+  "870de7af50ee8c77": [
+    "Check that you have read access to ",
     ["owner"],
-    "，或将其从草稿中移除。"
+    " and to the machine you're sending to."
   ],
+  "da76e93990788fa3": [
+    "Check for server updates on ",
+    ["owner"],
+    " and the machine you're sending to."
+  ],
+  "d9b2cf662eb1af9c": [
+    "Check the connections to ",
+    ["owner"],
+    " and the machine you're sending to before sending."
+  ],
+  "fef9230a39357622": "The reference is still in your draft.",
+  "2bc2042ad0d9099f": "附加的会话不可用",
   "355c1fda8a1cc178": "无法将任务排队",
   "5ed58f4bd714f5b2": "无法将任务保存到发件箱。",
   "e5a6480346fec1d3": "创建工作树前请先选择基础分支。",
@@ -11550,6 +11989,30 @@
       "v": "v"
     }
   ],
+  "d5fd5f56baf253cd": "Prompt still saving",
+  "3e8d6c78185ffb31": "Discard unsaved changes?",
+  "b2b0196ed100a298": "Unsaved changes",
+  "b7134b98f1506d31": "Save your edits first, or close this sheet to discard them.",
+  "2ee32472e6dbc1d2": "Save this prompt before dismissing it.",
+  "0bd470faf10d4936": "Common prompts",
+  "aba0cb084ea3a520": "Search common prompts",
+  "01e61a80a1e13953": "Prompt dismissed",
+  "ebacd801d685ee5a": "Undo",
+  "8964dc3ffcc5691b": "Find new prompts",
+  "ca7ec1adc8753893": ["Insert ", ["title"]],
+  "a7e81e99ada27b63": "Dismiss prompt",
+  "133fea641ae461d1": "New prompt",
+  "310c9ef4ac807a6c": "Prompt title",
+  "6b8bc10ac365490e": "Prompt text",
+  "36dbf313e95240ff": "Save prompt",
+  "057a15098b26c7ce": "Loading common prompts…",
+  "aa2d8ae1f3bf073f": "No prompts found.",
+  "7b6cfb86fed9e38e": "Search",
+  "ea1a86e07636334b": "Edit",
+  "63c843a95aca6a76": "Finding common prompts…",
+  "57dcd2f806d27815": "Title",
+  "9a67c89d7eda7994": "Prompt",
+  "3383594cc6c9e207": "Select a prompt to edit.",
   "640735abeed14519": "复制计划",
   "5775e5e751d0b204": "输入相对于会话工作区的路径。该路径下已有的文件将被替换。",
   "a4c719dc1000e7a4": [
@@ -11636,6 +12099,7 @@
   "a2195e7a986c1341": "待发送",
   "c2cd1abeed1da46d": "上下文压缩",
   "c37f986818531665": "编辑待发送消息",
+  "de655c0e00232d70": "Copy original message",
   "de5331276861cb54": "复制消息",
   "afe99176d9110617": "从这条回复分叉",
   "5280dada1f877583": "分享回复",
@@ -11653,6 +12117,7 @@
   "ea335a9d9bd63e36": ["自动化：", ["summary"]],
   "1594d4e86e1d316e": "轻点两下以隐藏提示词。",
   "11758500a6495dbb": "轻点两下以显示提示词。",
+  "437ec8e933af9bc1": "Copy automation message",
   "bb39394924cd6ba0": "无法加载工作内容。轻点以重试。",
   "30bc625b0f991ee2": [["label"], "（不可用）"],
   "513d92d3dc60aff7": "上下文不可用",
@@ -11663,6 +12128,7 @@
   "0cd2f28e806054ac": "复制技能",
   "173bb3a942561a0e": "全新上下文",
   "e068ab7312d3a55a": "上下文交接待处理",
+  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "0eacc25529bfcee6": "正在加载跳过的活动…",
   "b305d7ec9afe74c5": "加载跳过的活动",
   "ded43a280aed9f20": "打开会话",
@@ -11670,6 +12136,13 @@
   "7635dd64bbbe10ec": "打开自动化",
   "36e611becc48c0fc": "没有项目脚本",
   "e4cc0c9d2dab4b7a": "此项目尚无已保存的脚本",
+  "8882774bede97f94": "Could not cancel Action",
+  "48c399e14eaa7f1e": "The Project Action could not be cancelled.",
+  "6ff344a4a91e4f32": "Could not resume agent",
+  "e0065cfa821079c4": "Could not discard follow-up",
+  "f9fd0ef09698e475": "The interrupted Action follow-up could not be updated.",
+  "9a55179b52dd022d": "Discarding…",
+  "108445da994290ce": "Resuming…",
   "ff14af278ec777a8": ["关闭来自 ", ["guestName"], " 的消息"],
   "8f08cbfce09b2162": ["发送来自 ", ["guestName"], " 的消息"],
   "fc276e57fc0e5c99": "无法分享链接",
@@ -11697,10 +12170,11 @@
   "5d10a3131a8d5949": "自动化",
   "4fb2612d7b539d95": "无法恢复队列",
   "88fd7892a67d9bac": "在输入框中打开此消息进行编辑",
-  "b5e9dcc6e500bf20": ["立即发送，排队消息 ", ["number"]],
   "2ef0a0cae25e2ffd": "队列已暂停",
   "62180f6d3648fd2f": "此队列中没有等待的消息。",
-  "d506b798402041ab": "立即发送",
+  "e544353b2d8a5979": "Opening…",
+  "f4e6817faebc0e5d": "Dismiss",
+  "9f1563b5c7761ba8": "Could not recover this run.",
   "93588122692ad0be": "正在打开会话…",
   "9950fe1527269349": "未添加环境",
   "1ff116090cdf42cb": "添加后即可打开此会话。",
@@ -11824,6 +12298,16 @@
   "a30f05c0c2a88f23": ["无法连接到 ", ["environmentLabel"]],
   "0e1985c09057bc8d": [["environmentLabel"], " 未连接"],
   "62ded9fcbceb5b7b": [["name"], "（访客）"],
+  "12047c170c0667e5": "Incoming message",
+  "508e313cc87522f0": [["preview"], ". ", ["attachments"]],
+  "8d00fc415b4304ba": ["Summarizing. ", ["preview"]],
+  "07ba64a85b6659a0": "Collapse message.",
+  "ced060171976cfcf": "Expand to read the full summary or original message.",
+  "19a04743a0c051ad": "Expand to read the original message.",
+  "8bb63bb2ffc21feb": "Hide original message",
+  "775e7be94f3ceff2": "Show original message",
+  "99edf3e32ce768f4": "Hide original",
+  "5cd3ae630e2f8c9a": "Show original",
   "e89422a28c0fd585": "共享内容已不在收件箱中。",
   "b0a1dc7cdfcb3222": "仍在加载服务器的附件支持信息。",
   "d8a3d4a23e206230": [
@@ -11879,6 +12363,14 @@
   "09c38219cc596953": "展开已搞定的会话。",
   "e7de49df44a55333": "放弃",
   "4eee0e126aaba815": "忽略已唤醒通知",
+  "dde821c10fba7a70": "Cleanup failed",
+  "43f7373adb2feeb3": "Deleting (Queued)",
+  "d80c94b6e3daa949": "Deleting",
+  "57d4035a581a2fbd": "Needs Approval",
+  "1fa6718f54a57470": "Awaiting Input",
+  "1906b580fc086ade": "Connecting",
+  "e8cf9530c4cbb6c4": "Error",
+  "6268469827bc3657": "Plan Ready",
   "2901319785f41e37": ["丢弃 ", ["title"]],
   "6ca37631ec036fbf": "在新任务输入框中打开草稿。向左滑动可丢弃。",
   "2e185af8a72e4ed3": "环境重新连接后发送。打开任务进行编辑。向左滑动可删除。",
@@ -11894,6 +12386,7 @@
     ]
   ],
   "44cce1ae2a0c6181": "整理会话…",
+  "da1ec0dce02afe42": ["Cancel ", ["actionName"]],
   "76381aba1fa60acd": "请尝试重新复制此会话。",
   "3f2c947ba5cd21d9": "打开会话。向左滑动可归档。",
   "efa198520bc8e843": "打开会话。向左滑动可执行归档和稍后处理操作。",
@@ -11903,7 +12396,14 @@
   "2dbe79234d049223": "打开会话。向左滑动可执行恢复会话和稍后处理操作。",
   "612d4933262f05d8": "打开会话。向左滑动可将会话标为已搞定。",
   "b24786c2d168ef2b": "打开会话。向左滑动可执行搞定和稍后处理操作。",
+  "037d64439e9a3b26": ["Retry archive ", ["title"]],
   "898d04352debc06e": "打开会话",
+  "1118a0e1ee025987": "Opens the thread. Swipe left for wake and retry archive actions.",
+  "e9ced256d3ed42bb": "Opens the thread. Swipe left for wake and archive actions.",
+  "792776d457271655": "Opens the thread. Swipe left for un-settle and retry archive actions.",
+  "58861367f0733a65": "Opens the thread. Swipe left for un-settle and archive actions.",
+  "292ec3e76251f750": "Opens the thread. Swipe left for settle and retry archive actions.",
+  "9c919e825dee407a": "Opens the thread. Swipe left for settle and archive actions.",
   "a94f4f487f873c7c": "草稿",
   "79e1c2414afe8ab5": "重新连接后发送",
   "b0ee53f27b5d15c8": ["在 ", ["branch"], " 分支新建会话"],
@@ -11950,6 +12450,10 @@
   "b93a0fc300745519": "无法同步消息",
   "31bba4f1e8eedc76": "正在同步消息…",
   "df4264a13829e7f0": "正在加载消息…",
+  "61d3c10d2c2bef65": "The host home directory is unknown. Ask for an absolute file link.",
+  "d42b839c78dce066": "The workspace is unavailable, so this relative file link cannot be resolved.",
+  "c9be47a5382f01c5": "Archive (update server first)",
+  "097bc150a0c768a0": "Dismiss archive failure",
   "ed12ae36a17a12b7": [
     [
       "count",
@@ -11962,6 +12466,12 @@
   "c28d4acb59f3bc45": "有待发送的排队消息",
   "c222cb94d9e147e5": "正在重新生成标题",
   "2dc9aa6d357cd5bd": "移除排队消息",
+  "9ae6e7372c6272c1": "Type at least two characters to search more threads.",
+  "226ffa3a8205dbce": "Some environments could not be searched. Results may be incomplete.",
+  "3149464fb192da02": "More threads match than can be shown. Keep typing to narrow the results.",
+  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
+  "ffde9f28db3a5bd9": "Thread unavailable. Long-press for worktree recovery actions",
+  "f66a00c4f290d183": "Persistent thread. Long-press to disable persistence",
   "8354df41546ca2a0": [
     [
       "term",
@@ -11984,6 +12494,7 @@
       }
     ]
   ],
+  "83690272e2be1308": "最后一条用户消息",
   "5661986afecc9e5e": "引导 · 等待读取",
   "270bc6ec122a3a2f": "引导消息将在正在运行的命令结束后由智能体读取",
   "f79d0bbc0cdc88f6": "引导当前执行",
@@ -12235,6 +12746,30 @@
       "v": "v"
     }
   ],
+  "8de9bc82928420cc": "Thread tags on this device",
+  "cd5534e544f8db6c": "Tags button in thread header",
+  "c46a12e0dbb45c1a": "Add and remove this thread's tags from the header. Turning this off keeps tags.",
+  "c4e9525566df1c65": "Sidebar tag filter",
+  "7abf3853cc4190e9": "Filter threads by tag. A parent tag also shows its nested tags. Turning this off shows the full list and keeps tags.",
+  "827decb0553f28ca": "Could not update this tag. Try again.",
+  "03b2c76d954826ef": "Thread tags",
+  "861a6e21a86d725d": "Filter by tag",
+  "aa2cef02fa5b9b59": "Search tags",
+  "c22b4549c50064c8": "Clear tag search",
+  "a05fca9b64b5028d": "Find or add a tag",
+  "2fc54e939a5b333f": "Find a tag",
+  "fc43bbcca0a8829f": ["Remove #", ["tag"]],
+  "884feb87300d3d35": ["Add #", ["tag"]],
+  "9f4df12005584ef5": "Loading tags…",
+  "c75e01e5485ac67b": "No matching tags.",
+  "64ad0290dcb34802": "No tags yet.",
+  "015376536340cb74": ["#", ["tag"], " and nested tags"],
+  "83272dc8934f2ce8": "Clear tag filter",
+  "96d29102aa9cd7c9": "Could not search every connection. Results may be incomplete.",
+  "6cb049118fad473a": "Finding threads…",
+  "d6bab59aa40ea0f1": "No matching threads.",
+  "76fb70f5a527746c": "No threads with this tag.",
+  "0329fab4b2274e62": "Could not load tags from every connection. This list may be incomplete.",
   "f86e230035fbc5eb": "筛选 issue",
   "34bb3200495d37ad": "筛选 PR",
   "51e4c77f8ed218f0": [
@@ -12295,8 +12830,39 @@
   "60edca873aeab5aa": "这些数据库仍占用历史清理后腾出的空间。在各机器上运行此命令即可回收。命令会重启后台服务。如果此环境由桌面应用托管，请先退出桌面应用。",
   "4bc26e3e2f357d11": [["size"], " GiB"],
   "288deff2475e5b17": ["issue 跟踪器 · ", ["environment"]],
+  "870be729cc9be853": "Automatic",
+  "e065e598dfb7657e": ["Use free local capacity, otherwise defer to ", ["host"], "."],
+  "db32e819087237f3": "Always local",
+  "39e0185db588f0b7": ["Wait for local capacity before running ", ["check"], "."],
+  "a2990d58695f45b2": [["host"], " only"],
+  "b41e47ad38022656": ["Skip local ", ["check"], " and use ", ["host"], " checks."],
+  "60976a57d38884ae": "Concurrent CI runs",
+  "a5450267001ff7fb": ["Automatic defers to ", ["host"], " when busy; explicit local runs wait."],
+  "ab371fa2305f581b": "Decrease concurrent CI runs",
+  "24af72129e3b7d1f": "Increase concurrent CI runs",
+  "34e9233239e08fbb": "Packages checked at once",
+  "8182458d005f36d2": "Packages checked in parallel within each run.",
+  "98f33975c9bb97c1": "Decrease packages checked at once",
+  "ddd972f1617c8512": "Increase packages checked at once",
+  "fdf1919f1eb9060f": [["language"], " compiler CPU limit"],
+  "ed11ced48296276f": ["Native ", ["language"], " compiler CPU parallelism within each run."],
+  "c921de065935ca89": ["Decrease ", ["language"], " compiler cpu limit"],
+  "5e7b0bfe0e3e660b": ["Increase ", ["language"], " compiler cpu limit"],
+  "0566f56b6f7edc7f": "Local CI",
+  "148e7cb56b96926d": [["check"], " mode · Mixed"],
+  "67338a185832a1cc": [["check"], " mode"],
+  "5e09008ff74eeec0": [["host"], " checks remain required to merge."],
+  "e1dc0285351926a4": "Mixed",
+  "ca5bb20635db76ca": "Background CI priority",
+  "06b873760f3b9c77": "Use a lower CPU priority to keep the app responsive. Applies to new runs.",
+  "f0c36ae5ffaf60e2": "Mixed",
+  "847cbb07a997ef38": "Inactive days before worktree dependency cleanup",
+  "6d59f02d3fac2774": "Enter 1 to 3650 days, then tap Save.",
+  "d95bbf535aff0286": "Save dependency retention days",
+  "f3287c4ed3bdb117": "Save",
   "3c6e7b02cb4c62de": "提示词",
   "640ef61ba6165793": ["重新排序 ", ["item"]],
+  "5517dfe58a4742e8": "Filter settings environments",
   "cad1b4daa85f3b10": "筛选设置的环境和项目",
   "2cc08647bf57a097": [
     [
@@ -12317,6 +12883,12 @@
   "0c6a492b49c4667c": ["管理 ", ["provider"]],
   "bd8c6798c25a4b73": ["版本控制提供方 · ", ["environment"]],
   "c73b6841a79e2e6d": ["添加或发布项目时提供 ", ["provider"], " 选项"],
+  "0c15b603f1fb484a": "清理间隔（分钟）",
+  "d80dccf84ca5d18d": "交替清理不同内容",
+  "ecfa0c626256c2c2": "一次清理依赖项和构建产物，下一次清理其他内容。",
+  "edd07be2019a0419": "等待 Time Machine",
+  "cfa956d91108181a": "等 Time Machine 完成备份后再开始自动清理。",
+  "9f4616b3c5b84414": "自动清理",
   "7b43c9e41d7bb5eb": "新分支名称",
   "795d309da3ee9571": "工作树基础分支",
   "f85f86d550f7586e": "工作树分支名称",
@@ -12461,6 +13033,14 @@
   "0b27c2ea7684e0ce": [["project"], "，失败"],
   "14f5d6a341385b4b": [["project"], "，已完成"],
   "330909a8f9f827e3": [["project"], "，运行中"],
+  "edd144ee5929d2fc": [["action"], " (disable persistence first)"],
+  "aa5f72210832a2f4": "Disable persistent thread",
+  "8c66d3ae3758f2cc": "Mark as persistent thread",
+  "64be0eb1323e1e16": "Retry",
+  "d5a370c1b2c7f1f9": "Keep worktree",
+  "212acd0557abc175": "Stop all previews & processes",
+  "33db9717f03232b4": "未读",
+  "12baf3bb9e05b579": "Action",
   "ef49c6f22f633457": "已置顶",
   "aeb972e11dbabcdc": "其他环境",
   "58781dc210c29b9b": "置顶",
@@ -12476,7 +13056,6 @@
   "2c0262f6931c8c4d": [["host"], " 上的 T3 Code 未收到此设备的登录信息"],
   "96b19540d3b0d48b": "T3 Connect 拒绝了此设备的登录证明",
   "133b5b6c6db541b9": [["host"], " 上的 T3 Code 拒绝了此设备的登录证明"],
-  "99764ff16fb386f2": ["此设备没有访问 ", ["host"], " 的权限"],
   "f121312ffb55e385": [
     "此设备在 ",
     ["host"],
@@ -12515,22 +13094,6 @@
     "请重试。如果仍然失败，请检查此设备与 ",
     ["host"],
     " 之间的代理，或重新配对此设备。"
-  ],
-  "cfce15ec99663778": [
-    "此设备在 ",
-    ["host"],
-    " 上的登录未授予所需的访问权限。请重试，或退出 T3 Connect 后重新登录。"
-  ],
-  "be9c037310085460": [
-    "此设备在 ",
-    ["host"],
-    " 上的登录未授予所需的访问权限。请使用 ",
-    ["host"],
-    " 提供且包含所需权限的配对链接重新配对。"
-  ],
-  "a424fe10a4cfed9d": [
-    ["host"],
-    " 上的 T3 Code 未接受此设备的登录。请重试，或退出 T3 Connect 后重新登录。"
   ],
   "57b997ea239b01eb": "环境未收到此请求的凭据。",
   "4e35f20768655e8d": "环境会话已过期。",
@@ -12812,6 +13375,23 @@
   ],
   "aee6ee218f9a6d73": "取消选择此会话。",
   "7e2ae05570ad9a39": "选择此会话。",
+  "b088cd867c362f40": "Couldn't dismiss archive failure",
+  "f8dece01a9ee9858": "This failed archive changed. Review the conversation before retrying it.",
+  "19111dd784d328e6": "This failed archive changed. Review the conversation before dismissing it.",
+  "0b428c85a684f98a": "Could not update persistent thread",
+  "55521f2600d7ae59": "The persistent thread could not be updated.",
+  "171d2709f350ac24": "Could not stop all previews and processes",
+  "8c4b27c0f7d64f49": "The previews and processes could not be stopped.",
+  "8da87104721a1055": "Could not retry worktree cleanup",
+  "e397910fc962d72b": "The worktree cleanup could not be retried.",
+  "706a89993f8b8654": "Keep worktree?",
+  "9de34938feef3f95": [
+    ["product"],
+    " will stop trying to remove this worktree. You can remove it manually later."
+  ],
+  "98c9441264655863": "Cancel",
+  "69919bdf2472ecf7": "Could not keep worktree",
+  "2f22cc3b8b7ffbf5": "The worktree cleanup could not be dismissed.",
   "56ef974c72b05473": "拍照",
   "b3e9819921187846": "无法打开相机。",
   "ee904ce2d9eb12e8": "无法加载此图片。",

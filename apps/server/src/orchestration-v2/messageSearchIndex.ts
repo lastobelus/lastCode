@@ -42,7 +42,11 @@ export const searchableThreadCondition = (sql: SqlClient.SqlClient, alias = "thr
  * (subagents, remote delegates, side chats, workflow steps, departed moves, archived, deleted).
  * Migration triggers, backfill, rebuild and scans share this predicate; `row` may be `new`.
  */
-export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "messages") =>
+export const indexedMessageCondition = (
+  sql: SqlClient.SqlClient,
+  row = "messages",
+  includeSubagents = false,
+) =>
   sql`
   ${sql.literal(`
   ${row}.streaming = 0
@@ -54,11 +58,15 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
       AND COALESCE(json_extract(${row}.payload_json, '$.createdBy'), 'user') = 'user'
     )
   )
-  AND NOT EXISTS (
+  ${
+    includeSubagents
+      ? ""
+      : `AND NOT EXISTS (
     SELECT 1 FROM orchestration_v2_projection_threads AS excluded_threads
     WHERE excluded_threads.thread_id = ${row}.thread_id
       AND (${excludedThreadSql("excluded_threads")})
-  )
+  )`
+  }
 `)}
   AND ${nonPlaceholderMessageCondition(sql, row)}
 `;

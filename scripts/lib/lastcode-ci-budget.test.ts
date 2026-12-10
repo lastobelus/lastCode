@@ -241,9 +241,12 @@ async function leaderlessCheck() {
       // only the leader and descendant started above.
       NodeProcess.kill(-fixture.pid, "SIGTERM");
     } catch (error) {
-      if (
-        !(typeof error === "object" && error !== null && "code" in error && error.code === "ESRCH")
-      )
+      if (!(
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "ESRCH"
+      ))
         throw error;
     }
     await fixture.closed.catch(() => undefined);

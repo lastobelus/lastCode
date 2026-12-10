@@ -6,8 +6,10 @@ import "vite-plus/test/config";
 const reactTests = [
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
+  "src/features/browser/PreviewStreamWebView.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
   "src/features/threads/useSubmitAfterNativeImages.test.tsx",
+  "src/features/lastcode/thread-tags/state.test.tsx",
   "src/features/threads/git/GitBranchesSheet.test.tsx",
   "src/features/threads/git/GitConfirmSheet.test.tsx",
   "src/features/threads/git/GitCommitSheet.test.tsx",
@@ -17,6 +19,7 @@ const reactTests = [
   "src/features/threads/git/GitBranchesSheet.occupancy.test.tsx",
   "src/features/threads/git/GitBranchesSheet.pagination.test.tsx",
   "src/features/files/useFileTreeEntries.test.tsx",
+  "src/features/files/ThreadFilesRouteScreen.test.tsx",
   "src/features/files/source-file-document.test.ts",
   "src/features/projects/AddProjectScreen.test.ts",
   "src/lib/useMediaVideoPlayback.test.tsx",
@@ -41,6 +44,8 @@ const reactTests = [
   "src/components/ui/FilePreviewSession.test.tsx",
   "src/features/threads/UsageLimitRecoveryCard.test.tsx",
   "src/features/threads/NewTaskDraftRouteScreen.test.tsx",
+  "src/features/threads/SubagentRow.test.tsx",
+  "src/features/threads/incoming-message-disclosure.test.tsx",
   "src/native/NativeHeaderToolbar.test.tsx",
   "src/components/ComposerEditor.ios.test.tsx",
   "src/native/V5StackHeader.ios.test.tsx",
@@ -52,6 +57,7 @@ const reactTests = [
   "src/features/threads/use-composer-command-menu.select.test.tsx",
   "src/features/threads/ThreadScreenHost.test.tsx",
   "src/features/threads/useThreadListV2.test.tsx",
+  "src/features/threads/lastUserMessageJump.test.tsx",
   "src/features/home/home-route-visibility.test.tsx",
   "src/features/connection/ConnectionsNewRouteScreen.test.tsx",
   "src/features/devices/device-stream.browser.test.ts",
@@ -135,6 +141,11 @@ export default defineConfig({
         test: {
           name: "react",
           include: reactTests,
+          alias: {
+            "@t3tools/mobile-preview-stream": NodeURL.fileURLToPath(
+              new URL("./src/types/mobile-preview-stream.d.ts", import.meta.url),
+            ),
+          },
           // Native components mock React Native and render through react-dom in these tests.
           environment: "jsdom",
           setupFiles: [

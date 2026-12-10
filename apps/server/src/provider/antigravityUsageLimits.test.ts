@@ -60,6 +60,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
+  readonly signInFile?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -69,7 +70,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
+      input.signInFile ?? "instance-token",
     );
   }
   const executablePath = path.join(root, "agy");
@@ -141,6 +142,23 @@ describe("Antigravity usage limits", () => {
         });
         expect(limits.unavailable).toBeUndefined();
         expect(limits.windows).toHaveLength(3);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("uses the account email for identity across token refreshes", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const read = (accessToken: string, email: string) =>
+          probeWith({
+            signInFile: JSON.stringify({ access_token: accessToken, id_token_email: email }),
+            script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          });
+        const first = yield* read("fixture-one", "Quota@example.com");
+        const refreshed = yield* read("fixture-two", "quota@example.com");
+        const switched = yield* read("fixture-two", "other@example.com");
+        expect(first.accountKey).toMatch(/^[0-9a-f]{64}$/);
+        expect(refreshed.accountKey).toBe(first.accountKey);
+        expect(switched.accountKey).not.toBe(first.accountKey);
       }).pipe(Effect.scoped),
     );
 

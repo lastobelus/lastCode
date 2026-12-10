@@ -1,12 +1,16 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import {
+  currentSession,
   EnvironmentRpcSubscriptionObserver,
-  request,
+  makeOwnerActivityCollection,
+  OWNER_ACTIVITY_REPORT_INTERVAL_MS,
+  requestInSession,
   type EnvironmentRpcSubscriptionObservation,
 } from "@t3tools/client-runtime/rpc";
 import {
   type BackgroundScope,
   type ClientActivityReportInput,
+  type DesktopOwnerActivityState,
   type EnvironmentId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -18,9 +22,17 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import {
+  hasUnobservedEmbeddedInput,
+  observeEmbeddedInput,
+  observeFilePicker,
+  readOwnerActivityIdentity,
+  saveOwnerActivityReloadHandoff,
+} from "./ownerActivitySurfaces";
 import { randomUUID } from "./utils";
 
 const CLIENT_ID_STORAGE_KEY = "t3.backgroundActivity.clientId";
@@ -36,8 +48,22 @@ const LEASE_TTL_MS = 120_000;
 // Unchanged re-sends within 15s skip. Worst-case renewal + retry dispatch (15s skip + 75s cadence
 // + 2s lookup + 15s RPC timeout + 2s retry delay + 2s retry lookup = 111s < 120s) fits the lease.
 const UNCHANGED_SKIP_WINDOW_NANOS = 15_000_000_000n;
-const RECENT_INTERACTION_WINDOW_MS = LEASE_TTL_MS;
+const DESKTOP_STATE_TIMEOUT_MS = 1_000;
+const OWNER_INTERACTION_WINDOW_MS = 45_000;
 const BASELINE_SCOPES: ReadonlyArray<BackgroundScope> = [{ type: "provider-status" }];
+const encodeReportFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const INTERACTION_EVENTS = [
+  "pointerdown",
+  "pointermove",
+  "click",
+  "keydown",
+  "wheel",
+  "touchstart",
+  "touchmove",
+  "compositionupdate",
+  "cut",
+  "paste",
+] as const;
 
 interface ReportStateKey {
   readonly entry: unknown;
@@ -116,10 +142,13 @@ function resolveClientKind(): ClientActivityReportInput["clientKind"] {
   return window.desktopBridge ? "desktop-renderer" : "web";
 }
 
-function wasRecentlyInteracted(lastInteractionAtMs: number, observedAtMs: number): boolean {
+function wasRecentlyInteracted(
+  lastInteractionAtMs: number,
+  observedAtMs: number,
+  interactionWindowMs = LEASE_TTL_MS,
+): boolean {
   return (
-    lastInteractionAtMs <= observedAtMs &&
-    observedAtMs - lastInteractionAtMs <= RECENT_INTERACTION_WINDOW_MS
+    lastInteractionAtMs <= observedAtMs && observedAtMs - lastInteractionAtMs <= interactionWindowMs
   );
 }
 
@@ -127,6 +156,7 @@ function createActivityReport(
   environmentId: EnvironmentId,
   lastInteractionAtMs: number,
   observedAtMs: number,
+  ownerEnrolled: boolean,
 ): ClientActivityReportInput {
   const scopes = [...BASELINE_SCOPES];
   const matchedKeys: string[] = [];
@@ -148,7 +178,11 @@ function createActivityReport(
     clientKind: resolveClientKind(),
     visible: document.visibilityState === "visible",
     focused: document.hasFocus(),
-    recentlyInteracted: wasRecentlyInteracted(lastInteractionAtMs, observedAtMs),
+    recentlyInteracted: wasRecentlyInteracted(
+      lastInteractionAtMs,
+      observedAtMs,
+      ownerEnrolled ? OWNER_INTERACTION_WINDOW_MS : LEASE_TTL_MS,
+    ),
     appState: document.visibilityState === "visible" ? "active" : "background",
     scopes,
     ttlMs: LEASE_TTL_MS,
@@ -325,16 +359,97 @@ export const layer = Layer.effectDiscard(
       }
       requestReport();
     };
+    const { instanceId, interrupted, enrollments } = readOwnerActivityIdentity();
+    const collection = makeOwnerActivityCollection(enrollments);
+    const desktopBridge = window.desktopBridge;
+    let interactionSequence = 0;
+    // The existing startup presence lease still starts as recent, before any owner input.
     let lastInteractionAtMs = clock.currentTimeMillisUnsafe();
-    const recordInteraction = () => {
+    let lastOwnerInteractionAtMs: number | undefined;
+    let desktopActivity: DesktopOwnerActivityState | undefined;
+    let visibleGap = Number(interrupted);
+    let nativeGap = 0;
+    const acknowledgedGaps = new Map<EnvironmentId, { visible: number; native: number }>();
+    const markVisibleGap = () => {
+      visibleGap += 1;
+      requestReport();
+    };
+    const markNativeGap = () => {
+      nativeGap += 1;
+      requestReport();
+    };
+    // Neither browser history traversal nor a restored document proves that a person acted.
+    const onPopState = (event: PopStateEvent) => {
+      if (event.isTrusted) markVisibleGap();
+    };
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) markVisibleGap();
+    };
+    const onPageHide = (event: PageTransitionEvent) => {
+      if (!event.persisted) {
+        saveOwnerActivityReloadHandoff(instanceId, collection.enrollments(interactionSequence));
+      }
+    };
+    const recordOwnerInteraction = (observedAtMs: number, count: number) => {
+      const wasIdle =
+        lastOwnerInteractionAtMs === undefined ||
+        !wasRecentlyInteracted(lastOwnerInteractionAtMs, observedAtMs, OWNER_INTERACTION_WINDOW_MS);
+      lastOwnerInteractionAtMs = observedAtMs;
+      interactionSequence += count;
+      if (wasIdle) requestReport();
+    };
+    const recordInteraction = (event: Event) => {
+      if (!event.isTrusted) return;
       const observedAtMs = clock.currentTimeMillisUnsafe();
       const wasRecent = wasRecentlyInteracted(lastInteractionAtMs, observedAtMs);
       lastInteractionAtMs = observedAtMs;
-      if (!wasRecent) {
-        requestReport();
+      if (!wasRecent) requestReport();
+      recordOwnerInteraction(observedAtMs, 1);
+    };
+    const receiveDesktopActivity = (state: DesktopOwnerActivityState) => {
+      const previous = desktopActivity;
+      if (
+        previous &&
+        (state.coverageSequence < previous.coverageSequence ||
+          state.coverageUnknownWhileHiddenSequence < previous.coverageUnknownWhileHiddenSequence ||
+          state.interactionSequence < previous.interactionSequence)
+      )
+        return;
+      desktopActivity = state;
+      if (!previous) return;
+      const observedAtMs = clock.currentTimeMillisUnsafe();
+      const newInteractions = state.interactionSequence - previous.interactionSequence;
+      if (newInteractions > 0) recordOwnerInteraction(observedAtMs, newInteractions);
+      if (
+        state.coverageUnknownWhileHiddenSequence !== previous.coverageUnknownWhileHiddenSequence
+      ) {
+        markNativeGap();
+      } else if (state.coverageSequence !== previous.coverageSequence) {
+        markVisibleGap();
       }
     };
-    const passiveListenerOptions = { passive: true } as const;
+    const readDesktopActivity = Effect.gen(function* () {
+      if (!desktopBridge) return true;
+      const getOwnerActivityState = desktopBridge.getOwnerActivityState;
+      if (!getOwnerActivityState) return false;
+      return yield* Effect.tryPromise({
+        try: () => getOwnerActivityState(),
+        catch: () => "desktop owner activity unavailable" as const,
+      }).pipe(
+        Effect.timeout(`${DESKTOP_STATE_TIMEOUT_MS} millis`),
+        Effect.map((state) => {
+          receiveDesktopActivity(state);
+          return true;
+        }),
+        Effect.orElseSucceed(() => false),
+      );
+    });
+    const inputListenerOptions = { capture: true, passive: true } as const;
+
+    const picker = yield* Effect.acquireRelease(
+      Effect.sync(() => observeFilePicker(desktopBridge ? markNativeGap : markVisibleGap)),
+      (picker) => Effect.sync(picker.dispose),
+    );
 
     const syncStateWatchers = Effect.fn("BackgroundActivityReporter.syncStateWatchers")(function* (
       entries: ReadonlyMap<EnvironmentId, { readonly enabled: boolean }>,
@@ -435,7 +550,7 @@ export const layer = Layer.effectDiscard(
       function* (
         environmentId: EnvironmentId,
         entry: unknown,
-        reportOptions?: { readonly isRetry?: boolean },
+        reportOptions?: { readonly isRetry?: boolean; readonly renewOwner?: boolean },
       ): Effect.fn.Return<void> {
         const isRetry = reportOptions?.isRetry === true;
         const existingLookup = lookupInFlightByEnvironment.get(environmentId);
@@ -484,11 +599,30 @@ export const layer = Layer.effectDiscard(
           const attemptReassertEpoch = reassertEpochByEnvironment.get(environmentId) ?? 0;
           const observedAtMs = yield* Clock.currentTimeMillis;
           const observedAtNanos = yield* Clock.monotonicTimeNanos;
-          const payload = createActivityReport(environmentId, lastInteractionAtMs, observedAtMs);
+          const ownerEnrolled = collection.isEnrolled(environmentId);
+          const payload = createActivityReport(
+            environmentId,
+            lastInteractionAtMs,
+            observedAtMs,
+            ownerEnrolled,
+          );
           if (attemptIsRetry && !payload.visible) {
             return;
           }
-          const fingerprint = reportFingerprint(payload);
+          const fingerprint = yield* encodeReportFingerprint([
+            reportFingerprint(payload),
+            ownerEnrolled
+              ? [
+                  interactionSequence,
+                  visibleGap,
+                  nativeGap,
+                  desktopActivity?.coverageUnknown,
+                  desktopActivity?.coverageUnknownWhileHidden,
+                  picker.isOpen(),
+                  payload.visible && hasUnobservedEmbeddedInput(),
+                ]
+              : null,
+          ]);
           const previous = lastSentByEnvironment.get(environmentId);
           const unchanged =
             previous !== undefined &&
@@ -497,6 +631,7 @@ export const layer = Layer.effectDiscard(
             previous.reassertEpoch === attemptReassertEpoch &&
             previous.fingerprint === fingerprint;
           if (
+            !reportOptions?.renewOwner &&
             unchanged &&
             observedAtNanos >= previous.sentAtNanos &&
             observedAtNanos - previous.sentAtNanos < UNCHANGED_SKIP_WINDOW_NANOS
@@ -529,7 +664,53 @@ export const layer = Layer.effectDiscard(
           lastSentByEnvironment.delete(environmentId);
           inFlightByEnvironment.set(environmentId, attempt);
           yield* Effect.suspend(() =>
-            registry.run(environmentId, request(WS_METHODS.serverReportClientActivity, payload)),
+            registry.run(
+              environmentId,
+              Effect.gen(function* () {
+                const desktopActivityAvailable = yield* readDesktopActivity;
+                const session = yield* currentSession();
+                const marker = yield* collection.marker(
+                  environmentId,
+                  session,
+                  requestInSession(session, WS_METHODS.serverGetOwnerActivityCollection, {}),
+                  () => interactionSequence,
+                );
+                const acknowledged = acknowledgedGaps.get(environmentId);
+                const visible = payload.visible;
+                const gaps = { visible: visibleGap, native: nativeGap };
+                const coverageUnknownWhileHidden =
+                  !desktopActivityAvailable ||
+                  desktopActivity?.coverageUnknownWhileHidden === true ||
+                  (desktopBridge !== undefined && picker.isOpen()) ||
+                  gaps.native > (acknowledged?.native ?? 0) ||
+                  gaps.visible > (acknowledged?.visible ?? 0);
+                const ownerActivity = marker
+                  ? {
+                      instanceId,
+                      ...marker,
+                      coverageUnknown:
+                        coverageUnknownWhileHidden ||
+                        (visible &&
+                          (desktopActivity?.coverageUnknown === true ||
+                            picker.isOpen() ||
+                            hasUnobservedEmbeddedInput())),
+                      ...(coverageUnknownWhileHidden ? { coverageUnknownWhileHidden: true } : {}),
+                    }
+                  : undefined;
+                yield* requestInSession(
+                  session,
+                  WS_METHODS.serverReportClientActivity,
+                  ownerActivity === undefined ? payload : { ...payload, ownerActivity },
+                );
+                if (ownerActivity) {
+                  const latest = acknowledgedGaps.get(environmentId);
+                  acknowledgedGaps.set(environmentId, {
+                    visible: Math.max(latest?.visible ?? 0, gaps.visible),
+                    native: Math.max(latest?.native ?? 0, gaps.native),
+                  });
+                }
+              }),
+            ),
           ).pipe(
             // Not `ignore`: tearing down an environment mid-request interrupts its report,
             // and an interrupt leaking out here would end the reporting loop for good.
@@ -591,16 +772,20 @@ export const layer = Layer.effectDiscard(
       },
     );
 
-    const report = Effect.gen(function* () {
+    const report = Effect.fn("web.backgroundActivity.report")(function* (ownerOnly = false) {
       const entries = yield* SubscriptionRef.get(registry.entries);
       const enabledEntries = [...entries.entries()].filter(([, entry]) => entry.enabled);
       const enabledIds = new Set(enabledEntries.map(([environmentId]) => environmentId));
       pruneDisabledEnvironments(enabledIds);
-      if (enabledEntries.length === 0) return;
-      for (const [environmentId, entry] of enabledEntries) {
-        yield* forkEnvironmentReport(environmentId, entry);
+      for (const environmentId of acknowledgedGaps.keys()) {
+        if (!entries.has(environmentId)) acknowledgedGaps.delete(environmentId);
       }
-    }).pipe(Effect.withSpan("web.backgroundActivity.report"));
+      for (const [environmentId, entry] of enabledEntries) {
+        if (!ownerOnly || collection.isEnrolled(environmentId)) {
+          yield* forkEnvironmentReport(environmentId, entry, { renewOwner: ownerOnly });
+        }
+      }
+    });
 
     yield* Effect.acquireRelease(
       Effect.sync(() => {
@@ -609,27 +794,36 @@ export const layer = Layer.effectDiscard(
         window.addEventListener("focus", requestReport);
         window.addEventListener("blur", requestReport);
         window.addEventListener("online", handleOnline);
-        window.addEventListener("pointermove", recordInteraction);
-        window.addEventListener("keydown", recordInteraction);
-        window.addEventListener("wheel", recordInteraction, passiveListenerOptions);
-        window.addEventListener("touchstart", recordInteraction, passiveListenerOptions);
+        window.addEventListener("popstate", onPopState);
+        window.addEventListener("pageshow", onPageShow);
+        window.addEventListener("pagehide", onPageHide);
+        for (const event of INTERACTION_EVENTS) {
+          window.addEventListener(event, recordInteraction, inputListenerOptions);
+        }
+        const stopDesktopActivity = desktopBridge?.onOwnerActivityChanged?.(receiveDesktopActivity);
+        const stopEmbeddedInput = observeEmbeddedInput(markVisibleGap);
+        return { stopDesktopActivity, stopEmbeddedInput };
       }),
-      () =>
+      ({ stopDesktopActivity, stopEmbeddedInput }) =>
         Effect.sync(() => {
           disposed = true;
           cancelAllPendingRetries();
           for (const environmentId of lookupInFlightByEnvironment.keys()) {
             cancelPendingLookup(environmentId);
           }
+          stopDesktopActivity?.();
+          stopEmbeddedInput();
           retainedScopeListeners.delete(requestReport);
           document.removeEventListener("visibilitychange", handleVisibilityChange);
           window.removeEventListener("focus", requestReport);
           window.removeEventListener("blur", requestReport);
           window.removeEventListener("online", handleOnline);
-          window.removeEventListener("pointermove", recordInteraction);
-          window.removeEventListener("keydown", recordInteraction);
-          window.removeEventListener("wheel", recordInteraction);
-          window.removeEventListener("touchstart", recordInteraction);
+          window.removeEventListener("popstate", onPopState);
+          window.removeEventListener("pageshow", onPageShow);
+          window.removeEventListener("pagehide", onPageHide);
+          for (const event of INTERACTION_EVENTS) {
+            window.removeEventListener(event, recordInteraction, inputListenerOptions);
+          }
         }),
     );
 
@@ -642,11 +836,16 @@ export const layer = Layer.effectDiscard(
     );
     yield* Stream.fromQueue(reportRequests).pipe(
       Stream.debounce("250 millis"),
-      Stream.runForEach(() => report),
+      Stream.runForEach(() => report()),
       Effect.forkScoped,
     );
     yield* Effect.sync(requestReport).pipe(
       Effect.repeat(Schedule.spaced(`${REPORT_INTERVAL_MS} millis`)),
+      Effect.forkScoped,
+    );
+    yield* Effect.sleep(OWNER_ACTIVITY_REPORT_INTERVAL_MS).pipe(
+      Effect.andThen(() => report(true)),
+      Effect.forever,
       Effect.forkScoped,
     );
   }),

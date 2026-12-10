@@ -16,7 +16,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -32,6 +31,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./ProjectSetupScriptRunner.ts";
 
@@ -69,6 +69,7 @@ const makeHarness = Effect.fn(function* (options: {
   let session = options.previousSession;
   const writes = yield* Queue.unbounded<string>();
   const outputLines = yield* Queue.unbounded<string>();
+  let busy = false;
   const terminals = Layer.mock(TerminalManager.TerminalManager)({
     open: (input) =>
       Effect.sync(() => opens.push(input)).pipe(
@@ -100,24 +101,33 @@ const makeHarness = Effect.fn(function* (options: {
         ),
       ),
     close: (input) =>
-      Effect.sync(() => {
+      Effect.suspend(() => {
+        if (session === undefined) return Effect.void;
         closed.push(input.terminalId);
         session = undefined;
-      }).pipe(
-        Effect.andThen(
-          Effect.forEach([...listeners], (listener) => listener({ ...event, type: "closed" }), {
-            discard: true,
-          }),
-        ),
-      ),
-    // As if a prompt hook were still running: the idle check keeps the shell.
+        busy = false;
+        return Effect.forEach(
+          [...listeners],
+          (listener) =>
+            listener({
+              ...event,
+              threadId: input.threadId,
+              terminalId: input.terminalId ?? event.terminalId,
+              type: "closed",
+              deleteHistory: false,
+            }),
+          { discard: true },
+        );
+      }),
     closeIdle: () => Effect.void,
     closeOnSettle: () => Effect.void,
+    hasForegroundSubprocess: () => Effect.sync(() => busy),
   });
   const runner = yield* ProjectSetupScriptRunner.make.pipe(
     Effect.provide(
       Layer.mergeAll(
         terminals,
+        WorkspaceAcquisitionTestkit.layer,
         Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
           admit: (_kind, effect) => effect,
         }),
@@ -133,8 +143,8 @@ const makeHarness = Effect.fn(function* (options: {
   const start = runner.runForThread({
     threadId,
     worktreePath: "/repo/.t3/worktrees/feature",
-    ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     ...(options.trigger ? { trigger: options.trigger } : {}),
+    ...(options.canWriteCommand ? { canWriteCommand: options.canWriteCommand } : {}),
     observeCompletion: { onOutputLine: (line) => Queue.offer(outputLines, line) },
     project: {
       id: ProjectId.make("project-1"),
@@ -152,7 +162,13 @@ const makeHarness = Effect.fn(function* (options: {
     },
   });
   const emit = (terminalEvent: TerminalEvent) =>
-    Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
+    Effect.suspend(() => {
+      if (terminalEvent.type === "started" || terminalEvent.type === "restarted") busy = false;
+      if (terminalEvent.type === "activity") busy = terminalEvent.hasRunningSubprocess;
+      return Effect.forEach([...listeners], (listener) => listener(terminalEvent), {
+        discard: true,
+      });
+    });
   return { start, listeners, writes, outputLines, emit, openedSessions, opens, closed };
 });
 
@@ -258,6 +274,18 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect("drops its terminal listeners when cancelled while the terminal opens", () =>
+    Effect.gen(function* () {
+      const opening = yield* Deferred.make<void>();
+      const { start, listeners } = yield* makeHarness({ opening });
+      const fiber = yield* Effect.forkChild(start);
+      yield* Deferred.await(opening);
+      expect(listeners.size).toBe(1);
+      yield* Fiber.interrupt(fiber);
+      expect(listeners.size).toBe(0);
+    }),
+  );
+
   it.effect.each(["opening", "completion"] as const)(
     "stops pending setup when cancelled during %s",
     (phase) =>
@@ -278,7 +306,7 @@ describe("ProjectSetupScriptRunner", () => {
               );
         const fiber = yield* pending.pipe(Effect.forkChild({ startImmediately: true }));
         if (phase === "opening") yield* Deferred.await(opening);
-        expect(listeners.size).toBe(2);
+        expect(listeners.size).toBe(1);
         yield* Fiber.interrupt(fiber);
         expect(listeners.size).toBe(0);
         yield* emit({ ...event, type: "output", data: "\r\n% \x1b[?2004h" });
@@ -338,7 +366,7 @@ const runObservedSetup = Effect.fnUntraced(function* (command: string) {
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer));
   yield* emit({ ...event, type: "output", data: submitted + "\n" });
   yield* emit({ ...event, type: "output", data: child.stdout + child.stderr });
-  yield* emit({ ...event, type: "closed" });
+  yield* emit({ ...event, type: "closed", deleteHistory: false });
   return {
     submitted,
     shellInput,
@@ -419,7 +447,9 @@ function makeAdmissionHarness(
   const closeIdle = vi.fn(
     (_input: Parameters<TerminalManager.TerminalManager["Service"]["closeIdle"]>[0]) => Effect.void,
   );
-  const listeners = new Set<Parameters<TerminalManager.TerminalManager["Service"]["subscribe"]>[0]>();
+  const listeners = new Set<
+    Parameters<TerminalManager.TerminalManager["Service"]["subscribe"]>[0]
+  >();
   const subscribe: TerminalManager.TerminalManager["Service"]["subscribe"] = (listener) =>
     Effect.sync(() => {
       listeners.add(listener);
@@ -486,7 +516,7 @@ function makeAdmissionHarness(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeed(Option.some(project)),
+          getById: () => Effect.succeedSome(project),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () => Effect.succeed(null),
@@ -496,11 +526,13 @@ function makeAdmissionHarness(
           getShell: () => Effect.succeed("/bin/zsh"),
           write,
           subscribe,
+          close: () => Effect.void,
           closeIdle,
           refreshMetadata: Effect.succeed([]),
         }),
         ServerSettings.layerTest(),
         NodeCrypto.layer,
+        WorkspaceAcquisitionTestkit.layer,
       ),
     ),
   );
@@ -577,7 +609,7 @@ it.effect("holds admission through command write and releases it before setup co
       assert.equal(started.status, "started");
       if (started.status !== "started") return;
       assert.ok(started.completion);
-      assert.equal(listeners.size, 2);
+      assert.equal(listeners.size, 1);
       assert.equal(write.mock.calls.length, 0);
       yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
       yield* Deferred.await(writing);
