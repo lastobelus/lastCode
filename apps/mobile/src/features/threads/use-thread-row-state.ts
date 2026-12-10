@@ -36,8 +36,6 @@ export function useThreadRowState(props: ThreadRowProps) {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
-  const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
   const provider = useThreadRowProviderPresentation(props);
   const pullRequests = useThreadRowPullRequests(props, m);
 
@@ -49,7 +47,7 @@ export function useThreadRowState(props: ThreadRowProps) {
   const archiveStatus = presentThreadArchive(thread, m);
   const { runningAction, actionPresentation, actionWaiting, showActionWaitingIndicator } =
     resolveThreadRowAction(thread, status);
-  const cleanupStatus = resolveWorktreeCleanupStatus(thread, m);
+  const { cleanupStatus, ...cleanup } = resolveThreadRowCleanup(thread, m);
   // "Done" marks a completion the user has not opened yet — same emerald
   // label as the web sidebar, sourced from the server-side visited watermark
   // so checking a thread on any device clears it everywhere.
@@ -92,8 +90,7 @@ export function useThreadRowState(props: ThreadRowProps) {
     multiSelected,
     runningAction,
     actionPresentation,
-    cleanupFailed,
-    cleanupPending,
+    ...cleanup,
     ...provider,
     ...pullRequests,
     sidebarPane,
@@ -117,6 +114,16 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function resolveThreadRowCleanup(
+  thread: ThreadRowProps["thread"],
+  m: ReturnType<typeof useMessages>,
+) {
+  const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
+  const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
+  const cleanupStatus = resolveWorktreeCleanupStatus(thread, m);
+  return { cleanupFailed, cleanupPending, cleanupStatus };
 }
 
 function resolveThreadRowAction(thread: ThreadRowProps["thread"], status: ThreadListV2Status) {
