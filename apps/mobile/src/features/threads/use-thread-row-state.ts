@@ -36,8 +36,6 @@ export function useThreadRowState(props: ThreadRowProps) {
   const pinnedRow = props.pinned === true;
   const selectionMode = props.selectionMode === true;
   const multiSelected = selectionMode && props.multiSelected === true;
-  const runningAction = thread.actionResume?.outcome === "running" ? thread.actionResume : null;
-  const actionPresentation = runningAction ? actionRunningPresentation(runningAction) : null;
   const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
   const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
   const { providerStack, providerIconUrl, providerInstance, providerNameLabel } =
@@ -56,7 +54,8 @@ export function useThreadRowState(props: ThreadRowProps) {
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
   const archiveStatus = presentThreadArchive(thread, m);
-  const showActionWaitingIndicator = shouldShowActionWaitingIndicator(thread, status);
+  const { runningAction, actionPresentation, actionWaiting, showActionWaitingIndicator } =
+    resolveThreadRowAction(thread, status);
   const cleanupStatus = resolveWorktreeCleanupStatus(thread, m);
   // "Done" marks a completion the user has not opened yet — same emerald
   // label as the web sidebar, sourced from the server-side visited watermark
@@ -74,7 +73,7 @@ export function useThreadRowState(props: ThreadRowProps) {
   const statusEntry = resolveThreadRowStatusEntry({
     status,
     cleanupStatus,
-    actionWaiting: actionPresentation?.state === "waiting",
+    actionWaiting,
     isRevealUnread,
     goalActive: thread.goal?.status === "active",
     isUnread: isUnread && fresh,
@@ -137,6 +136,14 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function resolveThreadRowAction(thread: ThreadRowProps["thread"], status: ThreadListV2Status) {
+  const runningAction = thread.actionResume?.outcome === "running" ? thread.actionResume : null;
+  const actionPresentation = runningAction ? actionRunningPresentation(runningAction) : null;
+  const actionWaiting = actionPresentation?.state === "waiting";
+  const showActionWaitingIndicator = shouldShowActionWaitingIndicator(thread, status);
+  return { runningAction, actionPresentation, actionWaiting, showActionWaitingIndicator };
 }
 
 function useThreadRowSyncPresentation(
