@@ -40,27 +40,8 @@ export function useThreadRowState(props: ThreadRowProps) {
   const actionPresentation = runningAction ? actionRunningPresentation(runningAction) : null;
   const cleanupFailed = resolveThreadListV2CleanupActions(thread.worktreeCleanup).length > 0;
   const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
-  const { providerStack, providerIconUrl } = useMemo(() => {
-    const provider = props.providers?.find(
-      (candidate) =>
-        candidate.instanceId ===
-        (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
-    );
-    return {
-      providerStack: resolveThreadListV2ProviderStack(thread, props.providers),
-      providerIconUrl: provider?.iconUrl,
-    };
-  }, [thread, props.providers]);
-
-  const providerInstance = props.providerInstance;
-  const providerNameLabel = providerInstance
-    ? providerInstanceNameLabel({
-        provider: providerInstance.driverKind,
-        iconUrl: providerIconUrl,
-        displayName: providerInstance.displayName,
-        showBadge: providerInstance.showBadge,
-      })
-    : null;
+  const { providerStack, providerIconUrl, providerInstance, providerNameLabel } =
+    useThreadRowProviderPresentation(props);
   const { pr, prBadgeLabel, handleOpenPullRequests } = useThreadRowPullRequests(props, m);
 
   const sidebarPane = props.pane === "sidebar";
@@ -164,6 +145,31 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function useThreadRowProviderPresentation(props: ThreadRowProps) {
+  const { thread, providers, providerInstance } = props;
+  const { providerStack, providerIconUrl } = useMemo(() => {
+    const provider = providers?.find(
+      (candidate) =>
+        candidate.instanceId ===
+        (thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId),
+    );
+    return {
+      providerStack: resolveThreadListV2ProviderStack(thread, providers),
+      providerIconUrl: provider?.iconUrl,
+    };
+  }, [thread, providers]);
+
+  const providerNameLabel = providerInstance
+    ? providerInstanceNameLabel({
+        provider: providerInstance.driverKind,
+        iconUrl: providerIconUrl,
+        displayName: providerInstance.displayName,
+        showBadge: providerInstance.showBadge,
+      })
+    : null;
+  return { providerStack, providerIconUrl, providerInstance, providerNameLabel };
 }
 
 function resolveThreadRowEmphasis(input: {
