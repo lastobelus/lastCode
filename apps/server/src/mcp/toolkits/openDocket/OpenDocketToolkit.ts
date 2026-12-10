@@ -14,7 +14,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 
 const Ask = Tool.make("t3_ask", {
   description:
-    "An ask is a decision or action you need from the owner. Open one when you would otherwise repeat it in later reports; for a question you expect answered in the next message, just ask in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
+    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
   parameters: LastCodeOpenDocketAgentInput,
   success: LastCodeOpenDocketAgentResult,
   failure: Schema.Union([LastCodeOpenDocketError, OrchestratorMcpFailure]),
