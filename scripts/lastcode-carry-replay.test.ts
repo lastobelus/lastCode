@@ -41,6 +41,23 @@ function commitTree(repo: string, tree: string, parent: string, message: string)
   return git(repo, ["commit-tree", tree, "-p", parent, "-F", "-"], message);
 }
 
+function retainSource(
+  repo: string,
+  subject: string,
+  source: { readonly pullRequest: number; readonly base: string; readonly head: string },
+) {
+  const ref = `refs/lastcode/carry-sources/pr-${source.pullRequest}/${source.head}`;
+  git(repo, ["update-ref", ref, source.head]);
+  const message = [
+    subject,
+    "",
+    `Carry-Source-Ref: ${ref}`,
+    `Carry-Source-Base: ${source.base}`,
+    `Carry-Source-Head: ${source.head}`,
+  ].join("\n");
+  return { ref, message };
+}
+
 function initRepo(): { readonly repo: string; readonly cleanup: () => void } {
   const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-carry-replay-test-"));
   git(repo, ["init", "--quiet", "--initial-branch=main"]);
@@ -263,20 +280,12 @@ function makePartitionedSquash(
     ].join("\n"),
   );
   assert.notEqual(actionCommit, head);
-  const sourceRef = `refs/lastcode/carry-sources/pr-2/${head}`;
-  git(repo, ["update-ref", sourceRef, head]);
-  const squash = commitTree(
-    repo,
-    git(repo, ["rev-parse", `${head}^{tree}`]),
+  const { ref: sourceRef, message } = retainSource(repo, "add resumed action UI (#2)", {
+    pullRequest: 2,
     base,
-    [
-      "add resumed action UI (#2)",
-      "",
-      `Carry-Source-Ref: ${sourceRef}`,
-      `Carry-Source-Base: ${base}`,
-      `Carry-Source-Head: ${head}`,
-    ].join("\n"),
-  );
+    head,
+  });
+  const squash = commitTree(repo, git(repo, ["rev-parse", `${head}^{tree}`]), base, message);
   return { head, squash, sourceRef };
 }
 
@@ -801,13 +810,16 @@ describe("carry replay core", () => {
           git(repo, ["rev-parse", "HEAD"]),
           `repartition test history\n\nCarry-Group: resumable-actions\nCarry-Repartition: ${path}\n`,
         );
-        const ref = `refs/lastcode/carry-sources/pr-3/${head}`;
-        git(repo, ["update-ref", ref, head]);
+        const { message } = retainSource(repo, "reviewed source", {
+          pullRequest: 3,
+          base: compact,
+          head,
+        });
         const source = commitTree(
           repo,
           git(repo, ["rev-parse", `${head}^{tree}`]),
           compact,
-          `reviewed source\n\nCarry-Source-Ref: ${ref}\nCarry-Source-Base: ${compact}\nCarry-Source-Head: ${head}\n`,
+          message + "\n",
         );
         checkout(repo, "compile-repartition", source);
         const result = compileCarrySetSameBase({
@@ -996,19 +1008,16 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         git(repo, ["rm", "--quiet", "action-evidence.txt"]);
         if (anotherDelta) write(repo, "build.txt", "build cleanup\n");
         const sourceHead = commit(repo, "remove obsolete fixture", "Carry-Group: build-ci");
-        const sourceRef = `refs/lastcode/carry-sources/pr-3/${sourceHead}`;
-        git(repo, ["update-ref", sourceRef, sourceHead]);
+        const { message } = retainSource(repo, "remove obsolete fixture (#3)", {
+          pullRequest: 3,
+          base: compact,
+          head: sourceHead,
+        });
         const squash = commitTree(
           repo,
           git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
           compact,
-          [
-            "remove obsolete fixture (#3)",
-            "",
-            `Carry-Source-Ref: ${sourceRef}`,
-            `Carry-Source-Base: ${compact}`,
-            `Carry-Source-Head: ${sourceHead}`,
-          ].join("\n"),
+          message,
         );
         checkout(repo, "compile-cleanup", squash);
         const result = compileCarrySetSameBase({
@@ -1074,19 +1083,16 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         checkout(repo, "pr-source", compact);
         git(repo, ["rm", "--quiet", "shared.txt"]);
         const sourceHead = commit(repo, "remove modified upstream path", "Carry-Group: build-ci");
-        const sourceRef = `refs/lastcode/carry-sources/pr-3/${sourceHead}`;
-        git(repo, ["update-ref", sourceRef, sourceHead]);
+        const { message } = retainSource(repo, "remove modified upstream path (#3)", {
+          pullRequest: 3,
+          base: compact,
+          head: sourceHead,
+        });
         const squash = commitTree(
           repo,
           git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
           compact,
-          [
-            "remove modified upstream path (#3)",
-            "",
-            `Carry-Source-Ref: ${sourceRef}`,
-            `Carry-Source-Base: ${compact}`,
-            `Carry-Source-Head: ${sourceHead}`,
-          ].join("\n"),
+          message,
         );
         checkout(repo, "compile-cleanup", squash);
         assert.throws(
@@ -1504,8 +1510,11 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         "retain reviewed carry delta",
         "Carry-Group: tooling\nCarry-Observation: source metadata remains tied to the reviewed commit",
       );
-      const sourceRef = `refs/lastcode/carry-sources/pr-3/${sourceHead}`;
-      git(repo, ["update-ref", sourceRef, sourceHead]);
+      const { message: squashMessage } = retainSource(repo, "retain reviewed carry delta (#3)", {
+        pullRequest: 3,
+        base: compact,
+        head: sourceHead,
+      });
 
       checkout(repo, "advanced-base", compact);
       write(repo, "advanced-base.txt", "main advanced after final check\n");
@@ -1518,13 +1527,6 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         advancedParent,
         sourceHead,
       ]);
-      const squashMessage = [
-        "retain reviewed carry delta (#3)",
-        "",
-        `Carry-Source-Ref: ${sourceRef}`,
-        `Carry-Source-Base: ${compact}`,
-        `Carry-Source-Head: ${sourceHead}`,
-      ].join("\n");
       const squash = commitTree(repo, mergedTree, advancedParent, squashMessage);
 
       const expanded = expandCarrySource({
@@ -1587,19 +1589,16 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       checkout(repo, "wrong-base-source", alternateBase);
       write(repo, "wrong-base.txt", "partition delta\n");
       const sourceHead = commit(repo, "partition delta", "Carry-Group: tooling");
-      const sourceRef = `refs/lastcode/carry-sources/pr-3/${sourceHead}`;
-      git(repo, ["update-ref", sourceRef, sourceHead]);
+      const { message } = retainSource(repo, "wrong-base squash (#3)", {
+        pullRequest: 3,
+        base: alternateBase,
+        head: sourceHead,
+      });
       const squash = commitTree(
         repo,
         git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
         compact,
-        [
-          "wrong-base squash (#3)",
-          "",
-          `Carry-Source-Ref: ${sourceRef}`,
-          `Carry-Source-Base: ${alternateBase}`,
-          `Carry-Source-Head: ${sourceHead}`,
-        ].join("\n"),
+        message,
       );
       assert.throws(
         () =>
@@ -1646,20 +1645,12 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           previousCompactHead,
           `retire adopted fix\n\nCarry-Group: ${group}\nCarry-Retires: ${adopted}`,
         );
-        const ref = `refs/lastcode/carry-sources/pr-1/${retirement}`;
-        git(repo, ["update-ref", ref, retirement]);
-        const source = commitTree(
-          repo,
-          tree,
-          previousCompactHead,
-          [
-            "retire adopted fix (#1)",
-            "",
-            `Carry-Source-Ref: ${ref}`,
-            `Carry-Source-Base: ${previousCompactHead}`,
-            `Carry-Source-Head: ${retirement}`,
-          ].join("\n"),
-        );
+        const { message } = retainSource(repo, "retire adopted fix (#1)", {
+          pullRequest: 1,
+          base: previousCompactHead,
+          head: retirement,
+        });
+        const source = commitTree(repo, tree, previousCompactHead, message);
         checkout(repo, "compile-retirement", source);
         const compile = () =>
           compileCarrySetSameBase({ repo, worktree: repo, base, source, previousCompactHead });
