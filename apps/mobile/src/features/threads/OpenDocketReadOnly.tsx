@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
-  type LastCodeOpenDocketListedAsk,
+  type LastCodeOpenDocketAskId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -36,9 +36,19 @@ const statuses = {
   dropped: msg("Dropped"),
 };
 
-function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketListedAsk }) {
+function Exchange({
+  thread,
+  askId,
+  historyRevision,
+}: {
+  thread: ScopedThreadRef;
+  askId: LastCodeOpenDocketAskId;
+  historyRevision: string;
+}) {
   const m = useMessages();
-  const result = useAtomValue(atoms.origin({ environmentId: thread.environmentId, ask }));
+  const result = useAtomValue(
+    atoms.origin({ environmentId: thread.environmentId, input: { askId, historyRevision } }),
+  );
   if (!AsyncResult.isSuccess(result))
     return (
       <AppText className="px-2 text-xs text-muted-foreground">
@@ -107,7 +117,8 @@ function Listing({
     atoms.open({ environmentId: thread.environmentId, input: { threadId: thread.threadId } }),
   );
   if (!AsyncResult.isSuccess(result) || result.value.asks.length === 0) return null;
-  const count = result.value.asks.length;
+  const { asks, historyRevision } = result.value;
+  const count = asks.length;
   const showList = expanded && !keyboardVisible;
   const label = m(
     msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })}`,
@@ -132,7 +143,7 @@ function Listing({
           keyboardShouldPersistTaps="handled"
           style={{ maxHeight: 220 }}
         >
-          {orderOpenAsks(result.value.asks).map((ask) => (
+          {orderOpenAsks(asks).map((ask) => (
             <View key={ask.id} className="gap-1 px-2 pb-1">
               <Pressable
                 accessibilityRole="button"
@@ -145,7 +156,9 @@ function Listing({
                   {m(statuses[ask.state])}
                 </AppText>
               </Pressable>
-              {selected === ask.id ? <Exchange thread={thread} ask={ask} /> : null}
+              {selected === ask.id ? (
+                <Exchange thread={thread} askId={ask.id} historyRevision={historyRevision} />
+              ) : null}
             </View>
           ))}
         </ScrollView>

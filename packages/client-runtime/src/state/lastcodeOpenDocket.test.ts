@@ -28,7 +28,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { createOpenDocketAtoms } from "./lastcodeOpenDocket.ts";
 
 it.effect.each(["answered", "missing"] as const)(
-  "refreshes a mounted origin until the response is %s and reads subsequent edits",
+  "refreshes a mounted origin until the response is %s and after history changes",
   (outcome) =>
     Effect.gen(function* () {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -103,11 +103,15 @@ it.effect.each(["answered", "missing"] as const)(
       );
       const atoms = createOpenDocketAtoms(runtime);
       const id = LastCodeOpenDocketAskId.make("rehearsal");
-      const originFor = (version: number, notificationFailed: boolean) =>
-        atoms.origin({
-          environmentId: target.environmentId,
-          ask: { id, version, notificationFailed },
-        });
+      const historyRevision = Atom.make("1:0");
+      const origin = Atom.make((get) =>
+        get(
+          atoms.origin({
+            environmentId: target.environmentId,
+            input: { askId: id, historyRevision: get(historyRevision) },
+          }),
+        ),
+      );
       const registry = AtomRegistry.make({
         scheduleTask: (task) => {
           let cancelled = false;
@@ -120,32 +124,26 @@ it.effect.each(["answered", "missing"] as const)(
         },
       });
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      const origin = originFor(1, false);
-      let unmount = registry.mount(origin);
-      yield* Effect.addFinalizer(() => Effect.sync(() => unmount()));
-      const read = (atom: typeof origin) =>
-        AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
-          Effect.tap(() => Effect.yieldNow),
-        );
+      const unmount = registry.mount(origin);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+      const read = AtomRegistry.getResult(registry, origin, { suspendOnWaiting: true }).pipe(
+        Effect.tap(() => Effect.yieldNow),
+      );
 
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
-      expect(yield* read(origin)).toEqual(pending);
+      expect(yield* read).toEqual(pending);
       current = finished;
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
-      expect(yield* read(origin)).toEqual(finished);
+      expect(yield* read).toEqual(finished);
       vi.advanceTimersByTime(6_000);
       expect(requests).toEqual([{ askId: id }, { askId: id }]);
 
       current = { ...finished, detail: "Only weekday rehearsals work." };
-      const edited = originFor(2, false);
-      unmount();
-      unmount = registry.mount(edited);
-      expect(yield* read(edited)).toEqual(current);
+      registry.set(historyRevision, "2:0");
+      expect(yield* read).toEqual(current);
 
-      const afterRejection = originFor(2, true);
-      unmount();
-      unmount = registry.mount(afterRejection);
-      expect(yield* read(afterRejection)).toEqual(current);
+      registry.set(historyRevision, "2:1");
+      expect(yield* read).toEqual(current);
       expect(requests).toEqual(Array.from({ length: 4 }, () => ({ askId: id })));
     }),
 );

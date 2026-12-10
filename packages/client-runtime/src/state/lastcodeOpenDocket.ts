@@ -1,7 +1,6 @@
 import {
   OPEN_DOCKET_RPC_METHODS,
-  type EnvironmentId,
-  type LastCodeOpenDocketListedAsk,
+  type LastCodeOpenDocketAskId,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -14,8 +13,6 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
-
-type OriginKey = Pick<LastCodeOpenDocketListedAsk, "id" | "version" | "notificationFailed">;
 
 export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>) {
   const open = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -36,9 +33,10 @@ export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<Environmen
         ),
       ),
   });
-  const originQuery = createEnvironmentQueryAtomFamily(runtime, {
+  const origin = createEnvironmentQueryAtomFamily(runtime, {
     label: "open-asks:origin",
-    execute: ({ id }: OriginKey) => request(OPEN_DOCKET_RPC_METHODS.origin, { askId: id }),
+    execute: ({ askId }: { askId: LastCodeOpenDocketAskId; historyRevision: string }) =>
+      request(OPEN_DOCKET_RPC_METHODS.origin, { askId }),
     idleTtlMs: 0,
     refreshIntervalMs: 2_000,
     isFinal: (origin) => origin.response !== null || origin.missingResponse,
@@ -47,16 +45,7 @@ export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<Environmen
     label: "open-asks:act",
     tag: OPEN_DOCKET_RPC_METHODS.act,
   });
-  return {
-    open,
-    history,
-    origin: ({ environmentId, ask }: { environmentId: EnvironmentId; ask: OriginKey }) =>
-      originQuery({
-        environmentId,
-        input: { id: ask.id, version: ask.version, notificationFailed: ask.notificationFailed },
-      }),
-    act,
-  };
+  return { open, history, origin, act };
 }
 
 const order = { ready: 0, waiting: 1, draft: 2, resolved: 3, done: 3, dismissed: 3, dropped: 3 };

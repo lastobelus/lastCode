@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
-  type LastCodeOpenDocketListedAsk,
+  type LastCodeOpenDocketAskId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -37,10 +37,20 @@ const statuses = {
   dropped: msg("Dropped"),
 };
 
-function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketListedAsk }) {
+function Exchange({
+  thread,
+  askId,
+  historyRevision,
+}: {
+  thread: ScopedThreadRef;
+  askId: LastCodeOpenDocketAskId;
+  historyRevision: string;
+}) {
   const m = useMessages();
   const theme = useTheme();
-  const result = useAtomValue(atoms.origin({ environmentId: thread.environmentId, ask }));
+  const result = useAtomValue(
+    atoms.origin({ environmentId: thread.environmentId, input: { askId, historyRevision } }),
+  );
   if (!AsyncResult.isSuccess(result))
     return (
       <Text fontSize={12} color={theme.muted}>
@@ -111,7 +121,8 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
     atoms.open({ environmentId: thread.environmentId, input: { threadId: thread.threadId } }),
   );
   if (!AsyncResult.isSuccess(result) || result.value.asks.length === 0) return null;
-  const count = result.value.asks.length;
+  const { asks, historyRevision } = result.value;
+  const count = asks.length;
   const showList = expanded && !keyboardVisible;
   const label = m(
     msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })}`,
@@ -142,7 +153,7 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
           isNestedScrollingEnabled
         >
           <ScrollViewContent layout={{ gap: 4 }}>
-            {orderOpenAsks(result.value.asks).map((ask) => (
+            {orderOpenAsks(asks).map((ask) => (
               <View key={ask.id}>
                 <Pressable
                   layout={{ minHeight: 36, flexDirection: "row", alignItems: "center", gap: 6 }}
@@ -155,7 +166,9 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
                     {m(statuses[ask.state])}
                   </Text>
                 </Pressable>
-                {selected === ask.id ? <Exchange thread={thread} ask={ask} /> : null}
+                {selected === ask.id ? (
+                  <Exchange thread={thread} askId={ask.id} historyRevision={historyRevision} />
+                ) : null}
               </View>
             ))}
           </ScrollViewContent>

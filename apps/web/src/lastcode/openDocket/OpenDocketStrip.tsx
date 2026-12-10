@@ -14,7 +14,6 @@ import {
   type LastCodeOpenDocketAction,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAskId,
-  type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketSummary,
   type MessageId,
@@ -89,7 +88,8 @@ type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) =>
 
 function AskDetails(props: {
   thread: ScopedThreadRef;
-  ask: LastCodeOpenDocketListedAsk;
+  ask: LastCodeOpenDocketSummary;
+  historyRevision: string;
   canAct: boolean;
   busy: boolean;
   onAct: Act;
@@ -107,7 +107,7 @@ function AskDetails(props: {
   const result = useAtomValue(
     atoms.origin({
       environmentId: props.thread.environmentId,
-      ask: props.ask,
+      input: { askId: props.ask.id, historyRevision: props.historyRevision },
     }),
   );
   if (!AsyncResult.isSuccess(result)) {
@@ -344,6 +344,7 @@ function AskRow(props: {
 
 function History(props: {
   thread: ScopedThreadRef;
+  historyRevision: string;
   selection: LastCodeOpenDocketAskId | null;
   onSelect: (id: LastCodeOpenDocketAskId) => void;
   canAct: boolean;
@@ -386,6 +387,7 @@ function History(props: {
             <AskDetails
               thread={props.thread}
               ask={ask}
+              historyRevision={props.historyRevision}
               canAct={props.canAct}
               busy={props.busy}
               onAct={props.onAct}
@@ -463,6 +465,7 @@ function OpenDocketContent({
           {history ? (
             <History
               thread={thread}
+              historyRevision={listing.historyRevision}
               selection={selection}
               onSelect={chooseAsk}
               canAct={canAct}
@@ -475,6 +478,7 @@ function OpenDocketContent({
               key={openAsk.id}
               thread={thread}
               ask={openAsk}
+              historyRevision={listing.historyRevision}
               canAct={canAct}
               busy={busy}
               onAct={onAct}

@@ -124,11 +124,16 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
           FROM thread_asks
         ), failures AS (
           SELECT COUNT(*) AS count FROM thread_asks a WHERE ${notificationFailed}
+        ), settlements AS (
+          SELECT COUNT(*) AS count FROM thread_asks a JOIN ${changes} c ON c.ask_id = a.id
+          WHERE c.notification IN ('sent', 'not-delivered')
         )
         SELECT counts."closedCount", counts.versions AS revision,
-          counts.versions || ':' || failures.count AS "historyRevision", failures.count AS failures,
+          counts.versions || ':' || settlements.count AS "historyRevision",
+          failures.count AS failures,
           ${askFields}, ${notificationFailed} AS "notificationFailed"
-        FROM counts CROSS JOIN failures LEFT JOIN ${asks} a
+        FROM counts CROSS JOIN failures CROSS JOIN settlements
+        LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
         ORDER BY a.created_at, a.id
       `.pipe(

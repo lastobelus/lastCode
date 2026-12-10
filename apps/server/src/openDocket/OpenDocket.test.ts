@@ -590,27 +590,35 @@ it.effect("shows a rejected Undo correction on the reopened ask", () =>
   }).pipe(Effect.provide(layerFixture("reject-undo"))),
 );
 
-it.effect(
-  "retries an owed notification on startup and exposes a persisted rejection in History",
-  () =>
+it.effect.each(["first", "repeated"] as const)(
+  "publishes the %s rejection when retrying an owed notification on startup",
+  (attempt) =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       expect(yield* sql`PRAGMA foreign_keys`).toEqual([{ foreign_keys: 1 }]);
       const activate = yield* Deferred.make<void>();
       const id = LastCodeOpenDocketAskId.make("startup-done");
       const time = DateTime.formatIso(createdAt);
+      const version = attempt === "first" ? 2 : 4;
       yield* sql`
       INSERT INTO lastcode_open_docket_asks
         (id, thread_id, run_id, state, version, title, detail, blocking, source, created_at, updated_at)
-      VALUES (${id}, ${threadId}, ${runId}, 'done', 2, 'Approve timing', 'Choose a date.',
+      VALUES (${id}, ${threadId}, ${runId}, 'done', ${version}, 'Approve timing', 'Choose a date.',
         1, 'agent', ${time}, ${time})
     `;
-      const messageId = `open-docket:${id}:2`;
+      const messageId = `open-docket:${id}:${version}`;
+      if (attempt === "repeated") {
+        yield* sql`
+          INSERT INTO lastcode_open_docket_changes
+            (ask_id, version, actor, kind, previous_state, created_at, notification)
+          VALUES (${id}, 2, 'owner', 'done', 'ready', ${time}, 'not-delivered')
+        `;
+      }
       yield* sql`
       INSERT INTO lastcode_open_docket_changes
         (ask_id, version, actor, kind, previous_state, message_id, created_at,
          notification, notification_text)
-      VALUES (${id}, 2, 'owner', 'done', 'ready', ${messageId}, ${time},
+      VALUES (${id}, ${version}, 'owner', 'done', 'ready', ${messageId}, ${time},
         'owed', 'The owner marked this ask done.')
     `;
 
@@ -618,12 +626,16 @@ it.effect(
         const docket = yield* OpenDocket.OpenDocket;
         const log = yield* DeliveryLog;
         const prior = yield* docket.listOpen(threadId);
-        expect(prior).toMatchObject({ asks: [], closedCount: 1, hasUndeliveredNotice: false });
+        expect(prior).toMatchObject({
+          asks: [],
+          closedCount: 1,
+          hasUndeliveredNotice: attempt === "repeated",
+        });
         expect(log.calls).toHaveLength(0);
         const waiting = yield* Deferred.make<void>();
         const observed = yield* docket.subscribe(threadId).pipe(
           Stream.tap(() => Deferred.succeed(waiting, undefined)),
-          Stream.filter((listing) => listing.hasUndeliveredNotice),
+          Stream.filter((listing) => listing.historyRevision !== prior.historyRevision),
           Stream.runHead,
           Effect.forkScoped,
         );
@@ -631,7 +643,7 @@ it.effect(
         yield* Deferred.succeed(activate, undefined);
         const updated = Option.getOrThrow(yield* Fiber.join(observed));
         expect(updated).toMatchObject({ asks: [], closedCount: 1, hasUndeliveredNotice: true });
-        expect(updated.historyRevision).not.toBe(prior.historyRevision);
+        expect(updated.revision).toBe(prior.revision);
         expect(log.calls.map((entry) => entry.messageId)).toEqual([messageId]);
         expect(yield* docket.listClosed(threadId)).toMatchObject([
           { id, state: "done", notificationFailed: true },
