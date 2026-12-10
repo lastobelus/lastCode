@@ -334,6 +334,10 @@ your shell's working directory and pass the same full upstream SHA.
    This runs the same repository-wide `vp check` for format and lint as Full CI,
    typechecks affected packages and their consumers, and runs tests beside the
    conflicted or repaired files.
+   If `packages/contracts/src/orchestrationV2.ts` differs from the pre-replay
+   head, it also runs the server's MCP activity tests, which build their own
+   thread projections. A clean upstream replay can change what those fixtures
+   need even when neither file appears in the recovery list.
    It requires a clean, completed replay and both `--baseline` and `--onto`, which
    prove legitimate deletions: a listed path absent from HEAD passes only if it
    exists in the `<pre-replay-head>` or `<replay-upstream-head>` tree, so deleting
