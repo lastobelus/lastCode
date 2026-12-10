@@ -111,17 +111,9 @@ function cardItemContent(
 ): ThreadRowItemContent {
   const { thread } = props;
   const {
-    recede,
     selected,
     rowAppearance,
-    isRegeneratingTitle,
-    selectedForegroundColor,
-    foregroundColor,
     pr,
-    prBadgeLabel,
-    handleOpenPullRequests,
-    issueBadgeLabel,
-    handleOpenIssues,
     providerInstance,
     providerIconUrl,
     providerNameLabel,
@@ -130,36 +122,14 @@ function cardItemContent(
   } = state;
   return {
     environmentId: thread.environmentId,
-    title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
-      isRegeneratingTitle && "opacity-55",
-      thread.persistent === true && "italic",
-    ),
-    titleLeading:
-      thread.persistent === true ? (
-        <View className="pt-1">
-          <PersistentThreadIcon
-            color={String(selected ? selectedForegroundColor : foregroundColor)}
-          />
-        </View>
-      ) : null,
+    ...cardItemTitle(thread, state),
     project: props.project,
     projectIconFallbacks: props.projectIconFallbacks,
     branch: thread.branch,
     isWorktree: Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
     pr,
-    issueAction:
-      !props.preview && !state.selectionMode && issueBadgeLabel
-        ? { label: issueBadgeLabel, onPress: handleOpenIssues }
-        : null,
-    pullRequestAction:
-      !props.preview && !state.selectionMode && prBadgeLabel
-        ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
-        : null,
+    ...cardBadgeActions(props.preview, state),
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
     agents: providerInstance
@@ -188,6 +158,51 @@ function cardItemContent(
         : rowAppearance.tertiaryForegroundClassName,
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
+  };
+}
+
+function cardItemTitle(thread: ThreadRowProps["thread"], state: ThreadRowState) {
+  const {
+    recede,
+    selected,
+    rowAppearance,
+    isRegeneratingTitle,
+    selectedForegroundColor,
+    foregroundColor,
+  } = state;
+  const persistent = thread.persistent === true;
+  return {
+    title: thread.title,
+    titleClassName: cn(
+      "text-base",
+      !recede && "font-t3-medium",
+      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
+      isRegeneratingTitle && "opacity-55",
+      persistent && "italic",
+    ),
+    titleLeading: persistent ? (
+      <View className="pt-1">
+        <PersistentThreadIcon
+          color={String(selected ? selectedForegroundColor : foregroundColor)}
+        />
+      </View>
+    ) : null,
+  };
+}
+
+function cardBadgeActions(preview: ThreadRowProps["preview"], state: ThreadRowState) {
+  const { selectionMode, issueBadgeLabel, handleOpenIssues, prBadgeLabel, handleOpenPullRequests } =
+    state;
+  const canOpenBadges = !preview && !selectionMode;
+  return {
+    issueAction:
+      canOpenBadges && issueBadgeLabel
+        ? { label: issueBadgeLabel, onPress: handleOpenIssues }
+        : null,
+    pullRequestAction:
+      canOpenBadges && prBadgeLabel
+        ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
+        : null,
   };
 }
 
