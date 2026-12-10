@@ -15,6 +15,7 @@ import {
   replayCarrySetOnto,
   replayUngroupedOnto,
   type CarryGroupResult,
+  type ReplayCarrySetInput,
 } from "./lastcode-carry-replay.ts";
 import { writeCarryConflictDossier, type CarryConflictDossier } from "./lastcode-carry-dossier.ts";
 
@@ -368,6 +369,26 @@ function assertFirstCrossBaseDossier(
   assert.deepEqual(dossier.forecast.groups.find(({ group }) => group === "build-ci")!.files, []);
 }
 
+function assertDossierPreservesRebaseState(gitDirectory: string, input: ReplayCarrySetInput): void {
+  const retained = [
+    "index",
+    "HEAD",
+    "ORIG_HEAD",
+    "REBASE_HEAD",
+    ...NodeFS.readdirSync(NodePath.join(gitDirectory, "rebase-merge")).map(
+      (name) => `rebase-merge/${name}`,
+    ),
+  ];
+  const readRetained = () =>
+    retained.map((path) => NodeFS.readFileSync(NodePath.join(gitDirectory, path)));
+  const before = readRetained();
+  writeCarryConflictDossier(
+    input,
+    readCarryGroupChain(input.repo, input.compactHead, input.sourceBase),
+  );
+  assert.deepEqual(readRetained(), before);
+}
+
 function makePartitionedSquash(
   repo: string,
   base: string,
@@ -703,26 +724,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
           assert.ok(
             NodeFS.existsSync(NodePath.join(gitDirectory, "lastcode-carry-conflict-dossier.txt")),
           );
-          const retained = [
-            "index",
-            "HEAD",
-            "ORIG_HEAD",
-            "REBASE_HEAD",
-            ...NodeFS.readdirSync(NodePath.join(gitDirectory, "rebase-merge")).map(
-              (name) => `rebase-merge/${name}`,
-            ),
-          ];
-          const before = retained.map((path) =>
-            NodeFS.readFileSync(NodePath.join(gitDirectory, path)),
-          );
-          writeCarryConflictDossier(
-            input,
-            readCarryGroupChain(repo, input.compactHead, input.sourceBase),
-          );
-          assert.deepEqual(
-            retained.map((path) => NodeFS.readFileSync(NodePath.join(gitDirectory, path))),
-            before,
-          );
+          assertDossierPreservesRebaseState(gitDirectory, input);
         }
         assert.equal(git(repo, ["rev-parse", "HEAD"]), input.onto);
         const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase);
