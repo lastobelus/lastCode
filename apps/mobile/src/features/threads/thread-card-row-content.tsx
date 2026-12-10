@@ -28,45 +28,20 @@ export function ThreadCardRowContent({
   readonly accessibility: ThreadRowAccessibility;
 }) {
   const { thread, rowLayout, outline } = row;
-  const { fadeCard, rawStatus, archiveStatus, status, selected, pinnedRow, hostPressure } = state;
-  const hasTopTrailing = Boolean(
-    row.hasQueuedMessages ||
-    pinnedRow ||
-    hostPressure ||
-    accessibility.actionWaitingAccessibilityLabel,
-  );
-  const showsError =
-    (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+  const { fadeCard, selected } = state;
   const content = cardItemContent(row, state, metrics);
   const cardContent = (
     <ThreadRowLines
       content={content}
       layout={outline?.differences.layout ?? rowLayout}
-      error={
-        showsError
-          ? {
-              text: thread.runtime?.lastError ?? "",
-              className: selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : runErrorColor(status),
-            }
-          : null
-      }
-      topTrailing={
-        hasTopTrailing ? (
-          <ThreadCardRowIndicators
-            hasQueuedMessages={row.hasQueuedMessages}
-            state={state}
-            actionWaitingAccessibilityLabel={accessibility.actionWaitingAccessibilityLabel}
-          />
-        ) : undefined
-      }
+      error={cardRowError(thread, state)}
+      topTrailing={cardRowTopTrailing(
+        row.hasQueuedMessages,
+        state,
+        accessibility.actionWaitingAccessibilityLabel,
+      )}
       status={renderThreadRowStatus(thread, state, accessibility.handleAcknowledgeWoke)}
-      belowTitle={
-        archiveStatus?.status === "archive-failed" || row.searchMatch ? (
-          <ThreadCardRowDetails row={row} state={state} />
-        ) : null
-      }
+      belowTitle={cardRowBelowTitle(row, state)}
     />
   );
   const fadedContent = fadeCard ? (
@@ -100,8 +75,17 @@ export function ThreadCardRowContent({
   );
 }
 
-function runErrorColor(status: ThreadRowState["status"]) {
-  return status === "limited" ? "text-warning-foreground" : "text-danger-foreground";
+function cardRowError(thread: ThreadRowProps["thread"], state: ThreadRowState) {
+  const { rawStatus, status, selected } = state;
+  if (rawStatus !== "failed" && rawStatus !== "limited") return null;
+  const text = thread.runtime?.lastError;
+  if (!text) return null;
+  const errorClassName =
+    status === "limited" ? "text-warning-foreground" : "text-danger-foreground";
+  return {
+    text,
+    className: selected ? selectedThreadRowColors.mutedForegroundClassName : errorClassName,
+  };
 }
 
 function cardItemContent(
@@ -111,17 +95,9 @@ function cardItemContent(
 ): ThreadRowItemContent {
   const { thread } = props;
   const {
-    recede,
     selected,
     rowAppearance,
-    isRegeneratingTitle,
-    selectedForegroundColor,
-    foregroundColor,
     pr,
-    prBadgeLabel,
-    handleOpenPullRequests,
-    issueBadgeLabel,
-    handleOpenIssues,
     providerInstance,
     providerIconUrl,
     providerNameLabel,
@@ -130,36 +106,14 @@ function cardItemContent(
   } = state;
   return {
     environmentId: thread.environmentId,
-    title: thread.title,
-    titleClassName: cn(
-      "text-base",
-      !recede && "font-t3-medium",
-      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
-      isRegeneratingTitle && "opacity-55",
-      thread.persistent === true && "italic",
-    ),
-    titleLeading:
-      thread.persistent === true ? (
-        <View className="pt-1">
-          <PersistentThreadIcon
-            color={String(selected ? selectedForegroundColor : foregroundColor)}
-          />
-        </View>
-      ) : null,
+    ...cardItemTitle(thread, state),
     project: props.project,
     projectIconFallbacks: props.projectIconFallbacks,
     branch: thread.branch,
     isWorktree: Boolean(thread.worktreePath?.trim()),
     issues: thread.issues,
     pr,
-    issueAction:
-      !props.preview && !state.selectionMode && issueBadgeLabel
-        ? { label: issueBadgeLabel, onPress: handleOpenIssues }
-        : null,
-    pullRequestAction:
-      !props.preview && !state.selectionMode && prBadgeLabel
-        ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
-        : null,
+    ...cardBadgeActions(props.preview, state),
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
     agents: providerInstance
@@ -191,6 +145,57 @@ function cardItemContent(
   };
 }
 
+function cardItemTitle(thread: ThreadRowProps["thread"], state: ThreadRowState) {
+  const {
+    recede,
+    selected,
+    rowAppearance,
+    isRegeneratingTitle,
+    selectedForegroundColor,
+    foregroundColor,
+  } = state;
+  const persistent = thread.persistent === true;
+  return {
+    title: thread.title,
+    titleClassName: cn(
+      "text-base",
+      !recede && "font-t3-medium",
+      selected ? selectedThreadRowColors.foregroundClassName : rowAppearance.foregroundClassName,
+      isRegeneratingTitle && "opacity-55",
+      persistent && "italic",
+    ),
+    titleLeading: persistent ? (
+      <View className="pt-1">
+        <PersistentThreadIcon
+          color={String(selected ? selectedForegroundColor : foregroundColor)}
+        />
+      </View>
+    ) : null,
+  };
+}
+
+function cardBadgeActions(preview: ThreadRowProps["preview"], state: ThreadRowState) {
+  const { selectionMode, issueBadgeLabel, handleOpenIssues, prBadgeLabel, handleOpenPullRequests } =
+    state;
+  const canOpenBadges = !preview && !selectionMode;
+  return {
+    issueAction:
+      canOpenBadges && issueBadgeLabel
+        ? { label: issueBadgeLabel, onPress: handleOpenIssues }
+        : null,
+    pullRequestAction:
+      canOpenBadges && prBadgeLabel
+        ? { label: prBadgeLabel, onPress: handleOpenPullRequests }
+        : null,
+  };
+}
+
+function cardRowBelowTitle(row: ThreadRowProps, state: ThreadRowState) {
+  return state.archiveStatus?.status === "archive-failed" || row.searchMatch ? (
+    <ThreadCardRowDetails row={row} state={state} />
+  ) : null;
+}
+
 function ThreadCardRowDetails({
   row: props,
   state,
@@ -215,6 +220,28 @@ function ThreadCardRowDetails({
         />
       ) : null}
     </>
+  );
+}
+
+function cardRowTopTrailing(
+  hasQueuedMessages: ThreadRowProps["hasQueuedMessages"],
+  state: ThreadRowState,
+  actionWaitingAccessibilityLabel: ThreadRowAccessibility["actionWaitingAccessibilityLabel"],
+) {
+  if (
+    !hasQueuedMessages &&
+    !state.pinnedRow &&
+    !state.hostPressure &&
+    !actionWaitingAccessibilityLabel
+  ) {
+    return undefined;
+  }
+  return (
+    <ThreadCardRowIndicators
+      hasQueuedMessages={hasQueuedMessages}
+      state={state}
+      actionWaitingAccessibilityLabel={actionWaitingAccessibilityLabel}
+    />
   );
 }
 
