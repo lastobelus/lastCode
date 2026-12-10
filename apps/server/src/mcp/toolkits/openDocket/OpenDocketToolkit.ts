@@ -16,7 +16,7 @@ import * as McpToolAccess from "../../McpToolAccess.ts";
 
 const Ask = Tool.make("t3_ask", {
   description:
-    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. When an ask waits on another thread's pending approval, pass requestThreadId so the owner can answer it from the ask. A linked ask closes when the request is answered. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
+    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. For an approval pending in another thread, however you learn of it, open one blocking ask with requestThreadId set to that thread: the owner answers it from the ask, and the ask closes when it is answered. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
   parameters: LastCodeOpenDocketAgentInput,
   success: LastCodeOpenDocketAgentResult,
   failure: Schema.Union([LastCodeOpenDocketError, OrchestratorMcpFailure]),

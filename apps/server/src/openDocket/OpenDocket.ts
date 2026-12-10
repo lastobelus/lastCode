@@ -862,7 +862,7 @@ const make = Effect.gen(function* () {
               ? {}
               : {
                   notification: "owed" as const,
-                  notificationText: `[T3 Code: linked request for blocking ask ${next.id} ${yield* encodeTitle(next.title)} was answered (${decisions}). (change ${next.version})]`,
+                  notificationText: `[T3 Code: the request linked to blocking ask ${next.id} ${yield* encodeTitle(next.title)} was answered (${decisions}), so the ask is closed. (change ${next.version})]`,
                 }),
           });
           return true;

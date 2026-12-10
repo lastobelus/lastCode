@@ -222,7 +222,7 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   }),
   outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
   requestThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)).annotate({
-    description: "Thread with the pending request. Use null to unlink on update.",
+    description: "Thread with the pending approval. Use null to unlink on update.",
   }),
   requestEnvironmentId: Schema.optionalKey(EnvironmentId).annotate({
     description: "Environment of requestThreadId, when it is not this environment.",
