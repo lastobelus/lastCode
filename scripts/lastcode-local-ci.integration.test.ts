@@ -25,7 +25,7 @@ it.each([0, 1])(
         [
           `#!${fixtureNodeExecutable()}`,
           "if (process.env.HOMEBREW_NO_AUTO_UPDATE !== '1' || process.env.HOMEBREW_NO_ANALYTICS !== '1') process.exit(9);",
-          "if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(['bundle', 'check', '--file', 'apps/mobile/Brewfile'])) process.exit(8);",
+          "if (JSON.stringify(process.argv.slice(2)) !== JSON.stringify(['bundle', 'check', '--no-upgrade', '--file', 'apps/mobile/Brewfile'])) process.exit(8);",
           `process.stdout.write(${JSON.stringify(exitCode === 0 ? "Tools available\n" : "Missing tool\n")});`,
           `process.exit(${exitCode});`,
         ].join("\n"),

@@ -232,12 +232,14 @@ const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
     label: "Mobile native tool prerequisites",
     command: "env",
     // A prerequisite check must not update Homebrew or leave analytics children running.
+    // --no-upgrade: a newer formula release must not fail CI while the installed tool works.
     args: [
       "HOMEBREW_NO_AUTO_UPDATE=1",
       "HOMEBREW_NO_ANALYTICS=1",
       "brew",
       "bundle",
       "check",
+      "--no-upgrade",
       "--file",
       "apps/mobile/Brewfile",
     ],
