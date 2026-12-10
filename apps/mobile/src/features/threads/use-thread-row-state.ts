@@ -18,6 +18,7 @@ import {
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderStack,
+  type ThreadListV2Status,
 } from "./threadListV2";
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
@@ -112,22 +113,13 @@ export function useThreadRowState(props: ThreadRowProps) {
   const hostPressure = props.preview ? null : liveHostPressure;
   const { issueBadgeLabel, showsSlimIssues, handleOpenIssues } = useThreadRowIssues(props, gt);
 
-  const hasSharedStatus =
-    status !== "archiving" &&
-    status !== "archive-failed" &&
-    status !== "not-responding" &&
-    status !== "needs-repair";
-  const recede =
-    hasSharedStatus &&
-    !isRevealUnread &&
-    shouldRecedeThreadListRow({
-      status,
-      isUnread,
-      isWoke: showsWoke,
-      isActive: false,
-      isSelected: selected,
-    });
-  const fadeCard = hasSharedStatus && shouldFadeThreadRow({ status, selected });
+  const { recede, fadeCard } = resolveThreadRowEmphasis({
+    status,
+    isUnread,
+    isRevealUnread,
+    showsWoke,
+    selected,
+  });
   return {
     snoozedRow,
     pinnedRow,
@@ -171,6 +163,36 @@ export function useThreadRowState(props: ThreadRowProps) {
     timeLabel,
     slimStatusLabel,
     hostPressure,
+  };
+}
+
+function resolveThreadRowEmphasis(input: {
+  readonly status: ThreadListV2Status;
+  readonly isUnread: boolean;
+  readonly isRevealUnread: boolean;
+  readonly showsWoke: boolean;
+  readonly selected: boolean;
+}) {
+  const { status, isUnread, isRevealUnread, showsWoke, selected } = input;
+  switch (status) {
+    case "archiving":
+    case "archive-failed":
+    case "not-responding":
+    case "needs-repair":
+      return { recede: false, fadeCard: false };
+  }
+
+  return {
+    recede:
+      !isRevealUnread &&
+      shouldRecedeThreadListRow({
+        status,
+        isUnread,
+        isWoke: showsWoke,
+        isActive: false,
+        isSelected: selected,
+      }),
+    fadeCard: shouldFadeThreadRow({ status, selected }),
   };
 }
 
