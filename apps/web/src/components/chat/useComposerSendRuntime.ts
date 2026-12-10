@@ -60,7 +60,7 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
       composerTargetKey(composerDraftTarget);
   const readDraft = () => useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
   const clearVisiblePrompt = () => {
-    if (!isCurrentRouteThread()) return;
+    if (!isCurrentDraftTarget()) return;
     promptRef.current = "";
     composerRef.current?.resetCursorState();
   };

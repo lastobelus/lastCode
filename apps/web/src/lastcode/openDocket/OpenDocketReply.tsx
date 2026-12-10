@@ -72,7 +72,7 @@ export function blockConflictingAskRestore(
   target: ScopedThreadRef | string,
   current: ResponseContextRecord | null | undefined,
 ): boolean {
-  if (!reply || !("ask" in reply)) return false;
+  if (!reply || (!("ask" in reply) && (!current || !("ask" in current)))) return false;
   const wrongThread = typeof target === "string" || !replyContextMatchesThread(reply, target);
   if (
     !wrongThread &&

@@ -17,7 +17,7 @@ import { buildMessageContext } from "../../lib/composerContextRecords";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
-import { recoverFailedAskReply } from "./composerSendRecovery";
+import { recoverFailedReply } from "./composerSendRecovery";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ComposerSendInput, SendContext } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
@@ -138,20 +138,20 @@ export async function sendComposerSideChat(
       releaseDraftAttachments(snapshot.attachments);
     }
     const retrySnapshot = { ...snapshot, draftText: promptAtSend };
-    const handledAskReplyFailure =
+    const handledReplyFailure =
       !startedOk &&
-      recoverFailedAskReply(
+      recoverFailedReply(
         runtime,
         retrySnapshot,
         started._tag === "Success" || isAtomCommandInterrupted(started),
       );
     // Restoring a draft clones its images; the send's previews can now be released.
-    if (!startedOk && !handledAskReplyFailure)
+    if (!startedOk && !handledReplyFailure)
       restoreComposerDraft(composerDraftTarget, retrySnapshot);
     for (const image of snapshot.images) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
-    if (!startedOk && !handledAskReplyFailure && isCurrentRouteThread()) {
+    if (!startedOk && !handledReplyFailure && runtime.isCurrentDraftTarget()) {
       const prompt = readDraft()?.prompt ?? promptAtSend;
       promptRef.current = prompt;
       composerRef.current?.resetCursorState({ prompt });

@@ -157,13 +157,18 @@ function offerFailedMessage(
   );
 }
 
-export function recoverFailedAskReply(
+export function recoverFailedReply(
   runtime: ComposerSendRuntime,
   sendSnapshot: ComposerSendSnapshot,
   outcomeUnknown: boolean,
 ): boolean {
-  if (!sendSnapshot.replyTo || !("ask" in sendSnapshot.replyTo)) return false;
-  if (!composerDraftHasUserContent(runtime.readDraft())) {
+  const { replyTo } = sendSnapshot;
+  const current = runtime.readDraft();
+  const currentReply = current?.replyTo;
+  const sentAsk = replyTo !== null && "ask" in replyTo;
+  const draftingAsk = currentReply != null && "ask" in currentReply;
+  if (!sentAsk && !draftingAsk) return false;
+  if (!composerDraftHasUserContent(current)) {
     restoreDraftForRetry(runtime, sendSnapshot);
     return true;
   }
@@ -299,7 +304,7 @@ export function recoverFailedTurn(
   });
   // A restored draft clones its images, so the sent copies are no longer used.
   optimisticBlobPreviews.release(optimisticMessage);
-  if (!recoverFailedAskReply(runtime, turn.sendSnapshot, isAtomCommandInterrupted(failure))) {
+  if (!recoverFailedReply(runtime, turn.sendSnapshot, isAtomCommandInterrupted(failure))) {
     if (composerDraftHasUserContent(readDraft())) offerFailedMessage(runtime, turn, failure);
     else restoreDraftForRetry(runtime, turn.sendSnapshot);
   }
