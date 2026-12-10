@@ -148,16 +148,24 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   askId: Schema.optionalKey(LastCodeOpenDocketAskId),
   title: Schema.optionalKey(LastCodeOpenDocketTitle),
   detail: Schema.optionalKey(LastCodeOpenDocketDetail),
-  unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)),
-  state: Schema.optionalKey(LastCodeOpenDocketAgentState),
-  blocking: Schema.optionalKey(Schema.Boolean),
+  unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
+    description: "What the owner's answer lets you do next, shown with the ask.",
+  }),
+  state: Schema.optionalKey(LastCodeOpenDocketAgentState).annotate({
+    description: "ready: the owner can act now. waiting: something must happen first.",
+  }),
+  blocking: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "True if your work stops until the owner acts. Done on it messages you.",
+  }),
   asStated: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
   ).annotate({
     description:
-      "The verbatim sentence in your report that states this ask, used for deduplication.",
+      "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
   }),
-  note: Schema.optionalKey(LastCodeOpenDocketNote),
+  note: Schema.optionalKey(LastCodeOpenDocketNote).annotate({
+    description: "Why the ask changed, shown in its history.",
+  }),
   outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
 });
 export type LastCodeOpenDocketAgentInput = typeof LastCodeOpenDocketAgentInput.Type;

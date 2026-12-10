@@ -52,7 +52,8 @@ A status answer, including one given mid-task, ends with what happens next:
 what you are doing about each open item, and what, if anything, you need from
 me. If the next step is within what I already asked for, do it rather than
 offering it. Do not add offers for work beyond the request.
-Leave out an unchanged ask if T3 Code shows it in this thread's open-asks strip.
+Leave out an ask that T3 Code's open-asks block already lists, unless it has
+changed or become actionable; I see that list above the composer.
 
 ## Terminology
 

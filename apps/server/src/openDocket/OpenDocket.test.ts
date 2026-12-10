@@ -307,7 +307,7 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
       properties: {
         asStated: {
           description:
-            "The verbatim sentence in your report that states this ask, used for deduplication.",
+            "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
         },
       },
     });
@@ -429,11 +429,11 @@ it.effect("deduplicates blocking Done and Undo and queues correction after queue
     expect(log.calls.map(({ mode, text }) => ({ mode, text }))).toEqual([
       {
         mode: "auto",
-        text: `[T3 Code: the owner marked ask ${id} "Pick a launch date" done in the open-asks strip. (change 2)]`,
+        text: `[T3 Code: the owner marked blocking ask ${id} "Pick a launch date" done in the open-asks strip. (change 2)]`,
       },
       {
         mode: "queue",
-        text: `[T3 Code: the owner undid Done on ask ${id} "Pick a launch date". It is open again. (change 3)]`,
+        text: `[T3 Code: the owner undid Done on ask ${id} "Pick a launch date". It is open and blocking again. (change 3)]`,
       },
     ]);
     expect(
@@ -460,7 +460,8 @@ it.effect.each(["repeat", "undo"] as const)(
       expect(log.calls[1]?.commandId).toBe(log.calls[0]?.commandId);
       expect(log.calls[1]?.messageId).toBe(log.calls[0]?.messageId);
       expect(log.delivered.size).toBe(next === "repeat" ? 1 : 2);
-      if (next === "undo") expect(log.calls[2]?.text).toContain("It is open again. (change 3)");
+      if (next === "undo")
+        expect(log.calls[2]?.text).toContain("It is open and blocking again. (change 3)");
     }).pipe(Effect.provide(layerFixture("unknown"))),
 );
 

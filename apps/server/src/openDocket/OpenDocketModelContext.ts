@@ -28,7 +28,7 @@ export const layer = Layer.effect(
           createdAt.slice(0, 10),
           title,
           ...(state === "draft"
-            ? ["(drafted from repeated report text: keep, rewrite or drop with t3_ask)"]
+            ? ["(from your repeated report text: keep, rewrite or drop with t3_ask)"]
             : []),
         ].join(" "),
       );
@@ -42,7 +42,7 @@ export const layer = Layer.effect(
             lines.length === 0
               ? "No open asks."
               : [
-                  "These asks are already shown to the owner above the composer in this thread.",
+                  "This thread's open asks, which the owner already sees above the composer:",
                   ...lines,
                 ].join("\n"),
           updatedAt: lastChange,

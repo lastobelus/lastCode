@@ -243,7 +243,9 @@ const make = Effect.gen(function* () {
   const validateTitle = (title: string) =>
     Buffer.byteLength(title) <= titleBytes
       ? Effect.void
-      : Effect.fail(invalid(`An ask title must be at most ${titleBytes} UTF-8 bytes.`));
+      : Effect.fail(
+          invalid(`An ask title must fit in ${titleBytes} UTF-8 bytes. Put the rest in detail.`),
+        );
 
   const changeAgent = Effect.fn("OpenDocket.changeAgent")(function* (
     caller: McpThreadCaller,
@@ -266,7 +268,9 @@ const make = Effect.gen(function* () {
               outcome !== undefined ||
               note !== undefined
             ) {
-              return yield* invalid("Open needs a title, detail, and ready or waiting state.");
+              return yield* invalid(
+                "Open takes a title, detail and state (ready or waiting), and no askId, note or outcome.",
+              );
             }
             if (run === undefined)
               return yield* invalid("Could not identify the run opening this ask.");
@@ -275,7 +279,7 @@ const make = Effect.gen(function* () {
               return yield* invalid("Thread not found.");
             if (!(yield* available(threadId))) {
               return yield* invalid(
-                `This thread already has ${OPEN_LIMIT} open asks. Resolve or merge one before opening another.`,
+                `This thread already has ${OPEN_LIMIT} open asks. Resolve one, or update one to cover this, before opening another.`,
               );
             }
             yield* create(
@@ -294,7 +298,7 @@ const make = Effect.gen(function* () {
               run.userMessageId,
             );
           } else {
-            if (askId === undefined) return yield* invalid("Update and resolve need an ask id.");
+            if (askId === undefined) return yield* invalid("Update and resolve need an askId.");
             const before = yield* getAsk(askId, threadId);
             if (!isOpen(before.state)) return yield* invalidState(before, input.action);
             const version = before.version + 1;
@@ -304,7 +308,7 @@ const make = Effect.gen(function* () {
             if (input.action === "update") {
               if (outcome !== undefined || (before.state === "draft" && state === undefined)) {
                 return yield* invalid(
-                  "Update a draft with a ready or waiting state. Only resolve takes an outcome.",
+                  "To keep a draft, update it with state ready or waiting. Only resolve takes an outcome.",
                 );
               }
               if (
@@ -337,13 +341,19 @@ const make = Effect.gen(function* () {
                 asStated !== undefined ||
                 blocking !== undefined
               ) {
-                return yield* invalid("Resolve needs an outcome and accepts a note.");
+                return yield* invalid(
+                  "Resolve takes an outcome and an optional note, nothing else.",
+                );
               }
               if (
                 outcome === "drop-draft" &&
                 (before.state !== "draft" || before.source !== "detector")
               ) {
-                return yield* invalidState(before, "drop");
+                return yield* new LastCodeOpenDocketError({
+                  message:
+                    "Only a draft can be dropped. Resolve it as answered or no-longer-needed.",
+                  current: summary(before),
+                });
               }
               kind = outcome === "drop-draft" ? "dropped" : "resolved";
               ask = { ...before, version, updatedAt, state: kind };
@@ -654,9 +664,9 @@ const make = Effect.gen(function* () {
             (latest?.notification === "sent" || latest?.notification === "owed");
           const label = `${askId} ${yield* encodeTitle(before.title)}`;
           const text = doneNotice
-            ? `[T3 Code: the owner marked ask ${label} done in the open-asks strip. (change ${version})]`
+            ? `[T3 Code: the owner marked blocking ask ${label} done in the open-asks strip. (change ${version})]`
             : undoNotice
-              ? `[T3 Code: the owner undid Done on ask ${label}. It is open again. (change ${version})]`
+              ? `[T3 Code: the owner undid Done on ask ${label}. It is open and blocking again. (change ${version})]`
               : null;
           yield* write(
             next,
