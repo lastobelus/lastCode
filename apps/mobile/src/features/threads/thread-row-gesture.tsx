@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import { ThreadRowCardFrame } from "./thread-row-card-frame";
@@ -28,41 +29,49 @@ interface ThreadRowContentProps {
   readonly accessibility: ThreadRowAccessibility;
 }
 
-export function ThreadRowGesture({
-  row: props,
-  state,
-  swipe,
-  snooze,
-  menuActions,
-  onMenuAction: handleMenuAction,
-  handleDelete,
-  archiveFamiliesSupported,
-  metrics,
-  accessibility,
-}: ThreadRowContentProps & {
+type ThreadRowGestureProps = ThreadRowContentProps & {
   readonly swipe: ThreadRowSwipe;
   readonly snooze: ThreadRowSnooze;
   readonly menuActions: MenuAction[];
   readonly onMenuAction: ReturnType<typeof useThreadRowMenuPress>;
   readonly handleDelete: () => void;
   readonly archiveFamiliesSupported: boolean;
+};
+
+export function ThreadRowGesture(props: ThreadRowGestureProps) {
+  const { row, state, metrics, accessibility } = props;
+  // Menu clones its direct child to install the platform's press handlers.
+  const pressable = (close: () => void) =>
+    renderThreadRowPressable({ row, state, metrics, accessibility, close });
+  if (isStaticThreadRow(row, state, props.swipe.canSwipe))
+    return <View style={state.rowAppearance.swipeContainerStyle}>{pressable(noop)}</View>;
+  return <ThreadRowSwipeMenu {...props} pressable={pressable} />;
+}
+
+function isStaticThreadRow(row: ThreadRowProps, state: ThreadRowState, canSwipe: boolean) {
+  return row.preview || state.selectionMode || !canSwipe;
+}
+
+function ThreadRowSwipeMenu({
+  row: props,
+  state,
+  swipe,
+  snooze,
+  menuActions,
+  onMenuAction,
+  handleDelete,
+  archiveFamiliesSupported,
+  accessibility,
+  pressable,
+}: ThreadRowGestureProps & {
+  readonly pressable: (close: () => void) => ReactNode;
 }) {
-  const { thread, variant, triageOnly } = props;
-  const { rowAppearance, snoozedRow } = state;
-  const { canSwipe, primaryAction, secondaryAction } = swipe;
+  const { thread, variant } = props;
+  const { rowAppearance } = state;
   const { swipeActions, customSnoozeOpen, setCustomSnoozeOpen, handleSnooze } = snooze;
   const { width: windowWidth } = useWindowDimensions();
   const dormant = useSwipeRowDormant(props.activationKey);
-
-  // Menu clones its direct child to install the platform's press handlers.
-  const pressable = (close: () => void) =>
-    renderThreadRowPressable({ row: props, state, metrics, accessibility, close });
-  if (props.preview || state.selectionMode || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{pressable(noop)}</View>;
-
-  const visibleMenuActions = triageOnly
-    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-    : menuActions;
+  const visibleMenuActions = visibleThreadRowMenuActions(menuActions, props.triageOnly);
 
   return (
     <View collapsable={false}>
@@ -71,7 +80,7 @@ export function ThreadRowGesture({
       )}
       <ThreadSwipeable
         dormant={dormant}
-        threadKey={`${thread.environmentId}:${thread.id}`}
+        threadKey={threadRowKey(thread)}
         backgroundColor={rowAppearance.swipeBackgroundColor}
         compactActions={variant !== "card"}
         enabled={isThreadRowSwipeEnabled(
@@ -88,9 +97,9 @@ export function ThreadRowGesture({
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}
         onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={primaryAction}
-        secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        primaryAction={swipe.primaryAction}
+        secondaryAction={swipe.secondaryAction}
+        resetKey={threadRowSwipeResetKey(props, state.snoozedRow)}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
@@ -98,7 +107,7 @@ export function ThreadRowGesture({
           <Menu
             accessibilityLabel={accessibility.threadAccessibilityLabel}
             actions={visibleMenuActions}
-            onPressAction={handleMenuAction}
+            onPressAction={onMenuAction}
             shouldOpenOnLongPress={visibleMenuActions.length > 0}
           >
             {pressable(close)}
@@ -107,6 +116,20 @@ export function ThreadRowGesture({
       </ThreadSwipeable>
     </View>
   );
+}
+
+function threadRowKey(thread: ThreadRowProps["thread"]) {
+  return `${thread.environmentId}:${thread.id}`;
+}
+
+function threadRowSwipeResetKey({ thread, variant }: ThreadRowProps, snoozedRow: boolean) {
+  return `${threadRowKey(thread)}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`;
+}
+
+function visibleThreadRowMenuActions(menuActions: MenuAction[], triageOnly: boolean) {
+  return triageOnly
+    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+    : menuActions;
 }
 
 function isThreadRowSwipeEnabled(
@@ -156,7 +179,7 @@ function renderThreadRowPressable({
 
   return (
     <RowPressable
-      key={`${thread.environmentId}:${thread.id}`}
+      key={threadRowKey(thread)}
       interactionClassName={rowAppearance.interactionClassName}
       interactionOpacity={rowAppearance.interactionOpacity}
       className={rowAppearance.className}
