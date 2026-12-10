@@ -21,6 +21,13 @@ import { TRIAGE_MENU_ACTION_IDS } from "./thread-row-menu-lanes";
 
 const noop = () => {};
 
+interface ThreadRowContentProps {
+  readonly row: ThreadRowProps;
+  readonly state: ThreadRowState;
+  readonly metrics: ThreadRowMetrics;
+  readonly accessibility: ThreadRowAccessibility;
+}
+
 export function ThreadRowGesture({
   row: props,
   state,
@@ -32,17 +39,13 @@ export function ThreadRowGesture({
   archiveFamiliesSupported,
   metrics,
   accessibility,
-}: {
-  readonly row: ThreadRowProps;
-  readonly state: ThreadRowState;
+}: ThreadRowContentProps & {
   readonly swipe: ThreadRowSwipe;
   readonly snooze: ThreadRowSnooze;
   readonly menuActions: MenuAction[];
   readonly onMenuAction: ReturnType<typeof useThreadRowMenuPress>;
   readonly handleDelete: () => void;
   readonly archiveFamiliesSupported: boolean;
-  readonly metrics: ThreadRowMetrics;
-  readonly accessibility: ThreadRowAccessibility;
 }) {
   const { thread, variant, triageOnly } = props;
   const { rowAppearance, cleanupPending, cleanupFailed, snoozedRow } = state;
@@ -110,11 +113,7 @@ function renderThreadRowPressable({
   metrics,
   accessibility,
   close,
-}: {
-  readonly row: ThreadRowProps;
-  readonly state: ThreadRowState;
-  readonly metrics: ThreadRowMetrics;
-  readonly accessibility: ThreadRowAccessibility;
+}: ThreadRowContentProps & {
   readonly close: () => void;
 }) {
   const { thread, variant, onSelectThread, onToggleMultiSelect } = props;
@@ -126,7 +125,6 @@ function renderThreadRowPressable({
     multiSelected,
     multiSelectedBackgroundColor,
     rowAppearance,
-    sidebarPane,
   } = state;
   const card = variant === "card" || props.outline !== undefined;
   const handlePress = () => {
@@ -135,40 +133,6 @@ function renderThreadRowPressable({
     if (selectionMode) onToggleMultiSelect?.(thread);
     else onSelectThread(thread);
   };
-  const selectionCheckbox = selectionMode ? (
-    <View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      className="justify-center"
-      style={variant === "card" ? { height: metrics.titleLineHeight } : undefined}
-    >
-      <View
-        className={cn(
-          "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
-        )}
-        style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.75 }}
-      >
-        {multiSelected ? (
-          <SymbolView
-            name="checkmark"
-            size={12}
-            tintColorClassName="accent-primary-foreground"
-            type="monochrome"
-            weight="bold"
-          />
-        ) : null}
-      </View>
-    </View>
-  ) : null;
-  const cardContent = card ? (
-    <ThreadCardRowContent
-      row={props}
-      state={state}
-      metrics={metrics}
-      accessibility={accessibility}
-    />
-  ) : null;
   const baseRowStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
   const rowStyle = state.syncDimmed ? { ...baseRowStyle, opacity: 0.76 } : baseRowStyle;
 
@@ -200,26 +164,68 @@ function renderThreadRowPressable({
           : rowStyle
       }
     >
-      {card ? (
-        <ThreadRowCardFrame sidebar={sidebarPane} showDivider={props.showTrailingDivider}>
-          {selectionMode ? (
-            <View className="flex-row items-start gap-3">
-              {selectionCheckbox}
-              <View className="min-w-0 flex-1">{cardContent}</View>
-            </View>
-          ) : (
-            cardContent
-          )}
-        </ThreadRowCardFrame>
-      ) : (
-        <ThreadSlimRowContent
-          row={props}
-          state={state}
-          metrics={metrics}
-          accessibility={accessibility}
-          selectionCheckbox={selectionCheckbox}
-        />
-      )}
+      {renderThreadRowContent({ row: props, state, metrics, accessibility }, card)}
     </RowPressable>
+  );
+}
+
+function renderThreadRowContent(
+  { row, state, metrics, accessibility }: ThreadRowContentProps,
+  card: boolean,
+) {
+  const { selectionMode, multiSelected, sidebarPane } = state;
+  const selectionCheckbox = selectionMode ? (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      className="justify-center"
+      style={row.variant === "card" ? { height: metrics.titleLineHeight } : undefined}
+    >
+      <View
+        className={cn(
+          "items-center justify-center",
+          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+        )}
+        style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.75 }}
+      >
+        {multiSelected ? (
+          <SymbolView
+            name="checkmark"
+            size={12}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+            weight="bold"
+          />
+        ) : null}
+      </View>
+    </View>
+  ) : null;
+
+  if (!card) {
+    return (
+      <ThreadSlimRowContent
+        row={row}
+        state={state}
+        metrics={metrics}
+        accessibility={accessibility}
+        selectionCheckbox={selectionCheckbox}
+      />
+    );
+  }
+
+  const cardContent = (
+    <ThreadCardRowContent row={row} state={state} metrics={metrics} accessibility={accessibility} />
+  );
+  return (
+    <ThreadRowCardFrame sidebar={sidebarPane} showDivider={row.showTrailingDivider}>
+      {selectionMode ? (
+        <View className="flex-row items-start gap-3">
+          {selectionCheckbox}
+          <View className="min-w-0 flex-1">{cardContent}</View>
+        </View>
+      ) : (
+        cardContent
+      )}
+    </ThreadRowCardFrame>
   );
 }
