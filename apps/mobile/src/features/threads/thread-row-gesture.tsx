@@ -131,15 +131,8 @@ function renderThreadRowPressable({
   readonly close: () => void;
 }) {
   const { thread, variant, onSelectThread, onToggleMultiSelect } = props;
-  const {
-    cleanupFailed,
-    cleanupPending,
-    selected,
-    selectionMode,
-    multiSelected,
-    multiSelectedBackgroundColor,
-    rowAppearance,
-  } = state;
+  const { cleanupFailed, cleanupPending, selected, selectionMode, multiSelected, rowAppearance } =
+    state;
   const card = variant === "card" || props.outline !== undefined;
   const handlePress = () => {
     if (cleanupFailed) return;
@@ -147,8 +140,6 @@ function renderThreadRowPressable({
     if (selectionMode) onToggleMultiSelect?.(thread);
     else onSelectThread(thread);
   };
-  const baseRowStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
-  const rowStyle = state.syncDimmed ? { ...baseRowStyle, opacity: 0.76 } : baseRowStyle;
   const accessibilityModeProps = selectionMode
     ? {
         accessibilityRole: "checkbox" as const,
@@ -178,15 +169,21 @@ function renderThreadRowPressable({
       {...accessibilityModeProps}
       disabled={cleanupPending}
       onPress={handlePress}
-      style={
-        multiSelected && !selected
-          ? { ...rowStyle, backgroundColor: multiSelectedBackgroundColor }
-          : rowStyle
-      }
+      style={resolveThreadRowPressableStyle(state, card)}
     >
       {renderThreadRowContent({ row: props, state, metrics, accessibility }, card)}
     </RowPressable>
   );
+}
+
+function resolveThreadRowPressableStyle(state: ThreadRowState, card: boolean) {
+  const { rowAppearance, syncDimmed, multiSelected, selected, multiSelectedBackgroundColor } =
+    state;
+  const baseStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
+  const dimmedStyle = syncDimmed ? { ...baseStyle, opacity: 0.76 } : baseStyle;
+  return multiSelected && !selected
+    ? { ...dimmedStyle, backgroundColor: multiSelectedBackgroundColor }
+    : dimmedStyle;
 }
 
 function renderThreadRowContent(
