@@ -28,7 +28,7 @@ import { useThreadHostPressureNote } from "./ThreadHostPressureIcon";
 import type { ThreadRowProps } from "./thread-row-props";
 
 export function useThreadRowState(props: ThreadRowProps) {
-  const { thread, onOpenThreadPullRequests } = props;
+  const { thread } = props;
   const gt = useGT();
   const m = useMessages();
   const snoozedRow = props.snoozed === true;
@@ -60,12 +60,7 @@ export function useThreadRowState(props: ThreadRowProps) {
         showBadge: providerInstance.showBadge,
       })
     : null;
-  const livePr = useThreadPr(props.preview ? null : thread);
-  const pr = props.preview ? presentThreadLinkedPullRequests(thread.pullRequests, m) : livePr;
-  const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;
-  const handleOpenPullRequests = useCallback(() => {
-    if (pr) onOpenThreadPullRequests(thread, pr);
-  }, [onOpenThreadPullRequests, pr, thread]);
+  const { pr, prBadgeLabel, handleOpenPullRequests } = useThreadRowPullRequests(props, m);
 
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
@@ -177,6 +172,17 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function useThreadRowPullRequests(props: ThreadRowProps, m: ReturnType<typeof useMessages>) {
+  const { thread, preview, onOpenThreadPullRequests } = props;
+  const livePr = useThreadPr(preview ? null : thread);
+  const pr = preview ? presentThreadLinkedPullRequests(thread.pullRequests, m) : livePr;
+  const prBadgeLabel = pr ? resolveThreadPrBadgeAction(pr, m).accessibilityLabel : null;
+  const handleOpenPullRequests = useCallback(() => {
+    if (pr) onOpenThreadPullRequests(thread, pr);
+  }, [onOpenThreadPullRequests, pr, thread]);
+  return { pr, prBadgeLabel, handleOpenPullRequests };
 }
 
 function useThreadRowIssues(props: ThreadRowProps, gt: ReturnType<typeof useGT>) {
