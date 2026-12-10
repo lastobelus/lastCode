@@ -26,7 +26,7 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { sendComposerSideChat } from "./composerSendSideChat";
 import { submitComposerDraft } from "./composerSendDraft";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { warnBeforeSendingAskReply } from "~/lastcode/openDocket/OpenDocketReply";
+import { prepareOpenDocketReply } from "~/lastcode/openDocket/OpenDocketReply";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -256,13 +256,11 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
         };
       }
     }
-    if (
-      warnBeforeSendingAskReply(
-        scopeThreadRef(environmentId, activeThread.id),
-        readDraft()?.replyTo ?? null,
-      )
-    )
-      return;
+    const askReplyReady = prepareOpenDocketReply(
+      scopeThreadRef(environmentId, activeThread.id),
+      runtime,
+    );
+    if (askReplyReady !== null && !(await askReplyReady)) return;
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       return sendComposerSideChat(
         runtime,

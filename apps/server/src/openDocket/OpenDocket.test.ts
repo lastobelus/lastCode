@@ -5,6 +5,7 @@ import {
   CommandId,
   ComposerContextId,
   EnvironmentId,
+  EventId,
   LastCodeOpenDocketAskId,
   MessageId,
   NodeId,
@@ -21,6 +22,7 @@ import {
   TurnItemId,
   type LastCodeOpenDocketAgentInput,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -41,6 +43,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 import { RpcTest } from "effect/rpc";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -57,6 +60,7 @@ import * as Receipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as OpenDocket from "./OpenDocket.ts";
+import { admitOpenDocketReplies } from "./OpenDocketReplyAdmission.ts";
 import * as Detector from "./OpenDocketDetector.ts";
 import { OpenDocketRequests, makeReadRequestStatus, requestStatus } from "./OpenDocketRequests.ts";
 import * as ModelContext from "./OpenDocketModelContext.ts";
@@ -185,6 +189,7 @@ const fixture = (
     readonly readRequests?: OpenDocketRequests["Service"]["read"];
     readonly sourceArchived?: () => boolean;
     readonly peerMessage?: true;
+    readonly ordinaryChild?: "owned" | "promoted";
   },
 ) =>
   Layer.unwrap(
@@ -283,7 +288,9 @@ const fixture = (
                 createdBy: "agent",
                 creationSource: "mcp",
               })
-            : message({});
+            : options?.ordinaryChild
+              ? message({ createdBy: "agent", creationSource: "mcp", senderThreadId: childId })
+              : message({});
       const messages = [trigger, final];
       if (options?.activeFinal === true) {
         messages.push(
@@ -303,7 +310,16 @@ const fixture = (
         getThreadShell: (id) =>
           Effect.succeed(
             id === childId
-              ? { ...liveThreadShell(childId), title: "Scheduling research" }
+              ? {
+                  ...liveThreadShell(childId),
+                  title: "Scheduling research",
+                  lineage: {
+                    ...liveThreadShell(childId).lineage,
+                    parentThreadId: threadId,
+                    relationshipToParent: "subagent",
+                    ...(options?.ordinaryChild === "promoted" ? { independent: true } : {}),
+                  },
+                }
               : options?.sourceArchived?.() === true
                 ? { ...shell, archivedAt: createdAt }
                 : shell,
@@ -374,6 +390,11 @@ const layerFixture = (...args: Parameters<typeof fixture>) =>
     ),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(NodeCrypto.layer),
+    Layer.provide(
+      Layer.succeed(ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(invocation.environmentId),
+      }),
+    ),
   );
 
 const openAsk = Effect.fnUntraced(function* (
@@ -463,6 +484,14 @@ it.effect(
         .act({ askId: id, action: "done", expectedVersion: 1 })
         .pipe(Effect.flip);
       expect(old.current).toMatchObject({ state: "ready", version: 2 });
+      const invalid = yield* docket
+        .update(caller, {
+          action: "update",
+          askId: id,
+          waitsOn: "Wrong state",
+        })
+        .pipe(Effect.flip);
+      expect(invalid.message).toContain('requires state "waiting"');
       const done = yield* docket.act({ askId: id, action: "done", expectedVersion: 2 });
       expect(done.notification).toBeNull();
       const undo = yield* docket.act({ askId: id, action: "undo", expectedVersion: 3 });
@@ -766,6 +795,68 @@ it.effect("does not attribute a peer message to a child", () =>
     expect(trigger?.senderTitle).toBe("Preview report");
     expect(trigger?.isChildThread).not.toBe(true);
   }).pipe(Effect.provide(layerFixture(undefined, { peerMessage: true }))),
+);
+
+it.effect.each(["owned", "promoted"] as const)(
+  "uses current ownership for ordinary %s senders",
+  (ordinaryChild) =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk();
+      expect((yield* docket.origin(id)).trigger?.isChildThread).toBe(ordinaryChild === "owned");
+    }).pipe(Effect.provide(layerFixture(undefined, { ordinaryChild }))),
+);
+
+it.effect("checks the ask at message commit even after a browser read or confirmation", () =>
+  Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const sql = yield* SqlClient.SqlClient;
+    const askId = yield* openAsk({ state: "waiting" });
+    const check = (confirmedVersion?: number) => {
+      const context = decodeMessageContext({
+        version: 1,
+        records: [
+          {
+            kind: "response",
+            version: 1,
+            contextId: "reply-to-ask",
+            label: "Choose a launch date?",
+            ask: {
+              askId,
+              askVersion: 1,
+              threadId,
+              environmentId: invocation.environmentId,
+              ...(confirmedVersion === undefined ? {} : { confirmedVersion }),
+            },
+          },
+        ],
+      });
+      const event: OrchestrationV2DomainEvent = {
+        id: EventId.make("event:ask-reply"),
+        type: "message.updated",
+        threadId,
+        occurredAt: createdAt,
+        payload: message({
+          text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
+          context,
+        }),
+      };
+      return sql.withTransaction(
+        admitOpenDocketReplies(sql, {
+          commandType: "message.dispatch",
+          events: [event],
+        }),
+      );
+    };
+    expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: true, version: 1 });
+    yield* check();
+    yield* docket.act({ askId, action: "dismiss", expectedVersion: 1 });
+    expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: false, version: 2 });
+    expect((yield* check().pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
+    yield* check(2);
+    yield* docket.act({ askId, action: "undo", expectedVersion: 2 });
+    expect((yield* check(2).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
+  }).pipe(Effect.provide(layerFixture())),
 );
 
 it("carries the ask version into provider context without a transcript message", () => {

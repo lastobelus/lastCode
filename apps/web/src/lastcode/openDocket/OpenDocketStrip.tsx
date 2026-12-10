@@ -41,12 +41,13 @@ import { ComposerBanner } from "~/components/chat/ComposerBanner";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
 import { Button } from "~/components/ui/button";
+import { cn } from "~/lib/utils";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { openDocketCopy as copy } from "./OpenDocketCopy";
 import { openDocketAtoms as atoms, openDocketReply } from "./OpenDocketReply";
-import { undoRowVisible } from "./OpenDocketStrip.logic";
+import { isOpenAskEscapeTarget, undoRowVisible } from "./OpenDocketStrip.logic";
 
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 
@@ -151,7 +152,6 @@ function AskDetails(props: {
     );
   }
   const origin = result.value;
-  const askVersion = origin.askVersion ?? origin.changes.at(-1)?.version;
   const trigger = origin.trigger?.canJumpToMessage ? origin.trigger : null;
   const target = origin.response ?? trigger;
   const goToMessage = async () => {
@@ -209,18 +209,18 @@ function AskDetails(props: {
     props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
   return (
     <div className="space-y-3 p-3">
-      <div className="flex flex-wrap items-baseline gap-x-2">
-        {props.ask.state === "waiting" && origin.waitsOn ? (
-          <>
-            <span className="font-medium">{m(openDocketExchangeCopy.waitsOn)}</span>
+      {props.ask.state === "waiting" ? (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">
+            {m(origin.waitsOn ? openDocketExchangeCopy.waitsOn : stateNames.waiting)}
+          </span>
+          {origin.waitsOn ? (
             <span className="whitespace-pre-wrap break-words text-muted-foreground">
               {origin.waitsOn}
             </span>
-          </>
-        ) : (
-          <span className="font-medium">{m(stateNames[props.ask.state])}</span>
-        )}
-      </div>
+          ) : null}
+        </div>
+      ) : null}
       <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
       <div className="space-y-2 rounded-md border border-border px-3 py-2">
         <p className="font-medium">
@@ -312,12 +312,12 @@ function AskDetails(props: {
       <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
         {props.canAct && open ? (
           <>
-            {props.onReply ? (
+            {props.onReply && origin.askVersion !== undefined ? (
               <Button
                 type="button"
                 size="compact"
                 onMouseDown={preserveComposerFocus}
-                disabled={props.busy || askVersion !== props.ask.version}
+                disabled={props.busy || origin.askVersion !== props.ask.version}
                 onClick={props.onReply}
               >
                 {m(copy.reply)}
@@ -393,20 +393,26 @@ function AskRow(props: {
       type="button"
       data-open-ask-row=""
       aria-expanded={props.selected}
-      className="group flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring aria-expanded:bg-accent"
+      className={cn(
+        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring",
+        props.selected && "bg-accent text-foreground",
+      )}
       onMouseDown={preserveComposerFocus}
       onClick={props.onSelect}
     >
       <ChevronRightIcon
         aria-hidden
-        className="size-3 shrink-0 text-muted-foreground group-aria-expanded:rotate-90"
+        className={cn(
+          "size-3 shrink-0 text-sidebar-muted-foreground",
+          props.selected && "rotate-90",
+        )}
       />
       <span aria-hidden className={`size-2 shrink-0 rounded-full ${dotClass[props.ask.state]}`} />
       <span className="sr-only">{m(stateNames[props.ask.state])}</span>
       <span className="min-w-0 grow truncate">{props.ask.title}</span>
-      {props.ask.state === "draft" ? (
+      {props.ask.state === "draft" || (props.selected && props.ask.state === "ready") ? (
         <span aria-hidden className="shrink-0 text-muted-foreground">
-          {m(stateNames.draft)}
+          {m(stateNames[props.ask.state])}
         </span>
       ) : null}
       {props.notificationFailed ? (
@@ -533,15 +539,9 @@ function OpenDocketContent({
       event.keyCode === 229
     )
       return;
-    const doc = panel.ownerDocument;
-    const paneSelector = "[data-side-chat-pane]";
-    const targetPane =
-      doc.defaultView && event.target instanceof doc.defaultView.Element
-        ? event.target.closest(paneSelector)
-        : null;
     if (
-      panel.closest(paneSelector) !== targetPane ||
-      doc.querySelector(`:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-open-ask-panel])`)
+      !isOpenAskEscapeTarget(panel, event.target) ||
+      panel.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
     )
       return;
     event.preventDefault();
@@ -553,8 +553,8 @@ function OpenDocketContent({
     const doc = panelRef.current?.ownerDocument;
     if (!panelOpen || !doc) return;
     const onKeyDown = (event: KeyboardEvent) => onPanelEscape(event);
-    doc.addEventListener("keydown", onKeyDown, true);
-    return () => doc.removeEventListener("keydown", onKeyDown, true);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => doc.removeEventListener("keydown", onKeyDown);
   }, [panelOpen]);
   const visibleUndo =
     undo !== null && undoRowVisible(listing.revision, undo.before) ? undo.result : null;

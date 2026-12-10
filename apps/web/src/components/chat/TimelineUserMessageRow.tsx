@@ -572,12 +572,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
-  const ownBubbleAuthor =
-    userMessage.attribution === "t3code"
-      ? "T3 Code"
-      : userMessage.guestName === undefined
-        ? gt({ context: "author of the user's own message" })`You`
-        : gt`${{ name: userMessage.guestName }} (guest)`;
   const senderShell = useQuietThreadShell(userMessage.attribution === "agent" ? senderRef : null);
   const senderTitle = senderShell?.title.trim() || row.message.linkedSender?.title.trim();
   const senderLabel =
@@ -1256,7 +1250,13 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           {mediaAboveText ? (
             <div className="flex max-w-[80%] justify-end">
               {/* The heading leads the media so screen readers reach it before the images. */}
-              <MessageAuthorHeading>{ownBubbleAuthor}</MessageAuthorHeading>
+              <MessageAuthorHeading>
+                {userMessage.attribution === "t3code"
+                  ? "T3 Code"
+                  : userMessage.guestName === undefined
+                    ? gt({ context: "author of the user's own message" })`You`
+                    : gt`${{ name: userMessage.guestName }} (guest)`}
+              </MessageAuthorHeading>
               {mediaBlock}
             </div>
           ) : null}
@@ -1274,7 +1274,15 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
               !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
             )}
           >
-            {mediaAboveText ? null : <MessageAuthorHeading>{ownBubbleAuthor}</MessageAuthorHeading>}
+            {mediaAboveText ? null : (
+              <MessageAuthorHeading>
+                {userMessage.attribution === "t3code"
+                  ? "T3 Code"
+                  : userMessage.guestName === undefined
+                    ? gt({ context: "author of the user's own message" })`You`
+                    : gt`${{ name: userMessage.guestName }} (guest)`}
+              </MessageAuthorHeading>
+            )}
             {attachments}
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>

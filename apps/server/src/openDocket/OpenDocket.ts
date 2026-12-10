@@ -12,10 +12,13 @@ import {
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
   LastCodeOpenDocketRequestLink,
+  type LastCodeOpenDocketReplyStatus,
+  type LastCodeOpenDocketReplyStatusInput,
   type OrchestrationV2ConversationMessage,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { getThreadOwner } from "@t3tools/shared/threadOwnership";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -28,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Stream from "effect/Stream";
 import { loadMcpCaller } from "../mcp/McpCallerAttribution.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
@@ -78,6 +82,9 @@ export class OpenDocket extends Context.Service<
     readonly origin: (
       askId: LastCodeOpenDocketAskId,
     ) => Effect.Effect<LastCodeOpenDocketOrigin, LastCodeOpenDocketError>;
+    readonly replyStatus: (
+      input: LastCodeOpenDocketReplyStatusInput,
+    ) => Effect.Effect<LastCodeOpenDocketReplyStatus, LastCodeOpenDocketError>;
     readonly subscribe: (
       threadId: ThreadId,
     ) => Stream.Stream<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
@@ -144,6 +151,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const store = makeStore(sql);
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
   const sink = yield* EventSink.EventSinkV2;
@@ -169,6 +177,11 @@ const make = Effect.gen(function* () {
 
   const listClosed = Effect.fn("OpenDocket.listClosed")(
     (threadId: ThreadId) => store.listClosed(threadId),
+    Effect.mapError(operationError),
+  );
+
+  const replyStatus = Effect.fn("OpenDocket.replyStatus")(
+    store.replyStatus,
     Effect.mapError(operationError),
   );
 
@@ -343,6 +356,8 @@ const make = Effect.gen(function* () {
             }
             if (run === undefined)
               return yield* invalid("Could not identify the run opening this ask.");
+            if (waitsOn != null && state !== "waiting")
+              return yield* invalid('waitsOn requires state "waiting".');
             const shell = yield* threads.getThreadShell(threadId);
             if (shell === null || shell.deletedAt !== null)
               return yield* invalid("Thread not found.");
@@ -398,6 +413,8 @@ const make = Effect.gen(function* () {
                 return yield* invalid("Update needs a change or a note.");
               }
               const nextState = state ?? before.state;
+              if (waitsOn != null && nextState !== "waiting")
+                return yield* invalid('waitsOn requires state "waiting".');
               ask = {
                 ...before,
                 version,
@@ -552,15 +569,18 @@ const make = Effect.gen(function* () {
       const sender = yield* threads
         .getThreadShell(senderThreadId)
         .pipe(Effect.orElseSucceed(() => null));
+      const environmentId = Option.isSome(environment)
+        ? yield* environment.value.getEnvironmentId
+        : null;
+      const owner =
+        sender !== null && environmentId !== null ? getThreadOwner(sender, environmentId) : null;
       return {
         ...base,
         sender: "child-callback",
         senderTitle: sender?.title ?? null,
         isChildThread:
           fromChild ||
-          (sender?.lineage.parentThreadId === threadId &&
-            sender.lineage.relationshipToParent === "subagent") ||
-          (sender?.creatorThreadId === threadId && sender.creatorGrouping === "grouped"),
+          (owner !== null && owner.environmentId === environmentId && owner.threadId === threadId),
       };
     }
     if (message.delegatedCompletion !== undefined || fromChild) {
@@ -992,6 +1012,7 @@ const make = Effect.gen(function* () {
     listOpen,
     listClosed,
     origin,
+    replyStatus,
     subscribe,
   });
 });

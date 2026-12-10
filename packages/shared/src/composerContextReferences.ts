@@ -462,7 +462,8 @@ function formatThreadPayload(record: ThreadContextRecord): string {
 
 function formatResponsePayload(record: ResponseContextRecord): string {
   if ("ask" in record) {
-    return `The user is replying to this ask as they saw it: ${JSON.stringify({ ...record.ask, title: record.label })}`;
+    const { askId, askVersion, environmentId, threadId } = record.ask;
+    return `The user is replying to this ask as they saw it: ${JSON.stringify({ askId, askVersion, environmentId, threadId, title: record.label })}`;
   }
   const { citation } = record;
   const lines = [

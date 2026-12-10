@@ -1,4 +1,5 @@
 import { useNativeFileDrag } from "../useNativeFileDrag";
+import { allowOpenAskEscape } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { collectMarkdownSourceRanges } from "@t3tools/shared/lastcodeMarkdownSourceRanges";
@@ -1262,15 +1263,17 @@ function ComposerPromptEditorTiptapInner(
         handleDOMEvents: {
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
           // preventDefault, so a bound app command still runs.
-          keydown: (_view, event) => {
+          keydown: (view, event) => {
             lastKeydownCodeRef.current = event.code;
-            if (!isRichTextFormattingShortcut(event)) return false;
+            const openAskEscape = allowOpenAskEscape(view.dom.ownerDocument, event);
+            if (!openAskEscape && !isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
             }
-            return hasCommandForKeyDown(event);
+            // ProseMirror prevents the default Escape even when no command handled it.
+            return openAskEscape || hasCommandForKeyDown(event);
           },
         },
         transformPasted: (slice, view) => normalizeComposerSourceSlice(slice, view.state.schema),

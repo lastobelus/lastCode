@@ -13,6 +13,8 @@ export const handlers = group.of({
     Effect.flatMap(requireOpenDocket, (docket) => docket.listClosed(threadId)),
   [OPEN_DOCKET_RPC_METHODS.origin]: ({ askId }) =>
     Effect.flatMap(requireOpenDocket, (docket) => docket.origin(askId)),
+  [OPEN_DOCKET_RPC_METHODS.replyStatus]: (input) =>
+    Effect.flatMap(requireOpenDocket, (docket) => docket.replyStatus(input)),
   [OPEN_DOCKET_RPC_METHODS.act]: (input) =>
     Effect.flatMap(requireOpenDocket, (docket) => docket.act(input)),
 });

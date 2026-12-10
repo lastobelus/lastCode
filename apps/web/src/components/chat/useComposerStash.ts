@@ -302,11 +302,12 @@ export function useComposerStash(input: {
       : new Map<string, string>();
     // A reply only makes sense in the thread that holds the response, and one already pending wins.
     const stashedReply = entry.records?.find(isResponseContextRecord);
+    const replyTarget = editingQueuedMessage ? routeThreadRef : composerDraftTarget;
     if (
       stashedReply &&
       !getComposerDraft(composerDraftTarget)?.replyTo &&
-      typeof composerDraftTarget !== "string" &&
-      replyContextMatchesThread(stashedReply, composerDraftTarget)
+      typeof replyTarget !== "string" &&
+      replyContextMatchesThread(stashedReply, replyTarget)
     ) {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }

@@ -1,3 +1,4 @@
+import { openAskPanelHandlesEscape } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import { composerFormattingDelimiterForShortcut } from "../../lastcodeComposerSourceShortcuts";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
@@ -198,7 +199,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       command === "thread.stop" &&
       event.key === "Escape" &&
-      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+        openAskPanelHandlesEscape(document, event.target))
     )
       return;
     const run =
@@ -259,7 +261,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       !(
         event.key === "Escape" &&
         (input.threadFindActive ||
-          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+          openAskPanelHandlesEscape(pane.ownerDocument, event.target))
       );
     if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
       run = input.commands[command];

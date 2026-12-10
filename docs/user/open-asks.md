@@ -2,11 +2,11 @@
 
 When an agent needs a decision or an action from you, it can record it as an ask. Open asks appear above the composer in the thread where they started, so the agent does not have to repeat them in every report. It mentions an ask again when the ask changes or becomes something you can act on.
 
-Open an ask to see whether it is ready or waiting, what it is waiting for when the agent has recorded that, and what your answer lets the agent do next. The ask also shows the turn in which it was recorded, including the message that started the turn and the agent’s response. Select its row again, use the close button, or press Escape to collapse it.
+Open an ask to see whether it is ready or waiting, what it is waiting for when the agent has recorded that, and what your answer lets the agent do next. An ask opened by the agent shows the turn in which it opened. An automatically detected ask shows an earlier turn in which the agent mentioned it. Select its row again, use the close button, or press Escape to collapse it.
 
 If an agent repeats the same request in two reports in a row without you replying in between, T3 Code adds it as a draft ask, and the agent keeps, rewrites or drops it. T3 Code looks for repeats in the list under the last heading or bold lead-in of each report, so this works in threads whose reports end with a labelled list of what the agent needs from you.
 
-Select **Reply** to ask a question or answer, even while the ask is waiting. The composer identifies the ask you are replying to. If the ask changes or closes before you send, the composer warns you. Open the ask again to reply to the latest version, or send again to reply to the version you opened.
+Select **Reply** to ask a question or answer, even while the ask is waiting. The composer identifies the ask you are replying to. If the ask changes or closes before you send, the composer warns you. Send again to reply to the version you opened. If the ask is still open, you can also open it again to reply to the latest version.
 
 **I’ve handled this** marks an unlinked ask complete. If the agent marked it as blocking, this also sends the agent a short message. **Dismiss ask** closes it without messaging the agent. **Undo** reopens it from the strip or from **History**.
 

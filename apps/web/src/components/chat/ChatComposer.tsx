@@ -44,7 +44,7 @@ import {
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import * as Schema from "effect/Schema";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { openDocketCopy } from "~/lastcode/openDocket/OpenDocketCopy";
+import { openDocketReplyBanner } from "~/lastcode/openDocket/OpenDocketReply";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import {
   lazy,
@@ -1852,43 +1852,38 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     holdsNoAttachedContext &&
     parseCodexFeedbackCommand(composerSendState.trimmedPrompt) !== null;
   const draftRunsLocally = commandRunsLocally || feedbackRunsLocally;
-  const replyBannerItems: readonly ComposerBannerStackItem[] = replyTo
+  const assistantReply = replyTo && "citation" in replyTo ? replyTo : null;
+  const replyBannerItems: readonly ComposerBannerStackItem[] = assistantReply
     ? [
         {
           id: "reply-to",
           variant: "default",
           icon: <ReplyIcon />,
-          title:
-            "ask" in replyTo
-              ? m(openDocketCopy.replyingToAsk)
-              : replyTo.subagents
-                ? gt`Replying to ${{ titles: replyTo.subagents.map((subagent) => subagent.title).join(", ") }}`
-                : gt({
-                    context: "banner title; the message being replied to follows",
-                  })`Replying to`,
-          description:
-            "ask" in replyTo ? (
-              replyTo.label
-            ) : (
-              <button
-                type="button"
-                className="cursor-pointer hover:text-foreground"
-                onClick={() => {
-                  const { citation } = replyTo;
-                  const source = readThreadShell(
-                    scopeThreadRef(citation.environmentId, citation.threadId),
-                  );
-                  void navigate(assistantCitationNavigation(citation, source));
-                }}
-              >
-                {assistantCitationLabel(replyTo.citation)}
-              </button>
-            ),
+          title: assistantReply.subagents
+            ? gt`Replying to ${{ titles: assistantReply.subagents.map((subagent) => subagent.title).join(", ") }}`
+            : gt({ context: "banner title; the message being replied to follows" })`Replying to`,
+          description: (
+            <button
+              type="button"
+              className="cursor-pointer hover:text-foreground"
+              onClick={() => {
+                const { citation } = assistantReply;
+                const source = readThreadShell(
+                  scopeThreadRef(citation.environmentId, citation.threadId),
+                );
+                void navigate(assistantCitationNavigation(citation, source));
+              }}
+            >
+              {assistantCitationLabel(assistantReply.citation)}
+            </button>
+          ),
           dismissLabel: gt`Cancel reply`,
           onDismiss: () => setComposerDraftReplyTo(composerDraftTarget, null),
         },
       ]
-    : [];
+    : openDocketReplyBanner(replyTo, m, gt`Cancel reply`, () =>
+        setComposerDraftReplyTo(composerDraftTarget, null),
+      );
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
       ? [...props.bannerItems, ...replyBannerItems]

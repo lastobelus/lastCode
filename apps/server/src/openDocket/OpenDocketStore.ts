@@ -2,6 +2,7 @@ import type {
   LastCodeOpenDocketAskId,
   LastCodeOpenDocketListedAsk,
   LastCodeOpenDocketChange,
+  LastCodeOpenDocketReplyStatusInput,
   LastCodeOpenDocketState,
   LastCodeOpenDocketSummary,
   RunId,
@@ -112,6 +113,16 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     get: (id: LastCodeOpenDocketAskId) =>
       sql<AskRow>`SELECT ${askFields} FROM ${asks} a WHERE a.id = ${id}`.pipe(
         Effect.map((rows) => (rows[0] === undefined ? undefined : decodeAsk(rows[0]))),
+      ),
+    replyStatus: ({ askId, threadId }: LastCodeOpenDocketReplyStatusInput) =>
+      sql<Pick<Ask, "state" | "version">>`
+        SELECT state, version FROM ${asks} WHERE id = ${askId} AND thread_id = ${threadId}
+      `.pipe(
+        Effect.map(([ask]) =>
+          ask === undefined
+            ? { open: false, version: null }
+            : { open: isOpen(ask.state), version: ask.version },
+        ),
       ),
     listOpen: (threadId: ThreadId) =>
       sql<AskRow>`

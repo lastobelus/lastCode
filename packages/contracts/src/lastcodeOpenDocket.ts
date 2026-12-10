@@ -29,6 +29,7 @@ export const LastCodeOpenDocketReply = Schema.Struct({
   askVersion: PositiveInt,
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  confirmedVersion: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
 
 export const OPEN_DOCKET_NOTICE_ID_PREFIX = "open-docket:";
@@ -188,6 +189,16 @@ export type LastCodeOpenDocketOrigin = typeof LastCodeOpenDocketOrigin.Type;
 
 export const LastCodeOpenDocketThreadInput = Schema.Struct({ threadId: ThreadId });
 export const LastCodeOpenDocketOriginInput = Schema.Struct({ askId: LastCodeOpenDocketAskId });
+export const LastCodeOpenDocketReplyStatusInput = Schema.Struct({
+  askId: LastCodeOpenDocketAskId,
+  threadId: ThreadId,
+});
+export type LastCodeOpenDocketReplyStatusInput = typeof LastCodeOpenDocketReplyStatusInput.Type;
+export const LastCodeOpenDocketReplyStatus = Schema.Struct({
+  version: Schema.NullOr(PositiveInt),
+  open: Schema.Boolean,
+});
+export type LastCodeOpenDocketReplyStatus = typeof LastCodeOpenDocketReplyStatus.Type;
 export const LastCodeOpenDocketActInput = Schema.Struct({
   askId: LastCodeOpenDocketAskId,
   action: LastCodeOpenDocketAction,
@@ -264,6 +275,7 @@ export const OPEN_DOCKET_RPC_METHODS = {
   subscribe: "openDocket.subscribe",
   history: "openDocket.history",
   origin: "openDocket.origin",
+  replyStatus: "openDocket.replyStatus",
   act: "openDocket.act",
 } as const;
 
@@ -286,6 +298,11 @@ export const OPEN_DOCKET_RPCS = [
     success: LastCodeOpenDocketOrigin,
     error: OpenDocketRpcError,
   }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.replyStatus, {
+    payload: LastCodeOpenDocketReplyStatusInput,
+    success: LastCodeOpenDocketReplyStatus,
+    error: OpenDocketRpcError,
+  }),
   Rpc.make(OPEN_DOCKET_RPC_METHODS.act, {
     payload: LastCodeOpenDocketActInput,
     success: LastCodeOpenDocketActResult,
@@ -297,6 +314,7 @@ export const OPEN_DOCKET_RPC_READ_SCOPES = {
   [OPEN_DOCKET_RPC_METHODS.subscribe]: AuthOrchestrationReadScope,
   [OPEN_DOCKET_RPC_METHODS.history]: AuthOrchestrationReadScope,
   [OPEN_DOCKET_RPC_METHODS.origin]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.replyStatus]: AuthOrchestrationReadScope,
 } as const;
 
 export const OPEN_DOCKET_RPC_WRITE_SCOPES = {
@@ -307,5 +325,6 @@ export const OPEN_DOCKET_RPC_AGGREGATES = {
   [OPEN_DOCKET_RPC_METHODS.subscribe]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.history]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.origin]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.replyStatus]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.act]: "orchestration",
 } as const;

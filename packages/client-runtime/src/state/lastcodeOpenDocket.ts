@@ -80,7 +80,7 @@ export const linkedRequestDecision = {
 export const openDocketExchangeCopy = {
   waitsOn: msg("Waiting for"),
   opened: msg("Turn where this ask was opened"),
-  detected: msg("Turn where this ask was detected"),
+  detected: msg("Earlier turn mentioning this ask"),
   turnStartedBy: msg("Turn started by"),
 };
 
