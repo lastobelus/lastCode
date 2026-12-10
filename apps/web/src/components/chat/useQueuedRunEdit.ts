@@ -630,6 +630,9 @@ export function useQueuedRunEdit(input: {
   return {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
+    originalReply: editing?.context?.records.find(
+      (record) => record.contextId === editing.originalReplyContextId,
+    ),
     isSaving,
     draftTarget,
     editingAttachments,

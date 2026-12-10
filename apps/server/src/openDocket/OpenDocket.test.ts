@@ -3,12 +3,13 @@ import {
   AuthOrchestrationReadScope,
   ChatAttachmentId,
   CommandId,
+  ComposerContextId,
   EnvironmentId,
   LastCodeOpenDocketAskId,
   MessageId,
   NodeId,
   OPEN_DOCKET_RPC_METHODS,
-  type OpenDocketPeerRequestsResult,
+  OrchestrationMessageContext,
   OrchestrationV2ConversationMessageJson,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,11 +19,15 @@ import {
   ThreadId,
   TurnItemId,
   type LastCodeOpenDocketAgentInput,
+  type OpenDocketPeerRequestsResult,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
+  type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { resolveUserMessagePresentation } from "@t3tools/shared/userMessage";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -37,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 import { RpcTest } from "effect/rpc";
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import { advertisedJsonSchema } from "../mcp/advertisedJsonSchema.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -61,6 +67,8 @@ import * as Rpc from "./OpenDocketRpc.ts";
 
 const threadId = ThreadId.make("thread:asks");
 const childId = ThreadId.make("thread:schedule-research");
+const peerEnvironmentId = EnvironmentId.make("environment:peer");
+const peerThreadId = ThreadId.make("thread:preview");
 const runId = RunId.make("run:mcp-test");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const shell = liveThreadShell(threadId);
@@ -130,6 +138,7 @@ function message(
   };
 }
 
+const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 const asMessageJson = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
@@ -179,6 +188,8 @@ const fixture = (
     readonly childQuestion?: true;
     readonly readRequests?: OpenDocketRequests["Service"]["read"];
     readonly sourceArchived?: () => boolean;
+    readonly peerMessage?: "independent" | "owned" | "released";
+    readonly ordinaryChild?: "owned" | "promoted";
   },
 ) =>
   Layer.unwrap(
@@ -266,7 +277,20 @@ const fixture = (
                 summary: "Scheduling research has a question",
               },
             })
-          : message({});
+          : options?.peerMessage
+            ? message({
+                linkedSender: {
+                  environmentId: peerEnvironmentId,
+                  threadId: peerThreadId,
+                  title: "Preview report",
+                },
+                text: "The documentation preview finished.",
+                createdBy: "agent",
+                creationSource: "mcp",
+              })
+            : options?.ordinaryChild
+              ? message({ createdBy: "agent", creationSource: "mcp", senderThreadId: childId })
+              : message({});
       const messages = [trigger, final];
       if (options?.activeFinal === true) {
         messages.push(
@@ -282,11 +306,54 @@ const fixture = (
         : options?.activeFinal
           ? { ...run, status: "running" as const, completedAt: null }
           : run;
+      const remoteTaskId = NodeId.make("task:preview");
+      const remoteTask: OrchestrationV2Subagent = {
+        id: remoteTaskId,
+        threadId,
+        runId,
+        parentNodeId: NodeId.make("node:preview-owner"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("codex"),
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        remoteChild: {
+          environmentId: peerEnvironmentId,
+          threadId: peerThreadId,
+          label: "Preview environment",
+          delegation: {
+            parentEnvironmentId: invocation.environmentId,
+            parentThreadId: threadId,
+            sourceTaskId: remoteTaskId,
+            delegationId: "preview-task",
+          },
+        },
+        nativeTaskRef: null,
+        prompt: "Preview the documentation.",
+        title: "Preview report",
+        model: null,
+        ownershipReleased: options?.peerMessage === "released",
+        status: "completed",
+        result: "The documentation preview finished.",
+        startedAt: createdAt,
+        completedAt: createdAt,
+        updatedAt: createdAt,
+      };
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.succeed(
             id === childId
-              ? { ...liveThreadShell(childId), title: "Scheduling research" }
+              ? {
+                  ...liveThreadShell(childId),
+                  title: "Scheduling research",
+                  lineage: {
+                    ...liveThreadShell(childId).lineage,
+                    parentThreadId: threadId,
+                    relationshipToParent: "subagent",
+                    ...(options?.ordinaryChild === "promoted" ? { independent: true } : {}),
+                  },
+                }
               : options?.sourceArchived?.() === true
                 ? { ...shell, archivedAt: createdAt }
                 : shell,
@@ -299,6 +366,10 @@ const fixture = (
           Effect.succeed({
             ...idleThreadProjection(shell),
             runs: filter?.runStatuses === undefined ? [currentRun] : [],
+            subagents:
+              options?.peerMessage === "owned" || options?.peerMessage === "released"
+                ? [remoteTask]
+                : [],
             turnItems: options?.activeFinal
               ? [settledReportItem(final)]
               : options?.commentaryOnly
@@ -357,6 +428,11 @@ const layerFixture = (...args: Parameters<typeof fixture>) =>
     ),
     Layer.provideMerge(Sqlite.layerMemory),
     Layer.provide(NodeCrypto.layer),
+    Layer.provide(
+      Layer.succeed(ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(invocation.environmentId),
+      }),
+    ),
   );
 
 const openAsk = Effect.fnUntraced(function* (
@@ -404,14 +480,20 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    expect((yield* call(baseInput)).isError).not.toBe(true);
+    expect(
+      (yield* call({ ...baseInput, state: "waiting", waitsOn: "The staging check passes." }))
+        .isError,
+    ).not.toBe(true);
     const id = yield* Deferred.await(opened);
+    expect(yield* rpc[OPEN_DOCKET_RPC_METHODS.origin]({ askId: id })).toMatchObject({
+      waitsOn: "The staging check passes.",
+    });
     expect((yield* call({ action: "resolve", askId: id, outcome: "answered" })).isError).not.toBe(
       true,
     );
     expect(yield* Fiber.join(updates)).toMatchObject([
-      { asks: [], closedCount: 0 },
-      { asks: [{ title: baseInput.title, state: "ready", version: 1 }], closedCount: 0 },
+      { asks: [], closedCount: 0, supportsAskReplies: true },
+      { asks: [{ title: baseInput.title, state: "waiting", version: 1 }], closedCount: 0 },
       { asks: [], closedCount: 1 },
     ]);
     expect(yield* rpc[OPEN_DOCKET_RPC_METHODS.history]({ threadId })).toMatchObject([
@@ -425,7 +507,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const docket = yield* OpenDocket.OpenDocket;
-      const id = yield* openAsk({ state: "waiting" });
+      const id = yield* openAsk({ state: "waiting", waitsOn: "The staging check passes." });
+      expect(yield* docket.origin(id)).toMatchObject({
+        askVersion: 1,
+        waitsOn: "The staging check passes.",
+      });
       yield* docket.update(caller, {
         action: "update",
         askId: id,
@@ -436,6 +522,14 @@ it.effect(
         .act({ askId: id, action: "done", expectedVersion: 1 })
         .pipe(Effect.flip);
       expect(old.current).toMatchObject({ state: "ready", version: 2 });
+      const invalid = yield* docket
+        .update(caller, {
+          action: "update",
+          askId: id,
+          waitsOn: "Wrong state",
+        })
+        .pipe(Effect.flip);
+      expect(invalid.message).toContain('requires state "waiting"');
       const done = yield* docket.act({ askId: id, action: "done", expectedVersion: 2 });
       expect(done.notification).toBeNull();
       const undo = yield* docket.act({ askId: id, action: "undo", expectedVersion: 3 });
@@ -446,6 +540,8 @@ it.effect(
       ]);
       expect(yield* docket.origin(id)).toMatchObject({
         runId,
+        askVersion: 5,
+        waitsOn: null,
         trigger: { id: run.userMessageId, text: "Get the launch ready." },
         response: { text: "Which day works?" },
         changes: [
@@ -509,6 +605,11 @@ it.effect("deduplicates blocking Done and Undo and queues correction after queue
         ({ createdBy, creationSource }) => createdBy === "system" && creationSource === "server",
       ),
     ).toBe(true);
+    for (const { messageId, ...call } of log.calls) {
+      expect(
+        resolveUserMessagePresentation({ ...call, id: messageId, role: "user" }).attribution,
+      ).toBe("t3code");
+    }
     yield* docket.act({ askId: id, action: "done", expectedVersion: 3 });
     expect((yield* docket.act(done).pipe(Effect.flip)).current?.version).toBe(4);
   }).pipe(Effect.provide(layerFixture("queued"))),
@@ -718,10 +819,59 @@ it.effect("attributes a delegated question to the child named by the notificatio
     expect((yield* docket.origin(id)).trigger).toMatchObject({
       sender: "child-callback",
       senderTitle: "Scheduling research",
+      isChildThread: true,
       canJumpToMessage: false,
     });
   }).pipe(Effect.provide(layerFixture(undefined, { childQuestion: true }))),
 );
+
+it.effect.each(["independent", "owned", "released"] as const)(
+  "uses current ownership for a linked %s sender",
+  (peerMessage) =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk();
+      const { trigger } = yield* docket.origin(id);
+      expect(trigger?.senderTitle).toBe("Preview report");
+      expect(trigger?.isChildThread).toBe(peerMessage === "owned");
+    }).pipe(Effect.provide(layerFixture(undefined, { peerMessage }))),
+);
+
+it.effect.each(["owned", "promoted"] as const)(
+  "uses current ownership for ordinary %s senders",
+  (ordinaryChild) =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk();
+      expect((yield* docket.origin(id)).trigger?.isChildThread).toBe(ordinaryChild === "owned");
+    }).pipe(Effect.provide(layerFixture(undefined, { ordinaryChild }))),
+);
+
+it("carries the ask version into provider context without a transcript message", () => {
+  const context = decodeMessageContext({
+    version: 1,
+    records: [
+      {
+        kind: "response",
+        version: 1,
+        contextId: ComposerContextId.make("reply-to-ask"),
+        label: "Choose a launch date?",
+        ask: {
+          askId: "launch-date",
+          askVersion: 2,
+          environmentId: invocation.environmentId,
+          threadId,
+        },
+      },
+    ],
+  });
+  const prompt = projectComposerContextForProvider({
+    text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
+    records: context.records,
+  });
+  expect(prompt).toContain('"askId":"launch-date","askVersion":2');
+  expect(prompt).toContain("Is Friday an option?");
+});
 
 it.effect.each(["commentaryOnly", "rolledBack"] as const)(
   "does not show a response for %s",
@@ -1034,6 +1184,8 @@ it.effect(
         requestThreadId: childId,
         requestEnvironmentId: peer,
         blocking: true,
+        state: "waiting",
+        waitsOn: "Both approvals must be answered.",
       });
       expect(reads[0]).toMatchObject({ environmentId: peer, threadId: childId, requests: null });
       expect(
@@ -1046,6 +1198,7 @@ it.effect(
       );
       yield* TestClock.adjust("15 seconds");
       const stillOpen = yield* docket.listOpen(threadId);
+      expect((yield* docket.origin(id)).waitsOn).toBe("Both approvals must be answered.");
       expect(stillOpen.asks[0]?.requestLink?.requests).toMatchObject([
         { id: firstApproval, status: "answered", decision: "accept" },
         { id: secondApproval, status: "pending" },

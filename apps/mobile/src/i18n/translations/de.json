@@ -14159,7 +14159,6 @@
   "15a77cf7f2e0dd2b": "Entwurf verworfen",
   "38ea85f86126ee6a": "Der Austausch konnte nicht geladen werden.",
   "08156de8d935dfb6": "Austausch wird geladen …",
-  "cb923db587a27ee4": "Auslösende Nachricht",
   "1cb81d6de7a0db37": "Die auslösende Nachricht ist nicht verfügbar.",
   "c47a4ff80b41d91f": "Antwort des Agenten",
   "89c28c4846982735": "Die Antwort des Agenten ist nicht verfügbar.",
@@ -14757,5 +14756,10 @@
   "b18e3e588eda37c4": "Genehmigt",
   "a15740346ba9e531": "Für diese Sitzung erlaubt",
   "ca643225937335d9": "Immer erlaubt",
-  "69b6e89a5f686f89": "Abgebrochen"
+  "69b6e89a5f686f89": "Abgebrochen",
+  "f1634da646f6c2b0": "Wartet auf",
+  "d570bbb836b3646d": "Gesprächsrunde, in der diese Anfrage geöffnet wurde",
+  "082cac4e32ab2518": "Frühere Gesprächsrunde, in der diese Anfrage erwähnt wurde",
+  "c5288e54cb527fa6": "Gesprächsrunde gestartet von",
+  "af72647a40943a95": "Agenten-Thread"
 }

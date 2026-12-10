@@ -2,13 +2,15 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createOpenDocketAtoms,
+  openDocketExchangeCopy,
+  openDocketTriggerSender,
   orderOpenAsks,
   linkedRequestDecision,
   linkedRequestStatus,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
-  type LastCodeOpenDocketAskId,
+  type LastCodeOpenDocketSummary,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -22,13 +24,6 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
-const triggerSenders = {
-  owner: msg("Owner"),
-  "child-callback": msg("Child thread"),
-  "scheduled-task": msg("Scheduled task"),
-  system: msg("System"),
-};
-
 const statuses = {
   draft: msg("First detected"),
   ready: msg("Ready"),
@@ -41,17 +36,20 @@ const statuses = {
 
 function Exchange({
   thread,
-  askId,
+  ask,
   historyRevision,
 }: {
   thread: ScopedThreadRef;
-  askId: LastCodeOpenDocketAskId;
+  ask: LastCodeOpenDocketSummary;
   historyRevision: string;
 }) {
   const m = useMessages();
   const theme = useTheme();
   const result = useAtomValue(
-    atoms.origin({ environmentId: thread.environmentId, input: { askId, historyRevision } }),
+    atoms.origin({
+      environmentId: thread.environmentId,
+      input: { askId: ask.id, historyRevision },
+    }),
   );
   if (!AsyncResult.isSuccess(result))
     return (
@@ -69,12 +67,24 @@ function Exchange({
       <Text fontSize={12} color={theme.foreground}>
         {origin.detail}
       </Text>
+      {ask.state === "waiting" && origin.waitsOn ? (
+        <Text fontSize={12} color={theme.muted}>
+          {m(openDocketExchangeCopy.waitsOn)} · {origin.waitsOn}
+        </Text>
+      ) : null}
       <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
-        {m(msg("What started it"))}
+        {m(
+          ask.source === "detector"
+            ? openDocketExchangeCopy.detected
+            : openDocketExchangeCopy.opened,
+        )}
+      </Text>
+      <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
+        {m(openDocketExchangeCopy.turnStartedBy)}
       </Text>
       {origin.trigger === null ? null : (
         <Text fontSize={12} color={theme.muted}>
-          {m(triggerSenders[origin.trigger.sender])}
+          {m(openDocketTriggerSender(origin.trigger))}
           {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
         </Text>
       )}
@@ -188,7 +198,7 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
                   </Text>
                 )}
                 {selected === ask.id ? (
-                  <Exchange thread={thread} askId={ask.id} historyRevision={historyRevision} />
+                  <Exchange thread={thread} ask={ask} historyRevision={historyRevision} />
                 ) : null}
               </View>
             ))}

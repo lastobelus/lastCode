@@ -1251,9 +1251,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             <div className="flex max-w-[80%] justify-end">
               {/* The heading leads the media so screen readers reach it before the images. */}
               <MessageAuthorHeading>
-                {userMessage.guestName === undefined
-                  ? gt({ context: "author of the user's own message" })`You`
-                  : gt`${{ name: userMessage.guestName }} (guest)`}
+                {userMessage.attribution === "t3code"
+                  ? "T3 Code"
+                  : userMessage.guestName === undefined
+                    ? gt({ context: "author of the user's own message" })`You`
+                    : gt`${{ name: userMessage.guestName }} (guest)`}
               </MessageAuthorHeading>
               {mediaBlock}
             </div>
@@ -1274,9 +1276,11 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           >
             {mediaAboveText ? null : (
               <MessageAuthorHeading>
-                {userMessage.guestName === undefined
-                  ? gt({ context: "author of the user's own message" })`You`
-                  : gt`${{ name: userMessage.guestName }} (guest)`}
+                {userMessage.attribution === "t3code"
+                  ? "T3 Code"
+                  : userMessage.guestName === undefined
+                    ? gt({ context: "author of the user's own message" })`You`
+                    : gt`${{ name: userMessage.guestName }} (guest)`}
               </MessageAuthorHeading>
             )}
             {attachments}

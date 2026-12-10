@@ -42,6 +42,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
+import { replyContextMatchesThread } from "~/lastcode/openDocket/OpenDocketReply";
 import {
   isResponseContextRecord,
   previewAnnotationContextRecord,
@@ -305,8 +306,7 @@ export function useComposerStash(input: {
       stashedReply &&
       !getComposerDraft(composerDraftTarget)?.replyTo &&
       typeof composerDraftTarget !== "string" &&
-      stashedReply.citation.threadId === composerDraftTarget.threadId &&
-      stashedReply.citation.environmentId === composerDraftTarget.environmentId
+      replyContextMatchesThread(stashedReply, composerDraftTarget)
     ) {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }

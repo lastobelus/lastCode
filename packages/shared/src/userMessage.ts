@@ -1,4 +1,5 @@
 import {
+  OPEN_DOCKET_NOTICE_ID_PREFIX,
   type GuestMessageAttribution,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -41,6 +42,13 @@ export function resolveUserMessagePresentation(message: {
       scheduledTaskId: undefined,
       guestName: guest.name,
     };
+  }
+  if (
+    message.createdBy === "system" &&
+    message.creationSource === "server" &&
+    message.id?.startsWith(OPEN_DOCKET_NOTICE_ID_PREFIX)
+  ) {
+    return { text: message.text, attribution: "t3code", scheduledTaskId: undefined };
   }
   if (message.scheduledTaskId !== undefined) {
     return {

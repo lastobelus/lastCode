@@ -14166,7 +14166,6 @@
   "15a77cf7f2e0dd2b": "Brouillon abandonné",
   "38ea85f86126ee6a": "Impossible de charger l’échange.",
   "08156de8d935dfb6": "Chargement de l’échange…",
-  "cb923db587a27ee4": "À l’origine de la demande",
   "1cb81d6de7a0db37": "Le message à l’origine de la demande est indisponible.",
   "c47a4ff80b41d91f": "Réponse de l’agent",
   "89c28c4846982735": "La réponse de l’agent est indisponible.",
@@ -14764,5 +14763,10 @@
   "b18e3e588eda37c4": "Approuvée",
   "a15740346ba9e531": "Autorisée pour cette session",
   "ca643225937335d9": "Toujours autorisée",
-  "69b6e89a5f686f89": "Annulée"
+  "69b6e89a5f686f89": "Annulée",
+  "f1634da646f6c2b0": "En attente de",
+  "d570bbb836b3646d": "Tour où cette demande a été ouverte",
+  "082cac4e32ab2518": "Tour précédent où cette demande a été mentionnée",
+  "c5288e54cb527fa6": "Tour lancé par",
+  "af72647a40943a95": "Fil d’un agent"
 }

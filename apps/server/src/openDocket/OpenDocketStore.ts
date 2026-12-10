@@ -23,6 +23,7 @@ export interface Ask extends LastCodeOpenDocketSummary {
   readonly runId: RunId;
   readonly detail: string;
   readonly unblocks: string | null;
+  readonly waitsOn: string | null;
   readonly asStated: string | null;
   readonly detectedText: string | null;
   readonly requestLink: LastCodeOpenDocketRequestLink | null;
@@ -73,7 +74,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
   const openStates = sql`('draft', 'ready', 'waiting')`;
   const askFields = sql`
     a.id, a.thread_id AS "threadId", a.run_id AS "runId", a.version, a.state, a.title, a.detail,
-    a.unblocks, a.as_stated AS "asStated", a.detected_text AS "detectedText", a.blocking, a.source,
+    a.unblocks, a.waits_on AS "waitsOn", a.as_stated AS "asStated", a.detected_text AS "detectedText", a.blocking, a.source,
     a.created_at AS "createdAt", a.updated_at AS "updatedAt", a.request_link AS "requestLink"
   `;
   const changeFields = sql`
@@ -205,11 +206,11 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
       ),
     insert: (ask: Ask) => sql`
       INSERT INTO ${asks}
-        (id, thread_id, run_id, version, state, title, detail, unblocks, as_stated, detected_text,
+        (id, thread_id, run_id, version, state, title, detail, unblocks, waits_on, as_stated, detected_text,
          blocking, source, created_at, updated_at, request_link)
       VALUES (
         ${ask.id}, ${ask.threadId}, ${ask.runId}, ${ask.version}, ${ask.state}, ${ask.title},
-        ${ask.detail}, ${ask.unblocks}, ${ask.asStated}, ${ask.detectedText}, ${Number(ask.blocking)},
+        ${ask.detail}, ${ask.unblocks}, ${ask.waitsOn}, ${ask.asStated}, ${ask.detectedText}, ${Number(ask.blocking)},
         ${ask.source}, ${ask.createdAt}, ${ask.updatedAt},
         ${ask.requestLink === null ? null : JSON.stringify(ask.requestLink)}
       )
@@ -217,7 +218,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     update: (ask: Ask) => sql`
       UPDATE ${asks}
       SET version = ${ask.version}, state = ${ask.state}, title = ${ask.title},
-        detail = ${ask.detail}, unblocks = ${ask.unblocks}, as_stated = ${ask.asStated},
+        detail = ${ask.detail}, unblocks = ${ask.unblocks}, waits_on = ${ask.waitsOn}, as_stated = ${ask.asStated},
         blocking = ${Number(ask.blocking)}, updated_at = ${ask.updatedAt},
         request_link = ${ask.requestLink === null ? null : JSON.stringify(ask.requestLink)}
       WHERE id = ${ask.id}

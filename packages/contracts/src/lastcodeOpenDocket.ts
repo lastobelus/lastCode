@@ -24,6 +24,15 @@ export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxL
 );
 export type LastCodeOpenDocketAskId = typeof LastCodeOpenDocketAskId.Type;
 
+export const LastCodeOpenDocketReply = Schema.Struct({
+  askId: LastCodeOpenDocketAskId,
+  askVersion: PositiveInt,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+
+export const OPEN_DOCKET_NOTICE_ID_PREFIX = "open-docket:";
+
 export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
   Schema.isMaxLength(56),
   Schema.makeFilter((value) =>
@@ -130,6 +139,7 @@ export const LastCodeOpenDocketListedAsk = Schema.Struct({
 export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Type;
 
 export const LastCodeOpenDocketListing = Schema.Struct({
+  supportsAskReplies: Schema.optionalKey(Schema.Boolean),
   asks: Schema.Array(LastCodeOpenDocketListedAsk),
   closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -159,13 +169,16 @@ const OriginTrigger = Schema.Struct({
   ...OriginMessage.fields,
   sender: Schema.Literals(["owner", "child-callback", "scheduled-task", "system"]),
   senderTitle: Schema.NullOr(Schema.String),
+  isChildThread: Schema.optionalKey(Schema.Boolean),
   attachments: Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
   canJumpToMessage: Schema.Boolean,
 });
 export const LastCodeOpenDocketOrigin = Schema.Struct({
   runId: RunId,
+  askVersion: Schema.optionalKey(PositiveInt),
   detail: Schema.String,
   unblocks: Schema.NullOr(Schema.String),
+  waitsOn: Schema.optionalKey(Schema.NullOr(Schema.String)),
   trigger: Schema.NullOr(OriginTrigger),
   response: Schema.NullOr(OriginMessage),
   missingTrigger: Schema.Boolean,
@@ -199,13 +212,19 @@ export class LastCodeOpenDocketError extends Schema.TaggedError<LastCodeOpenDock
 export const LastCodeOpenDocketAgentInput = Schema.Struct({
   action: Schema.Literals(["open", "update", "resolve"]),
   askId: Schema.optionalKey(LastCodeOpenDocketAskId),
-  title: Schema.optionalKey(LastCodeOpenDocketTitle),
-  detail: Schema.optionalKey(LastCodeOpenDocketDetail),
+  title: Schema.optionalKey(LastCodeOpenDocketTitle).annotate({
+    description: "One line, at most 56 bytes.",
+  }),
+  detail: Schema.optionalKey(LastCodeOpenDocketDetail).annotate({
+    description: "Required to open: what the owner needs to know to act.",
+  }),
   unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
     description: "What the owner's answer lets you do next, shown with the ask.",
   }),
+  waitsOn: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)),
   state: Schema.optionalKey(LastCodeOpenDocketAgentState).annotate({
-    description: "ready: the owner can act now. waiting: something must happen first.",
+    description:
+      "ready: the owner can act now. waiting: something must happen first; say what in waitsOn.",
   }),
   blocking: Schema.optionalKey(Schema.Boolean).annotate({
     description:

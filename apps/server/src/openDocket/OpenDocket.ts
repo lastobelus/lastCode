@@ -3,6 +3,7 @@ import {
   LastCodeOpenDocketAskId,
   LastCodeOpenDocketError,
   MessageId,
+  OPEN_DOCKET_NOTICE_ID_PREFIX,
   type LastCodeOpenDocketActInput,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAgentInput,
@@ -15,6 +16,7 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { findOwnedRemoteTask, getThreadOwner } from "@t3tools/shared/threadOwnership";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -27,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as Stream from "effect/Stream";
 import { loadMcpCaller } from "../mcp/McpCallerAttribution.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
@@ -106,7 +109,8 @@ const invalidState = (ask: Ask, action: string) =>
     current: summary(ask),
   });
 
-const noticeId = (id: LastCodeOpenDocketAskId, version: number) => `open-docket:${id}:${version}`;
+const noticeId = (id: LastCodeOpenDocketAskId, version: number) =>
+  `${OPEN_DOCKET_NOTICE_ID_PREFIX}${id}:${version}`;
 
 function changeFor(
   ask: Ask,
@@ -142,6 +146,7 @@ const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const store = makeStore(sql);
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const environment = yield* Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity);
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
   const sink = yield* EventSink.EventSinkV2;
@@ -162,6 +167,7 @@ const make = Effect.gen(function* () {
 
   const listOpen = Effect.fn("OpenDocket.listOpen")(
     (threadId: ThreadId) => store.listing(threadId),
+    Effect.map((listing) => ({ ...listing, supportsAskReplies: true })),
     Effect.mapError(operationError),
   );
 
@@ -317,7 +323,8 @@ const make = Effect.gen(function* () {
     input: LastCodeOpenDocketAgentInput,
   ) {
     const { threadId } = caller;
-    const { askId, title, detail, state, blocking, unblocks, asStated, note, outcome } = input;
+    const { askId, title, detail, state, blocking, unblocks, waitsOn, asStated, note, outcome } =
+      input;
     if (title !== undefined) yield* validateTitle(title);
     const run = yield* runFor(caller);
     const messageId = run?.userMessageId ?? null;
@@ -340,6 +347,8 @@ const make = Effect.gen(function* () {
             }
             if (run === undefined)
               return yield* invalid("Could not identify the run opening this ask.");
+            if (waitsOn != null && state !== "waiting")
+              return yield* invalid('waitsOn requires state "waiting".');
             const shell = yield* threads.getThreadShell(threadId);
             if (shell === null || shell.deletedAt !== null)
               return yield* invalid("Thread not found.");
@@ -357,6 +366,7 @@ const make = Effect.gen(function* () {
                 detail,
                 blocking: blocking ?? false,
                 unblocks: unblocks ?? null,
+                waitsOn: state === "waiting" ? (waitsOn ?? null) : null,
                 asStated: asStated ?? null,
                 detectedText: null,
                 requestLink: requestLink ?? null,
@@ -379,13 +389,23 @@ const make = Effect.gen(function* () {
                 );
               }
               if (
-                [title, detail, state, blocking, unblocks, asStated, note, requestLink].every(
-                  (field) => field === undefined,
-                )
+                [
+                  title,
+                  detail,
+                  state,
+                  blocking,
+                  unblocks,
+                  waitsOn,
+                  asStated,
+                  note,
+                  requestLink,
+                ].every((field) => field === undefined)
               ) {
                 return yield* invalid("Update needs a change or a note.");
               }
               const nextState = state ?? before.state;
+              if (waitsOn != null && nextState !== "waiting")
+                return yield* invalid('waitsOn requires state "waiting".');
               ask = {
                 ...before,
                 version,
@@ -395,6 +415,12 @@ const make = Effect.gen(function* () {
                 detail: detail ?? before.detail,
                 blocking: blocking ?? before.blocking,
                 unblocks: unblocks === undefined ? before.unblocks : unblocks,
+                waitsOn:
+                  nextState === "waiting"
+                    ? waitsOn === undefined
+                      ? before.waitsOn
+                      : waitsOn
+                    : null,
                 asStated: asStated === undefined ? before.asStated : asStated,
                 requestLink: requestLink === undefined ? before.requestLink : requestLink,
               };
@@ -406,6 +432,7 @@ const make = Effect.gen(function* () {
                 detail !== undefined ||
                 state !== undefined ||
                 unblocks !== undefined ||
+                waitsOn !== undefined ||
                 asStated !== undefined ||
                 blocking !== undefined
               ) {
@@ -496,6 +523,7 @@ const make = Effect.gen(function* () {
               detail: input.item.slice(0, 4_000),
               blocking: false,
               unblocks: null,
+              waitsOn: null,
               asStated: null,
               detectedText,
               requestLink: null,
@@ -512,6 +540,7 @@ const make = Effect.gen(function* () {
   }, Effect.mapError(operationError));
 
   const triggerMessage = Effect.fn("OpenDocket.triggerMessage")(function* (
+    threadId: ThreadId,
     message: OrchestrationV2ConversationMessage | undefined,
   ): Effect.fn.Return<LastCodeOpenDocketOrigin["trigger"]> {
     if (message === undefined) return null;
@@ -521,20 +550,49 @@ const make = Effect.gen(function* () {
       canJumpToMessage:
         message.notification === undefined && message.delegatedCompletion === undefined,
     };
-    if (message.linkedSender !== undefined) {
-      return { ...base, sender: "child-callback", senderTitle: message.linkedSender.title || null };
-    }
     const source = message.notification?.source;
     const fromChild = source?.kind === "delegated_task" || source?.kind === "subagent";
+    const { linkedSender } = message;
+    if (linkedSender !== undefined) {
+      const isChildThread =
+        fromChild ||
+        message.delegatedCompletion !== undefined ||
+        (yield* threads.getThreadRecords(threadId, ["subagents"]).pipe(
+          Effect.map(
+            ({ subagents }) =>
+              findOwnedRemoteTask(subagents, linkedSender.environmentId, linkedSender.threadId) !==
+              undefined,
+          ),
+          Effect.orElseSucceed(() => false),
+        ));
+      return {
+        ...base,
+        sender: "child-callback",
+        senderTitle: linkedSender.title || null,
+        isChildThread,
+      };
+    }
     const senderThreadId = message.senderThreadId ?? (fromChild ? source.childThreadId : undefined);
     if (senderThreadId !== undefined) {
-      const child = yield* threads
+      const sender = yield* threads
         .getThreadShell(senderThreadId)
         .pipe(Effect.orElseSucceed(() => null));
-      return { ...base, sender: "child-callback", senderTitle: child?.title ?? null };
+      const environmentId = Option.isSome(environment)
+        ? yield* environment.value.getEnvironmentId
+        : null;
+      const owner =
+        sender !== null && environmentId !== null ? getThreadOwner(sender, environmentId) : null;
+      return {
+        ...base,
+        sender: "child-callback",
+        senderTitle: sender?.title ?? null,
+        isChildThread:
+          fromChild ||
+          (owner !== null && owner.environmentId === environmentId && owner.threadId === threadId),
+      };
     }
     if (message.delegatedCompletion !== undefined || fromChild) {
-      return { ...base, sender: "child-callback", senderTitle: null };
+      return { ...base, sender: "child-callback", senderTitle: null, isChildThread: true };
     }
     if (message.scheduledTaskId !== undefined) {
       return { ...base, sender: "scheduled-task", senderTitle: null };
@@ -567,7 +625,7 @@ const make = Effect.gen(function* () {
         : (yield* threads.getThreadRecords(threadId, ["messages"], {
             messageIds: [run.userMessageId],
           })).messages;
-    const trigger = yield* triggerMessage(triggers[0]);
+    const trigger = yield* triggerMessage(threadId, triggers[0]);
     const finalAnswerIds = new Set(
       turnItems.flatMap((item) =>
         item.type === "assistant_message" && item.phase === "final_answer" && !item.streaming
@@ -590,8 +648,10 @@ const make = Effect.gen(function* () {
     const response = report === undefined ? null : originMessage(report);
     return {
       runId,
+      askVersion: ask.version,
       detail: ask.detail,
       unblocks: ask.unblocks,
+      waitsOn: ask.waitsOn,
       trigger,
       response,
       missingTrigger: trigger === null,

@@ -4,6 +4,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   linkedRequestDecision,
   linkedRequestStatus,
+  openDocketExchangeCopy,
+  openDocketTriggerSender,
   orderOpenAsks,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
@@ -18,33 +20,40 @@ import {
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketSummary,
   type MessageId,
+  type ResponseContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { msg, part, plural, useMessages } from "gt-react";
-import { ChevronDownIcon, HistoryIcon } from "lucide-react";
-import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import { ChevronDownIcon, ChevronRightIcon, HistoryIcon } from "lucide-react";
+import {
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  type MouseEvent,
+  type RefObject,
+} from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
+import { ComposerBanner } from "~/components/chat/ComposerBanner";
+import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
 import { Button } from "~/components/ui/button";
+import { cn } from "~/lib/utils";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { undoRowVisible } from "./OpenDocketStrip.logic";
-
+import { openDocketCopy as copy } from "./OpenDocketCopy";
+import { openDocketReply } from "./OpenDocketReply";
+import { isOpenAskEscapeTarget, undoRowVisible } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
-const triggerSenders = {
-  owner: msg("Owner"),
-  "child-callback": msg("Child thread"),
-  "scheduled-task": msg("Scheduled task"),
-  system: msg("System"),
-};
 
 const stateNames = {
   draft: msg("First detected"),
-  ready: msg("Ready"),
-  waiting: msg("Waiting"),
+  ready: copy.ready,
+  waiting: copy.waiting,
   done: msg("Done"),
   dismissed: msg("Dismissed"),
   resolved: msg("Resolved"),
@@ -86,6 +95,20 @@ function messageRow(list: LegendListRef, id: MessageId) {
 }
 
 type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) => Promise<void>;
+type Reply = (response: ResponseContextRecord) => boolean;
+
+function CloseAskDetails({ onClose }: { onClose: () => void }) {
+  const m = useMessages();
+  return (
+    <ComposerBanner.Dismiss
+      type="button"
+      className="absolute end-1.5 top-1.5 z-10"
+      aria-label={m(msg("Close"))}
+      onMouseDown={preserveComposerFocus}
+      onClick={onClose}
+    />
+  );
+}
 
 function AskDetails(props: {
   thread: ScopedThreadRef;
@@ -94,6 +117,7 @@ function AskDetails(props: {
   canAct: boolean;
   busy: boolean;
   onAct: Act;
+  onReply?: () => void;
   listRef: ListRef;
 }) {
   const m = useMessages();
@@ -113,7 +137,7 @@ function AskDetails(props: {
   );
   if (!AsyncResult.isSuccess(result)) {
     return (
-      <p className="p-3 text-muted-foreground">
+      <p className="p-3 pe-10 text-muted-foreground">
         {m(
           AsyncResult.isFailure(result)
             ? msg("Could not load the exchange.")
@@ -124,7 +148,7 @@ function AskDetails(props: {
   }
   const origin = result.value;
   const trigger = origin.trigger?.canJumpToMessage ? origin.trigger : null;
-  const target = trigger ?? origin.response;
+  const target = origin.response ?? trigger;
   const goToMessage = async () => {
     const list = props.listRef.current;
     if (target === null || list === null) return;
@@ -154,26 +178,23 @@ function AskDetails(props: {
       await list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
       return true;
     };
-    for (const candidate of new Set([target, origin.response])) {
-      if (candidate === null || !current()) continue;
-      if (await tryScroll(candidate.id)) return;
-      while (current()) {
-        await waitUntilIdle();
-        if (!current()) return;
-        const result = await loadEarlier({
-          environmentId: props.thread.environmentId,
-          input: {
-            threadId: props.thread.threadId,
-            throughEntryId: candidate.id,
-            runId: origin.runId,
-            detach: true,
-          },
-        });
-        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-        if (!current()) return;
-        if (await tryScroll(candidate.id)) return;
-        if (result._tag !== "Success" || result.value._tag !== "busy") break;
-      }
+    if (await tryScroll(target.id)) return;
+    while (current()) {
+      await waitUntilIdle();
+      if (!current()) return;
+      const result = await loadEarlier({
+        environmentId: props.thread.environmentId,
+        input: {
+          threadId: props.thread.threadId,
+          throughEntryId: target.id,
+          runId: origin.runId,
+          detach: true,
+        },
+      });
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (!current()) return;
+      if (await tryScroll(target.id)) return;
+      if (result._tag !== "Success" || result.value._tag !== "busy") break;
     }
     if (current()) setJumpError(true);
   };
@@ -182,15 +203,27 @@ function AskDetails(props: {
   const open =
     props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
   return (
-    <div className="space-y-3 p-3">
-      <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
-      <div className="space-y-2 rounded-md border border-border px-3 py-2">
+    <div className="space-y-3 px-3 pt-3 [&>*:first-child]:pe-8">
+      {props.ask.state === "waiting" ? (
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <span className="font-medium">
+            {m(origin.waitsOn ? openDocketExchangeCopy.waitsOn : stateNames.waiting)}
+          </span>
+          {origin.waitsOn ? (
+            <span className="whitespace-pre-wrap break-words text-muted-foreground">
+              {origin.waitsOn}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="pb-4 whitespace-pre-wrap break-words">{origin.detail}</p>
+      <div className="space-y-2 border-s-2 border-border ps-2.5">
         <div>
           <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
-            {m(msg("What started it"))}
+            {m(openDocketExchangeCopy.turnStartedBy)}
             {origin.trigger === null ? null : (
               <span className="font-normal text-muted-foreground">
-                {m(triggerSenders[origin.trigger.sender])}
+                {m(openDocketTriggerSender(origin.trigger))}
                 {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
               </span>
             )}
@@ -264,18 +297,30 @@ function AskDetails(props: {
           </ul>
         </div>
       )}
-      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
+      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-popover px-3 py-2">
         {props.canAct && open ? (
           <>
+            {props.onReply && origin.askVersion !== undefined ? (
+              <Button
+                type="button"
+                size="compact"
+                onMouseDown={preserveComposerFocus}
+                disabled={props.busy || origin.askVersion !== props.ask.version}
+                onClick={props.onReply}
+              >
+                {m(copy.reply)}
+              </Button>
+            ) : null}
             {props.ask.requestLink === undefined ? (
               <Button
                 type="button"
+                variant="outline"
                 size="compact"
                 onMouseDown={preserveComposerFocus}
                 disabled={props.busy}
                 onClick={() => void props.onAct(props.ask, "done")}
               >
-                {m(msg({ context: "mark an open ask complete" })`Done`)}
+                {m(copy.handled)}
               </Button>
             ) : null}
             <Button
@@ -286,7 +331,7 @@ function AskDetails(props: {
               disabled={props.busy}
               onClick={() => void props.onAct(props.ask, "dismiss")}
             >
-              {m(msg("Dismiss"))}
+              {m(copy.dismiss)}
             </Button>
           </>
         ) : null}
@@ -307,18 +352,19 @@ function AskDetails(props: {
             type="button"
             size="compact"
             variant="ghost"
+            className="ms-auto"
             onMouseDown={preserveComposerFocus}
             onClick={() => void goToMessage()}
           >
-            {m(msg("Go to message"))}
+            {m(origin.response !== null ? copy.jumpToResponse : copy.jumpToTrigger)}
           </Button>
         ) : null}
+        {jumpError ? (
+          <p role="status" className="basis-full text-muted-foreground">
+            {m(msg("That message is unavailable in the transcript."))}
+          </p>
+        ) : null}
       </div>
-      {jumpError ? (
-        <p role="status" className="text-muted-foreground">
-          {m(msg("That message is unavailable in the transcript."))}
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -333,17 +379,28 @@ function AskRow(props: {
   return (
     <button
       type="button"
+      data-open-ask-row=""
       aria-expanded={props.selected}
-      className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring"
+      className={cn(
+        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring",
+        props.selected && "bg-accent text-foreground",
+      )}
       onMouseDown={preserveComposerFocus}
       onClick={props.onSelect}
     >
+      <ChevronRightIcon
+        aria-hidden
+        className={cn(
+          "size-3 shrink-0 text-sidebar-muted-foreground",
+          props.selected && "rotate-90",
+        )}
+      />
       <span aria-hidden className={`size-2 shrink-0 rounded-full ${dotClass[props.ask.state]}`} />
       <span className="sr-only">{m(stateNames[props.ask.state])}</span>
       <span className="min-w-0 grow truncate">{props.ask.title}</span>
-      {props.ask.state === "draft" ? (
+      {props.ask.state === "draft" || (props.selected && props.ask.state === "ready") ? (
         <span aria-hidden className="shrink-0 text-muted-foreground">
-          {m(stateNames.draft)}
+          {m(stateNames[props.ask.state])}
         </span>
       ) : null}
       {props.notificationFailed ? (
@@ -375,7 +432,7 @@ function History(props: {
   );
   if (!AsyncResult.isSuccess(result)) {
     return (
-      <p className="p-3 text-muted-foreground">
+      <p className="p-3 pe-10 text-muted-foreground">
         {m(
           AsyncResult.isFailure(result)
             ? msg("Could not load ask history.")
@@ -385,7 +442,7 @@ function History(props: {
     );
   }
   return (
-    <div className="p-1.5">
+    <div className="p-1.5 pt-8">
       {result.value.length === 0 ? (
         <p className="px-2 py-1 text-muted-foreground">{m(msg("No closed asks."))}</p>
       ) : null}
@@ -423,11 +480,9 @@ function OpenDocketContent({
   thread,
   listing,
   listRef,
-}: {
-  thread: ScopedThreadRef;
-  listing: LastCodeOpenDocketListing;
-  listRef: ListRef;
-}) {
+  replyToAsk,
+  threadFindActive,
+}: OpenDocketThreadProps & { listing: LastCodeOpenDocketListing }) {
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
   const act = useAtomCommand(atoms.act, { reportFailure: false });
@@ -436,9 +491,54 @@ function OpenDocketContent({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
 
   const asks = orderOpenAsks(listing.asks);
   const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
+  const panelOpen = openAsk !== undefined || history;
+  const closePanel = () => {
+    const panel = panelRef.current;
+    if (panel?.contains(panel.ownerDocument.activeElement)) {
+      panel.parentElement
+        ?.querySelector<HTMLElement>(
+          selection === null
+            ? "[data-open-ask-history]"
+            : "[data-open-ask-row][aria-expanded=true]",
+        )
+        ?.focus({ preventScroll: true });
+    }
+    if (selection === null) setHistory(false);
+    else setSelection(null);
+    setError(null);
+  };
+  const onPanelEscape = useEffectEvent((event: KeyboardEvent) => {
+    const panel = panelRef.current;
+    if (
+      !panel ||
+      threadFindActive ||
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.isComposing ||
+      event.keyCode === 229
+    )
+      return;
+    if (
+      !isOpenAskEscapeTarget(panel, event.target) ||
+      panel.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
+    )
+      return;
+    event.preventDefault();
+    event.stopPropagation();
+    closePanel();
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Escape also closes the panel when the editor still has focus.
+  useEffect(() => {
+    const doc = panelRef.current?.ownerDocument;
+    if (!panelOpen || !doc) return;
+    const onKeyDown = (event: KeyboardEvent) => onPanelEscape(event);
+    doc.addEventListener("keydown", onKeyDown);
+    return () => doc.removeEventListener("keydown", onKeyDown);
+  }, [panelOpen]);
   const visibleUndo =
     undo !== null && undoRowVisible(listing.revision, undo.before) ? undo.result : null;
   const count = asks.length;
@@ -474,31 +574,41 @@ function OpenDocketContent({
       aria-label={m(msg("Open asks"))}
       className="relative mb-1.5 rounded-lg border border-border bg-background text-xs"
     >
-      {openAsk || history ? (
-        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-[40dvh] overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-md">
-          {history ? (
-            <History
-              thread={thread}
-              historyRevision={listing.historyRevision}
-              selection={selection}
-              onSelect={chooseAsk}
-              canAct={canAct}
-              busy={busy}
-              onAct={onAct}
-              listRef={listRef}
-            />
-          ) : openAsk ? (
-            <AskDetails
-              key={openAsk.id}
-              thread={thread}
-              ask={openAsk}
-              historyRevision={listing.historyRevision}
-              canAct={canAct}
-              busy={busy}
-              onAct={onAct}
-              listRef={listRef}
-            />
-          ) : null}
+      {panelOpen ? (
+        <div
+          ref={panelRef}
+          data-open-ask-panel=""
+          className="surface-glass absolute inset-x-0 bottom-full z-10 mb-1.5 flex max-h-[40dvh] flex-col overflow-hidden rounded-lg border border-border shadow-sm"
+        >
+          <CloseAskDetails onClose={closePanel} />
+          <div className="min-h-0 overflow-auto overscroll-contain">
+            {history ? (
+              <History
+                thread={thread}
+                historyRevision={listing.historyRevision}
+                selection={selection}
+                onSelect={chooseAsk}
+                canAct={canAct}
+                busy={busy}
+                onAct={onAct}
+                listRef={listRef}
+              />
+            ) : openAsk ? (
+              <AskDetails
+                key={openAsk.id}
+                thread={thread}
+                ask={openAsk}
+                historyRevision={listing.historyRevision}
+                canAct={canAct}
+                busy={busy}
+                onAct={onAct}
+                onReply={() => {
+                  if (replyToAsk(openDocketReply(thread, openAsk))) setSelection(null);
+                }}
+                listRef={listRef}
+              />
+            ) : null}
+          </div>
         </div>
       ) : null}
       <div className="flex min-h-7 items-center justify-between gap-2 px-2">
@@ -512,6 +622,7 @@ function OpenDocketContent({
             size="micro"
             variant="ghost-muted"
             type="button"
+            data-open-ask-history=""
             aria-expanded={history}
             onMouseDown={preserveComposerFocus}
             onClick={() => {
@@ -582,27 +693,23 @@ function OpenDocketContent({
   );
 }
 
-function OpenDocketSubscription({
-  thread,
-  listRef,
-}: {
+type OpenDocketThreadProps = {
   thread: ScopedThreadRef;
   listRef: ListRef;
-}) {
-  const listing = useOpenDocketListing(thread);
-  return listing === null ? null : (
-    <OpenDocketContent thread={thread} listing={listing} listRef={listRef} />
-  );
+  replyToAsk: Reply;
+  threadFindActive: boolean;
+};
+
+function OpenDocketSubscription(props: OpenDocketThreadProps) {
+  const listing = useOpenDocketListing(props.thread);
+  return listing === null ? null : <OpenDocketContent {...props} listing={listing} />;
 }
 
 export function OpenDocketStrip({
   threadRef,
-  listRef,
-}: {
-  threadRef: ScopedThreadRef | null;
-  listRef: ListRef;
-}) {
+  ...props
+}: Omit<OpenDocketThreadProps, "thread"> & { threadRef: ScopedThreadRef | null }) {
   return threadRef === null ? null : (
-    <OpenDocketSubscription key={scopedThreadKey(threadRef)} thread={threadRef} listRef={listRef} />
+    <OpenDocketSubscription key={scopedThreadKey(threadRef)} thread={threadRef} {...props} />
   );
 }
