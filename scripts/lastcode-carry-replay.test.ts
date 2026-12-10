@@ -14,6 +14,7 @@ import {
   readCarryReplayPlan,
   replayCarrySetOnto,
   replayUngroupedOnto,
+  type CarryGroupResult,
 } from "./lastcode-carry-replay.ts";
 import { writeCarryConflictDossier, type CarryConflictDossier } from "./lastcode-carry-dossier.ts";
 
@@ -142,6 +143,12 @@ function prepareCompiledBootstrap(repo: string, branch: string) {
     preparedPartition: { base, source: historicalSource, head: partition },
   });
   return { bootstrap, head };
+}
+
+function firstActionContribution(groups: ReadonlyArray<CarryGroupResult>) {
+  const contribution = groups.find(({ group }) => group === "resumable-actions")?.contributions[0];
+  assert.ok(contribution);
+  return contribution;
 }
 
 function prepareCrossBaseConflicts(repo: string) {
@@ -1361,14 +1368,11 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         compactHead: compact,
         onto: adoptedUpstream,
       });
-      const adoptedActions = readCarryGroupChain(repo, adopted.head, adoptedUpstream).find(
-        ({ group }) => group === "resumable-actions",
+      const adoptedAction = firstActionContribution(
+        readCarryGroupChain(repo, adopted.head, adoptedUpstream),
       );
-      assert.equal(adoptedActions?.contributions[0]?.sourceCommit, bootstrap.partition);
-      assert.equal(
-        adoptedActions?.contributions[0]?.metadata["Carry-Supersedes"][0],
-        "lastcode#older-actions",
-      );
+      assert.equal(adoptedAction.sourceCommit, bootstrap.partition);
+      assert.equal(adoptedAction.metadata["Carry-Supersedes"][0], "lastcode#older-actions");
 
       checkout(repo, "upstream-b", bootstrap.base);
       write(repo, "upstream-only.txt", "from B\n");
@@ -1381,18 +1385,14 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         compactHead: compact,
         onto: upstreamB,
       });
-      assert.equal(
-        readCarryGroupChain(repo, replayed.head, upstreamB).length,
-        CARRY_REPLAY_GROUPS.length,
-      );
+      const replayedGroups = readCarryGroupChain(repo, replayed.head, upstreamB);
+      assert.equal(replayedGroups.length, CARRY_REPLAY_GROUPS.length);
       assert.equal(
         NodeFS.readFileSync(NodePath.join(repo, "upstream-only.txt"), "utf8"),
         "from B\n",
       );
       assert.match(
-        readCarryGroupChain(repo, replayed.head, upstreamB).find(
-          ({ group }) => group === "resumable-actions",
-        )?.contributions[0]?.metadata["Carry-Observation"][0] ?? "",
+        firstActionContribution(replayedGroups).metadata["Carry-Observation"][0] ?? "",
         /resolved action state/u,
       );
 
@@ -1434,11 +1434,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       git(repo, ["add", "shared.txt"]);
       git(repo, ["-c", "core.editor=true", "rebase", "--continue"]);
       const recovered = completeCarryReplay(repo);
-      assert.equal(readCarryGroupChain(repo, recovered.head, conflictingUpstream).length, 6);
+      const recoveredGroups = readCarryGroupChain(repo, recovered.head, conflictingUpstream);
+      assert.equal(recoveredGroups.length, 6);
       assert.match(
-        readCarryGroupChain(repo, recovered.head, conflictingUpstream).find(
-          ({ group }) => group === "resumable-actions",
-        )?.contributions[0]?.metadata["Carry-Observation"][0] ?? "",
+        firstActionContribution(recoveredGroups).metadata["Carry-Observation"][0] ?? "",
         /resolved action state/u,
       );
     } finally {
