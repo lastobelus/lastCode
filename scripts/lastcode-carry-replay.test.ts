@@ -408,6 +408,29 @@ function assertLaterCrossBaseDossier(
   );
 }
 
+function assertRepartitionConflictOwnership(
+  dossier: CarryConflictDossier,
+  fixture: Pick<
+    ReturnType<typeof prepareRepartitionCheckpoint>,
+    "path" | "originalFix" | "observation"
+  >,
+  excludedCommits: ReadonlyArray<string>,
+): void {
+  assert.equal(dossier.stopped.group, "resumable-actions");
+  const file = dossier.stopped.files.find(({ path }) => path === fixture.path);
+  assert.ok(file);
+  const { candidates } = file.ownership;
+  const originalOwner = candidates.find(({ sourceCommit }) => sourceCommit === fixture.originalFix);
+  assert.ok(originalOwner);
+  assert.deepEqual(originalOwner.observations, [fixture.observation]);
+  for (const excludedCommit of excludedCommits) {
+    assert.equal(
+      candidates.some(({ sourceCommit }) => sourceCommit === excludedCommit),
+      false,
+    );
+  }
+}
+
 function assertDossierPreservesRebaseState(gitDirectory: string, input: ReplayCarrySetInput): void {
   const retained = [
     "index",
@@ -800,16 +823,8 @@ describe("carry replay core", () => {
     (unpromoted) => {
       const { repo, cleanup } = initRepo();
       try {
-        const {
-          path,
-          intended,
-          observation,
-          originalFix,
-          compact,
-          checkpointBase,
-          checkpoint,
-          checkpointText,
-        } = prepareRepartitionCheckpoint(repo, unpromoted);
+        const fixture = prepareRepartitionCheckpoint(repo, unpromoted);
+        const { path, intended, compact, checkpointBase, checkpoint, checkpointText } = fixture;
 
         checkout(repo, "repartition-pr", compact);
         write(repo, path, intended);
@@ -913,21 +928,7 @@ describe("carry replay core", () => {
           const dossier = dossierJson(
             NodePath.join(repo, ".git", "lastcode-carry-conflict-dossier.txt"),
           );
-          assert.equal(dossier.stopped.group, "resumable-actions");
-          const candidates = dossier.stopped.files.find((file) => file.path === path)?.ownership
-            .candidates;
-          assert.deepEqual(
-            candidates?.find((candidate) => candidate.sourceCommit === originalFix)?.observations,
-            [observation],
-          );
-          assert.equal(
-            candidates?.some((candidate) => candidate.sourceCommit === head),
-            false,
-          );
-          assert.equal(
-            candidates?.some((candidate) => candidate.sourceCommit === later),
-            false,
-          );
+          assertRepartitionConflictOwnership(dossier, fixture, [head, later]);
         }
       } finally {
         cleanup();
