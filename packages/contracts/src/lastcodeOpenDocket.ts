@@ -139,6 +139,7 @@ export const LastCodeOpenDocketListedAsk = Schema.Struct({
 export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Type;
 
 export const LastCodeOpenDocketListing = Schema.Struct({
+  supportsAskReplies: Schema.optionalKey(Schema.Boolean),
   asks: Schema.Array(LastCodeOpenDocketListedAsk),
   closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

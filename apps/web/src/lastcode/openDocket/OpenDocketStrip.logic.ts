@@ -7,10 +7,13 @@ export function isOpenAskEscapeTarget(panel: HTMLElement, target: EventTarget | 
   if (target === doc.body)
     return doc !== document || panel.closest("[data-side-chat-pane]") === null;
   const Element = doc.defaultView?.Element;
+  if (Element === undefined || !(target instanceof Element)) return false;
+  const chat = panel.closest("[data-chat-column]");
   return (
-    Element !== undefined &&
-    target instanceof Element &&
-    panel.closest('[data-chat-composer-stack="true"]')?.contains(target) === true
+    panel.closest('[data-chat-composer-stack="true"]')?.contains(target) === true ||
+    (chat !== null &&
+      target.closest("[data-chat-column]") === chat &&
+      target.closest("[data-chat-conversation]") !== null)
   );
 }
 

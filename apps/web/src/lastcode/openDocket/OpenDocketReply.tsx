@@ -10,7 +10,7 @@ import {
   toKindScopedComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 import { AsyncResult } from "effect/reactivity";
-import { useMessages } from "gt-react";
+import { msg, useMessages } from "gt-react";
 import { ReplyIcon } from "lucide-react";
 import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -57,18 +57,28 @@ export function warnBeforeSendingAskReply(
 ): boolean {
   if (reply === null || !("ask" in reply) || !replyContextMatchesThread(reply, thread))
     return false;
-  if (
-    original?.contextId === reply.contextId &&
-    "ask" in original &&
-    isSameComposerContextPayload(original, reply)
-  )
-    return false;
   const listing = appAtomRegistry.get(
     openDocketAtoms.open({
       environmentId: thread.environmentId,
       input: { threadId: thread.threadId },
     }),
   );
+  if (AsyncResult.isSuccess(listing) && !listing.value.supportsAskReplies) {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Message not sent")),
+        description: m(msg("Update the server to enable it.")),
+      }),
+    );
+    return true;
+  }
+  if (
+    original?.contextId === reply.contextId &&
+    "ask" in original &&
+    isSameComposerContextPayload(original, reply)
+  )
+    return false;
   const current = AsyncResult.isSuccess(listing)
     ? (listing.value.asks.find((ask) => ask.id === reply.ask.askId)?.version ?? "closed")
     : "unknown";

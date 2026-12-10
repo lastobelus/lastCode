@@ -493,7 +493,7 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
       true,
     );
     expect(yield* Fiber.join(updates)).toMatchObject([
-      { asks: [], closedCount: 0 },
+      { asks: [], closedCount: 0, supportsAskReplies: true },
       { asks: [{ title: baseInput.title, state: "waiting", version: 1 }], closedCount: 0 },
       { asks: [], closedCount: 1 },
     ]);
