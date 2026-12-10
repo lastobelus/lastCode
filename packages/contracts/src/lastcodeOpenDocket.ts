@@ -209,7 +209,7 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   }),
   blocking: Schema.optionalKey(Schema.Boolean).annotate({
     description:
-      "True if your work stops until the owner acts. Done or a linked request's answer messages you.",
+      "True if your work stops until the owner acts. Done or a confirmed linked answer messages you.",
   }),
   asStated: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),

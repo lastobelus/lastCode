@@ -27,6 +27,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { LINK_EXPIRES_AT_HEADER } from "../mcp/McpInvocationContext.ts";
 import { McpClientAuthenticator } from "../mcp/McpHttpServer.ts";
+import type { OrchestrationEffectStatusV2 } from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -45,21 +46,33 @@ export class OpenDocketRequests extends Context.Service<
 
 const isApproval = Schema.is(ProviderRequestKind);
 
-export function requestStatus(request: OrchestrationV2RuntimeRequest) {
-  if (request.status !== "resolved") {
-    return { id: request.id, status: request.status, decision: null };
-  }
-  if (request.decision === "cancel") {
-    return { id: request.id, status: "cancelled" as const, decision: null };
-  }
+function awaitsProviderSettlement(request: OrchestrationV2RuntimeRequest) {
   // OpenCode and Pi links need the agent to resolve the ask. Muse marks its final stage.
   const driver = request.nativeRequestRef?.driver;
-  if (
+  return (
     driver === "opencode" ||
     driver === "pi" ||
     (driver === "muse" && request.responseCapability.type === "live")
-  ) {
+  );
+}
+
+export function requestStatus(
+  request: OrchestrationV2RuntimeRequest,
+  deliveryStatus?: OrchestrationEffectStatusV2,
+) {
+  if (request.status !== "resolved") {
+    return { id: request.id, status: request.status, decision: null };
+  }
+  if (awaitsProviderSettlement(request)) {
     return { id: request.id, status: "unavailable" as const, decision: null };
+  }
+  if (request.responseCapability.type === "live" && deliveryStatus !== "succeeded") {
+    const status =
+      deliveryStatus === "pending" || deliveryStatus === "running" ? "pending" : "unavailable";
+    return { id: request.id, status, decision: null } as const;
+  }
+  if (request.decision === "cancel") {
+    return { id: request.id, status: "cancelled" as const, decision: null };
   }
   return { id: request.id, status: "answered" as const, decision: request.decision ?? null };
 }
@@ -70,22 +83,23 @@ export const makeReadRequestStatus = Effect.gen(function* () {
     threadId: ThreadId,
     request: OrchestrationV2RuntimeRequest,
   ) {
-    const observation = requestStatus(request);
-    if (observation.status !== "answered" || request.responseCapability.type !== "live") {
-      return observation;
+    if (
+      request.status !== "resolved" ||
+      request.responseCapability.type !== "live" ||
+      awaitsProviderSettlement(request)
+    ) {
+      return requestStatus(request);
     }
-    // The response and its delivery effect are recorded together. A live request can
-    // look resolved while delivery is queued or after it failed.
-    const [unconfirmed] = yield* sql`
-      SELECT 1 FROM orchestration_v2_effect_outbox
+    // Cancelled and successful delivery rows are eventually pruned. A missing
+    // row gives no evidence that the recorded reply reached the provider.
+    const [delivery] = yield* sql<{ status: OrchestrationEffectStatusV2 }>`
+      SELECT status FROM orchestration_v2_effect_outbox
       WHERE thread_id = ${threadId} AND effect_type = 'runtime-request.respond'
-        AND status IN ('pending', 'running', 'failed', 'cancelled')
         AND json_extract(payload_json, '$.requestId') = ${request.id}
+      ORDER BY rowid DESC
       LIMIT 1
     `.pipe(NodeSqliteClient.readOnly);
-    return unconfirmed === undefined
-      ? observation
-      : { id: request.id, status: "unavailable" as const, decision: null };
+    return requestStatus(request, delivery?.status);
   });
 });
 

@@ -1113,6 +1113,20 @@ it.effect(
         (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === explicit)?.requestLink
           ?.requests,
       ).toMatchObject([{ id: firstApproval, status: "unavailable" }]);
+      const reader = yield* McpAppModelContext.McpAppModelContext;
+      const modelContext = McpAppModelContext.forProvider(reader, threadId);
+      expect((yield* modelContext)[0]?.text).toContain(
+        "(linked request: check it, update or resolve)",
+      );
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "expired"),
+        observedRequest(secondApproval, "pending"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      const groupLine = (yield* modelContext)[0]?.text
+        .split("\n")
+        .find((line) => line.startsWith(`${group} `));
+      expect(groupLine).toContain("(linked request pending)");
       snapshot = targetRequests(
         observedRequest(firstApproval, "expired"),
         observedRequest(secondApproval, "cancelled"),
@@ -1170,6 +1184,20 @@ it("keeps dismissed questions and provisional provider replies distinct from ans
     responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
   } as const;
   expect(requestStatus(provisional)).toMatchObject({ status: "unavailable", decision: null });
+  const liveCancel = { ...provisional, decision: "cancel", nativeRequestRef: null } as const;
+  expect(requestStatus(liveCancel, "running")).toMatchObject({ status: "pending", decision: null });
+  expect(requestStatus(liveCancel, "failed")).toMatchObject({
+    status: "unavailable",
+    decision: null,
+  });
+  expect(requestStatus(liveCancel, "succeeded")).toMatchObject({
+    status: "cancelled",
+    decision: null,
+  });
+  expect(requestStatus({ ...provisional, decision: "cancel" }, "succeeded")).toMatchObject({
+    status: "unavailable",
+    decision: null,
+  });
   expect(requestStatus({ ...provisional, status: "cancelled" })).toMatchObject({
     status: "cancelled",
     decision: null,
@@ -1283,7 +1311,7 @@ it.effect("keeps a blocking ask open when its recorded reply was not delivered",
       requestId: firstApproval,
       blocking: true,
     });
-    yield* outbox.enqueue([
+    const delivery = [
       {
         id: "approval-delivery",
         commandId: CommandId.make("command:approval-delivery"),
@@ -1295,23 +1323,38 @@ it.effect("keeps a blocking ask open when its recorded reply was not delivered",
           decision: "decline",
         },
       },
-    ]);
-    for (const status of ["pending", "failed"] as const) {
+    ] as const;
+    const expectOpenWithStatus = (status: "pending" | "unavailable") =>
+      Effect.gen(function* () {
+        observation = yield* readRequestStatus(childId, recorded);
+        yield* TestClock.adjust("15 seconds");
+        expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+          { id: firstApproval, status, decision: null },
+        ]);
+        expect(
+          (yield* docket.origin(id)).changes.flatMap((change) => change.requestAnswers ?? []),
+        ).toEqual([]);
+        expect(log.calls).toHaveLength(0);
+      });
+    yield* outbox.enqueue(delivery);
+    for (const status of ["pending", "running", "failed", "cancelled"] as const) {
       yield* sql`UPDATE orchestration_v2_effect_outbox SET status = ${status} WHERE effect_id = 'approval-delivery'`;
-      observation = yield* readRequestStatus(childId, recorded);
-      yield* TestClock.adjust("15 seconds");
-      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
-        { id: firstApproval, status: "unavailable", decision: null },
-      ]);
-      expect(
-        (yield* docket.origin(id)).changes.flatMap((change) => change.requestAnswers ?? []),
-      ).toEqual([]);
-      expect(log.calls).toHaveLength(0);
+      yield* expectOpenWithStatus(
+        status === "pending" || status === "running" ? "pending" : "unavailable",
+      );
     }
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET completed_at = '1900-01-01T00:00:00.000Z' WHERE effect_id = 'approval-delivery'`;
+    expect(yield* outbox.pruneSettled).toBe(1);
+    yield* expectOpenWithStatus("unavailable");
+
+    yield* outbox.enqueue(delivery);
     yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded' WHERE effect_id = 'approval-delivery'`;
     observation = yield* readRequestStatus(childId, recorded);
     yield* TestClock.adjust("15 seconds");
     expect((yield* docket.listOpen(threadId)).asks).toHaveLength(0);
+    expect(
+      (yield* docket.origin(id)).changes.flatMap((change) => change.requestAnswers ?? []),
+    ).toEqual([{ id: firstApproval, status: "answered", decision: "decline" }]);
     expect(log.calls).toHaveLength(1);
   }).pipe(
     Effect.provide(

@@ -171,10 +171,6 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
                 {ask.requestLink === undefined ? null : (
                   <Text fontSize={12} color={theme.muted}>
                     {[
-                      ask.requestLink.threadTitle ?? ask.requestLink.threadId,
-                      ask.requestLink.environmentLabel ??
-                        ask.requestLink.environmentId ??
-                        thread.environmentId,
                       ...(ask.requestLink.requests?.length
                         ? ask.requestLink.requests.map(({ status, decision }) =>
                             m(
@@ -184,6 +180,10 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
                             ),
                           )
                         : [m(linkedRequestStatus.unavailable)]),
+                      ask.requestLink.threadTitle ?? ask.requestLink.threadId,
+                      ask.requestLink.environmentLabel ??
+                        ask.requestLink.environmentId ??
+                        thread.environmentId,
                     ].join(" · ")}
                   </Text>
                 )}

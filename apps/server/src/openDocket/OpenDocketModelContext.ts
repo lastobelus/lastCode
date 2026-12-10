@@ -30,12 +30,9 @@ export const layer = Layer.effect(
           ...(requestLink === null
             ? []
             : [
-                requestLink.requests?.length &&
-                requestLink.requests.every(
-                  ({ status }) => status === "pending" || status === "answered",
-                )
-                  ? "(linked; closes when its request is answered)"
-                  : "(linked request not pending: check it, update or resolve)",
+                requestLink.requests?.some(({ status }) => status === "pending")
+                  ? "(linked request pending)"
+                  : "(linked request: check it, update or resolve)",
               ]),
           ...(state === "draft"
             ? ["(from your repeated report text: keep, rewrite or drop with t3_ask)"]

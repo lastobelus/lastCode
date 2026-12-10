@@ -161,10 +161,6 @@ function Listing({
               {ask.requestLink === undefined ? null : (
                 <AppText className="text-xs text-muted-foreground">
                   {[
-                    ask.requestLink.threadTitle ?? ask.requestLink.threadId,
-                    ask.requestLink.environmentLabel ??
-                      ask.requestLink.environmentId ??
-                      thread.environmentId,
                     ...(ask.requestLink.requests?.length
                       ? ask.requestLink.requests.map(({ status, decision }) =>
                           m(
@@ -174,6 +170,10 @@ function Listing({
                           ),
                         )
                       : [m(linkedRequestStatus.unavailable)]),
+                    ask.requestLink.threadTitle ?? ask.requestLink.threadId,
+                    ask.requestLink.environmentLabel ??
+                      ask.requestLink.environmentId ??
+                      thread.environmentId,
                   ].join(" · ")}
                 </AppText>
               )}
