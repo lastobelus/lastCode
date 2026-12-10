@@ -213,7 +213,7 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   action: Schema.Literals(["open", "update", "resolve"]),
   askId: Schema.optionalKey(LastCodeOpenDocketAskId),
   title: Schema.optionalKey(LastCodeOpenDocketTitle).annotate({
-    description: "One line naming the decision and its options.",
+    description: "One line, at most 56 bytes, naming the decision and its options.",
   }),
   detail: Schema.optionalKey(LastCodeOpenDocketDetail),
   unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
