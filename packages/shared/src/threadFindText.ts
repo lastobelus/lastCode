@@ -165,7 +165,7 @@ function markdownThreadFindText(
   const isInline = (n?: TextTree): n is TextTree =>
     Boolean(n && !THREAD_FIND_BLOCK_TAGS.has(n.tagName ?? ""));
   const labelText = (node: TextTree): string =>
-    node.value ?? (node.children ?? []).map(labelText).join("");
+    node.tagName === "br" ? "\n" : (node.value ?? (node.children ?? []).map(labelText).join(""));
   const visit = (
     node: TextTree,
     inPre = false,

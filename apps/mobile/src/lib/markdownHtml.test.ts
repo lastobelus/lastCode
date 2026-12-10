@@ -54,6 +54,21 @@ describe("HTML in native Markdown", () => {
     ).toBe("[![Review](<https://example.com/banner.svg>)](<https://example.com>)");
   });
 
+  it("decodes HTML attributes once and preserves entity-shaped query values through Markdown", () => {
+    const markdown =
+      '<img alt="&amp;lt;" src="https://example.com/shot.png?label=&amp;lt;&amp;name=caf&eacute;&amp;sig=a%26b">';
+    expect(markdownWithHtml(markdown)).toBe(
+      "![\\&lt;](<https://example.com/shot.png?label=\\&lt;\\&name=café\\&sig=a%26b>)",
+    );
+    expect(markdownImageSources(markdown)).toEqual([
+      "https://example.com/shot.png?label=&lt;&name=café&sig=a%26b",
+    ]);
+    const paragraph = parseMarkdownDocument(markdown).children[0];
+    expect(paragraph?.type).toBe("paragraph");
+    if (paragraph?.type === "paragraph")
+      expect(paragraph.children[0]).toMatchObject({ type: "image", alt: "&lt;" });
+  });
+
   it("removes bot metadata and details wrappers while keeping the content", () => {
     const markdown =
       "<!-- generated bot metadata -->\n<details>\n<summary>Walkthrough</summary>\n\n## Changes\n\nText\n\n</details>";

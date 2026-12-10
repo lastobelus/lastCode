@@ -29,6 +29,7 @@ import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import * as BrowserSession from "./BrowserSession.ts";
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
@@ -199,6 +200,7 @@ const managerLayer = (
       }),
     ),
     Layer.provideMerge(DesktopBrowserHost.layer),
+    Layer.provideMerge(DesktopClientSettings.layerTest()),
     Layer.provideMerge(layerBrowserSession),
     Layer.provideMerge(
       Layer.mock(ElectronDialog.ElectronDialog)({
@@ -538,6 +540,10 @@ const makeTestPictureInPictureWindow = (loadURL: () => Promise<void> = async () 
     send,
   };
   const pictureInPictureWindow = {
+    on: vi.fn(),
+    off: vi.fn(),
+    isVisible: () => true,
+    isMinimized: () => false,
     isDestroyed: vi.fn(() => destroyed),
     once: vi.fn((event: string, listener: () => void) => {
       listeners.set(event, listener);
@@ -1382,6 +1388,10 @@ describe("PreviewManager", () => {
             .mockReturnValueOnce(second.promise);
           const hostThrottling = vi.fn();
           yield* manager.setMainWindow({
+            on: vi.fn(),
+            off: vi.fn(),
+            isVisible: () => true,
+            isMinimized: () => false,
             isDestroyed: () => false,
             once: vi.fn(),
             webContents: { setBackgroundThrottling: hostThrottling },
@@ -1451,6 +1461,10 @@ describe("PreviewManager", () => {
         yield* manager.registerWebview("tab_capture_throttling_1", 41);
         yield* manager.registerWebview("tab_capture_throttling_2", 42);
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: { setBackgroundThrottling },
@@ -1539,6 +1553,10 @@ describe("PreviewManager", () => {
         fromId.mockReturnValue(contents);
         const manager = yield* PreviewManager.PreviewManager;
         yield* manager.setMainWindow({
+          on: vi.fn(),
+          off: vi.fn(),
+          isVisible: () => true,
+          isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
           webContents: mainWebContents,
