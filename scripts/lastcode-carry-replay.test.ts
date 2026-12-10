@@ -1445,7 +1445,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       ]);
       const squash = commitTree(repo, mergedTree, advancedParent, squashMessage);
 
-      const expanded = expandCarrySource({
+      const input = {
         repo,
         base: bootstrap.base,
         source: squash,
@@ -1455,7 +1455,8 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           head: compact,
         },
         representedSource: advancedParent,
-      });
+      };
+      const expanded = expandCarrySource(input);
       assert.equal(expanded.contributions.tooling.length, 1);
       assert.equal(expanded.contributions.tooling[0]?.sourceCommit, sourceHead);
       assert.equal(
@@ -1473,18 +1474,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         squashMessage,
       );
       assert.throws(
-        () =>
-          expandCarrySource({
-            repo,
-            base: bootstrap.base,
-            source: changedSquash,
-            preparedPartition: {
-              base: bootstrap.base,
-              source: compact,
-              head: compact,
-            },
-            representedSource: advancedParent,
-          }),
+        () => expandCarrySource({ ...input, source: changedSquash }),
         /does not equal squash tree/u,
       );
     } finally {
