@@ -1194,28 +1194,31 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       const groups = readCarryGroupChain(repo, result.head, bootstrap.base);
       const actions = groups.find(({ group }) => group === "resumable-actions");
       const sidebar = groups.find(({ group }) => group === "legacy-sidebar");
-      assert.equal(actions?.contributions[0]?.metadata["Carry-Fix"][0], "lastcode#actions");
-      assert.equal(actions?.contributions[0]?.sourceCommit, bootstrap.partition);
-      assert.deepStrictEqual(actions?.contributions[0]?.metadata["Carry-Upstream"], [
-        "https://redirect.github.com/example/upstream/pull/42",
-      ]);
-      assert.equal(
-        actions?.contributions[0]?.metadata["Carry-Supersedes"][0],
-        "lastcode#older-actions",
-      );
-      assert.equal(
-        actions?.contributions[0]?.metadata["Carry-Observation"][0],
-        "recovery keeps the resolved action state",
-      );
-      assert.equal(sidebar?.contributions[0]?.metadata["Carry-Fix"][0], "lastcode#sidebar");
       assert.equal(actions?.contributions.length, 2);
       assert.equal(sidebar?.contributions.length, 2);
+      const originalActions = actions?.contributions[0];
+      const originalSidebar = sidebar?.contributions[0];
+      assert.ok(originalActions);
+      assert.ok(originalSidebar);
+      assert.equal(originalActions.metadata["Carry-Fix"][0], "lastcode#actions");
+      assert.equal(originalActions.sourceCommit, bootstrap.partition);
+      assert.deepStrictEqual(originalActions.metadata["Carry-Upstream"], [
+        "https://redirect.github.com/example/upstream/pull/42",
+      ]);
+      assert.equal(originalActions.metadata["Carry-Supersedes"][0], "lastcode#older-actions");
+      assert.equal(
+        originalActions.metadata["Carry-Observation"][0],
+        "recovery keeps the resolved action state",
+      );
+      assert.equal(originalSidebar.metadata["Carry-Fix"][0], "lastcode#sidebar");
       assert.equal(
         groups.find(({ group }) => group === "upstream-bugfixes")?.contributions.length,
         0,
       );
-      assert.equal(readCarryReplayPlan(repo)?.status, "complete");
-      assert.equal(readCarryReplayPlan(repo)?.resultHead, result.head);
+      const plan = readCarryReplayPlan(repo);
+      assert.ok(plan);
+      assert.equal(plan.status, "complete");
+      assert.equal(plan.resultHead, result.head);
       assert.equal(completeCarryReplay(repo).head, result.head);
     } finally {
       cleanup();
