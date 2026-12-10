@@ -48,14 +48,11 @@ export function ThreadRowGesture({
   readonly archiveFamiliesSupported: boolean;
 }) {
   const { thread, variant, triageOnly } = props;
-  const { rowAppearance, cleanupPending, cleanupFailed, snoozedRow } = state;
+  const { rowAppearance, snoozedRow } = state;
   const { canSwipe, primaryAction, secondaryAction } = swipe;
   const { swipeActions, customSnoozeOpen, setCustomSnoozeOpen, handleSnooze } = snooze;
   const { width: windowWidth } = useWindowDimensions();
   const dormant = useSwipeRowDormant(props.activationKey);
-  const archiveAvailable = archiveFamiliesSupported && thread.archivePending?.status !== "stopping";
-  const canArchive = archiveAvailable && thread.persistent !== true;
-  const archiveSwipeDisabled = swipeActions.primary === "archive" && !canArchive;
 
   // Menu clones its direct child to install the platform's press handlers.
   const pressable = (close: () => void) =>
@@ -77,7 +74,12 @@ export function ThreadRowGesture({
         threadKey={`${thread.environmentId}:${thread.id}`}
         backgroundColor={rowAppearance.swipeBackgroundColor}
         compactActions={variant !== "card"}
-        enabled={!cleanupPending && !cleanupFailed && !archiveSwipeDisabled}
+        enabled={isThreadRowSwipeEnabled(
+          thread,
+          state,
+          swipeActions.primary,
+          archiveFamiliesSupported,
+        )}
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
@@ -105,6 +107,18 @@ export function ThreadRowGesture({
       </ThreadSwipeable>
     </View>
   );
+}
+
+function isThreadRowSwipeEnabled(
+  thread: ThreadRowProps["thread"],
+  { cleanupPending, cleanupFailed }: ThreadRowState,
+  primary: ThreadRowSnooze["swipeActions"]["primary"],
+  archiveFamiliesSupported: boolean,
+) {
+  if (cleanupPending || cleanupFailed) return false;
+  if (primary !== "archive") return true;
+  if (!archiveFamiliesSupported) return false;
+  return thread.archivePending?.status !== "stopping" && thread.persistent !== true;
 }
 
 function renderThreadRowPressable({
