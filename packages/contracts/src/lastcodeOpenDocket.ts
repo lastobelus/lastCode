@@ -212,16 +212,17 @@ export class LastCodeOpenDocketError extends Schema.TaggedError<LastCodeOpenDock
 export const LastCodeOpenDocketAgentInput = Schema.Struct({
   action: Schema.Literals(["open", "update", "resolve"]),
   askId: Schema.optionalKey(LastCodeOpenDocketAskId),
-  title: Schema.optionalKey(LastCodeOpenDocketTitle),
+  title: Schema.optionalKey(LastCodeOpenDocketTitle).annotate({
+    description: "One line naming the decision and its options.",
+  }),
   detail: Schema.optionalKey(LastCodeOpenDocketDetail),
   unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
     description: "What the owner's answer lets you do next, shown with the ask.",
   }),
-  waitsOn: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
-    description: "For a waiting ask, what must happen before the owner can act. Null clears it.",
-  }),
+  waitsOn: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)),
   state: Schema.optionalKey(LastCodeOpenDocketAgentState).annotate({
-    description: "ready: the owner can act now. waiting: something must happen first.",
+    description:
+      "ready: the owner can act now. waiting: something must happen first; say what in waitsOn.",
   }),
   blocking: Schema.optionalKey(Schema.Boolean).annotate({
     description:
@@ -231,7 +232,7 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
   ).annotate({
     description:
-      "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
+      "The sentence in your report that states this ask, verbatim. Write it to stand alone: each option and what it does. T3 Code will not draft a duplicate from it.",
   }),
   note: Schema.optionalKey(LastCodeOpenDocketNote).annotate({
     description: "Why the ask changed, shown in its history.",
