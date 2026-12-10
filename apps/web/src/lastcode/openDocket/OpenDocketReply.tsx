@@ -19,6 +19,7 @@ import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { isSameComposerContextPayload } from "~/lib/composerContextRecords";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openDocketCopy } from "./OpenDocketCopy";
 
@@ -63,6 +64,14 @@ export function prepareOpenDocketReply(
   const draft = runtime.readDraft();
   const reply = draft?.replyTo;
   if (!reply || !("ask" in reply)) return null;
+  const original = runtime.input.queuedRunEdit.originalReply;
+  if (
+    original?.contextId === reply.contextId &&
+    "ask" in original &&
+    isSameComposerContextPayload(original, reply)
+  )
+    return null;
+
   const check = async () => {
     if (!replyContextMatchesThread(reply, thread)) {
       warnAboutReply(false);

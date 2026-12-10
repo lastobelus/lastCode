@@ -1,7 +1,8 @@
 import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -211,7 +212,12 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
+    if (result._tag !== "Failure") return null;
+    return (
+      (content.replyTo && "ask" in content.replyTo
+        ? errorDisplayMessage(squashAtomCommandFailure(result), m)
+        : null) ?? m(msg("Could not save the edited queued message."))
+    );
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -630,6 +636,9 @@ export function useQueuedRunEdit(input: {
   return {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
+    originalReply: editing?.context?.records.find(
+      (record) => record.contextId === editing.originalReplyContextId,
+    ),
     isSaving,
     draftTarget,
     editingAttachments,

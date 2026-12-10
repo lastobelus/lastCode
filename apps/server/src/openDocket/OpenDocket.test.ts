@@ -905,7 +905,9 @@ it.effect("checks the ask at message commit even after a browser read or confirm
     yield* writeMessage(original);
     yield* docket.act({ askId, action: "dismiss", expectedVersion: 1 });
     expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: false, version: 2 });
-    expect((yield* check(original).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
+    yield* check(original);
+    const newMessage = { ...original, id: MessageId.make("message:new-ask-reply") };
+    expect((yield* check(newMessage).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
     yield* check(
       { ...original, text: original.text.replace("Friday", "Saturday") },
       "queued-run.edit",
@@ -917,9 +919,12 @@ it.effect("checks the ask at message commit even after a browser read or confirm
     yield* docket.act({ askId, action: "undo", expectedVersion: 2 });
     expect((yield* check(replyMessage(2)).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
   }).pipe(
-    Effect.provide(ProjectionStore.layer),
-    Effect.provide(layerFixture()),
-    Effect.provide(NodeCrypto.layer),
+    Effect.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provideMerge(layerFixture()),
+        Layer.provide(NodeCrypto.layer),
+      ),
+    ),
   ),
 );
 

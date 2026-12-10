@@ -47,13 +47,10 @@ export const admitOpenDocketReplies = Effect.fnUntraced(function* (
     if (replies.length === 0) continue;
     const store = makeStore(sql);
     const messageId = event.payload.id;
-    const previous =
-      input.commandType === "queued-run.edit"
-        ? (yield* readMessages(event.threadId, [messageId])).get(messageId)
-        : undefined;
+    const previous = (yield* readMessages(event.threadId, [messageId])).get(messageId);
     const admittedReplies = previous === undefined ? [] : referencedAskReplies(previous);
     for (const { ask, contextId } of replies) {
-      // An edit can keep a reply that the server already accepted with the queued message.
+      // Queue edits and steering continuations keep the binding accepted with this message.
       if (
         admittedReplies.some(
           (record) => record.contextId === contextId && sameReply(record.ask, ask),

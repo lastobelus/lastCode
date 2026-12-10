@@ -7,12 +7,17 @@ import {
   snapshotComposerSend,
   withMessageContext,
 } from "../ChatView.logic";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { buildMessageContext } from "../../lib/composerContextRecords";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
+import { recoverFailedAskReply } from "./composerSendRecovery";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ComposerSendInput, SendContext } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
@@ -132,13 +137,21 @@ export async function sendComposerSideChat(
     if (startedOk && capabilities.supportsAttachmentUploads) {
       releaseDraftAttachments(snapshot.attachments);
     }
-    // A restore clones the images first, so the sent previews can go either way.
-    if (!startedOk)
-      restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+    const retrySnapshot = { ...snapshot, draftText: promptAtSend };
+    const handledAskReplyFailure =
+      !startedOk &&
+      recoverFailedAskReply(
+        runtime,
+        retrySnapshot,
+        started._tag === "Failure" && isAtomCommandInterrupted(started),
+      );
+    // Restoring a draft clones its images; the send's previews can now be released.
+    if (!startedOk && !handledAskReplyFailure)
+      restoreComposerDraft(composerDraftTarget, retrySnapshot);
     for (const image of snapshot.images) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
-    if (!startedOk && isCurrentRouteThread()) {
+    if (!startedOk && !handledAskReplyFailure && isCurrentRouteThread()) {
       const prompt = readDraft()?.prompt ?? promptAtSend;
       promptRef.current = prompt;
       composerRef.current?.resetCursorState({ prompt });

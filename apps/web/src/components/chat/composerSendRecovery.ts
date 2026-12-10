@@ -13,6 +13,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ChatMessage } from "../../types";
+import type { ComposerSendSnapshot } from "../ChatView.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
@@ -156,17 +157,21 @@ function offerFailedMessage(
   );
 }
 
-function offerFailedAskReply(
+export function recoverFailedAskReply(
   runtime: ComposerSendRuntime,
-  turn: PreparedComposerTurn,
-  failure: SendFailure,
-) {
+  sendSnapshot: ComposerSendSnapshot,
+  outcomeUnknown: boolean,
+): boolean {
+  if (!sendSnapshot.replyTo || !("ask" in sendSnapshot.replyTo)) return false;
+  if (!composerDraftHasUserContent(runtime.readDraft())) {
+    restoreDraftForRetry(runtime, sendSnapshot);
+    return true;
+  }
+
   const recoveryToastId = toastManager.add(
     stackedThreadToast({
       type: "error",
-      title: isAtomCommandInterrupted(failure)
-        ? m(msg("Message may not have been sent"))
-        : m(msg("Message not sent")),
+      title: outcomeUnknown ? m(msg("Message may not have been sent")) : m(msg("Message not sent")),
       description: m(
         msg(
           "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
@@ -187,15 +192,16 @@ function offerFailedAskReply(
             });
             return;
           }
-          restoreDraftForRetry(runtime, turn);
+          restoreDraftForRetry(runtime, sendSnapshot);
           toastManager.close(recoveryToastId);
         },
       },
     }),
   );
+  return true;
 }
 
-function restoreDraftForRetry(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
+function restoreDraftForRetry(runtime: ComposerSendRuntime, sendSnapshot: ComposerSendSnapshot) {
   const {
     composerRef,
     composerDraftTarget,
@@ -205,7 +211,6 @@ function restoreDraftForRetry(runtime: ComposerSendRuntime, turn: PreparedCompos
     composerTerminalContextsRef,
   } = runtime.input;
   const { isCurrentRouteThread } = runtime;
-  const { sendSnapshot } = turn;
   const { files: composerFilesSnapshot, terminalContexts: composerTerminalContextsSnapshot } =
     sendSnapshot;
   const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
@@ -295,12 +300,9 @@ export function recoverFailedTurn(
   });
   // A restored draft clones its images, so the sent copies are no longer used.
   optimisticBlobPreviews.release(optimisticMessage);
-  if (composerDraftHasUserContent(readDraft())) {
-    const reply = turn.sendSnapshot.replyTo;
-    if (reply && "ask" in reply) offerFailedAskReply(runtime, turn, failure);
-    else offerFailedMessage(runtime, turn, failure);
-  } else {
-    restoreDraftForRetry(runtime, turn);
+  if (!recoverFailedAskReply(runtime, turn.sendSnapshot, isAtomCommandInterrupted(failure))) {
+    if (composerDraftHasUserContent(readDraft())) offerFailedMessage(runtime, turn, failure);
+    else restoreDraftForRetry(runtime, turn.sendSnapshot);
   }
   reportSendFailure(runtime, turn, failure, backgroundDraftOpened);
 }
