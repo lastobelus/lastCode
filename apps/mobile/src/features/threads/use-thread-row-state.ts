@@ -115,39 +115,7 @@ export function useThreadRowState(props: ThreadRowProps) {
     archiveStatus?.label ?? (snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined);
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
-  const firstIssue = thread.issues?.[0];
-  const issueCount = thread.issues?.length ?? 0;
-  const issueBadgeLabel =
-    issueCount === 1 && firstIssue
-      ? gt`Open issue ${{ key: firstIssue.displayKey }}`
-      : issueCount > 1
-        ? gt`${plural(
-            { count: issueCount },
-            {
-              one: part`${{ count: issueCount }} linked issue`,
-              other: part`${{ count: issueCount }} linked issues`,
-            },
-          )}`
-        : null;
-
-  const navigation = useNavigation();
-  const { onSelectThread } = props;
-  const handleOpenIssues = useCallback(() => {
-    if (issueCount === 1 && firstIssue) {
-      navigation.dispatch(
-        StackActions.push("Issue", {
-          environmentId: String(thread.environmentId),
-          projectId: String(firstIssue.projectId),
-          tracker: firstIssue.tracker,
-          host: firstIssue.host,
-          scope: firstIssue.scope,
-          issueKey: firstIssue.key,
-        }),
-      );
-      return;
-    }
-    onSelectThread(thread);
-  }, [firstIssue, issueCount, navigation, onSelectThread, thread]);
+  const { issueBadgeLabel, showsSlimIssues, handleOpenIssues } = useThreadRowIssues(props, gt);
 
   const hasSharedStatus =
     status !== "archiving" &&
@@ -165,8 +133,6 @@ export function useThreadRowState(props: ThreadRowProps) {
       isSelected: selected,
     });
   const fadeCard = hasSharedStatus && shouldFadeThreadRow({ status, selected });
-  const showsSlimIssues =
-    Boolean(firstIssue) && !props.rowLayout.hidden.some((token) => token.id === "issues");
   return {
     snoozedRow,
     pinnedRow,
@@ -211,6 +177,45 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function useThreadRowIssues(props: ThreadRowProps, gt: ReturnType<typeof useGT>) {
+  const { thread, onSelectThread, rowLayout } = props;
+  const firstIssue = thread.issues?.[0];
+  const issueCount = thread.issues?.length ?? 0;
+  const singleIssue = issueCount === 1 ? firstIssue : undefined;
+  const issueBadgeLabel = singleIssue
+    ? gt`Open issue ${{ key: singleIssue.displayKey }}`
+    : issueCount > 1
+      ? gt`${plural(
+          { count: issueCount },
+          {
+            one: part`${{ count: issueCount }} linked issue`,
+            other: part`${{ count: issueCount }} linked issues`,
+          },
+        )}`
+      : null;
+
+  const navigation = useNavigation();
+  const handleOpenIssues = useCallback(() => {
+    if (singleIssue) {
+      navigation.dispatch(
+        StackActions.push("Issue", {
+          environmentId: String(thread.environmentId),
+          projectId: String(singleIssue.projectId),
+          tracker: singleIssue.tracker,
+          host: singleIssue.host,
+          scope: singleIssue.scope,
+          issueKey: singleIssue.key,
+        }),
+      );
+      return;
+    }
+    onSelectThread(thread);
+  }, [navigation, onSelectThread, singleIssue, thread]);
+  const showsSlimIssues =
+    Boolean(firstIssue) && !rowLayout.hidden.some((token) => token.id === "issues");
+  return { issueBadgeLabel, showsSlimIssues, handleOpenIssues };
 }
 
 export type ThreadRowState = ReturnType<typeof useThreadRowState>;
