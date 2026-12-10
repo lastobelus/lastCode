@@ -260,10 +260,16 @@ export function observeLink(
         ? result.requests
             .filter((request) => request.status === "pending")
             .map(({ id, status, decision }) => ({ id, status, decision }))
-        : link.requests.map(
-            (request) =>
-              observations.get(request.id) ??
-              (request.status === "pending" ? { ...request, status: "unavailable" } : request),
-          ),
+        : link.requests.map((request) => {
+            const observation = observations.get(request.id);
+            // A delivery record can be pruned after we have stored its confirmed answer.
+            if (request.status === "answered" && observation?.status === "unavailable") {
+              return request;
+            }
+            return (
+              observation ??
+              (request.status === "pending" ? { ...request, status: "unavailable" } : request)
+            );
+          }),
   };
 }

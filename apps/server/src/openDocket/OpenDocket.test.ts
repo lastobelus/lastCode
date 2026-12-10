@@ -1009,7 +1009,7 @@ const firstApproval = RuntimeRequestId.make("first-approval");
 const secondApproval = RuntimeRequestId.make("second-approval");
 const observedRequest = (
   id: RuntimeRequestId,
-  status: "pending" | "answered" | "expired" | "cancelled",
+  status: "pending" | "answered" | "expired" | "cancelled" | "unavailable",
   decision: "accept" | "decline" | null = null,
 ) => ({ id, status, decision });
 
@@ -1020,7 +1020,7 @@ const targetRequests = (...requests: ReturnType<typeof observedRequest>[]) => ({
 });
 
 it.effect(
-  "binds pending approvals once, then records the answer and decline and sends one notice",
+  "keeps confirmed approval answers across refreshes and sends one notice when both are answered",
   () => {
     let snapshot = targetRequests(
       observedRequest(firstApproval, "pending"),
@@ -1047,6 +1047,15 @@ it.effect(
       yield* TestClock.adjust("15 seconds");
       const stillOpen = yield* docket.listOpen(threadId);
       expect(stillOpen.asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "answered", decision: "accept" },
+        { id: secondApproval, status: "pending" },
+      ]);
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "unavailable"),
+        observedRequest(secondApproval, "pending"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
         { id: firstApproval, status: "answered", decision: "accept" },
         { id: secondApproval, status: "pending" },
       ]);
