@@ -122,6 +122,7 @@
   "5fc83e63e028cfed": "Podgląd w przeglądarce",
   "9a977b37cce7d9ea": "Klucz dostępu bez nazwy",
   "8cfcc2b2943aae3e": "Wybierz klucz dostępu",
+  "306ea3173e15bcfd": "Checkpoint requested. Check again later to pick up the result.",
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stabilna",
   "401d077e95c45668": "Masz najnowszą wersję!",
@@ -153,7 +154,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
   "461d2709ee66419a": ["O aplikacji ", ["appName"]],
@@ -198,6 +198,7 @@
   "e70c04e71faf3b55": "Powiększanie",
   "212f81a832f97856": "Umieść wszystkie na wierzchu",
   "b6cdad5a66a21f36": "Pomoc",
+  "525c6569f66b8f04": "Product Guide",
   "cfbdf75fdb0c8102": "Własny interfejs",
   "a2177e063575e325": "T3 Code wczyta ten interfejs przy uruchomieniu. W każdej chwili możesz wrócić do wbudowanego interfejsu w menu Widok.",
   "8186594f19285dea": "Adres URL serwera deweloperskiego lub folder kompilacji",

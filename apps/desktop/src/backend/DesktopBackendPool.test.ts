@@ -38,9 +38,12 @@ import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
 
-// These backends use synthetic PIDs; never spawn the native recovery worker against them.
-vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
-  make: () => ({ track: async () => undefined }),
+// Keep the real recovery worker away from the pool fixture's fake backend PIDs.
+vi.mock(import("./DesktopBackendRecoveryProcess.ts"), () => ({
+  make: () => ({
+    track: async () => undefined,
+    recover: async () => {},
+  }),
 }));
 
 // Models the spawner's release for a backend that ignores SIGTERM, without OS signals.

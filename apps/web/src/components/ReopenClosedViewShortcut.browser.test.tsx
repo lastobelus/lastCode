@@ -318,14 +318,59 @@ describe("root reopen shortcut", () => {
         shortcut: expect.objectContaining({ key: "b", modKey: true, shiftKey: true }),
       }),
       expect.objectContaining({ command: "rightPanel.toggle" }),
-      expect.objectContaining({ command: "rightPanel.toggleMaximized" }),
-      expect.objectContaining({ command: "rightPanel.new" }),
-      expect.objectContaining({ command: "rightPanel.close" }),
-      expect.objectContaining({ command: "preview.focusUrl" }),
-      expect.objectContaining({ command: "preview.zoomIn" }),
-      expect.objectContaining({ command: "preview.zoomIn" }),
-      expect.objectContaining({ command: "preview.zoomOut" }),
-      expect.objectContaining({ command: "preview.resetZoom" }),
+      expect.objectContaining({
+        command: "rightPanel.toggleMaximized",
+        shortcut: {
+          key: "e",
+          modKey: true,
+          shiftKey: false,
+          altKey: true,
+          ctrlKey: false,
+          metaKey: false,
+        },
+      }),
+      expect.objectContaining({
+        command: "rightPanel.new",
+        shortcut: {
+          key: "t",
+          modKey: true,
+          shiftKey: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+        },
+      }),
+      expect.objectContaining({
+        command: "rightPanel.close",
+        shortcut: expect.objectContaining({ key: "w", modKey: true, shiftKey: false }),
+      }),
+      expect.objectContaining({
+        command: "preview.focusUrl",
+        shortcut: {
+          key: "l",
+          modKey: true,
+          shiftKey: false,
+          altKey: false,
+          ctrlKey: false,
+          metaKey: false,
+        },
+      }),
+      expect.objectContaining({
+        command: "preview.zoomIn",
+        shortcut: expect.objectContaining({ key: "+", modKey: true, shiftKey: false }),
+      }),
+      expect.objectContaining({
+        command: "preview.zoomIn",
+        shortcut: expect.objectContaining({ key: "=", modKey: true, shiftKey: false }),
+      }),
+      expect.objectContaining({
+        command: "preview.zoomOut",
+        shortcut: expect.objectContaining({ key: "-", modKey: true, shiftKey: false }),
+      }),
+      expect.objectContaining({
+        command: "preview.resetZoom",
+        shortcut: expect.objectContaining({ key: "0", modKey: true, shiftKey: false }),
+      }),
       expect.objectContaining({
         command: "preview.find",
         shortcut: expect.objectContaining({ key: "f", modKey: true, shiftKey: false }),

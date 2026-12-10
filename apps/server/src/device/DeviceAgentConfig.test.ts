@@ -4,6 +4,8 @@ import { expect, it } from "@effect/vitest";
 import {
   DeviceId,
   DeviceHostId,
+  DeviceOperationError,
+  type DevicePlatform,
   ProjectId,
   ThreadId,
   DEFAULT_SERVER_SETTINGS,
@@ -64,60 +66,61 @@ const access = DeviceAgentAccess.layer.pipe(
     }),
   ),
 );
-const readyHost = Effect.gen(function* () {
-  const http = yield* HttpClient.HttpClient;
-  const run = (command: string) =>
-    Effect.succeed({
-      code: 0,
-      stdout: command === "emulator" ? "" : " V....D libx264",
-      stderr: "",
-    });
-  return {
-    hub: { origin: "http://hub.example" },
-    nodePath: process.execPath,
-    run,
-    devices: makeDeviceHubOperations({
-      hostId: "local",
-      origin: "http://hub.example",
-      http,
-      run,
-      platformAvailable: () => Effect.succeed(true),
-    }),
-    helpers: { serveSimAxSettings: null, serveSimCli: null },
-  };
-});
-const host = Layer.effect(
-  DeviceHost.DeviceHost,
-  Effect.gen(function* () {
-    const ready = yield* readyHost;
-    return DeviceHost.DeviceHost.of({
-      id: "local",
-      label: "Test server",
-      summary: Effect.succeed({
+const runHostCommand: DeviceHost.DeviceHostReady["run"] = (command) =>
+  Effect.succeed({
+    code: 0,
+    stdout: command === "emulator" ? "" : " V....D libx264",
+    stderr: "",
+  });
+const makeHost = (devices?: DeviceHost.DeviceOperations) =>
+  Layer.effect(
+    DeviceHost.DeviceHost,
+    Effect.gen(function* () {
+      const http = yield* HttpClient.HttpClient;
+      const ready = {
+        hub: { origin: "http://hub.example" },
+        nodePath: process.execPath,
+        run: runHostCommand,
+        devices:
+          devices ??
+          makeDeviceHubOperations({
+            hostId: "local",
+            origin: "http://hub.example",
+            http,
+            run: runHostCommand,
+            platformAvailable: () => Effect.succeed(true),
+          }),
+        helpers: { serveSimAxSettings: null, serveSimCli: null },
+      };
+      return DeviceHost.DeviceHost.of({
         id: "local",
-        kind: "local",
         label: "Test server",
-        platforms: [{ platform: "ios", available: true }],
-        hubInstalled: true,
-        agentDeviceInstalled: true,
-      }),
-      platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
-      ensureReady: () => Effect.succeed(ready),
-      current: Effect.succeed(ready),
-      stopAgent: Effect.void,
-      stop: Effect.void,
-      ensureAgentReady: () =>
-        Effect.succeed({
-          ...ready,
-          agentDevice: {
-            baseUrl: "http://daemon.example",
-            token: "raw-daemon-token",
-            entryPath: "/tool/cli.js",
-          },
+        summary: Effect.succeed({
+          id: "local",
+          kind: "local",
+          label: "Test server",
+          platforms: [{ platform: "ios", available: true }],
+          hubInstalled: true,
+          agentDeviceInstalled: true,
         }),
-    });
-  }),
-);
+        platformAvailability: (platform) => Effect.succeed({ platform, available: true }),
+        ensureReady: () => Effect.succeed(ready),
+        current: Effect.succeed(ready),
+        stopAgent: Effect.void,
+        stop: Effect.void,
+        ensureAgentReady: () =>
+          Effect.succeed({
+            ...ready,
+            agentDevice: {
+              baseUrl: "http://daemon.example",
+              token: "raw-daemon-token",
+              entryPath: "/tool/cli.js",
+            },
+          }),
+      });
+    }),
+  );
+const host = makeHost();
 const layer = (
   hostname: string,
   beforeWrite: (content: string) => Effect.Effect<void> = () => Effect.void,
@@ -166,6 +169,7 @@ const layer = (
       Layer.succeed(SecretResolver.SecretResolver, {
         read: (references) => Effect.succeed(references.map(() => undefined)),
         invalidate: () => Effect.void,
+        label: (provider) => Effect.succeed(provider),
       }),
     ),
     Layer.provide(ProcessRunner.layer),
@@ -286,10 +290,46 @@ it.effect("thread deletion waits for an issued config write before removing it",
   }),
 );
 
+const lifecycleFixture = (
+  platform: DevicePlatform,
+  beforeShutdown: Effect.Effect<void, DeviceOperationError> = Effect.void,
+) => {
+  const deviceId = DeviceId.make("emulator-5554");
+  let booted = true;
+  const list = Effect.sync(() => ({
+    devices: [
+      { id: deviceId, name: "Test device", platform, version: "26", physical: false, booted },
+    ],
+    detail: undefined,
+  }));
+  const hostLayer = makeHost({
+    list,
+    listCurrent: list,
+    boot: (device) =>
+      Effect.sync(() => {
+        booted = true;
+        return device.id;
+      }),
+    attach: () => Effect.void,
+    shutdown: (device) =>
+      Effect.gen(function* () {
+        expect(device).toEqual({ id: deviceId, platform });
+        yield* beforeShutdown;
+        booted = false;
+      }),
+    screenshot: () => Effect.die("Unexpected screenshot request"),
+  });
+  return {
+    input: { threadId: ThreadId.make("thread-1"), hostId: "local" as const, deviceId, platform },
+    makeLayer: (beforeWrite?: Parameters<typeof layer>[1]) =>
+      layer("127.0.0.1", beforeWrite, undefined, settings, hostLayer),
+  };
+};
+
 it.effect.each([
   { operation: "shutdown", platform: "android", outcome: "accepted" },
   { operation: "close", platform: "android", outcome: "accepted" },
-  { operation: "shutdown", platform: "ios", outcome: "already-off" },
+  { operation: "shutdown", platform: "ios", outcome: "accepted" },
   { operation: "shutdown", platform: "android", outcome: "failed" },
   { operation: "shutdown", platform: "ios", outcome: "failed" },
   { operation: "close", platform: "android", outcome: "ordinary-close" },
@@ -297,47 +337,22 @@ it.effect.each([
   "$operation $platform $outcome retires only credentials for an accepted device shutdown",
   ({ operation, platform, outcome }) =>
     Effect.gen(function* () {
-      const deviceId = DeviceId.make("emulator-5554");
-      const threadId = ThreadId.make("thread-1");
-      let booted = true;
-      const http = HttpClient.make((request) =>
-        Effect.sync(() => {
-          const path = new URL(request.url).pathname;
-          if (path === "/api/devices") {
-            const device = {
-              id: deviceId,
-              name: "Test device",
-              platform,
-              version: "26",
-              physical: false,
-              booted,
-            };
-            return HttpClientResponse.fromWeb(
-              request,
-              Response.json({
-                emulators: platform === "android" ? [device] : [],
-                simulators: platform === "ios" ? [device] : [],
+      const { input, makeLayer } = lifecycleFixture(
+        platform,
+        outcome === "failed"
+          ? Effect.fail(
+              new DeviceOperationError({
+                operation: "shutdown",
+                reason: "hub_rejected",
+                cause: "Test device rejected shutdown",
               }),
-            );
-          }
-          if (path.endsWith("/shutdown")) {
-            if (outcome === "already-off") booted = false;
-            if (outcome === "failed" || outcome === "already-off") {
-              return HttpClientResponse.fromWeb(request, Response.json({ ok: false }));
-            }
-            booted = false;
-          } else if (path === "/api/devices/boot") booted = true;
-          else if (path !== "/vendor/serve-sim/grid/api/start") {
-            throw new Error(`Unexpected hub path: ${path}`);
-          }
-          return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: deviceId }));
-        }),
+            )
+          : Effect.void,
       );
       yield* Effect.gen(function* () {
         const devices = yield* DeviceService.DeviceService;
         const access = yield* DeviceAgentAccess.DeviceAgentAccess;
         const fs = yield* FileSystem.FileSystem;
-        const input = { threadId, hostId: "local" as const, deviceId, platform };
         let openedSession = yield* devices.open(input);
         const issueConfig = Effect.gen(function* () {
           const args = yield* devices.agentTarget({ openedSession, agentAccessEnabled: true });
@@ -373,7 +388,7 @@ it.effect.each([
             : devices.close({ ...input, shutdown: outcome !== "ordinary-close" }),
         );
         expect(exit._tag).toBe(outcome === "failed" ? "Failure" : "Success");
-        const retired = outcome === "accepted" || outcome === "already-off";
+        const retired = outcome === "accepted";
         for (const oldToken of [token, otherThreadToken]) {
           expect((yield* Effect.exit(access.authorize(oldToken)))._tag).toBe(
             retired ? "Failure" : "Success",
@@ -390,7 +405,7 @@ it.effect.each([
           openedSession = yield* devices.open(input);
           const freshToken = yield* issueConfig;
           expect(freshToken).not.toBe(token);
-          expect((yield* access.authorize(freshToken)).deviceId).toBe(deviceId);
+          expect((yield* access.authorize(freshToken)).deviceId).toBe(input.deviceId);
           for (const oldResource of [resource, upload]) {
             expect((yield* Effect.exit(access.authorize(freshToken, oldResource)))._tag).toBe(
               "Failure",
@@ -400,51 +415,9 @@ it.effect.each([
         } else {
           expect(yield* access.authorize(token, resource)).toEqual(target);
         }
-      }).pipe(Effect.provide(layer("127.0.0.1", undefined, http)), Effect.scoped);
+      }).pipe(Effect.provide(makeLayer()), Effect.scoped);
     }),
 );
-
-const shutdownFixture = (beforeShutdown: Effect.Effect<void> = Effect.void) => {
-  const deviceId = DeviceId.make("emulator-5554");
-  let booted = true;
-  return {
-    input: {
-      threadId: ThreadId.make("thread-1"),
-      hostId: "local" as const,
-      deviceId,
-      platform: "android" as const,
-    },
-    http: HttpClient.make((request) =>
-      Effect.gen(function* () {
-        const path = new URL(request.url).pathname;
-        if (path === "/api/devices") {
-          return HttpClientResponse.fromWeb(
-            request,
-            Response.json({
-              emulators: [
-                {
-                  id: deviceId,
-                  name: "Test AVD",
-                  platform: "android",
-                  version: "26",
-                  physical: false,
-                  booted,
-                },
-              ],
-              simulators: [],
-            }),
-          );
-        }
-        if (path === "/api/devices/shutdown") {
-          yield* beforeShutdown;
-          booted = false;
-        } else if (path === "/api/devices/boot") booted = true;
-        else throw new Error(`Unexpected hub path: ${path}`);
-        return HttpClientResponse.fromWeb(request, Response.json({ ok: true, id: deviceId }));
-      }),
-    ),
-  };
-};
 
 it.effect.each([false, true])(
   "rejects issuance delayed past shutdown (same slot reopened: %s)",
@@ -452,7 +425,7 @@ it.effect.each([false, true])(
     Effect.gen(function* () {
       const paused = yield* Deferred.make<void>();
       const resume = yield* Deferred.make<void>();
-      const { input, http } = shutdownFixture();
+      const { input, makeLayer } = lifecycleFixture("android");
       yield* Effect.gen(function* () {
         const devices = yield* DeviceService.DeviceService;
         const fs = yield* FileSystem.FileSystem;
@@ -477,7 +450,7 @@ it.effect.each([false, true])(
           const config = decodeConfig(yield* fs.readFileString(args.args[1]!));
           expect((yield* access.authorize(config.daemonAuthToken)).deviceId).toBe(input.deviceId);
         }
-      }).pipe(Effect.provide(layer("127.0.0.1", undefined, http)), Effect.scoped);
+      }).pipe(Effect.provide(makeLayer()), Effect.scoped);
     }),
 );
 
@@ -488,7 +461,8 @@ it.effect("shutdown waits for overlapping issuance and retires its token before 
     const shutdownStarted = yield* Deferred.make<void>();
     let issuedToken = "";
     let shutdownRequested = false;
-    const { input, http } = shutdownFixture(
+    const { input, makeLayer } = lifecycleFixture(
+      "android",
       Effect.sync(() => {
         shutdownRequested = true;
       }),
@@ -519,7 +493,7 @@ it.effect("shutdown waits for overlapping issuance and retires its token before 
       yield* Fiber.join(shuttingDown);
       expect(shutdownRequested).toBe(true);
       expect((yield* Effect.exit(access.authorize(issuedToken)))._tag).toBe("Failure");
-    }).pipe(Effect.provide(layer("127.0.0.1", beforeWrite, http)), Effect.scoped);
+    }).pipe(Effect.provide(makeLayer(beforeWrite)), Effect.scoped);
   }),
 );
 
@@ -528,7 +502,8 @@ it.effect("issuance waits for an in-flight shutdown and cannot recreate retired 
     const shuttingDown = yield* Deferred.make<void>();
     const resumeShutdown = yield* Deferred.make<void>();
     const issuanceStarted = yield* Deferred.make<void>();
-    const { input, http } = shutdownFixture(
+    const { input, makeLayer } = lifecycleFixture(
+      "android",
       Deferred.succeed(shuttingDown, undefined).pipe(
         Effect.andThen(Deferred.await(resumeShutdown)),
         Effect.asVoid,
@@ -553,13 +528,10 @@ it.effect("issuance waits for an in-flight shutdown and cannot recreate retired 
       expect(writes).toBe(0);
     }).pipe(
       Effect.provide(
-        layer(
-          "127.0.0.1",
-          () =>
-            Effect.sync(() => {
-              writes++;
-            }),
-          http,
+        makeLayer(() =>
+          Effect.sync(() => {
+            writes++;
+          }),
         ),
       ),
       Effect.scoped,

@@ -1,0 +1,596 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  createOpenDocketAtoms,
+  orderOpenAsks,
+} from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationReadScope,
+  type LastCodeOpenDocketAction,
+  type LastCodeOpenDocketActResult,
+  type LastCodeOpenDocketAskId,
+  type LastCodeOpenDocketListing,
+  type LastCodeOpenDocketSummary,
+  type MessageId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { msg, part, plural, useMessages } from "gt-react";
+import { ChevronDownIcon, HistoryIcon } from "lucide-react";
+import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
+import ChatMarkdown from "~/components/ChatMarkdown";
+import { RelativeTime } from "~/components/RelativeTime";
+import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
+import { Button } from "~/components/ui/button";
+import { connectionAtomRuntime } from "~/connection/runtime";
+import { useEnvironmentScope } from "~/state/session";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import { undoRowVisible } from "./OpenDocketStrip.logic";
+
+const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Child thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
+
+const stateNames = {
+  draft: msg("First detected"),
+  ready: msg("Ready"),
+  waiting: msg("Waiting"),
+  done: msg("Done"),
+  dismissed: msg("Dismissed"),
+  resolved: msg("Resolved"),
+  dropped: msg("Dropped"),
+};
+const changeNames = {
+  opened: msg("Opened"),
+  updated: msg("Updated"),
+  ready: stateNames.ready,
+  waiting: stateNames.waiting,
+  resolved: stateNames.resolved,
+  done: stateNames.done,
+  dismissed: stateNames.dismissed,
+  undone: msg("Reopened"),
+  dropped: stateNames.dropped,
+};
+const dotClass = {
+  ready: "bg-success",
+  waiting: "bg-warning",
+  draft: "border border-muted-foreground",
+  done: "bg-muted-foreground",
+  dismissed: "bg-muted-foreground",
+  resolved: "bg-muted-foreground",
+  dropped: "bg-muted-foreground",
+};
+
+function preserveComposerFocus(event: MouseEvent) {
+  if (event.button === 0) event.preventDefault();
+}
+
+type ListRef = RefObject<LegendListRef | null>;
+
+function messageRow(list: LegendListRef, id: MessageId) {
+  const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
+  return rows.findIndex((row) =>
+    row.kind === "message" ? row.message.id === id : row.kind === "sent-message" && row.id === id,
+  );
+}
+
+type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) => Promise<void>;
+
+function AskDetails(props: {
+  thread: ScopedThreadRef;
+  ask: LastCodeOpenDocketSummary;
+  historyRevision: string;
+  canAct: boolean;
+  busy: boolean;
+  onAct: Act;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
+  const [jumpError, setJumpError] = useState(false);
+  const registry = useContext(RegistryContext);
+  const jump = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the history registry subscription if the exchange closes during a jump.
+  useEffect(() => () => jump.current?.abort(), []);
+  const result = useAtomValue(
+    atoms.origin({
+      environmentId: props.thread.environmentId,
+      input: { askId: props.ask.id, historyRevision: props.historyRevision },
+    }),
+  );
+  if (!AsyncResult.isSuccess(result)) {
+    return (
+      <p className="p-3 text-muted-foreground">
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load the exchange.")
+            : msg("Loading exchange…"),
+        )}
+      </p>
+    );
+  }
+  const origin = result.value;
+  const trigger = origin.trigger?.canJumpToMessage ? origin.trigger : null;
+  const target = trigger ?? origin.response;
+  const goToMessage = async () => {
+    const list = props.listRef.current;
+    if (target === null || list === null) return;
+    jump.current?.abort();
+    const controller = new AbortController();
+    jump.current = controller;
+    setJumpError(false);
+    const history = environmentThreadDetails.historyAtom(props.thread);
+    const waitUntilIdle = () =>
+      new Promise<void>((resolve) => {
+        const finish = () => {
+          unsubscribe();
+          controller.signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        const unsubscribe = registry.subscribe(history, (value) => {
+          if (!value.loading) finish();
+        });
+        controller.signal.addEventListener("abort", finish, { once: true });
+        if (!registry.get(history).loading || controller.signal.aborted) finish();
+      });
+    const current = () => !controller.signal.aborted && props.listRef.current === list;
+    const tryScroll = async (id: MessageId) => {
+      const index = messageRow(list, id);
+      if (index < 0) return false;
+      list.cancelScroll();
+      await list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      return true;
+    };
+    for (const candidate of new Set([target, origin.response])) {
+      if (candidate === null || !current()) continue;
+      if (await tryScroll(candidate.id)) return;
+      while (current()) {
+        await waitUntilIdle();
+        if (!current()) return;
+        const result = await loadEarlier({
+          environmentId: props.thread.environmentId,
+          input: {
+            threadId: props.thread.threadId,
+            throughEntryId: candidate.id,
+            runId: origin.runId,
+            detach: true,
+          },
+        });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (!current()) return;
+        if (await tryScroll(candidate.id)) return;
+        if (result._tag !== "Success" || result.value._tag !== "busy") break;
+      }
+    }
+    if (current()) setJumpError(true);
+  };
+
+  const closedByOwner = props.ask.state === "done" || props.ask.state === "dismissed";
+  const open =
+    props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
+  return (
+    <div className="space-y-3 p-3">
+      <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
+      <div className="space-y-2 rounded-md border border-border px-3 py-2">
+        <div>
+          <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
+            {m(msg("What started it"))}
+            {origin.trigger === null ? null : (
+              <span className="font-normal text-muted-foreground">
+                {m(triggerSenders[origin.trigger.sender])}
+                {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
+              </span>
+            )}
+          </p>
+          <p className="whitespace-pre-wrap break-words text-muted-foreground">
+            {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+          </p>
+          {origin.trigger?.attachments.length ? (
+            <ul className="break-words text-muted-foreground">
+              {origin.trigger.attachments.map(({ id, name }) => (
+                <li key={id}>{name}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+        <div>
+          <p className="font-medium">{m(msg("Agent response"))}</p>
+          {origin.response === null ? (
+            <p className="text-muted-foreground">
+              {m(
+                origin.missingResponse
+                  ? msg("The agent response is unavailable.")
+                  : msg("The agent is still working on this response."),
+              )}
+            </p>
+          ) : (
+            <ChatMarkdown
+              text={origin.response.text}
+              cwd={undefined}
+              threadRef={props.thread}
+              parseRawHtml={false}
+              renderInsights={false}
+              taskListDisabled
+              headingLevelOffset={3}
+              className="mt-1 text-xs text-muted-foreground"
+            />
+          )}
+        </div>
+      </div>
+      {origin.unblocks === null ? null : (
+        <div>
+          <p className="font-medium">{m(msg("What it unblocks"))}</p>
+          <p className="whitespace-pre-wrap break-words text-muted-foreground">{origin.unblocks}</p>
+        </div>
+      )}
+      {origin.changes.length < 2 ? null : (
+        <div>
+          <p className="font-medium">{m(msg("What changed"))}</p>
+          <ul className="space-y-1 text-muted-foreground">
+            {origin.changes.slice(1).map((change) => (
+              <li className="flex flex-wrap gap-x-2" key={change.version}>
+                <span>{m(changeNames[change.kind])}</span>
+                <RelativeTime timestamp={change.createdAt} />
+                {change.notification === "not-delivered" ? (
+                  <span className="text-warning-foreground">{m(msg("Agent not notified"))}</span>
+                ) : null}
+                {change.note === null ? null : <span className="break-words">{change.note}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
+        {props.canAct && open ? (
+          <>
+            <Button
+              type="button"
+              size="compact"
+              onMouseDown={preserveComposerFocus}
+              disabled={props.busy}
+              onClick={() => void props.onAct(props.ask, "done")}
+            >
+              {m(msg({ context: "mark an open ask complete" })`Done`)}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onMouseDown={preserveComposerFocus}
+              disabled={props.busy}
+              onClick={() => void props.onAct(props.ask, "dismiss")}
+            >
+              {m(msg("Dismiss"))}
+            </Button>
+          </>
+        ) : null}
+        {props.canAct && closedByOwner ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            onMouseDown={preserveComposerFocus}
+            disabled={props.busy}
+            onClick={() => void props.onAct(props.ask, "undo")}
+          >
+            {m(msg("Undo"))}
+          </Button>
+        ) : null}
+        {target !== null ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            onMouseDown={preserveComposerFocus}
+            onClick={() => void goToMessage()}
+          >
+            {m(msg("Go to message"))}
+          </Button>
+        ) : null}
+      </div>
+      {jumpError ? (
+        <p role="status" className="text-muted-foreground">
+          {m(msg("That message is unavailable in the transcript."))}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function AskRow(props: {
+  ask: LastCodeOpenDocketSummary;
+  selected: boolean;
+  notificationFailed?: boolean;
+  onSelect: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <button
+      type="button"
+      aria-expanded={props.selected}
+      className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring"
+      onMouseDown={preserveComposerFocus}
+      onClick={props.onSelect}
+    >
+      <span aria-hidden className={`size-2 shrink-0 rounded-full ${dotClass[props.ask.state]}`} />
+      <span className="sr-only">{m(stateNames[props.ask.state])}</span>
+      <span className="min-w-0 grow truncate">{props.ask.title}</span>
+      {props.ask.state === "draft" ? (
+        <span aria-hidden className="shrink-0 text-muted-foreground">
+          {m(stateNames.draft)}
+        </span>
+      ) : null}
+      {props.notificationFailed ? (
+        <span className="shrink-0 text-warning-foreground">{m(msg("Agent not notified"))}</span>
+      ) : null}
+      <span className="shrink-0 text-muted-foreground">
+        <RelativeTime timestamp={props.ask.createdAt} />
+      </span>
+    </button>
+  );
+}
+
+function History(props: {
+  thread: ScopedThreadRef;
+  historyRevision: string;
+  selection: LastCodeOpenDocketAskId | null;
+  onSelect: (id: LastCodeOpenDocketAskId) => void;
+  canAct: boolean;
+  busy: boolean;
+  onAct: Act;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const result = useAtomValue(
+    atoms.history({
+      environmentId: props.thread.environmentId,
+      input: { threadId: props.thread.threadId },
+    }),
+  );
+  if (!AsyncResult.isSuccess(result)) {
+    return (
+      <p className="p-3 text-muted-foreground">
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load ask history.")
+            : msg("Loading history…"),
+        )}
+      </p>
+    );
+  }
+  return (
+    <div className="p-1.5">
+      {result.value.length === 0 ? (
+        <p className="px-2 py-1 text-muted-foreground">{m(msg("No closed asks."))}</p>
+      ) : null}
+      {result.value.map((ask) => (
+        <div key={ask.id}>
+          <AskRow
+            ask={ask}
+            notificationFailed={ask.notificationFailed}
+            selected={ask.id === props.selection}
+            onSelect={() => props.onSelect(ask.id)}
+          />
+          {ask.id === props.selection ? (
+            <AskDetails
+              thread={props.thread}
+              ask={ask}
+              historyRevision={props.historyRevision}
+              canAct={props.canAct}
+              busy={props.busy}
+              onAct={props.onAct}
+              listRef={props.listRef}
+            />
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type Undo = {
+  result: LastCodeOpenDocketActResult;
+  before: number;
+};
+
+function OpenDocketContent({
+  thread,
+  listing,
+  listRef,
+}: {
+  thread: ScopedThreadRef;
+  listing: LastCodeOpenDocketListing;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
+  const act = useAtomCommand(atoms.act, { reportFailure: false });
+  const [selection, setSelection] = useState<LastCodeOpenDocketAskId | null>(null);
+  const [history, setHistory] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [undo, setUndo] = useState<Undo | null>(null);
+
+  const asks = orderOpenAsks(listing.asks);
+  const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
+  const visibleUndo =
+    undo !== null && undoRowVisible(listing.revision, undo.before) ? undo.result : null;
+  const count = asks.length;
+  const ready = asks.filter(({ state }) => state === "ready").length;
+  const waiting = asks.filter(({ state }) => state === "waiting").length;
+  if (count === 0 && listing.closedCount === 0 && !visibleUndo && !history) return null;
+
+  const chooseAsk = (id: LastCodeOpenDocketAskId) => {
+    setSelection(selection === id ? null : id);
+    setError(null);
+  };
+  const onAct: Act = async (ask, action) => {
+    if (!canAct || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await act({
+      environmentId: thread.environmentId,
+      input: { askId: ask.id, action, expectedVersion: ask.version },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      setSelection(null);
+      setUndo(action === "undo" ? null : { result: result.value, before: listing.revision });
+    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      const message =
+        failure instanceof Error ? failure.message : m(msg("Could not change the ask."));
+      setError(message);
+    }
+  };
+  return (
+    <section
+      aria-label={m(msg("Open asks"))}
+      className="relative mb-1.5 rounded-lg border border-border bg-background text-xs"
+    >
+      {openAsk || history ? (
+        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-[40dvh] overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-md">
+          {history ? (
+            <History
+              thread={thread}
+              historyRevision={listing.historyRevision}
+              selection={selection}
+              onSelect={chooseAsk}
+              canAct={canAct}
+              busy={busy}
+              onAct={onAct}
+              listRef={listRef}
+            />
+          ) : openAsk ? (
+            <AskDetails
+              key={openAsk.id}
+              thread={thread}
+              ask={openAsk}
+              historyRevision={listing.historyRevision}
+              canAct={canAct}
+              busy={busy}
+              onAct={onAct}
+              listRef={listRef}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex min-h-7 items-center justify-between gap-2 px-2">
+        <span className="font-medium">
+          {m(
+            msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })} · ${{ ready }} ready · ${{ waiting }} waiting`,
+          )}
+        </span>
+        {listing.closedCount > 0 || history ? (
+          <Button
+            size="micro"
+            variant="ghost-muted"
+            type="button"
+            aria-expanded={history}
+            onMouseDown={preserveComposerFocus}
+            onClick={() => {
+              setHistory(!history);
+              setSelection(null);
+              setError(null);
+            }}
+          >
+            <HistoryIcon aria-hidden />
+            {m(msg({ context: "closed asks history" })`History`)}
+            <ChevronDownIcon aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+      <div className="max-h-[24dvh] overflow-auto overscroll-contain px-1 pb-1">
+        {asks.map((ask) => (
+          <AskRow
+            key={ask.id}
+            ask={ask}
+            notificationFailed={ask.notificationFailed}
+            selected={openAsk?.id === ask.id}
+            onSelect={() => {
+              setHistory(false);
+              chooseAsk(ask.id);
+            }}
+          />
+        ))}
+      </div>
+      {visibleUndo ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 border-t border-border px-2 py-1 text-muted-foreground"
+        >
+          <span>{m(visibleUndo.ask.state === "done" ? msg("Marked done") : msg("Dismissed"))}</span>
+          {canAct ? (
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              type="button"
+              disabled={busy}
+              onMouseDown={preserveComposerFocus}
+              onClick={() => void onAct(visibleUndo.ask, "undo")}
+            >
+              {m(msg("Undo"))}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {listing.hasUndeliveredNotice ? (
+        <p role="status" className="px-2 py-1 text-warning-foreground">
+          {m(msg("The agent was not notified and will see this on its next turn."))}
+        </p>
+      ) : null}
+      {error ? (
+        <p role="alert" className="px-2 py-1 text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function OpenDocketSubscription({
+  thread,
+  listRef,
+}: {
+  thread: ScopedThreadRef;
+  listRef: ListRef;
+}) {
+  const listing = useAtomValue(
+    atoms.open({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId },
+    }),
+  );
+  return AsyncResult.isSuccess(listing) ? (
+    <OpenDocketContent thread={thread} listing={listing.value} listRef={listRef} />
+  ) : null;
+}
+
+function AuthorizedOpenDocket({ thread, listRef }: { thread: ScopedThreadRef; listRef: ListRef }) {
+  const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
+  return canRead ? <OpenDocketSubscription thread={thread} listRef={listRef} /> : null;
+}
+
+export function OpenDocketStrip({
+  threadRef,
+  listRef,
+}: {
+  threadRef: ScopedThreadRef | null;
+  listRef: ListRef;
+}) {
+  return threadRef === null ? null : (
+    <AuthorizedOpenDocket key={scopedThreadKey(threadRef)} thread={threadRef} listRef={listRef} />
+  );
+}

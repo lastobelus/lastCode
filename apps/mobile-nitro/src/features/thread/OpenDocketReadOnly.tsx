@@ -1,0 +1,184 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import {
+  createOpenDocketAtoms,
+  orderOpenAsks,
+} from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  AuthOrchestrationReadScope,
+  type LastCodeOpenDocketAskId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import { msg, part, plural } from "gt-i18n";
+import { useState } from "react";
+import { ScrollView, ScrollViewContent, Text, View, useKeyboardInset } from "nitro-ui-renderer";
+import { connectionAtomRuntime } from "../../connection/runtime.ts";
+import { useMessages } from "../../i18n/messages.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+
+const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Child thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
+
+const statuses = {
+  draft: msg("First detected"),
+  ready: msg("Ready"),
+  waiting: msg("Waiting"),
+  done: msg("Done"),
+  dismissed: msg("Dismissed"),
+  resolved: msg("Resolved"),
+  dropped: msg("Dropped"),
+};
+
+function Exchange({
+  thread,
+  askId,
+  historyRevision,
+}: {
+  thread: ScopedThreadRef;
+  askId: LastCodeOpenDocketAskId;
+  historyRevision: string;
+}) {
+  const m = useMessages();
+  const theme = useTheme();
+  const result = useAtomValue(
+    atoms.origin({ environmentId: thread.environmentId, input: { askId, historyRevision } }),
+  );
+  if (!AsyncResult.isSuccess(result))
+    return (
+      <Text fontSize={12} color={theme.muted}>
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load the exchange.")
+            : msg("Loading exchange…"),
+        )}
+      </Text>
+    );
+  const origin = result.value;
+  return (
+    <View layout={{ gap: 4, padding: 8 }} style={{ background: theme.cardAlt, cornerRadius: 8 }}>
+      <Text fontSize={12} color={theme.foreground}>
+        {origin.detail}
+      </Text>
+      <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
+        {m(msg("What started it"))}
+      </Text>
+      {origin.trigger === null ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {m(triggerSenders[origin.trigger.sender])}
+          {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
+        </Text>
+      )}
+      {origin.trigger?.text === "" ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+        </Text>
+      )}
+      {origin.trigger?.attachments.length ? (
+        <Text fontSize={12} color={theme.muted}>
+          {origin.trigger.attachments.map(({ name }) => name).join("\n")}
+        </Text>
+      ) : null}
+      <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
+        {m(msg("Agent response"))}
+      </Text>
+      <Text fontSize={12} color={theme.muted}>
+        {origin.response?.text ??
+          m(
+            origin.missingResponse
+              ? msg("The agent response is unavailable.")
+              : msg("The agent is still working on this response."),
+          )}
+      </Text>
+      {origin.unblocks === null ? null : (
+        <>
+          <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
+            {m(msg("What it unblocks"))}
+          </Text>
+          <Text fontSize={12} color={theme.muted}>
+            {origin.unblocks}
+          </Text>
+        </>
+      )}
+    </View>
+  );
+}
+
+function Listing({ thread }: { thread: ScopedThreadRef }) {
+  const m = useMessages();
+  const theme = useTheme();
+  const keyboardVisible = useKeyboardInset() > 0;
+  const [expanded, setExpanded] = useState(false);
+  const [selected, setSelected] = useState<string | null>(null);
+  const result = useAtomValue(
+    atoms.open({ environmentId: thread.environmentId, input: { threadId: thread.threadId } }),
+  );
+  if (!AsyncResult.isSuccess(result) || result.value.asks.length === 0) return null;
+  const { asks, historyRevision } = result.value;
+  const count = asks.length;
+  const showList = expanded && !keyboardVisible;
+  const label = m(
+    msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })}`,
+  );
+  return (
+    <View
+      layout={{ paddingHorizontal: 8, gap: 4, borderWidth: 1 }}
+      style={{ background: theme.cardAlt, borderColor: theme.border, cornerRadius: 8 }}
+    >
+      {keyboardVisible ? (
+        <Text fontSize={12} color={theme.foreground}>
+          {label}
+        </Text>
+      ) : (
+        <Pressable
+          layout={{ minHeight: 36, justifyContent: "center" }}
+          onPress={() => setExpanded(!expanded)}
+        >
+          <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
+            {label}
+          </Text>
+        </Pressable>
+      )}
+      {showList ? (
+        <ScrollView
+          layout={{ maxHeight: 220 }}
+          contentInsetAdjustmentBehavior="never"
+          isNestedScrollingEnabled
+        >
+          <ScrollViewContent layout={{ gap: 4 }}>
+            {orderOpenAsks(asks).map((ask) => (
+              <View key={ask.id}>
+                <Pressable
+                  layout={{ minHeight: 36, flexDirection: "row", alignItems: "center", gap: 6 }}
+                  onPress={() => setSelected(selected === ask.id ? null : ask.id)}
+                >
+                  <Text fontSize={12} color={theme.foreground} layout={{ flex: 1 }}>
+                    {ask.title}
+                  </Text>
+                  <Text fontSize={12} color={theme.muted}>
+                    {m(statuses[ask.state])}
+                  </Text>
+                </Pressable>
+                {selected === ask.id ? (
+                  <Exchange thread={thread} askId={ask.id} historyRevision={historyRevision} />
+                ) : null}
+              </View>
+            ))}
+          </ScrollViewContent>
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+}
+
+export function OpenDocketReadOnly({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const canRead = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope);
+  return canRead ? <Listing key={scopedThreadKey(threadRef)} thread={threadRef} /> : null;
+}

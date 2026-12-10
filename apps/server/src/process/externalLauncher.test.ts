@@ -21,6 +21,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as ExternalLauncher from "./externalLauncher.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import { isolateEditorDiscovery } from "./lastcodeEditorDiscoveryFixture.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 
@@ -110,8 +111,8 @@ const layerTest = (input: {
           // Reveal fixtures name paths that do not exist on the test host.
           Layer.effect(
             FileSystem.FileSystem,
-            Effect.map(FileSystem.FileSystem, (fileSystem) => ({
-              ...fileSystem,
+            Effect.map(Effect.all([FileSystem.FileSystem, Path.Path]), ([fileSystem, path]) => ({
+              ...isolateEditorDiscovery(fileSystem, path, input.env?.HOME),
               exists: (path: string) =>
                 input.existingPaths?.includes(path)
                   ? Effect.succeed(true)
@@ -931,6 +932,7 @@ it.effect.skipIf(windowsHost)("does not offer the OpenZFS zed daemon as Zed on L
       resolveEditorCommand(editor, { HOME: home, PATH: `${binDir}:${laterBin}` }).pipe(
         Effect.provideService(HostProcess.Platform, platform),
         Effect.provideService(Path.Path, withSystemBin(path, systemBin)),
+        Effect.provideService(FileSystem.FileSystem, isolateEditorDiscovery(fs, path, home)),
       );
     assert.deepEqual(yield* resolveOn("linux"), Option.none());
     assert.deepEqual(yield* resolveOn("darwin"), Option.none());

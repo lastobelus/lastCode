@@ -52,6 +52,8 @@ import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -64,9 +66,9 @@ import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts"
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
-import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadRecoveryService from "./ThreadRecoveryService.ts";
+import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
@@ -96,6 +98,7 @@ const layerRunExecutionTest = RunExecutionService.layer.pipe(
     Layer.mergeAll(
       McpAppModelContext.layerEmpty,
       PreviewAgentActivity.layer,
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
       Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
       layerTurnItemPositionsTest,
       mockEventSink({}),
@@ -876,6 +879,7 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
               captureBaseline: () => Effect.void,
             }),
             layerTurnItemPositionsTest,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
             mockEventSink({}),
             IdAllocator.layer,
             ThreadCommandExecutor.layer,
@@ -994,6 +998,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
         warnings.push(Array.isArray(message) ? message : [message]);
       }
     });
+    const deliveries = yield* Ref.make<ReadonlyArray<boolean>>([]);
     const writes = yield* Ref.make<
       ReadonlyArray<{
         events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -1005,6 +1010,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () =>
               Effect.fail(
@@ -1036,6 +1042,8 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
     yield* Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
       yield* runExecution.startRootRun({
+        onMessageDelivery: (delivered) =>
+          Ref.update(deliveries, (previous) => [...previous, delivered]),
         commandId: CommandId.make("command:run-execution-baseline-failure"),
         appThread: rootAppThread(threadId),
         providerSessionId,
@@ -1088,6 +1096,7 @@ it.effect("starts the provider when checkpoint baseline capture fails", () =>
     );
 
     assert.equal(yield* Ref.get(providerStarts), 1);
+    assert.deepEqual(yield* Ref.get(deliveries), [true]);
 
     const baselineWarning = warnings.find(
       (entry) =>
@@ -1136,6 +1145,7 @@ it.effect("prompts the provider only after a forked baseline capture finishes", 
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () =>
               Effect.sleep("1 second").pipe(
@@ -1229,6 +1239,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
         id: CheckpointScopeId.make("checkpoint-scope:run-execution-settings-failure"),
       } as OrchestrationV2CheckpointScope;
       const providerStarts = yield* Ref.make(0);
+      const deliveries = yield* Ref.make<ReadonlyArray<boolean>>([]);
       const refreshes = yield* Ref.make(0);
       const guardedWrites = yield* Ref.make(0);
       const writes = yield* Ref.make<ReadonlyArray<ReadonlyArray<OrchestrationV2DomainEvent>>>([]);
@@ -1237,6 +1248,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
           Layer.mergeAll(
             McpAppModelContext.layerEmpty,
             PreviewAgentActivity.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               captureBaseline: () =>
                 scenario === "start-guard" ? Effect.void : Effect.die("not reached"),
@@ -1288,6 +1300,8 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
       const result = yield* Effect.gen(function* () {
         const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
         yield* runExecution.startRootRun({
+          onMessageDelivery: (delivered) =>
+            Ref.update(deliveries, (values) => [...values, delivered]),
           commandId: CommandId.make("command:run-execution-settings-failure"),
           appThread: rootAppThread(threadId),
           providerSessionId,
@@ -1341,6 +1355,7 @@ it.effect.each(["failure", "interruption", "stale-attempt", "start-guard"] as co
       }).pipe(Effect.provide(layerTest), Effect.exit);
 
       assert.equal(yield* Ref.get(providerStarts), 0);
+      assert.deepEqual(yield* Ref.get(deliveries), scenario === "interruption" ? [] : [false]);
       const events = (yield* Ref.get(writes)).flat();
       if (scenario === "interruption") {
         assert.isTrue(Exit.isFailure(result));
@@ -1422,6 +1437,7 @@ it.effect("ingests new member threads of an owned child after the root turn term
           }),
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,
           mockEventSink({
@@ -1979,6 +1995,7 @@ it.effect(
           Layer.mergeAll(
             McpAppModelContext.layerEmpty,
             PreviewAgentActivity.layer,
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
               captureBaseline: () => Effect.void,
             }),
@@ -2416,6 +2433,7 @@ it.effect("settles native subagents when a workspace handoff completes the root 
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           PreviewAgentActivity.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
             captureBaseline: () => Effect.void,
           }),
@@ -3151,6 +3169,37 @@ it.effect("fails the run when its event stream ends without a root terminal", ()
   }),
 );
 
+it.effect("records a provider exhaustion only when the attempt's terminal commits", () =>
+  Effect.gen(function* () {
+    const resetAt = "2026-11-17T14:00:00.000Z";
+    const records: string[] = [];
+    const usage = Layer.mock(ProviderUsageChecks)({
+      bindRun: () =>
+        Effect.succeed(({ resetsAt }) => Effect.sync(() => void records.push(resetsAt))),
+    });
+    for (const rejected of [true, false]) {
+      const result = yield* captureRootRunTermination({
+        key: `quota-terminal:${String(rejected)}`,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        rejectTerminalWrite: rejected,
+        events: (ids) =>
+          Stream.make({
+            ...rootTerminalEvent(ids, "completed"),
+            status: "failed",
+            failureItemOrdinal: 1,
+            failure: makeProviderFailure({
+              class: "usage_limit",
+              message: "Quota exhausted",
+              resetAt,
+            }),
+          }),
+      }).pipe(Effect.provide(usage));
+      assert.strictEqual(result.observed.includes("run:failed"), !rejected);
+      assert.deepStrictEqual(records, rejected ? [] : [resetAt]);
+    }
+  }),
+);
+
 it.effect("leaves the run to restart recovery when shutdown interrupts its event stream", () =>
   Effect.gen(function* () {
     const { written, observed } = yield* captureRootRunTermination({
@@ -3185,6 +3234,53 @@ it.effect("does not start a turn whose run settled during the app context read",
     });
     assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
     assert.equal(yield* Ref.get(providerCalls), 0);
+  }),
+);
+
+it.effect("refreshes pull requests only once when startup failure closes its event stream", () =>
+  Effect.gen(function* () {
+    const ingestionStarted = yield* Deferred.make<void>();
+    const deliveries = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const { observed, written } = yield* captureRootRunTermination({
+      key: "pull-request-refresh:startup-error",
+      onMessageDelivery: (delivered) =>
+        Ref.update(deliveries, (previous) => [...previous, delivered]),
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: () =>
+        Stream.unwrap(Deferred.succeed(ingestionStarted, undefined).pipe(Effect.as(Stream.never))),
+      startTurn: (input) =>
+        Deferred.await(ingestionStarted).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                cause: "provider rejected the turn",
+              }),
+            ),
+          ),
+        ),
+    });
+    assert.equal(observed.filter((item) => item === "pull-requests-refreshed").length, 1);
+    assert.equal(observed[0], "run:failed");
+    // Native invocation may have accepted the prompt before this error.
+    assert.deepEqual(yield* Ref.get(deliveries), []);
+    const error = written.find((item) => item.type === "error");
+    assert.include(error?.failure.message ?? "", "provider could not start this turn");
+  }),
+);
+
+it.effect("keeps completed runs completed when pull request refresh fails", () =>
+  Effect.gen(function* () {
+    const { observed } = yield* captureRootRunTermination({
+      key: "pull-request-refresh:refresh-failure",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
+      refreshAfterTurn: Effect.die("refresh failed"),
+    });
+    assert.deepEqual(observed, ["run:completed", "pull-requests-refreshed"]);
   }),
 );
 
@@ -3241,6 +3337,7 @@ it.effect.each(["completed", "failed"] as const)(
 
 function captureRootRunTermination(input: {
   readonly key: string;
+  readonly onMessageDelivery?: (delivered: boolean) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<
     boolean,
     ProjectionStore.ProjectionStoreV2Error
@@ -3557,6 +3654,9 @@ function captureRootRunTermination(input: {
     const previewActivityEnded = yield* Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
       const start = runExecution.startRootRun({
+        ...(input.onMessageDelivery === undefined
+          ? {}
+          : { onMessageDelivery: input.onMessageDelivery }),
         commandId: CommandId.make(`command:${input.key}`),
         appThread: rootAppThread(ids.threadId),
         providerSessionId: ProviderSessionId.make(`session:${input.key}`),
@@ -4071,7 +4171,7 @@ function makeRunOwnedSubagentChildNodeFixture(input: {
 function rootTerminalEvent(
   ids: BackgroundScenarioIds,
   status: "completed" | "interrupted" | "cancelled" | "failed",
-): ProviderAdapter.ProviderAdapterV2Event {
+): Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> {
   const common = {
     type: "turn.terminal" as const,
     driver,
@@ -4165,13 +4265,21 @@ function runBackgroundItemScenario(
         Layer.mergeAll(
           McpAppModelContext.layerEmpty,
           Layer.succeed(PreviewAgentActivity.PreviewAgentActivity, previewActivity),
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
           layerTurnItemPositionsTest,
           mockEventSink({
             ...(coordinator === undefined
               ? {}
               : {
-                  consumeProviderEvents: (source, process, after, canBatch, priority) =>
+                  consumeProviderEvents: (
+                    source,
+                    process,
+                    after,
+                    canBatch,
+                    priority,
+                    batchableSnapshot,
+                  ) =>
                     coordinator.consume(
                       source,
                       process,
@@ -4184,6 +4292,7 @@ function runBackgroundItemScenario(
                           ),
                         ),
                       priority,
+                      batchableSnapshot,
                     ),
                 }),
             write: () => Effect.succeed([]),
@@ -4508,19 +4617,19 @@ it.effect.each([
     yield* Queue.offer(providerEvents, rootTerminalEvent(ids, "completed"));
     yield* Fiber.join(scenario);
 
-    // Snapshots share the batch commit; the idle write commits alone, before it counts as shown.
+    // Message and turn-item snapshots, including idle flushes, commit outside the shared batch.
     // The final snapshots win over the stale append that came due behind them.
     assert.deepEqual(yield* Ref.get(delivered), [
-      `message.updated:streaming:"First.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\n" in commit`,
+      `message.updated:streaming:"First.\\n\\n"`,
+      `turn_item.updated:streaming:"First.\\n\\n"`,
       'message.updated:streaming:"First.\\n\\nWaiting on the build"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build"',
-      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
+      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"`,
+      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"`,
       'message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
-      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
-      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
+      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."`,
+      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."`,
     ]);
   }),
 );
@@ -4545,18 +4654,18 @@ it.effect.each<{
       const ids = backgroundScenarioIds(key);
       const stored = yield* Ref.make<ReadonlyArray<string>>([]);
       const sharedCommits = yield* Ref.make(0);
+      const replyNode = (streaming: boolean): ProviderAdapter.ProviderAdapterV2Event => ({
+        type: "node.updated",
+        driver,
+        node: {
+          ...makeRunOwnedSubagentNodeFixture({ ids, status: "running" }),
+          id: NodeId.make(`${ids.rootNodeId}:reply`),
+          kind: "assistant_message",
+          status: streaming ? "running" : "completed",
+        },
+      });
       const reply = (text: string, streaming: boolean) =>
         [
-          {
-            type: "node.updated",
-            driver,
-            node: {
-              ...makeRunOwnedSubagentNodeFixture({ ids, status: "running" }),
-              id: NodeId.make(`${ids.rootNodeId}:reply`),
-              kind: "assistant_message",
-              status: streaming ? "running" : "completed",
-            },
-          },
           streamedMessageEvent({
             id: `message:${key}`,
             threadId: ids.threadId,
@@ -4584,7 +4693,9 @@ it.effect.each<{
       const observed = yield* runBackgroundItemScenario(
         key,
         () => [
+          replyNode(true),
           ...streamed.flatMap((text) => reply(text, true)),
+          replyNode(false),
           ...reply(final, false),
           rootTerminalEvent(ids, "completed"),
           ...(lateDelta === undefined ? [] : reply(lateDelta, true)),
@@ -4602,8 +4713,8 @@ it.effect.each<{
                     ? `turn_item:${event.turnItem.streaming ? "streaming" : "final"}`
                     : undefined;
               if (label === undefined) return;
-              // Everything stored for a live turn still commits through the shared transaction.
-              const where = write.inSharedCommit ? "" : " outside the shared commit";
+              // Message and turn-item persistence takes a thread lock outside the batch.
+              const where = write.inSharedCommit ? " inside the shared commit" : "";
               const text =
                 event.type === "message.updated" && event.message.text !== final
                   ? " with stale text"
@@ -4821,7 +4932,7 @@ it.effect(
         }),
       });
       assert.equal(starts, 1);
-      assert.include(result.observed, "run:waiting");
+      assert.include(result.observed, "run:completed");
     }),
 );
 
@@ -4891,7 +5002,7 @@ it.effect("retains terminal evidence until failed finalization is durably recove
     assert.equal(finalizationAttempts, 2);
     assert.deepEqual(
       result.observed.filter((event) => event.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.equal(result.events.filter((event) => event.type === "run-attempt.updated").length, 1);
   }),
@@ -4936,7 +5047,7 @@ it.effect("does not mark a finalized root suspect when its retained background r
     assert.equal(suspected, 0);
     assert.deepEqual(
       result.observed.filter((event) => event.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
   }),
 );
@@ -5089,7 +5200,7 @@ it.effect.each([
     assert.equal(result.events.filter((event) => event.id === receipt.id).length, 1);
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.equal(result.effects.length, 1);
     assert.equal(result.effects[0]?.request.type, "checkpoint.capture");
@@ -5247,7 +5358,7 @@ it.effect.each([
     assert.equal(subscriptions, 2);
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.deepEqual(
       result.written.map((item) => item.status),
@@ -6049,7 +6160,7 @@ it.effect.each(
     );
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
   }),
 );
@@ -6213,7 +6324,7 @@ it.effect(
       );
       assert.deepEqual(
         result.observed.filter((value) => value.startsWith("run:")),
-        ["run:waiting"],
+        ["run:completed"],
       );
       assert.equal(result.effects.length, 1);
     }),

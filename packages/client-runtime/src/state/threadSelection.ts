@@ -1,6 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { threadRuntimeCanArchive } from "./models.ts";
+import { threadRuntimeBlocksMarkUnread } from "./models.ts";
 import type { EnvironmentThreadShell } from "./shell.ts";
 import { canSnooze, effectiveSnoozed } from "./threadSettled.ts";
 
@@ -194,14 +194,11 @@ export function resolveBulkThreadActions(input: {
     if (canOperate && titleRegenSupported && thread.titleRegeneration == null) {
       regenerateTitle.push(thread);
     }
-    if (
-      canOperate &&
-      thread.latestRun?.completedAt != null &&
-      threadRuntimeCanArchive(thread.runtime)
-    ) {
+    const canArchive = canOperate && !threadRuntimeBlocksMarkUnread(thread.runtime);
+    if (canArchive && thread.latestRun?.completedAt != null) {
       markUnread.push(thread);
     }
-    if (canOperate && threadRuntimeCanArchive(thread.runtime)) {
+    if (canArchive) {
       archive.push(thread);
     }
     if (canOperate) {

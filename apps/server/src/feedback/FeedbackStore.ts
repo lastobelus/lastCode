@@ -22,6 +22,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
+import { withOwnerReply } from "../orchestration-v2/OwnerRestartCommit.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
@@ -79,6 +80,7 @@ export class FeedbackStore extends Context.Service<
     /** Send stores and sends what the card shows; either answer closes it, once. */
     readonly answer: (
       input: AgentFeedbackAnswerInput,
+      owner?: boolean,
     ) => Effect.Effect<void, AgentFeedbackRequestError>;
   }
 >()("t3/feedback/FeedbackStore") {}
@@ -117,20 +119,23 @@ const make = Effect.gen(function* () {
     card: Omit<FeedbackCard, "conversationTrace">,
     feedbackStatus: AgentFeedbackRequestStatus,
     conversationTrace?: AgentFeedbackTrace,
-  ) =>
-    threads
-      .dispatch({
-        type: "feedback_request.record",
-        commandId: CommandId.make(`feedback-request:${card.reportId}:${feedbackStatus}`),
-        threadId: card.threadId,
-        runId: card.runId,
-        nodeId: card.nodeId,
-        turnItemId: TurnItemId.make(`${CARD_PREFIX}${card.reportId}`),
-        preview: card.preview,
-        ...(conversationTrace === undefined ? {} : { conversationTrace }),
-        feedbackStatus,
-      })
-      .pipe(Effect.mapError(storageError));
+    owner = false,
+  ) => {
+    const command = {
+      type: "feedback_request.record",
+      commandId: CommandId.make(`feedback-request:${card.reportId}:${feedbackStatus}`),
+      threadId: card.threadId,
+      runId: card.runId,
+      nodeId: card.nodeId,
+      turnItemId: TurnItemId.make(`${CARD_PREFIX}${card.reportId}`),
+      preview: card.preview,
+      ...(conversationTrace === undefined ? {} : { conversationTrace }),
+      feedbackStatus,
+    } as const;
+    return threads
+      .dispatch(command)
+      .pipe(withOwnerReply(command, owner), Effect.mapError(storageError));
+  };
 
   /** The unprompted report the next one would pass the limit of, or undefined. */
   const overLimit = Effect.fn("FeedbackStore.overLimit")(function* (runId: RunId | null) {
@@ -289,7 +294,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const answer = Effect.fn("FeedbackStore.answer")(function* (input: AgentFeedbackAnswerInput) {
+  const answer = Effect.fn("FeedbackStore.answer")(function* (
+    input: AgentFeedbackAnswerInput,
+    owner = false,
+  ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.thread_id": input.threadId,
       "agent_feedback.answer": input.answer,
@@ -326,7 +334,7 @@ const make = Effect.gen(function* () {
     };
     // Settles the card with the trace it sent. Without one, it keeps only the outline.
     const settle = (status: AgentFeedbackRequestStatus, trace = item.preview.trace) =>
-      record({ ...card, preview: { ...item.preview, trace } }, status);
+      record({ ...card, preview: { ...item.preview, trace } }, status, undefined, owner);
     const { runs } = yield* threads
       .getThreadRecords(input.threadId, ["runs"], { runIds: [card.runId] })
       .pipe(

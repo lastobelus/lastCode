@@ -1,16 +1,23 @@
 #!/usr/bin/env node
 
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Local Git orchestration intentionally uses host processes.
+import * as NodeCrypto from "node:crypto";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { cleanGitEnvironment } from "./lastcode-nightly.ts";
+import { cleanGitEnvironment } from "./lib/lastcode-git.ts";
 import {
   isCheckpointMessageRewrite,
   normalizeCheckpointCommits,
 } from "./lastcode-quiet-references.ts";
+import {
+  appendCheckpointHistoryLine,
+  checkpointReplayStopKey,
+  isCheckpointReplayStop,
+  type CheckpointReplayStop,
+} from "./lastcode-checkpoint-history.ts";
 import { writeCarryConflictDossier } from "./lastcode-carry-dossier.ts";
 
 export const CARRY_REPLAY_GROUPS = [
@@ -39,6 +46,7 @@ type PublicMetadataTrailer = (typeof PUBLIC_METADATA_TRAILERS)[number];
 export interface CarryTrailers {
   readonly group?: CarryReplayGroup;
   readonly retires: ReadonlyArray<string>;
+  readonly repartitions: ReadonlyArray<string>;
   readonly sourceRef?: string;
   readonly sourceBase?: string;
   readonly sourceHead?: string;
@@ -51,6 +59,8 @@ export interface CarryContributionMetadata {
   readonly subject: string;
   readonly group: CarryReplayGroup;
   readonly deletedPaths?: ReadonlyArray<string>;
+  readonly repartitionedPaths?: ReadonlyArray<string>;
+  readonly repartitionedSources?: Readonly<Record<string, ReadonlyArray<string>>>;
   readonly metadata: Readonly<Record<PublicMetadataTrailer, ReadonlyArray<string>>>;
 }
 
@@ -74,6 +84,8 @@ export type CarryReplayPhase = "compile" | "replay" | "historical";
 export interface CarryReplayPlan {
   readonly schemaVersion: 1;
   readonly phase: CarryReplayPhase;
+  readonly replayId?: string;
+  readonly groupsByCommit?: Readonly<Record<string, CarryReplayGroup>>;
   readonly status: "running" | "complete";
   readonly source: string;
   readonly sourceBase: string;
@@ -130,6 +142,13 @@ interface ReplayItem {
   readonly commit: string;
   readonly group: CarryReplayGroup;
   readonly metadata?: CarryContributionMetadata;
+  readonly contributions?: ReadonlyArray<CarryContributionMetadata>;
+}
+
+interface RepartitionDestination {
+  readonly group: CarryReplayGroup;
+  readonly declaration: string;
+  readonly sources: Set<string>;
 }
 
 interface CarrySourceEntry {
@@ -257,12 +276,23 @@ export function parseCarryTrailers(message: string): CarryTrailers {
   if (retires.some((sha) => !/^[0-9a-f]{40}$/u.test(sha))) {
     throw new Error("Carry-Retires requires an exact 40-character source commit.");
   }
+  const repartitions = trailerValues(message, "Carry-Repartition");
+  if (
+    repartitions.some(
+      (path) =>
+        path.includes("\0") ||
+        path.split("/").some((part) => !part || part === "." || part === ".."),
+    )
+  ) {
+    throw new Error("Carry-Repartition requires a repository-relative file path.");
+  }
   const sourceRef = single("Carry-Source-Ref");
   const sourceBase = single("Carry-Source-Base");
   const sourceHead = single("Carry-Source-Head");
   return {
     ...(group === undefined ? {} : { group }),
     retires,
+    repartitions,
     ...(sourceRef === undefined ? {} : { sourceRef }),
     ...(sourceBase === undefined ? {} : { sourceBase }),
     ...(sourceHead === undefined ? {} : { sourceHead }),
@@ -319,6 +349,7 @@ function contributionFromCommit(
     sourceCommit: commit,
     subject: commitSubject(repo, commit),
     group: trailers.group,
+    ...(trailers.repartitions.length ? { repartitionedPaths: trailers.repartitions } : {}),
     metadata: trailers.publicMetadata,
   };
 }
@@ -489,6 +520,7 @@ function normalizeCarryDeletions(
           : createCommit(repo, tree, parent, commitMessage(repo, item.commit));
       };
       try {
+        const { repartitionedPaths, ...deletionMetadata } = item.metadata;
         // A deletion follows the carried introduction, so regrouping cannot re-add it.
         // These derived deltas retain the original source identity and never alter it.
         grouped.set(
@@ -504,13 +536,15 @@ function normalizeCarryDeletions(
         ]);
         if (remaining) {
           normalized.push({ ...item, commit: remaining });
+        }
+        if (remaining || repartitionedPaths) {
           grouped.get(item.group)?.push(item.metadata);
         }
         for (const [group, paths] of deletions) {
           const commit = derive(parent, ["update-index", "--force-remove", "--", ...paths]);
           if (!commit) throw new Error(`Carry deletion partition for ${item.commit} is empty.`);
           const metadata: CarryContributionMetadata = {
-            ...item.metadata,
+            ...deletionMetadata,
             group,
             deletedPaths: paths,
             metadata: {
@@ -547,6 +581,122 @@ function normalizeCarryDeletions(
   return normalized;
 }
 
+function repartitionCarryPaths(
+  input: { readonly repo: string; readonly base: string; readonly source: string },
+  items: ReadonlyArray<ReplayItem>,
+  destinations: ReadonlyMap<string, RepartitionDestination>,
+  grouped: Map<CarryReplayGroup, CarryContributionMetadata[]>,
+): ReadonlyArray<ReplayItem> {
+  if (destinations.size === 0) return items;
+  const { repo, base, source } = input;
+  const paths = Array.from(destinations.keys());
+  for (const revision of [base, source]) {
+    const regularFiles = new Set(
+      runGit(
+        repo,
+        ["--literal-pathspecs", "ls-tree", "--full-tree", "-z", revision, "--", ...paths],
+        {
+          raw: true,
+        },
+      )
+        .split("\0")
+        .flatMap((entry) =>
+          /^(?:100644|100755) blob [^\t]+\t/u.test(entry)
+            ? [entry.slice(entry.indexOf("\t") + 1)]
+            : [],
+        ),
+    );
+    for (const path of paths) {
+      if (!regularFiles.has(path)) {
+        throw new Error(
+          `Carry-Repartition path '${path}' must be a regular file in both the upstream base and the source.`,
+        );
+      }
+    }
+  }
+
+  const touches = changedPaths(
+    repo,
+    items.map(({ commit }) => commit),
+    paths,
+  );
+  const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-carry-index-"));
+  const environment = {
+    ...cleanGitEnvironment(process.env),
+    GIT_INDEX_FILE: NodePath.join(directory, "index"),
+  };
+  try {
+    const repartitioned = items.flatMap((item) => {
+      const moves = new Map<CarryReplayGroup, string[]>();
+      for (const path of touches.get(item.commit) ?? []) {
+        const destination = destinations.get(path);
+        if (!destination) continue;
+        const { group, sources } = destination;
+        const contributions = item.metadata ? [item.metadata] : (item.contributions ?? []);
+        for (const contribution of contributions) {
+          if (group !== item.group) sources.add(contribution.sourceCommit);
+          if (
+            contribution.repartitionedSources &&
+            Object.hasOwn(contribution.repartitionedSources, path)
+          ) {
+            for (const source of contribution.repartitionedSources[path]!) sources.add(source);
+          }
+        }
+        if (group !== item.group) moves.set(group, [...(moves.get(group) ?? []), path]);
+      }
+      if (moves.size === 0) return [item];
+
+      const parent = commitParents(repo, item.commit)[0]!;
+      const parentTree = resolveTree(repo, parent);
+      const message = commitMessage(repo, item.commit);
+      const derive = (treeSource: string, restoreFrom: string, files: ReadonlyArray<string>) => {
+        runGit(repo, ["read-tree", treeSource], { environment });
+        runGit(
+          repo,
+          ["--literal-pathspecs", "restore", `--source=${restoreFrom}`, "--staged", "--", ...files],
+          { environment },
+        );
+        const tree = runGit(repo, ["write-tree"], { environment });
+        return tree === parentTree ? undefined : createCommit(repo, tree, parent, message);
+      };
+      // Both halves keep the original parent so the reordered picks retain their three-way bases.
+      const remaining = derive(item.commit, parent, Array.from(moves.values()).flat());
+      const split: ReplayItem[] = remaining ? [{ ...item, commit: remaining }] : [];
+      for (const [group, files] of moves) {
+        const commit = derive(parent, item.commit, files);
+        if (!commit) throw new Error(`Carry-Repartition for ${item.commit} has no changes.`);
+        split.push({ ...item, commit, group });
+      }
+      return split;
+    });
+    for (const [group, contributions] of grouped) {
+      grouped.set(
+        group,
+        contributions.map(({ repartitionedSources, ...contribution }) => {
+          const sources = Object.entries(repartitionedSources ?? {}).filter(
+            ([path]) => !destinations.has(path),
+          );
+          for (const path of contribution.repartitionedPaths ?? []) {
+            const destination = destinations.get(path);
+            if (
+              destination?.declaration === contribution.sourceCommit &&
+              destination.sources.size > 0
+            ) {
+              sources.push([path, Array.from(destination.sources)]);
+            }
+          }
+          return sources.length
+            ? { ...contribution, repartitionedSources: Object.fromEntries(sources) }
+            : contribution;
+        }),
+      );
+    }
+    return repartitioned;
+  } finally {
+    NodeFS.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
 export function expandCarrySource(input: {
   readonly repo: string;
   readonly base: string;
@@ -560,12 +710,30 @@ export function expandCarrySource(input: {
     CARRY_REPLAY_GROUPS.map((group) => [group, [] as CarryContributionMetadata[]]),
   );
   const retiredByGroup = new Map(CARRY_REPLAY_GROUPS.map((group) => [group, new Set<string>()]));
+  const destinations = new Map<string, RepartitionDestination>();
   const items: ReplayItem[] = [];
   const add = ({ commit, metadata, retires }: CarrySourceEntry) => {
+    for (const path of metadata.repartitionedPaths ?? []) {
+      const previous = destinations.get(path);
+      if (previous && previous.group !== metadata.group) {
+        throw new Error(
+          `Carry-Repartition path '${path}' names both ${previous.group} and ${metadata.group}.`,
+        );
+      }
+      destinations.set(path, {
+        group: metadata.group,
+        declaration: metadata.sourceCommit,
+        sources: new Set(),
+      });
+    }
     if (retires.length > 0) {
       const retired = retiredByGroup.get(metadata.group)!;
       for (const sha of retires) retired.add(sha);
-      if (resolveTree(input.repo, commit) === resolveTree(input.repo, `${commit}^`)) return;
+      if (
+        !metadata.repartitionedPaths &&
+        resolveTree(input.repo, commit) === resolveTree(input.repo, `${commit}^`)
+      )
+        return;
     }
     items.push({ commit, group: metadata.group, metadata });
     grouped.get(metadata.group)?.push(metadata);
@@ -608,7 +776,7 @@ export function expandCarrySource(input: {
     }
     if (preparedCompact) {
       for (const group of preparedCompact) {
-        items.push({ commit: group.commit, group: group.group });
+        items.push(group);
         for (const contribution of group.contributions)
           grouped.get(group.group)?.push(contribution);
       }
@@ -628,7 +796,7 @@ export function expandCarrySource(input: {
     }
     const compact = readCarryGroupChain(input.repo, input.previousCompactHead, input.base);
     for (const group of compact) {
-      items.push({ commit: group.commit, group: group.group });
+      items.push(group);
       for (const contribution of group.contributions) grouped.get(group.group)?.push(contribution);
     }
     const previousHead = resolveCommit(input.repo, input.previousCompactHead);
@@ -670,7 +838,7 @@ export function expandCarrySource(input: {
   }
 
   return {
-    items: normalized,
+    items: repartitionCarryPaths(input, normalized, destinations, grouped),
     contributions: Object.fromEntries(
       CARRY_REPLAY_GROUPS.map((group) => [group, grouped.get(group) ?? []]),
     ) as unknown as Readonly<Record<CarryReplayGroup, ReadonlyArray<CarryContributionMetadata>>>,
@@ -698,6 +866,144 @@ export function readCarryReplayPlan(worktree: string): CarryReplayPlan | undefin
   const parsed = JSON.parse(NodeFS.readFileSync(path, "utf8")) as CarryReplayPlan;
   if (parsed.schemaVersion !== 1) throw new Error("Unsupported carry replay plan schema.");
   return parsed;
+}
+
+function carryStopsPath(worktree: string): string {
+  return NodePath.join(
+    NodePath.dirname(carryPlanPath(worktree)),
+    "lastcode-carry-replay-stops.jsonl",
+  );
+}
+
+export function readCarryReplayStops(worktree: string): ReadonlyArray<CheckpointReplayStop> {
+  try {
+    return readCarryReplayStopsFile(carryStopsPath(worktree));
+  } catch {
+    console.warn("[lastcode:checkpoint] Could not read replay stop history.");
+    return [];
+  }
+}
+
+function readCarryReplayStopsFile(path: string): ReadonlyArray<CheckpointReplayStop> {
+  if (!NodeFS.existsSync(path)) return [];
+  return NodeFS.readFileSync(path, "utf8")
+    .split(/\r?\n/u)
+    .flatMap((line) => {
+      try {
+        const stop: unknown = JSON.parse(line);
+        return isCheckpointReplayStop(stop) ? [stop] : [];
+      } catch {
+        return [];
+      }
+    });
+}
+
+export function recordCarryReplayStop(
+  worktree: string,
+  identity?: Pick<CheckpointReplayStop, "replayId" | "kind">,
+): void {
+  const started = performance.now();
+  const git = (args: ReadonlyArray<string>, options: GitOptions = {}) => {
+    const timeout = Math.floor(1_000 - (performance.now() - started));
+    if (timeout <= 0) throw new Error("Replay stop observation time budget reached.");
+    return runGit(worktree, args, { ...options, timeout });
+  };
+  try {
+    const dotGit = NodePath.join(worktree, ".git");
+    const gitDirectory = NodeFS.statSync(dotGit).isDirectory()
+      ? dotGit
+      : NodePath.resolve(
+          worktree,
+          NodeFS.readFileSync(dotGit, "utf8")
+            .replace(/^gitdir: /u, "")
+            .trim(),
+        );
+    if (
+      !["rebase-merge", "rebase-apply"].some((name) =>
+        NodeFS.existsSync(NodePath.join(gitDirectory, name)),
+      )
+    )
+      return;
+    const path = NodePath.join(gitDirectory, "lastcode-carry-replay-stops.jsonl");
+    const planPath = NodePath.join(gitDirectory, CARRY_PLAN_FILE);
+    const plan = NodeFS.existsSync(planPath)
+      ? (JSON.parse(NodeFS.readFileSync(planPath, "utf8")) as CarryReplayPlan)
+      : undefined;
+    if (plan && plan.schemaVersion !== 1) return;
+    const previous = readCarryReplayStopsFile(path);
+    const context =
+      identity ??
+      (plan
+        ? ({
+            replayId: plan.replayId ?? JSON.stringify([plan.phase, plan.source, plan.onto]),
+            kind: plan.phase === "compile" ? "fold" : "replay",
+          } as const)
+        : previous.at(-1));
+    if (!context) return;
+    const rebaseHeadPath = NodePath.join(gitDirectory, "REBASE_HEAD");
+    if (!NodeFS.existsSync(rebaseHeadPath)) return;
+    const commit = NodeFS.readFileSync(rebaseHeadPath, "utf8").trim();
+    if (!/^[0-9a-f]{40,64}$/u.test(commit)) return;
+    const paths = git(["diff", "--name-only", "--diff-filter=U", "-z"], { raw: true })
+      .split("\0")
+      .filter(Boolean);
+    if (paths.length === 0) return;
+    const conflictedPaths = { test: 0, generated: 0, other: 0 };
+    for (const path of paths) {
+      const kind =
+        /(?:^|\/)(?:__generated__|generated)(?:\/|$)|(?:^|\/)(?:pnpm-lock\.yaml|bun\.lockb?|package-lock\.json|yarn\.lock|agentContextBudget\.json|muse_transcript\.ndjson)$|\.generated\./u.test(
+          path,
+        )
+          ? "generated"
+          : /(?:^|\/)(?:__tests__|tests?|testdata|fixtures)(?:\/|$)|\.(?:test|spec)\./u.test(path)
+            ? "test"
+            : "other";
+      conflictedPaths[kind] += 1;
+    }
+    const stop: CheckpointReplayStop = {
+      replayId: context.replayId,
+      group:
+        plan?.phase === "compile"
+          ? (plan.groupsByCommit?.[commit] ?? "unknown")
+          : (parseCarryTrailers(git(["show", "-s", "--format=%B", commit])).group ?? "ungrouped"),
+      commit,
+      kind: context.kind,
+      conflictedPaths,
+    };
+    if (
+      previous.some(
+        (previous) => checkpointReplayStopKey(previous) === checkpointReplayStopKey(stop),
+      )
+    )
+      return;
+    appendCheckpointHistoryLine(path, stop);
+  } catch (error) {
+    console.warn(
+      `[lastcode:checkpoint] Could not record replay stop: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+}
+
+export function continueCarryReplay(worktree: string): void {
+  const plan = readCarryReplayPlan(worktree);
+  if (!plan && !rebaseInProgress(worktree)) throw new Error("No rebase is in progress.");
+  recordCarryReplayStop(worktree);
+  try {
+    runGit(worktree, [
+      "-c",
+      "core.editor=true",
+      "-c",
+      "commit.gpgSign=false",
+      ...(plan && plan.phase !== "historical"
+        ? ["-c", "rerere.enabled=false", "-c", "rerere.autoupdate=false"]
+        : []),
+      "rebase",
+      "--continue",
+    ]);
+  } catch (error) {
+    recordCarryReplayStop(worktree);
+    throw error;
+  }
 }
 
 function assertWorktreeHead(worktree: string, expected: string): void {
@@ -756,6 +1062,7 @@ function runInteractiveReplay(input: {
   readonly upstream: string;
   readonly onto: string;
   readonly todo: ReadonlyArray<string>;
+  readonly observeStop?: boolean;
 }): void {
   const temporaryRoot = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-carry-todo-"));
   const todoPath = NodePath.join(temporaryRoot, "todo");
@@ -791,6 +1098,9 @@ function runInteractiveReplay(input: {
       ],
       { environment, timeout: 10 * 60_000 },
     );
+  } catch (error) {
+    if (input.observeStop !== false) recordCarryReplayStop(input.worktree);
+    throw error;
   } finally {
     NodeFS.rmSync(temporaryRoot, { recursive: true, force: true });
   }
@@ -800,7 +1110,12 @@ function startPlan(
   worktree: string,
   plan: Omit<CarryReplayPlan, "schemaVersion" | "status">,
 ): void {
-  writeCarryReplayPlan(worktree, { schemaVersion: 1, status: "running", ...plan });
+  writeCarryReplayPlan(worktree, {
+    schemaVersion: 1,
+    status: "running",
+    replayId: NodeCrypto.randomUUID(),
+    ...plan,
+  });
 }
 
 function finishPlan(worktree: string, plan: CarryReplayPlan, resultHead: string): void {
@@ -813,8 +1128,10 @@ export function completeCarryReplay(
 ): CarryReplayResult {
   const plan = readCarryReplayPlan(worktree);
   if (!plan) throw new Error("Carry replay worktree has no persisted plan.");
-  if (rebaseInProgress(worktree))
+  if (rebaseInProgress(worktree)) {
+    recordCarryReplayStop(worktree);
     throw new Error("Carry replay still has unresolved rebase state.");
+  }
   const previousHead = resolveCommit(worktree, "HEAD");
   if (
     plan.status === "complete" &&
@@ -923,6 +1240,7 @@ export function compileCarrySetSameBase(input: CompileCarrySetInput): CarryRepla
     (previousCompactHead !== undefined && isAncestor(input.repo, previousCompactHead, source));
   startPlan(input.worktree, {
     phase: "compile",
+    groupsByCommit: Object.fromEntries(expanded.items.map((item) => [item.commit, item.group])),
     source,
     sourceBase: base,
     onto: base,
@@ -1229,6 +1547,8 @@ export function replayCarrySetOnto(input: ReplayCarrySetInput): CarryReplayResul
       upstream: sourceBase,
       onto,
       todo: groups.map(({ commit, group }) => `pick ${commit} carry(${group})`),
+      // The dossier observes the stop inside its shared failure-reporting budget.
+      observeStop: false,
     });
   } catch (error) {
     try {
@@ -1293,4 +1613,16 @@ export function replayUngroupedOnto(input: ReplayUngroupedInput): CarryReplayRes
     todo,
   });
   return completeCarryReplay(input.worktree);
+}
+
+if (import.meta.main) {
+  try {
+    if (process.argv[2] !== "--continue" || process.argv.length > 4) {
+      throw new Error("Usage: node scripts/lastcode-carry-replay.ts --continue [worktree]");
+    }
+    continueCarryReplay(NodePath.resolve(process.argv[3] ?? process.cwd()));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }

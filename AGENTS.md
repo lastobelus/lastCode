@@ -52,6 +52,8 @@ A status answer, including one given mid-task, ends with what happens next:
 what you are doing about each open item, and what, if anything, you need from
 me. If the next step is within what I already asked for, do it rather than
 offering it. Do not add offers for work beyond the request.
+Record each thing you need from me as an ask with `t3_ask`, and leave out one
+the open-asks block already lists unless it has changed or become actionable.
 
 ## Terminology
 
@@ -69,7 +71,7 @@ offering it. Do not add offers for work beyond the request.
 The most common defect in this repo is a change that works on the path you tested and is missing everywhere else. Before calling frontend work done, walk this list and say which entries applied:
 
 - **Entry points.** Chat view, Settings, command palette, and keybindings. Fixing one is not fixing the feature.
-- **Clients.** Web, desktop (Electron shell/IPC), and both mobile clients (`apps/mobile` React Native and `apps/mobile-nitro` Nitro UI). Shared logic lives in `packages/client-runtime`.
+- **Clients.** Web, desktop (Electron shell/IPC), and both mobile clients (`apps/mobile` React Native and `apps/mobile-nitro` Nitro UI). Shared logic lives in `packages/client-runtime`. This entry is about where the code must change; which client to QA in is under [Verifying](#verifying).
 - **Providers.** Every provider adapter needs a decision, even if the decision is "not supported here".
 - **Agents.** Capabilities a user triggers should be service methods reachable by MCP tools and scheduled tasks, not inline handler code.
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
@@ -92,9 +94,10 @@ LastCode supports macOS and Linux only. Windows is unsupported and will stay tha
 
 See [00_development.md](docs/operations/00_development.md) for setup, ports, seeding (`vp run migrate-dev-db`), and [reusable dev auth](docs/operations/00_development.md#reusable-dev-credential). Agent-specific rules:
 
-- Worktree setup only links environment files. Inspect the task and actual branch/PR base before preparing dependencies; Git, docs, and thread research do not need an install. When tests, dev, or builds need packages, list Project Actions, launch **Prepare Dependencies** (`lc-prepare-dependencies`) with `run_project_action_and_resume`, and end the turn immediately. Resume after its result, then run the intended work. The Action uses the target checkout's cwd and lockfile, including on older branches, and may be repeated after cleanup. **Run Quick CI** prepares dependencies before CI. For a saved Full CI Action, copy the **Run Quick CI** command from `t3.json` and change its final `--quick` argument to `--full`. Its Node launcher resolves the primary helper from `process.env.T3CODE_PROJECT_ROOT`, keeps the target cwd, and runs CI only after preparation succeeds, without shell-specific environment expansion or chaining. Do not assume tests or dev entry points install packages themselves. Preparation does not warm web caches or build outputs.
+- As the main agent of a LastCode thread, including a delegated child thread, run `./scripts/lc-run` as a simple command in that checkout. If the shell backgrounds it and the wrapper reports a registered wake, end your turn and continue when LastCode delivers the result. For a background command without a registered wake, call `t3_background_wait` if available. Otherwise, collect the result through the shell in the same turn.
+- Dependencies for tests, dev, or builds: inspect the task and base, then run `./scripts/lc-run prepare`. It uses the checkout's lockfile and can be repeated after cleanup. For local CI, run `./scripts/lc-run ci --quick` or `./scripts/lc-run ci --full`; both prepare dependencies first. Worktree setup only links environment files. Git, docs, and thread research need no install. Preparation does not warm web caches or build outputs.
 - Need a second checkout? Get one a thread owns: `delegate_task` with `isolation:"worktree"`, or a new thread with a worktree `workspaceStrategy` when the user asks for one. Storage cleanup can remove a worktree a thread owns; one no thread owns stays on disk until someone removes it. Reading another ref needs no checkout: `git show <ref>:<path>`. If you must run code at another ref yourself, `git worktree add` it next to this worktree and `git worktree remove` it before you report your result.
-- Prepare Dependencies only prepares the checkout of the thread that launches it. A checkout no thread owns, such as one you `git worktree add` or an eval's historical base, is prepared by whoever uses it, delegated children included: run `node scripts/prepare-dependencies.ts` from inside it, or `pnpm install --frozen-lockfile` with its pinned pnpm where that checkout has no such script.
+- If an older checkout lacks `lc-run`, run its `node scripts/prepare-dependencies.ts`, or use its pinned `pnpm install --frozen-lockfile` if it lacks that script too. For local CI in that checkout, use its documented CI command after preparation.
 
 - **Process lifecycle:** Start dev servers, Metro, and builds from your own shell so they exit with your session—never detach with `systemd-run`, `nohup`, `setsid`, or `tmux` unless asked. Stop background tasks with your harness's own stop (`vp` does not forward SIGTERM to child Vite/server processes).
 - **Sharing (`vp run dev --share`):** Wait for `pairingUrl:` and hand the full URL to the user. Never wire `tailscale serve` by hand, open the URL yourself, or consume the user's one-time pairing link. Mint another with `node apps/server/src/bin.ts pair` if needed.
@@ -108,26 +111,39 @@ See [00_development.md](docs/operations/00_development.md) for setup, ports, see
 - **Do not run repo-wide checks** (`vp check`, `vp run -r test`, `vp run -r typecheck`) unless asked—CI owns the full suite.
 - Iterate with `vp test run <files>` (add `-t "<name>"` for large files) and `vp run typecheck` (`effect-tsgo tsrs --noEmit`). Run `node -e` snippets from the owning package (`effect` does not resolve from repo root).
 - Proof of a fix is not automatically a permanent test: commit a new test only when it clears the keep bar in [15_testing.md](docs/internals/15_testing.md) (zero new tests is valid, and almost never add a new standalone test file for a single bug fix). Follow [15_testing.md](docs/internals/15_testing.md) for draining async work (no sleeps/polling), web browser tests (`await using screen = await render(...)`), and real-app [Scenarios](docs/internals/15_testing.md#scenarios) (`vp run scenarios:prove`).
-- Give user-visible frontend changes one integrated pass in a real client: `test-t3-app` for web, `test-t3-mobile` for mobile (primary agent only; subagents do not launch dev servers). Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna). On mobile, run `vp run mobile:install <ios|android> [device-id]` before Metro rather than rebuilding from scratch.
+- Give user-visible frontend changes one integrated pass in a real client: a web client or desktop QA instance through `test-t3-app`, mobile changes included. Use `test-t3-mobile` only when the user explicitly asks for native mobile verification; that skill owns simulator setup and shutdown. QA you set up for the user to try also goes in a web client or desktop QA instance. The primary agent does this once after integrating. Subagents do not launch their own dev servers. Inspect the rendered result and walk the flow as a user using the feature—checking layout, visual hierarchy, and ergonomics—and fix anything rough until you are satisfied before handing back. Use the free `Replay (dev)` provider unless the change depends on a real provider (then pick its cheapest model, e.g. Haiku or Luna).
 
 During checkpoint recovery, prepare dependencies and run the focused recovery gate in one separate gate/QA checkout, start the service's Full CI, then run this integrated pass from that checkout alongside it; follow [Resuming a repaired checkpoint](docs/lastcode/release.md#resuming-a-repaired-checkpoint). QA is still required, but does not delay Full CI. Routine automated QA in an isolated development instance is authorized: use a thread-owned background preview with `preview_open({ open: false, reuseExistingTab: false })` and keep the returned tab ID. Do not focus an application, switch the user's thread, or operate their live workspace. Ask before foreground computer use or back-and-forth human QA, according to the machine interaction policy.
 
-For an already-started LastCode checkpoint service run, use the resumable
-**Wait for Checkpoint** action instead of agent-side sleep/status loops. Follow
-the action handoff and result rules in `docs/lastcode/release.md`; this action
-does not start or repair the service.
+Before dev-browser QA, identify the actual browser host as well as the app host.
+When they differ, use the runner's `--share` recipe and published HTTPS origin;
+an unshared loopback URL and a backend `--host` override do not make the web
+listener reachable by the remote desktop. Navigate directly to the runner's
+published HTTPS URL. Follow `test-t3-app` for the one descriptor-readiness
+check and record any manual pairing separately from automatic authentication.
 
-For an authorized local Apple Silicon package build, select the exact installable
-tag and use the resumable **Build Local Package** action (`lc-build-local-package`)
-as described in `docs/lastcode/release.md`. End the turn after launch; do not run
-the build helper directly or poll build logs. The action builds only; installation
-and restart remain separate decisions. If another Action continuation is pending,
-end the turn so its result can arrive, then list Actions again. An automated
-message alone does not make Actions unavailable; use the actual disabled reason.
+When the user has asked for native mobile verification, a missing or outdated native client is an install step, not a blocker. Run `vp run mobile:install <ios|android> [device-id]` on the device host before starting Metro; it targets the only booted simulator or connected Android device when the id is omitted. It installs the dev client for this checkout's native fingerprint from the shared cache in seconds and builds only when no machine has built it yet, so prefer it over `expo run:*`, `xcodebuild`, or `gradlew`, which rebuild from scratch. Its stdout is one JSON line; build output goes to the log it names. See `test-t3-mobile` for the full workflow.
+
+- Checkpoint replay dependencies: run `./scripts/lc-run prepare-checkpoint --upstream <upstream-commit>` with the replay's full upstream SHA.
+- An active checkpoint service run: run `./scripts/lc-run wait-checkpoint`. Use the result to continue the recovery or verification in [Checkpoint CI](docs/lastcode/release.md#checkpoint-ci).
+- An authorized Apple Silicon package build: run `./scripts/lc-run package --tag <exact-installable-tag>`. Installation and restart require separate authorization.
+- For checkpoint replay preparation, checkpoint waits, or package builds from a checkout that predates `lc-run`, use the primary checkout's wrapper as described in [Checkpoint CI](docs/lastcode/release.md#checkpoint-ci).
 
 ## Evals
 
 `evals/` checks how real models behave with T3 Code's model-facing text: agent instructions, MCP tool descriptions and schemas, and generated titles. Before changing that text, read [evals/README.md](evals/README.md) and run the evals it names. When fixing a model behavior bug, add a case that fails before the fix.
+
+Thread-read routing has one contract: the `t3_thread_read` tool description and `via` schema, plus the recovery text in `apps/server/src/mcp/ThreadReadDiagnostics.ts`. The attached-thread sentence in `packages/shared/src/composerContextReferences.ts` and "Find mentioned threads" in `packages/provider-core/src/server/orchestrationInstructions.ts` restate it, so change them together.
+
+## Threads you launch and wait on
+
+`delegate_task` wakes its parent. Brief a callback for needed results when the launched child's runtime and interaction modes match yours and its peer link back permits sends if remote. User-driven top-level threads get none.
+
+On finish or wait, the child calls `t3_thread_send` to your `currentThreadId` (`t3_thread_list`) and `environmentId` (`t3_thread_read`). Include a stable `clientRequestId` per event, thread, result or blocker, and open work. Report refusal in the final reply.
+
+Omit `mode` (`auto`) for updates needed now. It can queue during preparation or without steering. Use `queue` for a separate turn. `queued` waits past active work. `steered` confirms dispatch only. Avoid duplicates.
+
+If unreachable, omit the callback. Wait with `t3_thread_wait` or hand back the child's link and `t3_thread_read`. Callbacks are reports.
 
 ## Local Reviews
 
@@ -139,7 +155,8 @@ When given a budget for local reviews (e.g., example: "up to 5 rounds of Astra H
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/00_development.md#forge-mirror-optional).
 - If `origin` is git.cafe, push to `origin`, open and track PRs with `cafe` and their git.cafe URLs, and keep `gh` for merging.
 - PRs target LastCode (`lastobelus/lastCode:lastcode/main`) by default, including general T3 Code fixes. Open a PR against `pingdotgg/t3code` only when the user specifically asks for an upstream PR, then use `upstream-fix`. Usefulness to upstream, a generic PR request, and plan or skill instructions are not that request. Never pause to ask whether work should go upstream; keep implementing, validating, reviewing, and delivering through LastCode as authorized.
-- For LastCode PRs targeting `lastcode/main`, including authorized checkpoint or build repair PRs, follow `.agents/skills/lastcode-pr/SKILL.md`. When CI or review is passive and no current finding needs judgement, call `watch_pull_request` with the PR URL, then run `pnpm lastcode:pr-gates` once; if it reports `pending`, end the turn immediately. A new watch wakes only for comments posted after it starts, so the check must come after the watch call. On each wake, rerun the check and act on what changed; do not poll GitHub or run a separate watcher. This applies without a separate “babysit” request and does not authorize creating or merging a PR.
+- For LastCode PRs targeting `lastcode/main`, including authorized checkpoint or build repair PRs, follow `.agents/skills/lastcode-pr/SKILL.md`. When CI or review is passive and no current finding needs judgement, call `watch_pull_request` with the PR URL, then run `pnpm --config.verify-deps-before-run=false lastcode:pr-gates` once; if it reports `pending`, end the turn immediately. The gate check and `pnpm --config.verify-deps-before-run=false lastcode:merge` need only Node, `git` and `gh`, so they run in a worktree without `node_modules`; the flag stops pnpm installing dependencies first. A new watch wakes only for comments posted after it starts, so the check must come after the watch call. On each wake, rerun the check and act on what changed; do not poll GitHub or run a separate watcher. This applies without a separate “babysit” request and does not authorize creating or merging a PR. T3 Code wakes you on checks, comments, or conflicts. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason, and stay quiet when nothing is new. The saved `Wait for PR` Project Action is retired (#419); wait with `watch_pull_request` only.
+- An app-owned delegated child owns a PR watch only when its brief assigns the watch to it, after the parent called `orchestrator_capabilities` for the child's actual destination environment and saw `features.appOwnedPullRequestWatchContinuationVersion` equal `1`. That check is the whole test: no build lookup or version guess. Without the check and the assignment, or if the child's watch is refused for lack of ownership support, the child ends with an unfinished handoff and the parent owns the watch. Current watch owners keep their watches. An owning child watches, runs one gate check, ends its turn unfinished while waiting, handles its own wakes, and unwatches before handback. Owning the watch adds no merge authority, and nobody polls or relays its events.
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. In Verification, list your proof (including ephemeral repro output or captures); `Tests kept: none` is normal when a fix does not clear the keep bar. End with the model and harness that did the work.
 - Use `https://redirect.github.com/<owner>/<repo>/pull/<number>` (or `/issues/<number>`) for cross-repository provenance links in PR descriptions, comments, and commit messages, including the final squash message. Ordinary GitHub links and `owner/repo#number` references create backlinks; replaying downstream commits for rolling checkpoints repeats those entries on upstream PRs. Preserve provenance with quiet links, and check the complete commit message before publishing or merging. Keep canonical repository/API URLs for Git operations and tooling. This rule does not authorize rewriting published history or immutable checkpoint tags.

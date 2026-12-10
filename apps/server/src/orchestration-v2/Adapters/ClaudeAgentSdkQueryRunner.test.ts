@@ -430,11 +430,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$1/node" "$1/detached.cjs" "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
+      // macOS ps hides the environment of the system sleep binary. Use a process
+      // whose marker is observable, and open the FIFO after Node has started.
+      NodeFS.symlinkSync(process.execPath, NodePath.join(dir, "node"));
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "detached.cjs"),
+        'require("node:fs").openSync(process.argv[2], "w"); setTimeout(() => {}, 600_000);',
+      );
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {

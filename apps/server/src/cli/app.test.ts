@@ -1,3 +1,4 @@
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 // @effect-diagnostics nodeBuiltinImport:off -- The integration fixture binds the same platform socket or named pipe as the CLI.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
@@ -38,7 +39,10 @@ const runCommand: (
   void,
   Exclude<Command.Error<typeof testCli>, QuitError> | CliError,
   NodeServices.NodeServices | Layer.Success<typeof NodeCrypto.layer> | NetService.NetService
-> = Command.runWith(testCli, { version: "0.0.0" });
+> = (args) =>
+  Command.runWith(testCli, { version: "0.0.0" })(args).pipe(
+    Effect.provide(ManagedPolicy.layerTest()),
+  );
 const runCli = (
   args: ReadonlyArray<string>,
   env: Record<string, string> = {},

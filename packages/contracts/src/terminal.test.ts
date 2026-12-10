@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -6,6 +7,8 @@ import {
   retainedTerminalHistory,
   skipTerminalSnapshotContinuation,
   TERMINAL_WRITE_MAX_LENGTH,
+  TerminalAttachInput,
+  TerminalOpenInput,
   terminalSequenceStateAfter,
 } from "./terminal.ts";
 
@@ -56,5 +59,28 @@ describe("chunkTerminalWrite", () => {
       5,
     ]);
     expect(chunks.join("")).toHaveLength(TERMINAL_WRITE_MAX_LENGTH * 2 + 5);
+  });
+});
+
+const decodeTerminalOpenInput = Schema.decodeUnknownSync(TerminalOpenInput);
+const decodeTerminalAttachInput = Schema.decodeUnknownSync(TerminalAttachInput);
+
+describe("terminal link profile launch intent", () => {
+  const input = { threadId: "thread-1", terminalId: "term-action-a", cwd: "/workspace/example" };
+  it("distinguishes explicit ordinary launch intent from reopening retained intent", () => {
+    expect(
+      decodeTerminalOpenInput({ ...input, terminalLinkProfileName: null }).terminalLinkProfileName,
+    ).toBeNull();
+    expect(decodeTerminalOpenInput(input)).not.toHaveProperty("terminalLinkProfileName");
+    expect(
+      decodeTerminalAttachInput({ ...input, terminalLinkProfileName: null })
+        .terminalLinkProfileName,
+    ).toBeNull();
+    expect(
+      decodeTerminalOpenInput({
+        ...input,
+        terminalLinkProfileName: "Work account",
+      }).terminalLinkProfileName,
+    ).toBe("Work account");
   });
 });

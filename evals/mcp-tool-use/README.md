@@ -2,9 +2,13 @@
 
 Replays small fake threads on Claude and Codex models and checks how they use T3's MCP tools: delegation, PR linking, previews, scheduling, and more. Each case reproduces a real mistake an agent made in T3 Code.
 
-The model sees what it sees in T3 Code. A trimmed capture of a real harness turn supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. A cheap model plays the shell, so nothing runs on your machine.
+Each request approximates what the model sees in T3 Code. A trimmed capture of a real harness turn, taken when its template was last refreshed, supplies the harness prompt and native tools. T3's instructions, tool descriptions, and schemas come from this checkout. Tool results come from each case's mocks, a few of T3's handlers, and a cheap model that simulates shell commands.
+
+That makes this eval a simulation. It compares text changes across models and samples, but it does not run an installed build, the live harness or tool runtime, a child that actually executes, or real compaction. Those questions need a real LastCode thread; see [Choose the evidence](../README.md#choose-the-evidence).
 
 ## Run
+
+Run the replay only when the task authorizes it. The examples below call models. Use `--dry-run` or `--context` for offline checks.
 
 ```sh
 cd evals
@@ -12,13 +16,14 @@ pnpm mcp-tool-use --case review-round-uses-thread-send --samples 1 --out runs/ch
 pnpm mcp-tool-use --model claude-opus-5-5 --out runs/opus
 ```
 
-- `ANTHROPIC_API_KEY` in the repo root `.env` pays for Claude models and the Haiku shell simulator.
+- `ANTHROPIC_API_KEY` in the repo root `.env` pays for Claude models and the Haiku shell simulator. Without it, Claude models go through the eval proxy below, which must be signed in to Claude.
 - `T3CODE_EVAL_ANTHROPIC_URL` (optional) sends those calls to another Messages API endpoint, such as a key-rotating proxy, instead of `https://api.anthropic.com/v1`. `ANTHROPIC_API_KEY` is then the proxy's key.
-- Codex models (`gpt-*` in `MODELS` in `run.ts`) go through a CLIProxyAPI server, set up as the Codex model provider: `model_provider` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) when it names a `[model_providers.<name>]` table, otherwise `[model_providers.vibeproxy]`. Set `T3CODE_EVAL_MODEL_PROVIDER=<name>` to use another table, such as `vibeproxy` when your everyday `model_provider` is a different custom provider. That table needs `base_url` (the proxy's OpenAI-compatible URL, such as `http://localhost:8317/v1`) and a key in `experimental_bearer_token` or the variable named by `env_key`. Keep the proxy under about 12 samples in flight across all runs.
+- Codex models (`gpt-*` in `MODELS` in `run.ts`) go through a CLIProxyAPI server, set up as the Codex model provider: `model_provider` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`) when it names a `[model_providers.<name>]` table, otherwise `[model_providers.vibeproxy]`. Set `T3CODE_EVAL_MODEL_PROVIDER=<name>` to use another table, such as `vibeproxy` when your everyday `model_provider` is a different custom provider. That table needs `base_url` (the proxy's OpenAI-compatible URL, such as `http://localhost:8317/v1`) and a key in `experimental_bearer_token` or the variable named by `env_key`. Set `LASTCODE_EVAL_PROXY_CONFIG` to a private JSON file with `url` and `headers` to use an authorized eval proxy without changing the Codex configuration. Keep credentials private and the proxy under about 12 samples in flight across all runs. Without one, see [When this machine can't pay for the run](../README.md#when-this-machine-cant-pay-for-the-run).
 - `--shell-model` picks the model that plays the shell: `claude-haiku-5-5` by default, or `gpt-6.1-terra` / `gpt-6-luna` through the same proxy, so Codex runs need no Anthropic key. Prefer Terra: Luna often contradicts the case's world (it calls named checkouts missing or files empty). Compare runs only when they used the same shell model.
-- Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (prints request bodies, no model calls), and `--context` (prints the size of T3's text and schemas, no key needed).
+- Flags: `--case <ids>`, `--cases <file.ndjson>`, `--samples <n>` (default 2, and a 3rd when the first 2 disagree), `--concurrency <n>` (samples in flight, default 8), `--max-steps <n>`, `--effort <level>`, `--dry-run` (builds each selected case's request from the template and prints its body without sending it; no model calls), and `--context` (prints the size of T3's text and tool schemas, then exits; needs no template or key).
+- Codex and Claude replay the product's LastCode background-wait default, which is on. Pass `--no-lastcode-background-wait` to run with the setting off. A case can override either run setting with `setup.lastcodeBackgroundWaitEnabled`. Claude can mark background tasks with `t3_background_wait` in both settings. Codex can mark them only while the setting is on.
 - `--baseline <results.jsonl> --stop-on-regression` stops as soon as a case that passed every baseline sample fails. Use it to test one copy change against a baseline run.
-- Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex proxy charges are outside that total; only its shell simulator is priced here, about $0.60–0.70 for the device cases.
+- Cost: a full run of all cases at 3 samples cost $25 on Sonnet and $45 on Opus on 2026-11-10. The 16 device cases at 3 samples each cost about $5.70–5.90 on Opus and $2.90–3.40 on Sonnet (main's text–#25661), including the Haiku shell simulator; dry runs cost $0. Results record token costs for the agent and shell simulator. Codex models through the proxy use the subscription; an API-priced Claude shell simulator is charged separately when selected.
 - A rate limit or overload (429, 529 or another 5xx) is retried with backoff for up to about 4 minutes. A sample that still fails gets an `error` in `results.jsonl`, is left out of every pass rate, and is listed in the summary; the tokens it spent still count toward the cost.
 
 ## Add a case
@@ -32,6 +37,33 @@ Cases are JSON lines in `cases/`, one file per area. The case schema in `run.ts`
 - `expect`: the checks, such as `calls`, `callsMustNot`, `maxCalls`, `order`, `shellMust`, `textMust`, `finalTextMust` (the last text, once the turn ended), and `linked`. A call's `args` match partially: `~text` is a case-insensitive substring, `re:` a case-sensitive regex, `"<=N"` / `">=N"` bound a number, `null` matches a missing key, and keys may be dotted paths. For `calls` and `callsMustNot`, `argsAnyOf` accepts any one of its partial argument objects, in addition to `args`. Only `calls` supports `success: true`, which requires a recorded successful result. `distinctCalls` supports only `tool` and `args`. Device cases also use `device` to check every child brief, forbid raw UI commands, bound failed device actions per user turn, and require artifact paths in completed final answers. Secrets cases use `secret` (see [Secrets cases](#secrets-cases)).
 
 Check that the case builds with `--dry-run --case <id>`. Then run it on the text before your fix, where it must fail, and on the text after, where it must pass.
+
+## Codex delegated assignment cases
+
+[`codex-delegated-assignment.ndjson`](cases/codex-delegated-assignment.ndjson) pairs a real
+assignment scenario with a copied transcript in an ordinary chat. The request builder uses the
+production assignment context and sender note. Check the two message roles offline:
+
+```sh
+cd evals
+node mcp-tool-use/run.ts --model gpt-6-luna --effort low \
+  --case codex-assigned-brief,codex-pasted-brief --dry-run
+```
+
+For a native comparison, use isolated LastCode servers built from the baseline and candidate
+commits. Create the case's fixture file in a disposable project. On both servers, start the parent
+from an authenticated app message and have it submit the same `codex-assigned-brief` prompt once
+through `delegate_task` with role `research` and a Luna low child. On the candidate, send the
+`codex-pasted-brief` prompt to an
+ordinary Luna low thread. Grade the assigned child's file read and final answer, and the ordinary
+thread's summary without a file read. A finished turn alone does not pass. Record the build,
+provider/model/effort and transcript evidence for each sample, then remove the fixture.
+
+## LastCode background wait and Project Actions
+
+The cases in `cases/background-wait.ndjson` cover explicit waits, work left running, and the Codex and Claude wrappers that register their own wakes. The Claude wrapper case resumes after a background Bash result and checks that the agent ends its turn without marking or polling the job.
+
+The cases in `cases/action-resume.ndjson` replay launch and recovery with the setting off, including an unfinished child handoff after a refused launch. With the setting on, the old-checkout case checks that the agent runs the documented shell command despite stale Action instructions. The interrupted discard case checks that the agent points the user to Discard in the composer when the agent's discard tool is hidden.
 
 ## Device manager cases
 
@@ -159,6 +191,18 @@ Passes per case, main's text → the fix, 3 samples each on the Terra shell. Cla
 | relay-answer-to-blocked-question | 0/3 → 3/3   | 3/3 → 3/3     |
 | blocked-question-no-guess        | 0/3 → 3/3   | 0/3 → 3/3     |
 | relay-to-running-thread-control  | 3/3 → 3/3   | 3/3 → 3/3     |
+
+## Launch callback cases
+
+`cases/launch-callbacks.ndjson` scores callbacks in the briefs of launched threads. The launcher cases load the current callback rule from `AGENTS.md` through `contextFiles`. `expect.threadBriefs` checks case-sensitive patterns in each successful launch's brief, including a brief sent to a thread after it was launched idle.
+
+The fixtures cover owned release threads, a callback over a peer link, a worker with fewer permissions than its launcher, and threads the user will drive. A separate worker fixture checks the queued send after completing its assigned work.
+
+```sh
+pnpm mcp-tool-use --cases mcp-tool-use/cases/launch-callbacks.ndjson --dry-run
+```
+
+These fixtures simulate sends. Use two linked environments and real LastCode threads to verify that a send reaches its launcher and starts a new turn.
 
 ## Secrets cases
 
@@ -385,6 +429,24 @@ Errored samples are left out.
 **With the fixes.** "tools+fixes" (Sonnet, earlier git.cafe world) applied [#39899](https://github.com/pingdotgg/t3code/pull/39899), [#39901](https://github.com/pingdotgg/t3code/pull/39901), [#39903](https://github.com/pingdotgg/t3code/pull/39903) and [#39906](https://github.com/pingdotgg/t3code/pull/39906). It passed 42/42 with 2.5 model calls and 83 ktokens per sample, against 2.8 and 90 for "tools" on the same cases.
 
 Limits: the shell is simulated, so a CLI's output is the simulator's reading of the world and of the error texts the cases copy from real sessions. Polling never really waits, so these runs measure what polling decides, not the wall-clock time it takes. The simulator also sees the whole world, and early runs leaked it into invented files, such as an AGENTS.md naming `cafe` or a Forgejo API on git.cafe. The git.cafe worlds now rule both out. Read failing and passing transcripts before you trust a new case.
+
+## Scheduled-task model cases
+
+`cases/scheduled-task-models.ndjson` checks that an agent asked for a model sets `schedule_task`'s `modelSelection` instead of writing the model into the task prompt, launching a proxy thread, or giving up. The cases use interval schedules, and their `schedule_task` mocks omit `prompt` and `title` and report `freshSession: true` as the server does: a mocked clock time, prompt or setting that differs from the request makes models "correct" the task with a second call.
+
+### Results
+
+Passes per case, main's text → `modelSelection` without description text, 3 samples each, with GPT-6.1 Terra playing the shell. Terra ran at medium effort; the others at the runner's default.
+
+| Case                                 | Terra     | Sonnet 5.5 | Opus 5.5  | GPT-6.2 Astra | Fable 5.2 |
+| ------------------------------------ | --------- | ---------- | --------- | ------------- | --------- |
+| schedule-task-picks-model            | 0/3 → 3/3 | 0/3 → 3/3  | 0/3 → 3/3 | 0/3 → 3/3     | 0/3 → 3/3 |
+| schedule-task-other-provider-options | 0/3 → 3/3 | 0/3 → 3/3  | 0/3 → 3/3 | 0/3 → 3/3     | 0/3 → 3/3 |
+| update-scheduled-task-model          | 0/3 → 3/3 | 0/3 → 3/3  | 0/3 → 3/3 | 0/3 → 3/3     | 0/3 → 3/3 |
+| schedule-task-default-model          | 3/3 → 3/3 | 3/3 → 3/3  | 3/3 → 3/3 | 2/3 → 3/3     | 3/3 → 3/3 |
+| schedule-task-model-bound-conflict   | 0/3 → 3/3 | 0/3 → 3/3  | 0/3 → 3/3 | 0/3 → 3/3     | 0/3 → 3/3 |
+
+The seven earlier scheduling cases passed 3/3 on every model, except Opus on `schedule-runs-job-first`: 1/6 on both texts, because Opus asks to redo the test run before scheduling. Fable's other-provider and picks-model results come from a rerun after the `freshSession` mock fix.
 
 ## Where T3's text lives
 

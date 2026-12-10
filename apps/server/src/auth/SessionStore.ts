@@ -8,6 +8,7 @@ import {
   type AuthEnvironmentScope,
   AuthWebSocketTicketUse,
   RuntimeMode,
+  ThreadId,
   type ServerAuthSessionMethod,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -65,6 +66,7 @@ export interface VerifiedSession {
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 export interface VerifiedWebSocketTicket extends VerifiedSession {
@@ -412,6 +414,7 @@ export class SessionStore extends Context.Service<
       readonly proofKeyThumbprint?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
+      readonly cliSenderThreadId?: ThreadId | null;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
@@ -505,6 +508,7 @@ const SessionClaims = Schema.Struct({
   plk: Schema.optionalKey(Schema.Literal(1)),
   /** Signed, so only sessions issued as renewable can renew. */
   rnw: Schema.optionalKey(Schema.Literal(1)),
+  cliSenderThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)),
   iat: Schema.Number,
   exp: Schema.Number,
 });
@@ -749,6 +753,11 @@ const make = Effect.gen(function* () {
         ...(input?.runtimeModeCeiling ? { rtc: input.runtimeModeCeiling } : {}),
         ...(input?.peerLink === true ? { plk: 1 as const } : {}),
         ...(input?.renewalWindow ? { rnw: 1 as const } : {}),
+        ...(input?.cliSenderThreadId !== undefined &&
+        input.method === "bearer-access-token" &&
+        input.renewalWindow === undefined
+          ? { cliSenderThreadId: input.cliSenderThreadId }
+          : {}),
         iat: issuedAt.epochMilliseconds,
         exp: expiresAt.epochMilliseconds,
       };
@@ -928,6 +937,9 @@ const make = Effect.gen(function* () {
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
+        ...(claims.cliSenderThreadId === undefined
+          ? {}
+          : { cliSenderThreadId: claims.cliSenderThreadId }),
       } satisfies VerifiedSession;
     },
   );
