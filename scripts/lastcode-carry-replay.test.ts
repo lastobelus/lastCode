@@ -381,6 +381,33 @@ function assertFirstCrossBaseDossier(
   assert.deepEqual(dossier.forecast.groups.find(({ group }) => group === "build-ci")!.files, []);
 }
 
+function assertLaterCrossBaseDossier(
+  dossier: CarryConflictDossier,
+  fixture: ReturnType<typeof prepareCrossBaseConflicts>,
+  ours: string,
+): void {
+  assert.equal(dossier.ours, ours);
+  assert.notEqual(dossier.ours, fixture.input.onto);
+  assert.equal(dossier.stopped.group, "tooling");
+  assert.equal(
+    dossier.forecast.groups.some(
+      ({ group }) => group === "tooling" || group === "upstream-bugfixes",
+    ),
+    false,
+  );
+  // The earlier group's already-applied introduction is absent from the remaining delta.
+  const laterOwners = dossier.stopped.files.find(({ path }) => path === "shared.txt")!.ownership
+    .candidates;
+  assert.equal(
+    laterOwners.find(({ sourceCommit }) => sourceCommit === fixture.later)!.overlapLines,
+    1,
+  );
+  assert.equal(
+    laterOwners.find(({ sourceCommit }) => sourceCommit === fixture.source)!.overlapLines,
+    0,
+  );
+}
+
 function assertDossierPreservesRebaseState(gitDirectory: string, input: ReplayCarrySetInput): void {
   const retained = [
     "index",
@@ -754,26 +781,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
         if (failDossier) NodeFS.rmdirSync(dossierPath);
         const ours = git(repo, ["rev-parse", "HEAD"]);
         const later = dossierJson(writeCarryConflictDossier(input, groups)!);
-        assert.equal(later.ours, ours);
-        assert.notEqual(later.ours, input.onto);
-        assert.equal(later.stopped.group, "tooling");
-        assert.equal(
-          later.forecast.groups.some(
-            ({ group }) => group === "tooling" || group === "upstream-bugfixes",
-          ),
-          false,
-        );
-        // The earlier group's already-applied introduction is absent from the remaining delta.
-        const laterOwners = later.stopped.files.find(({ path }) => path === "shared.txt")!.ownership
-          .candidates;
-        assert.equal(
-          laterOwners.find(({ sourceCommit }) => sourceCommit === fixture.later)!.overlapLines,
-          1,
-        );
-        assert.equal(
-          laterOwners.find(({ sourceCommit }) => sourceCommit === fixture.source)!.overlapLines,
-          0,
-        );
+        assertLaterCrossBaseDossier(later, fixture, ours);
 
         assert.deepEqual(git(repo, ["diff", "--name-only", "--diff-filter=U"]).split("\n"), [
           "later.txt",
