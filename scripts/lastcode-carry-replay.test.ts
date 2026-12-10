@@ -431,6 +431,61 @@ function assertRepartitionConflictOwnership(
   }
 }
 
+function assertRepartitionReplay(
+  repo: string,
+  fixture: ReturnType<typeof prepareRepartitionCheckpoint>,
+  compiled: { readonly head: string; readonly declaration: string },
+  unpromoted: boolean,
+): void {
+  const { path, checkpointBase, checkpointText } = fixture;
+  checkout(repo, "upstream-next", checkpointBase);
+  const upstreamText = readText(repo, path);
+  write(repo, path, upstreamText.replace("line 0\n", "upstream next\n"));
+  const onto = commit(repo, "change line where the old carry conflicted");
+  checkout(repo, "replay-repartition", compiled.head);
+  replayCarrySetOnto({
+    repo,
+    worktree: repo,
+    sourceBase: checkpointBase,
+    compactHead: compiled.head,
+    onto,
+  });
+  assert.equal(readText(repo, path), checkpointText.replace("line 0\n", "upstream next\n"));
+
+  if (!unpromoted) {
+    checkout(repo, "later-source", compiled.head);
+    write(repo, path, checkpointText.replace("line 14\n", "later fork edit\n"));
+    const later = commit(
+      repo,
+      "unrelated follow-up in another group",
+      "Carry-Group: legacy-sidebar",
+    );
+    const laterCompact = compileCarrySetSameBase({
+      repo,
+      worktree: repo,
+      base: checkpointBase,
+      source: later,
+      previousCompactHead: compiled.head,
+      partitionedTail: true,
+    }).head;
+    checkout(repo, "upstream-conflict", checkpointBase);
+    write(repo, path, upstreamText.replace("line 6\n", "upstream fixture\n"));
+    const conflict = commit(repo, "upstream fixture change");
+    checkout(repo, "replay-repartition-conflict", laterCompact);
+    assert.throws(() =>
+      replayCarrySetOnto({
+        repo,
+        worktree: repo,
+        sourceBase: checkpointBase,
+        compactHead: laterCompact,
+        onto: conflict,
+      }),
+    );
+    const dossier = dossierJson(NodePath.join(repo, ".git", "lastcode-carry-conflict-dossier.txt"));
+    assertRepartitionConflictOwnership(dossier, fixture, [compiled.declaration, later]);
+  }
+}
+
 function assertDossierPreservesRebaseState(gitDirectory: string, input: ReplayCarrySetInput): void {
   const retained = [
     "index",
@@ -882,54 +937,12 @@ describe("carry replay core", () => {
         }
         assert.equal(readText(repo, path), checkpointText);
 
-        checkout(repo, "upstream-next", checkpointBase);
-        const upstreamText = readText(repo, path);
-        write(repo, path, upstreamText.replace("line 0\n", "upstream next\n"));
-        const onto = commit(repo, "change line where the old carry conflicted");
-        checkout(repo, "replay-repartition", result.head);
-        replayCarrySetOnto({
+        assertRepartitionReplay(
           repo,
-          worktree: repo,
-          sourceBase: checkpointBase,
-          compactHead: result.head,
-          onto,
-        });
-        assert.equal(readText(repo, path), checkpointText.replace("line 0\n", "upstream next\n"));
-
-        if (!unpromoted) {
-          checkout(repo, "later-source", result.head);
-          write(repo, path, checkpointText.replace("line 14\n", "later fork edit\n"));
-          const later = commit(
-            repo,
-            "unrelated follow-up in another group",
-            "Carry-Group: legacy-sidebar",
-          );
-          const laterCompact = compileCarrySetSameBase({
-            repo,
-            worktree: repo,
-            base: checkpointBase,
-            source: later,
-            previousCompactHead: result.head,
-            partitionedTail: true,
-          }).head;
-          checkout(repo, "upstream-conflict", checkpointBase);
-          write(repo, path, upstreamText.replace("line 6\n", "upstream fixture\n"));
-          const conflict = commit(repo, "upstream fixture change");
-          checkout(repo, "replay-repartition-conflict", laterCompact);
-          assert.throws(() =>
-            replayCarrySetOnto({
-              repo,
-              worktree: repo,
-              sourceBase: checkpointBase,
-              compactHead: laterCompact,
-              onto: conflict,
-            }),
-          );
-          const dossier = dossierJson(
-            NodePath.join(repo, ".git", "lastcode-carry-conflict-dossier.txt"),
-          );
-          assertRepartitionConflictOwnership(dossier, fixture, [head, later]);
-        }
+          fixture,
+          { head: result.head, declaration: head },
+          unpromoted,
+        );
       } finally {
         cleanup();
       }
