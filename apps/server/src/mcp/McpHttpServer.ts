@@ -1,3 +1,4 @@
+import * as OpenDocketToolkit from "./toolkits/openDocket/OpenDocketToolkit.ts";
 import {
   hasNativeMcpMetadata,
   McpProviderSessions,
@@ -1804,6 +1805,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
+  toolkitRegistration(OpenDocketToolkit.toolkit, OpenDocketToolkit.layer),
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
@@ -2095,6 +2097,7 @@ const layerFullToolkit = layerMcpTransport(
 const layerThreadOnlyToolkit = makeMcpTransport(
   "/mcp/thread",
   Layer.mergeAll(
+    toolkitRegistration(OpenDocketToolkit.toolkit, OpenDocketToolkit.layer),
     layerOrchestratorToolkit,
     layerHtmlToolkit,
     layerThreadToolkit,

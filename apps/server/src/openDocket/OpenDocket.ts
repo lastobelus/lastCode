@@ -1,0 +1,684 @@
+import {
+  CommandId,
+  LastCodeOpenDocketAskId,
+  LastCodeOpenDocketError,
+  MessageId,
+  type LastCodeOpenDocketActInput,
+  type LastCodeOpenDocketActResult,
+  type LastCodeOpenDocketAgentInput,
+  type LastCodeOpenDocketAgentResult,
+  type LastCodeOpenDocketListing,
+  type LastCodeOpenDocketOrigin,
+  type LastCodeOpenDocketSummary,
+  type OrchestrationV2ConversationMessage,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import { loadMcpCaller } from "../mcp/McpCallerAttribution.ts";
+import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import { forkParked } from "../serverActivation.ts";
+import { closingItemText, normalizeClosingItem } from "./OpenDocketReportText.ts";
+import {
+  isOpen,
+  makeStore,
+  OPEN_LIMIT,
+  summary,
+  type Ask,
+  type Change,
+} from "./OpenDocketStore.ts";
+
+type AgentEffect = Effect.Effect<LastCodeOpenDocketAgentResult, LastCodeOpenDocketError>;
+
+interface DetectedAsk {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly messageId: MessageId;
+  readonly item: string;
+}
+
+export class OpenDocket extends Context.Service<
+  OpenDocket,
+  {
+    readonly open: (caller: McpThreadCaller, input: LastCodeOpenDocketAgentInput) => AgentEffect;
+    readonly update: (caller: McpThreadCaller, input: LastCodeOpenDocketAgentInput) => AgentEffect;
+    readonly resolve: (caller: McpThreadCaller, input: LastCodeOpenDocketAgentInput) => AgentEffect;
+    readonly newDraftItems: (
+      threadId: ThreadId,
+      keys: readonly string[],
+    ) => Effect.Effect<ReadonlySet<string>, LastCodeOpenDocketError>;
+    readonly draft: (input: DetectedAsk) => Effect.Effect<void, LastCodeOpenDocketError>;
+    readonly act: (
+      input: LastCodeOpenDocketActInput,
+    ) => Effect.Effect<LastCodeOpenDocketActResult, LastCodeOpenDocketError>;
+    readonly listOpen: (
+      threadId: ThreadId,
+    ) => Effect.Effect<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
+    readonly listClosed: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<LastCodeOpenDocketSummary>, LastCodeOpenDocketError>;
+    readonly origin: (
+      askId: LastCodeOpenDocketAskId,
+    ) => Effect.Effect<LastCodeOpenDocketOrigin, LastCodeOpenDocketError>;
+    readonly subscribe: (
+      threadId: ThreadId,
+    ) => Stream.Stream<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
+  }
+>()("t3/openDocket/OpenDocket") {}
+
+const titleBytes = 56;
+const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+const invalid = (message: string) => new LastCodeOpenDocketError({ message });
+const isOpenDocketError = Schema.is(LastCodeOpenDocketError);
+const encodeTitle = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
+const operationError = (cause: { readonly message: string }) =>
+  isOpenDocketError(cause) ? cause : invalid(`Could not access open asks. ${cause.message}`);
+
+const invalidState = (ask: Ask, action: string) =>
+  new LastCodeOpenDocketError({
+    message: `Cannot ${action} an ask in state "${ask.state}".`,
+    current: summary(ask),
+  });
+
+const noticeId = (id: LastCodeOpenDocketAskId, version: number) => `open-docket:${id}:${version}`;
+
+function changeFor(
+  ask: Ask,
+  changes: Pick<Change, "actor" | "kind" | "previousState" | "messageId" | "note">,
+): Change {
+  return {
+    askId: ask.id,
+    version: ask.version,
+    createdAt: ask.updatedAt,
+    notification: null,
+    notificationText: null,
+    delivery: null,
+    correctsVersion: null,
+    ...changes,
+  };
+}
+
+function detectorTitle(item: string) {
+  const clean = item.replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ").trim();
+  let title = "";
+  for (const character of clean) {
+    if (Buffer.byteLength(title + character) > titleBytes) break;
+    title += character;
+  }
+  return title.trimEnd();
+}
+
+function originMessage(message: OrchestrationV2ConversationMessage | undefined) {
+  return message === undefined
+    ? null
+    : { id: message.id, text: message.text, createdAt: DateTime.formatIso(message.createdAt) };
+}
+
+const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const store = makeStore(sql);
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+  const random = yield* SecureRandom.SecureRandom;
+  const sink = yield* EventSink.EventSinkV2;
+  const changes = yield* PubSub.unbounded<ThreadId>();
+  const notices = yield* KeyedLock.make<LastCodeOpenDocketAskId>();
+
+  const getAsk = Effect.fn("OpenDocket.getAsk")(function* (
+    id: LastCodeOpenDocketAskId,
+    threadId?: ThreadId,
+  ) {
+    const ask = yield* store.get(id);
+    if (ask === undefined || (threadId !== undefined && ask.threadId !== threadId)) {
+      return yield* invalid("Ask not found in this thread.");
+    }
+    return ask;
+  });
+
+  const listOpen = Effect.fn("OpenDocket.listOpen")(
+    (threadId: ThreadId) => store.listing(threadId),
+    Effect.mapError(operationError),
+  );
+
+  const listClosed = Effect.fn("OpenDocket.listClosed")(function* (threadId: ThreadId) {
+    return (yield* store.listClosed(threadId)).map(summary);
+  }, Effect.mapError(operationError));
+
+  const subscribe: OpenDocket["Service"]["subscribe"] = (threadId) =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        return Stream.concat(
+          Stream.fromEffect(listOpen(threadId)),
+          Stream.fromSubscription(subscription).pipe(
+            Stream.filter((changedThread) => changedThread === threadId),
+            Stream.mapEffect(() => listOpen(threadId)),
+          ),
+        );
+      }),
+    ).pipe(
+      Stream.changesWith(
+        (a, b) =>
+          a.closedCount === b.closedCount &&
+          a.asks.length === b.asks.length &&
+          a.asks.every((ask, index) => {
+            const other = b.asks[index];
+            return ask.id === other?.id && ask.version === other.version;
+          }),
+      ),
+    );
+
+  const write = Effect.fn("OpenDocket.write")(function* (ask: Ask, change: Change) {
+    yield* change.kind === "opened" ? store.insert(ask) : store.update(ask);
+    yield* store.record(change);
+  });
+
+  const available = (threadId: ThreadId) =>
+    store.listOpen(threadId).pipe(Effect.map((asks) => asks.length < OPEN_LIMIT));
+
+  const create = Effect.fn("OpenDocket.create")(function* (
+    input: Omit<Ask, "id" | "version" | "createdAt" | "updatedAt">,
+    messageId: MessageId,
+  ) {
+    const createdAt = yield* now;
+    const id = LastCodeOpenDocketAskId.make(
+      Buffer.from(yield* random.randomBytes(12)).toString("base64url"),
+    );
+    const ask: Ask = { ...input, id, version: 1, createdAt, updatedAt: createdAt };
+    yield* write(
+      ask,
+      changeFor(ask, {
+        actor: ask.source,
+        kind: "opened",
+        previousState: null,
+        messageId,
+        note: null,
+      }),
+    );
+  });
+
+  const runFor = Effect.fn("OpenDocket.runFor")(function* (caller: McpThreadCaller) {
+    const { invocationRun } = yield* loadMcpCaller(caller, threads.getThreadRecords);
+    if (
+      invocationRun !== undefined ||
+      caller.execution !== undefined ||
+      (caller.attribution !== undefined && caller.attribution !== "absent")
+    )
+      return invocationRun;
+    const { runs } = yield* threads.getThreadRecords(caller.threadId, ["runs"], {
+      latestRunLimit: 1,
+    });
+    return runs.at(-1);
+  });
+
+  const agentResult = (threadId: ThreadId) =>
+    store.listOpen(threadId).pipe(
+      Effect.map((asks) => ({
+        asks: asks.map(({ id, state, title }) => ({ id, state, title })),
+      })),
+    );
+
+  const validateTitle = (title: string) =>
+    Buffer.byteLength(title) <= titleBytes
+      ? Effect.void
+      : Effect.fail(invalid(`An ask title must be at most ${titleBytes} UTF-8 bytes.`));
+
+  const changeAgent = Effect.fn("OpenDocket.changeAgent")(function* (
+    caller: McpThreadCaller,
+    input: LastCodeOpenDocketAgentInput,
+  ) {
+    const { threadId } = caller;
+    const { askId, title, detail, state, blocking, unblocks, asStated, note, outcome } = input;
+    if (title !== undefined) yield* validateTitle(title);
+    const run = yield* runFor(caller);
+    const messageId = run?.userMessageId ?? null;
+    const result = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          if (input.action === "open") {
+            if (
+              title === undefined ||
+              detail === undefined ||
+              state === undefined ||
+              askId !== undefined ||
+              outcome !== undefined ||
+              note !== undefined
+            ) {
+              return yield* invalid("Open needs a title, detail, and ready or waiting state.");
+            }
+            if (run === undefined)
+              return yield* invalid("Could not identify the run opening this ask.");
+            const shell = yield* threads.getThreadShell(threadId);
+            if (shell === null || shell.deletedAt !== null)
+              return yield* invalid("Thread not found.");
+            if (!(yield* available(threadId))) {
+              return yield* invalid(
+                `This thread already has ${OPEN_LIMIT} open asks. Resolve or merge one before opening another.`,
+              );
+            }
+            yield* create(
+              {
+                threadId,
+                runId: run.id,
+                state,
+                title,
+                detail,
+                blocking: blocking ?? false,
+                unblocks: unblocks ?? null,
+                asStated: asStated ?? null,
+                detectedText: null,
+                source: "agent",
+              },
+              run.userMessageId,
+            );
+          } else {
+            if (askId === undefined) return yield* invalid("Update and resolve need an ask id.");
+            const before = yield* getAsk(askId, threadId);
+            if (!isOpen(before.state)) return yield* invalidState(before, input.action);
+            const version = before.version + 1;
+            const updatedAt = yield* now;
+            let ask: Ask;
+            let kind: Change["kind"];
+            if (input.action === "update") {
+              if (outcome !== undefined || (before.state === "draft" && state === undefined)) {
+                return yield* invalid(
+                  "Update a draft with a ready or waiting state. Only resolve takes an outcome.",
+                );
+              }
+              if (
+                [title, detail, state, blocking, unblocks, asStated, note].every(
+                  (field) => field === undefined,
+                )
+              ) {
+                return yield* invalid("Update needs a change or a note.");
+              }
+              const nextState = state ?? before.state;
+              ask = {
+                ...before,
+                version,
+                updatedAt,
+                state: nextState,
+                title: title ?? before.title,
+                detail: detail ?? before.detail,
+                blocking: blocking ?? before.blocking,
+                unblocks: unblocks === undefined ? before.unblocks : unblocks,
+                asStated: asStated === undefined ? before.asStated : asStated,
+              };
+              kind = nextState === before.state || nextState === "draft" ? "updated" : nextState;
+            } else {
+              if (
+                outcome === undefined ||
+                title !== undefined ||
+                detail !== undefined ||
+                state !== undefined ||
+                unblocks !== undefined ||
+                asStated !== undefined ||
+                blocking !== undefined
+              ) {
+                return yield* invalid("Resolve needs an outcome and accepts a note.");
+              }
+              if (
+                outcome === "drop-draft" &&
+                (before.state !== "draft" || before.source !== "detector")
+              ) {
+                return yield* invalidState(before, "drop");
+              }
+              kind = outcome === "drop-draft" ? "dropped" : "resolved";
+              ask = { ...before, version, updatedAt, state: kind };
+            }
+            yield* write(
+              ask,
+              changeFor(ask, {
+                actor: "agent",
+                kind,
+                previousState: before.state,
+                messageId,
+                note: note ?? null,
+              }),
+            );
+          }
+          return yield* agentResult(threadId);
+        }),
+      )
+      .pipe(
+        Effect.tap(() => PubSub.publish(changes, threadId)),
+        Effect.uninterruptible,
+      );
+    return result;
+  }, Effect.mapError(operationError));
+
+  const knownReportWording = (threadId: ThreadId) =>
+    store
+      .detectorMatches(threadId)
+      .pipe(
+        Effect.map(
+          (asks) =>
+            new Set(
+              asks.flatMap((ask) => [
+                normalizeClosingItem(ask.title),
+                ...(ask.asStated === null ? [] : [normalizeClosingItem(ask.asStated)]),
+                ...(ask.detectedText === null ? [] : [ask.detectedText]),
+              ]),
+            ),
+        ),
+      );
+
+  const newDraftItems = Effect.fn("OpenDocket.newDraftItems")(
+    function* (threadId: ThreadId, keys: readonly string[]) {
+      if (!(yield* available(threadId))) return new Set<string>();
+      const existing = yield* knownReportWording(threadId);
+      return new Set(keys.filter((key) => !existing.has(key)));
+    },
+    NodeSqliteClient.readOnly,
+    Effect.mapError(operationError),
+  );
+
+  const draft = Effect.fn("OpenDocket.draft")(function* (input: DetectedAsk) {
+    const detectedText = normalizeClosingItem(input.item);
+    const title = detectorTitle(closingItemText(input.item));
+    if (detectedText === "" || title === "") return;
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const shell = yield* threads.getThreadShell(input.threadId);
+          if (shell === null || shell.deletedAt !== null || !(yield* available(input.threadId)))
+            return false;
+          const existing = yield* knownReportWording(input.threadId);
+          if (existing.has(detectedText)) return false;
+
+          yield* create(
+            {
+              threadId: input.threadId,
+              runId: input.runId,
+              state: "draft",
+              source: "detector",
+              title,
+              detail: input.item.slice(0, 4_000),
+              blocking: false,
+              unblocks: null,
+              asStated: null,
+              detectedText,
+            },
+            input.messageId,
+          );
+          return true;
+        }),
+      )
+      .pipe(
+        Effect.tap((created) => (created ? PubSub.publish(changes, input.threadId) : Effect.void)),
+        Effect.uninterruptible,
+      );
+  }, Effect.mapError(operationError));
+
+  const origin = Effect.fn("OpenDocket.origin")(function* (askId: LastCodeOpenDocketAskId) {
+    const ask = yield* getAsk(askId);
+    const { threadId, runId } = ask;
+    const { runs } = yield* threads.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    const run = runs[0];
+    const { messages } = yield* threads.getThreadRecords(threadId, ["messages"], {
+      messageRunIds: [runId],
+      messageRoles: ["assistant"],
+    });
+    const triggers =
+      run === undefined
+        ? []
+        : (yield* threads.getThreadRecords(threadId, ["messages"], {
+            messageIds: [run.userMessageId],
+          })).messages;
+    const trigger = originMessage(triggers[0]);
+    const finished = run === undefined || run.completedAt !== null;
+    const response = finished
+      ? originMessage(messages.findLast((message) => !message.streaming))
+      : null;
+    return {
+      runId,
+      detail: ask.detail,
+      unblocks: ask.unblocks,
+      trigger,
+      response,
+      missingTrigger: trigger === null,
+      missingResponse: finished && response === null,
+      changes: (yield* store.changes(askId)).map(
+        ({ version, actor, kind, previousState, messageId, note, createdAt, notification }) => ({
+          version,
+          actor,
+          kind,
+          previousState,
+          messageId,
+          note,
+          createdAt,
+          notification,
+        }),
+      ),
+    };
+  }, Effect.mapError(operationError));
+
+  const flushAsk = Effect.fn("OpenDocket.flushAsk")(function* (id: LastCodeOpenDocketAskId) {
+    yield* notices.withLock(
+      id,
+      Effect.gen(function* () {
+        const pending = yield* store.owed(id);
+        if (pending.length === 0) return;
+        const ask = yield* store.get(id);
+        if (ask === undefined) return;
+        const target = yield* threads.getThreadShell(ask.threadId);
+        if (target === null || target.deletedAt !== null) return;
+
+        for (const change of pending) {
+          if (change.notificationText === null || change.messageId === null) continue;
+          const original =
+            change.correctsVersion === null
+              ? undefined
+              : yield* store.change(id, change.correctsVersion);
+          if (original?.notification === "owed") return;
+          if (original?.notification === "not-delivered") {
+            yield* store.finishNotice(change, null);
+            continue;
+          }
+          const commandId = CommandId.make(noticeId(id, change.version));
+          const outcome = yield* threads
+            .sendToThread({
+              commandId,
+              messageId: change.messageId,
+              threadId: ask.threadId,
+              projectId: target.projectId,
+              text: change.notificationText,
+              attachments: [],
+              createdBy: "system",
+              creationSource: "server",
+              mode: original?.delivery === "queued" ? "queue" : "auto",
+            })
+            .pipe(Effect.timeout("10 seconds"), Effect.result);
+          if (outcome._tag === "Success") {
+            yield* store.finishNotice(change, outcome.success.delivery);
+            continue;
+          }
+          const receipt = yield* receipts.getByCommandId(commandId);
+          if (Option.isSome(receipt) && receipt.value.status === "rejected") {
+            yield* store.finishNotice(change, null);
+            continue;
+          }
+          yield* Effect.logWarning("Open ask notification remains owed.", {
+            askId: id,
+            version: change.version,
+            cause: outcome.failure,
+          });
+          return;
+        }
+      }),
+    );
+  });
+
+  const flush = Effect.fn("OpenDocket.flush")(
+    function* (threadId: ThreadId | undefined) {
+      const ids = yield* store.noticeIds(threadId);
+      yield* Effect.forEach(
+        ids,
+        ({ id }) =>
+          flushAsk(id).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not retry open ask notification.", { askId: id, cause }),
+            ),
+          ),
+        { discard: true, concurrency: 4 },
+      );
+    },
+    Effect.catch((cause) =>
+      Effect.logWarning("Could not read owed open ask notifications.", { cause }),
+    ),
+  );
+
+  const act = Effect.fn("OpenDocket.act")(function* ({
+    askId,
+    action,
+    expectedVersion,
+  }: LastCodeOpenDocketActInput) {
+    const kind = action === "undo" ? "undone" : action === "dismiss" ? "dismissed" : "done";
+    const ask = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const before = yield* getAsk(askId);
+          const latest = yield* store.change(askId, before.version);
+          if (
+            before.version === expectedVersion + 1 &&
+            latest?.actor === "owner" &&
+            latest.kind === kind
+          )
+            return before;
+          if (before.version !== expectedVersion) {
+            return yield* new LastCodeOpenDocketError({
+              message: `This ask changed and is now "${before.state}".`,
+              current: summary(before),
+            });
+          }
+
+          let state: Ask["state"];
+          if (action === "undo") {
+            if (
+              (before.state !== "done" && before.state !== "dismissed") ||
+              latest?.previousState == null ||
+              !isOpen(latest.previousState)
+            ) {
+              return yield* invalidState(before, "undo");
+            }
+            if (!(yield* available(before.threadId))) {
+              return yield* invalid(
+                `This thread already has ${OPEN_LIMIT} open asks. Close one before undoing.`,
+              );
+            }
+            state = latest.previousState;
+          } else {
+            if (!isOpen(before.state)) return yield* invalidState(before, action);
+            state = action === "done" ? "done" : "dismissed";
+          }
+
+          const version = before.version + 1;
+          const next: Ask = { ...before, version, state, updatedAt: yield* now };
+          const change = changeFor(next, {
+            actor: "owner",
+            kind,
+            previousState: before.state,
+            messageId: null,
+            note: null,
+          });
+          const doneNotice = action === "done" && before.blocking;
+          const undoNotice =
+            action === "undo" &&
+            before.state === "done" &&
+            (latest?.notification === "sent" || latest?.notification === "owed");
+          const label = `${askId} ${yield* encodeTitle(before.title)}`;
+          const text = doneNotice
+            ? `[T3 Code: the owner marked ask ${label} done in the open-asks strip. (change ${version})]`
+            : undoNotice
+              ? `[T3 Code: the owner undid Done on ask ${label}. It is open again. (change ${version})]`
+              : null;
+          yield* write(
+            next,
+            text === null
+              ? change
+              : {
+                  ...change,
+                  messageId: MessageId.make(noticeId(askId, version)),
+                  notification: "owed",
+                  notificationText: text,
+                  correctsVersion: undoNotice ? before.version : null,
+                },
+          );
+          return next;
+        }),
+      )
+      .pipe(
+        Effect.tap((current) => PubSub.publish(changes, current.threadId)),
+        Effect.uninterruptible,
+      );
+    yield* flush(ask.threadId);
+    const notification = yield* store.change(askId, ask.version).pipe(
+      Effect.map((change) => change?.notification ?? null),
+      Effect.orElseSucceed(() => null),
+    );
+    return { ask: summary(ask), notification };
+  }, Effect.mapError(operationError));
+
+  const latestSequence = yield* sink.latestSequence();
+  yield* forkParked(Effect.suspend(() => flush(undefined)));
+  let cursor = latestSequence;
+  yield* forkParked(
+    Effect.suspend(() =>
+      store.cleanupDeleted.pipe(
+        Effect.andThen(
+          sink.stream({ eventType: "thread.deleted", afterSequence: cursor }).pipe(
+            Stream.runForEach(({ event, sequence }) => {
+              if (event.type !== "thread.deleted") return Effect.void;
+              const { threadId } = event;
+              return store.deleteThread(threadId).pipe(
+                Effect.tap(() => PubSub.publish(changes, threadId)),
+                Effect.tap(() =>
+                  Effect.sync(() => {
+                    cursor = sequence;
+                  }),
+                ),
+              );
+            }),
+          ),
+        ),
+      ),
+    ).pipe(
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not remove deleted thread's open asks.", { cause }),
+      ),
+      Effect.retry({ schedule: Schedule.spaced("5 seconds") }),
+    ),
+  );
+
+  return OpenDocket.of({
+    open: changeAgent,
+    update: changeAgent,
+    resolve: changeAgent,
+    draft,
+    newDraftItems,
+    act,
+    listOpen,
+    listClosed,
+    origin,
+    subscribe,
+  });
+});
+
+export const layer = Layer.effect(OpenDocket, make).pipe(
+  Layer.provide(CommandReceiptStore.layerFromApplicationReceipts),
+);

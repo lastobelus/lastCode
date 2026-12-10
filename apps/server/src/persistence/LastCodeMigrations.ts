@@ -35,6 +35,7 @@ import ArchiveRecordedOwnerIndexesMigration from "./Migrations/OrchestrationV2/A
 import LastCodeArchiveJournalMigration from "./Migrations/LastCodeArchiveJournal.ts";
 import LastUserMessageTargetIndexMigration from "./Migrations/OrchestrationV2/LastUserMessageTargetIndex.ts";
 import LastCodeThreadLaunchCancellationMigration from "./Migrations/LastCodeThreadLaunchCancellation.ts";
+import OpenDocketMigration from "../openDocket/OpenDocketMigration.ts";
 
 export const lastcodeMigrationEntries = [
   [1, "ProjectionThreadAnnotation", Migration0048],
@@ -65,6 +66,7 @@ export const lastcodeMigrationEntries = [
   [26, "OwnerRestarts", OwnerRestartsMigration],
   [27, "OrchestrationV2LastUserMessageTargetIndex", LastUserMessageTargetIndexMigration],
   [28, "LastCodeThreadLaunchCancellation", LastCodeThreadLaunchCancellationMigration],
+  [29, "OpenDocket", OpenDocketMigration],
 ] as const;
 
 export const lastcodeMigrationManifest = lastcodeMigrationEntries.map(

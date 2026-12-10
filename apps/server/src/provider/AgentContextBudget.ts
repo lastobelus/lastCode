@@ -1,3 +1,4 @@
+import * as OpenDocket from "../openDocket/OpenDocket.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as PromptSnippets from "../promptSnippets/PromptSnippets.ts";
 import { PreviewHosting } from "../preview/Hosting.ts";
@@ -92,6 +93,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(ProjectStoreV2)({}),
   Layer.mock(ProjectionStoreV2)({}),
   Layer.mock(ActionResume)({}),
+  Layer.mock(OpenDocket.OpenDocket)({}),
   Layer.mock(EnvironmentPause)({}),
   Layer.mock(ThreadReadBroker)({
     forSession: () => ({ authorize: () => Effect.die("Registration only") }),

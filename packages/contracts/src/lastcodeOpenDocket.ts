@@ -1,0 +1,152 @@
+import * as Schema from "effect/Schema";
+import {
+  isNonBlank,
+  IsoDateTime,
+  MessageId,
+  PositiveInt,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+
+export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxLength(16)).pipe(
+  Schema.brand("LastCodeOpenDocketAskId"),
+);
+export type LastCodeOpenDocketAskId = typeof LastCodeOpenDocketAskId.Type;
+
+export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(56),
+  Schema.makeFilter((value) =>
+    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? "An ask title must be one line." : true,
+  ),
+);
+export const LastCodeOpenDocketDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const LastCodeOpenDocketNote = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+
+export const LastCodeOpenDocketAgentState = Schema.Literals(["ready", "waiting"]);
+export const LastCodeOpenDocketState = Schema.Literals([
+  "draft",
+  "ready",
+  "waiting",
+  "resolved",
+  "done",
+  "dismissed",
+  "dropped",
+]);
+export type LastCodeOpenDocketState = typeof LastCodeOpenDocketState.Type;
+
+export const LastCodeOpenDocketAction = Schema.Literals(["done", "dismiss", "undo"]);
+export type LastCodeOpenDocketAction = typeof LastCodeOpenDocketAction.Type;
+export const LastCodeOpenDocketOutcome = Schema.Literals([
+  "answered",
+  "no-longer-needed",
+  "drop-draft",
+]);
+
+export const LastCodeOpenDocketChangeKind = Schema.Literals([
+  "opened",
+  "updated",
+  "ready",
+  "waiting",
+  "resolved",
+  "done",
+  "dismissed",
+  "undone",
+  "dropped",
+]);
+export type LastCodeOpenDocketChangeKind = typeof LastCodeOpenDocketChangeKind.Type;
+
+export const LastCodeOpenDocketSummary = Schema.Struct({
+  id: LastCodeOpenDocketAskId,
+  version: PositiveInt,
+  state: LastCodeOpenDocketState,
+  blocking: Schema.Boolean,
+  source: Schema.Literals(["agent", "detector"]),
+  title: LastCodeOpenDocketTitle,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
+
+export const LastCodeOpenDocketListing = Schema.Struct({
+  asks: Schema.Array(LastCodeOpenDocketSummary),
+  closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type LastCodeOpenDocketListing = typeof LastCodeOpenDocketListing.Type;
+
+const NotificationStatus = Schema.Literals(["owed", "sent", "not-delivered"]);
+export type LastCodeOpenDocketNotification = typeof NotificationStatus.Type;
+
+export const LastCodeOpenDocketChange = Schema.Struct({
+  version: PositiveInt,
+  actor: Schema.Literals(["agent", "owner", "detector"]),
+  kind: LastCodeOpenDocketChangeKind,
+  previousState: Schema.NullOr(LastCodeOpenDocketState),
+  messageId: Schema.NullOr(MessageId),
+  note: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  notification: Schema.NullOr(NotificationStatus),
+});
+export type LastCodeOpenDocketChange = typeof LastCodeOpenDocketChange.Type;
+
+const OriginMessage = Schema.Struct({ id: MessageId, text: Schema.String, createdAt: IsoDateTime });
+export const LastCodeOpenDocketOrigin = Schema.Struct({
+  runId: RunId,
+  detail: Schema.String,
+  unblocks: Schema.NullOr(Schema.String),
+  trigger: Schema.NullOr(OriginMessage),
+  response: Schema.NullOr(OriginMessage),
+  missingTrigger: Schema.Boolean,
+  missingResponse: Schema.Boolean,
+  changes: Schema.Array(LastCodeOpenDocketChange),
+});
+export type LastCodeOpenDocketOrigin = typeof LastCodeOpenDocketOrigin.Type;
+
+export const LastCodeOpenDocketThreadInput = Schema.Struct({ threadId: ThreadId });
+export const LastCodeOpenDocketOriginInput = Schema.Struct({ askId: LastCodeOpenDocketAskId });
+export const LastCodeOpenDocketActInput = Schema.Struct({
+  askId: LastCodeOpenDocketAskId,
+  action: LastCodeOpenDocketAction,
+  expectedVersion: PositiveInt,
+});
+export type LastCodeOpenDocketActInput = typeof LastCodeOpenDocketActInput.Type;
+export const LastCodeOpenDocketActResult = Schema.Struct({
+  ask: LastCodeOpenDocketSummary,
+  notification: Schema.NullOr(NotificationStatus),
+});
+export type LastCodeOpenDocketActResult = typeof LastCodeOpenDocketActResult.Type;
+
+export class LastCodeOpenDocketError extends Schema.TaggedError<LastCodeOpenDocketError>()(
+  "LastCodeOpenDocketError",
+  {
+    message: Schema.String,
+    current: Schema.optionalKey(LastCodeOpenDocketSummary),
+  },
+) {}
+
+export const LastCodeOpenDocketAgentInput = Schema.Struct({
+  action: Schema.Literals(["open", "update", "resolve"]),
+  askId: Schema.optionalKey(LastCodeOpenDocketAskId),
+  title: Schema.optionalKey(LastCodeOpenDocketTitle),
+  detail: Schema.optionalKey(LastCodeOpenDocketDetail),
+  unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)),
+  state: Schema.optionalKey(LastCodeOpenDocketAgentState),
+  blocking: Schema.optionalKey(Schema.Boolean),
+  asStated: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
+  ),
+  note: Schema.optionalKey(LastCodeOpenDocketNote),
+  outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
+});
+export type LastCodeOpenDocketAgentInput = typeof LastCodeOpenDocketAgentInput.Type;
+
+export const LastCodeOpenDocketAgentResult = Schema.Struct({
+  asks: Schema.Array(
+    Schema.Struct({
+      id: LastCodeOpenDocketAskId,
+      state: LastCodeOpenDocketState,
+      title: LastCodeOpenDocketTitle,
+    }),
+  ),
+});
+export type LastCodeOpenDocketAgentResult = typeof LastCodeOpenDocketAgentResult.Type;
