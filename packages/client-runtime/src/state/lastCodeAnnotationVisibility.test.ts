@@ -92,7 +92,7 @@ it("hides an owned family across environments while keeping a child waiting for 
   expect(hiddenKeys([{ ...parent, annotation: null }, ...others])).toEqual(new Set());
 });
 
-it("lists a linked delegated child until its pending request is answered", () => {
+function setupDelegatedChildVisibility() {
   const parent = { ...v2ThreadShell, annotation, tags: ["private"] };
   const child = {
     ...v2ThreadShell,
@@ -152,6 +152,12 @@ it("lists a linked delegated child until its pending request is answered", () =>
       .filter(({ environmentId, id }) => !hidden.has(`${environmentId}:${id}`))
       .map(({ id }) => id);
   };
+  return { parent, child, waiting, snapshots, parentHiddenTags, shells, registry, visible };
+}
+
+it("lists a linked delegated child until its pending request is answered", () => {
+  const { parent, child, waiting, snapshots, parentHiddenTags, shells, registry, visible } =
+    setupDelegatedChildVisibility();
   try {
     expect(visible()).toEqual([child.id]);
     const ref = { environmentId: linked, threadId: child.id };
