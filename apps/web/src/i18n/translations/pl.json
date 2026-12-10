@@ -26677,5 +26677,48 @@
   "3536e53c8aeccfaa": "Przywrócić ustawienia domyślne?",
   "921adb918d97c345": ["To zresetuje: ", ["settings"], "."],
   "ca14743711c0ef6a": "Nie udało się przywrócić ustawień motywu",
-  "922783a6b2755f58": "Instalacja nie powiodła się."
+  "922783a6b2755f58": "Instalacja nie powiodła się.",
+  "1005e2b11261fb18": "Wykryto po raz pierwszy",
+  "58d2f89f470f1f63": "Odrzucono",
+  "2263d9174fc07d1d": "Rozwiązano",
+  "15a77cf7f2e0dd2b": "Porzucono szkic",
+  "909f2340d7253234": "Otwarto",
+  "4beca993956cc147": "Zaktualizowano",
+  "3d351df57c2cb22f": "Otwarto ponownie",
+  "38ea85f86126ee6a": "Nie udało się wczytać rozmowy.",
+  "08156de8d935dfb6": "Wczytywanie rozmowy…",
+  "cb923db587a27ee4": "Co zapoczątkowało prośbę",
+  "1cb81d6de7a0db37": "Wiadomość, która rozpoczęła prośbę, jest niedostępna.",
+  "c47a4ff80b41d91f": "Odpowiedź agenta",
+  "89c28c4846982735": "Odpowiedź agenta jest niedostępna.",
+  "227db8ea42933d8b": "Agent nadal przygotowuje odpowiedź.",
+  "862ade9bfd7c7c6e": "Co to odblokowuje",
+  "ee88fc0957ebdee2": "Co się zmieniło",
+  "9d34080fea9a6747": "Gotowe",
+  "2d72c0064c464437": "Przejdź do wiadomości",
+  "59a81ea93ad75a39": "Ta wiadomość jest niedostępna w rozmowie.",
+  "14a924c2a3dd6356": "Nie udało się wczytać historii próśb.",
+  "bf0a30f365f984a3": "Wczytywanie historii…",
+  "eb78ea12f58d7d35": "Nie udało się zmienić prośby.",
+  "91a926d60dc815cb": "Otwarte prośby",
+  "1a53a5e6b27f58c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " otwarta prośba"],
+        "few": [["count"], " otwarte prośby"],
+        "many": [["count"], " otwartych próśb"],
+        "other": [["count"], " otwartej prośby"]
+      }
+    ],
+    " · ",
+    ["ready"],
+    " do działania · ",
+    ["waiting"],
+    " oczekuje"
+  ],
+  "9ae12fc65690d29d": "Historia",
+  "923e27bb7b057899": "Oznaczono jako gotowe",
+  "fe0e69e281e165e7": "Agent nie otrzymał powiadomienia. Zobaczy zmianę w następnej turze."
 }

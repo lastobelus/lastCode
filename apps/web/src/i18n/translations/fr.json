@@ -25172,5 +25172,46 @@
   "3536e53c8aeccfaa": "Restaurer les paramètres par défaut ?",
   "921adb918d97c345": ["Seront réinitialisés : ", ["settings"], "."],
   "ca14743711c0ef6a": "Impossible de restaurer les paramètres du thème",
-  "922783a6b2755f58": "L’installation a échoué."
+  "922783a6b2755f58": "L’installation a échoué.",
+  "1005e2b11261fb18": "Première détection",
+  "58d2f89f470f1f63": "Écartée",
+  "2263d9174fc07d1d": "Résolue",
+  "15a77cf7f2e0dd2b": "Brouillon abandonné",
+  "909f2340d7253234": "Ouverte",
+  "4beca993956cc147": "Mise à jour",
+  "3d351df57c2cb22f": "Rouverte",
+  "38ea85f86126ee6a": "Impossible de charger l’échange.",
+  "08156de8d935dfb6": "Chargement de l’échange…",
+  "cb923db587a27ee4": "À l’origine de la demande",
+  "1cb81d6de7a0db37": "Le message à l’origine de la demande est indisponible.",
+  "c47a4ff80b41d91f": "Réponse de l’agent",
+  "89c28c4846982735": "La réponse de l’agent est indisponible.",
+  "227db8ea42933d8b": "L’agent prépare encore cette réponse.",
+  "862ade9bfd7c7c6e": "Ce que cela débloque",
+  "ee88fc0957ebdee2": "Ce qui a changé",
+  "9d34080fea9a6747": "Terminé",
+  "2d72c0064c464437": "Aller au message",
+  "59a81ea93ad75a39": "Ce message est indisponible dans la conversation.",
+  "14a924c2a3dd6356": "Impossible de charger l’historique des demandes.",
+  "bf0a30f365f984a3": "Chargement de l’historique…",
+  "eb78ea12f58d7d35": "Impossible de modifier la demande.",
+  "91a926d60dc815cb": "Demandes ouvertes",
+  "1a53a5e6b27f58c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande ouverte"],
+        "other": [["count"], " demandes ouvertes"]
+      }
+    ],
+    " · ",
+    ["ready"],
+    " prêtes · ",
+    ["waiting"],
+    " en attente"
+  ],
+  "9ae12fc65690d29d": "Historique",
+  "923e27bb7b057899": "Marquée comme terminée",
+  "fe0e69e281e165e7": "L’agent n’a pas été averti. Il verra le changement au prochain tour."
 }

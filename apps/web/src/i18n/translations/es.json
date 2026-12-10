@@ -25065,5 +25065,46 @@
   "3536e53c8aeccfaa": "¿Restaurar los ajustes predeterminados?",
   "921adb918d97c345": ["Se restablecerá: ", ["settings"], "."],
   "ca14743711c0ef6a": "No se pudieron restaurar los ajustes del tema",
-  "922783a6b2755f58": "Falló la instalación."
+  "922783a6b2755f58": "Falló la instalación.",
+  "1005e2b11261fb18": "Detectada por primera vez",
+  "58d2f89f470f1f63": "Descartada",
+  "2263d9174fc07d1d": "Resuelta",
+  "15a77cf7f2e0dd2b": "Borrador descartado",
+  "909f2340d7253234": "Abierta",
+  "4beca993956cc147": "Actualizada",
+  "3d351df57c2cb22f": "Reabierta",
+  "38ea85f86126ee6a": "No se pudo cargar el intercambio.",
+  "08156de8d935dfb6": "Cargando intercambio…",
+  "cb923db587a27ee4": "Qué la inició",
+  "1cb81d6de7a0db37": "El mensaje que inició la solicitud no está disponible.",
+  "c47a4ff80b41d91f": "Respuesta del agente",
+  "89c28c4846982735": "La respuesta del agente no está disponible.",
+  "227db8ea42933d8b": "El agente aún está preparando esta respuesta.",
+  "862ade9bfd7c7c6e": "Qué desbloquea",
+  "ee88fc0957ebdee2": "Qué cambió",
+  "9d34080fea9a6747": "Hecho",
+  "2d72c0064c464437": "Ir al mensaje",
+  "59a81ea93ad75a39": "Ese mensaje no está disponible en la conversación.",
+  "14a924c2a3dd6356": "No se pudo cargar el historial de solicitudes.",
+  "bf0a30f365f984a3": "Cargando historial…",
+  "eb78ea12f58d7d35": "No se pudo cambiar la solicitud.",
+  "91a926d60dc815cb": "Solicitudes abiertas",
+  "1a53a5e6b27f58c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitud abierta"],
+        "other": [["count"], " solicitudes abiertas"]
+      }
+    ],
+    " · ",
+    ["ready"],
+    " listas · ",
+    ["waiting"],
+    " en espera"
+  ],
+  "9ae12fc65690d29d": "Historial",
+  "923e27bb7b057899": "Marcada como hecha",
+  "fe0e69e281e165e7": "No se avisó al agente. Verá el cambio en su próximo turno."
 }

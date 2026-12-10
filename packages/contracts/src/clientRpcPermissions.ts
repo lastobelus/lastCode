@@ -18,11 +18,13 @@ import {
   mcpClientScopes,
 } from "./auth.ts";
 import { PeerLinkLinkPairingInput } from "./peerLink.ts";
+import { OPEN_DOCKET_RPC_METHODS } from "./rpc.ts";
 import { WS_METHODS } from "./rpc.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [OPEN_DOCKET_RPC_METHODS.act]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.settleThreadLaunch]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.

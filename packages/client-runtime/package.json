@@ -800,6 +800,10 @@
       "types": "./src/pullRequestList.ts",
       "default": "./src/pullRequestList.ts"
     },
+    "./state/lastcode-open-docket": {
+      "types": "./src/state/lastcodeOpenDocket.ts",
+      "default": "./src/state/lastcodeOpenDocket.ts"
+    },
     "./state/action-resume": {
       "types": "./src/state/actionResume.ts",
       "default": "./src/state/actionResume.ts"

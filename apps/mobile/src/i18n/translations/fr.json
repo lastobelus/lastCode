@@ -14628,5 +14628,28 @@
   "1ab119761e56e578": "Définit les apparences claire et sombre",
   "24acaf6376f08666": ["Thème ", ["theme"]],
   "fc81bc22e1922b68": ["Apparence ", ["mode"]],
-  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours."
+  "8d545d54c0a9e950": "Masque les commandes, modifications et recherches lancées par les agents. Masquer les réussis garde les échecs. Zen n’affiche que les réponses finales. Les approbations, questions et erreurs s’affichent toujours.",
+  "1005e2b11261fb18": "Première détection",
+  "5d91deb6e6c5cb88": "Prête",
+  "58d2f89f470f1f63": "Écartée",
+  "2263d9174fc07d1d": "Résolue",
+  "15a77cf7f2e0dd2b": "Brouillon abandonné",
+  "38ea85f86126ee6a": "Impossible de charger l’échange.",
+  "08156de8d935dfb6": "Chargement de l’échange…",
+  "cb923db587a27ee4": "À l’origine de la demande",
+  "1cb81d6de7a0db37": "Le message à l’origine de la demande est indisponible.",
+  "c47a4ff80b41d91f": "Réponse de l’agent",
+  "89c28c4846982735": "La réponse de l’agent est indisponible.",
+  "227db8ea42933d8b": "L’agent prépare encore cette réponse.",
+  "862ade9bfd7c7c6e": "Ce que cela débloque",
+  "04dfdfd962212976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " demande ouverte"],
+        "other": [["count"], " demandes ouvertes"]
+      }
+    ]
+  ]
 }

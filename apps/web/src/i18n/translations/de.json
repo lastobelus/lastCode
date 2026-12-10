@@ -25128,5 +25128,46 @@
   "3536e53c8aeccfaa": "Standardeinstellungen wiederherstellen?",
   "921adb918d97c345": ["Dadurch wird zurückgesetzt: ", ["settings"], "."],
   "ca14743711c0ef6a": "Design-Einstellungen konnten nicht wiederhergestellt werden",
-  "922783a6b2755f58": "Installation fehlgeschlagen."
+  "922783a6b2755f58": "Installation fehlgeschlagen.",
+  "1005e2b11261fb18": "Erstmals erkannt",
+  "58d2f89f470f1f63": "Verworfen",
+  "2263d9174fc07d1d": "Geklärt",
+  "15a77cf7f2e0dd2b": "Entwurf verworfen",
+  "909f2340d7253234": "Geöffnet",
+  "4beca993956cc147": "Aktualisiert",
+  "3d351df57c2cb22f": "Wieder geöffnet",
+  "38ea85f86126ee6a": "Der Austausch konnte nicht geladen werden.",
+  "08156de8d935dfb6": "Austausch wird geladen …",
+  "cb923db587a27ee4": "Auslösende Nachricht",
+  "1cb81d6de7a0db37": "Die auslösende Nachricht ist nicht verfügbar.",
+  "c47a4ff80b41d91f": "Antwort des Agenten",
+  "89c28c4846982735": "Die Antwort des Agenten ist nicht verfügbar.",
+  "227db8ea42933d8b": "Der Agent arbeitet noch an dieser Antwort.",
+  "862ade9bfd7c7c6e": "Was dadurch möglich wird",
+  "ee88fc0957ebdee2": "Was sich geändert hat",
+  "9d34080fea9a6747": "Erledigt",
+  "2d72c0064c464437": "Zur Nachricht",
+  "59a81ea93ad75a39": "Diese Nachricht ist im Gesprächsverlauf nicht verfügbar.",
+  "14a924c2a3dd6356": "Der Anfrageverlauf konnte nicht geladen werden.",
+  "bf0a30f365f984a3": "Verlauf wird geladen …",
+  "eb78ea12f58d7d35": "Die Anfrage konnte nicht geändert werden.",
+  "91a926d60dc815cb": "Offene Anfragen",
+  "1a53a5e6b27f58c4": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " offene Anfrage"],
+        "other": [["count"], " offene Anfragen"]
+      }
+    ],
+    " · ",
+    ["ready"],
+    " bereit · ",
+    ["waiting"],
+    " wartend"
+  ],
+  "9ae12fc65690d29d": "Verlauf",
+  "923e27bb7b057899": "Als erledigt markiert",
+  "fe0e69e281e165e7": "Der Agent wurde nicht benachrichtigt und sieht die Änderung im nächsten Durchlauf."
 }

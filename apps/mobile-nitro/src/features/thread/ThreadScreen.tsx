@@ -129,6 +129,7 @@ import { ThreadReviewScreen } from "../review/ThreadReviewScreen.tsx";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import { ThreadTerminalScreen } from "../terminal/ThreadTerminalScreen.tsx";
 import { useThreadTerminalMenu } from "../terminal/useThreadTerminalMenu.ts";
+import { OpenDocketReadOnly } from "./OpenDocketReadOnly.tsx";
 import { ChildThreadApprovals } from "./ChildThreadApprovals.tsx";
 import { Composer, insertComposerCitation } from "./Composer.tsx";
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
@@ -1496,6 +1497,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
               }}
             >
               <ThreadHandoffCard thread={shell} />
+              <OpenDocketReadOnly threadRef={threadRef} />
               <ChildThreadApprovals threadRef={threadRef} />
               <ProviderSubagentBar
                 provider={providerSubagentProvider}
@@ -1561,6 +1563,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                       environmentId={environmentId}
                     />
                   ) : null}
+                  <OpenDocketReadOnly threadRef={threadRef} />
                   <ChildThreadApprovals threadRef={threadRef} />
                   <ThreadGuestShareBar threadRef={threadRef} canOperateThread={canOperate} />
                   <ThreadSideChatsRow environmentId={environmentId} threadId={threadId} />

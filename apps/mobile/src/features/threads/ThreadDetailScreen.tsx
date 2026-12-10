@@ -1,3 +1,4 @@
+import { OpenDocketReadOnly } from "./OpenDocketReadOnly";
 import { ChildThreadApprovals } from "./ChildThreadApprovals";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
@@ -1963,6 +1964,10 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                    />
+                    <OpenDocketReadOnly
+                      threadRef={props.selectedThreadDetailRef}
+                      keyboardVisible={isKeyboardVisible}
                     />
                     <ChildThreadApprovals
                       threadRef={props.selectedThreadDetailRef}

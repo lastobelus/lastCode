@@ -1,0 +1,547 @@
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { LegendListRef } from "@legendapp/list/react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationReadScope,
+  LastCodeOpenDocketError,
+  type LastCodeOpenDocketAction,
+  type LastCodeOpenDocketActResult,
+  type LastCodeOpenDocketAskId,
+  type LastCodeOpenDocketListing,
+  type LastCodeOpenDocketSummary,
+  type MessageId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { msg, part, plural, useMessages } from "gt-react";
+import { ChevronDownIcon, HistoryIcon } from "lucide-react";
+import { useContext, useState, type MouseEvent, type RefObject } from "react";
+import ChatMarkdown from "~/components/ChatMarkdown";
+import { RelativeTime } from "~/components/RelativeTime";
+import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
+import { Button } from "~/components/ui/button";
+import { connectionAtomRuntime } from "~/connection/runtime";
+import { useEnvironmentScope } from "~/state/session";
+import { threadEnvironment } from "~/state/threads";
+import { useAtomCommand } from "~/state/use-atom-command";
+import {
+  afterCloseRevision,
+  orderOpenAsks,
+  stripRevision,
+  undoRowVisible,
+} from "./OpenDocketStrip.logic";
+
+const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+const isDocketError = Schema.is(LastCodeOpenDocketError);
+
+const stateNames = {
+  draft: msg("First detected"),
+  ready: msg("Ready"),
+  waiting: msg("Waiting"),
+  done: msg("Done"),
+  dismissed: msg("Dismissed"),
+  resolved: msg("Resolved"),
+  dropped: msg("Dropped"),
+};
+const changeNames = {
+  opened: msg("Opened"),
+  updated: msg("Updated"),
+  ready: stateNames.ready,
+  waiting: stateNames.waiting,
+  resolved: stateNames.resolved,
+  done: stateNames.done,
+  dismissed: stateNames.dismissed,
+  undone: msg("Reopened"),
+  dropped: stateNames.dropped,
+};
+const dotClass = {
+  ready: "bg-success",
+  waiting: "bg-warning",
+  draft: "border border-muted-foreground",
+  done: "bg-muted-foreground",
+  dismissed: "bg-muted-foreground",
+  resolved: "bg-muted-foreground",
+  dropped: "bg-muted-foreground",
+};
+
+function preserveComposerFocus(event: MouseEvent) {
+  if (event.button === 0) event.preventDefault();
+}
+
+type ListRef = RefObject<LegendListRef | null>;
+
+function messageRow(list: LegendListRef, id: MessageId) {
+  const rows = list.getState().data as ReadonlyArray<MessagesTimelineRow>;
+  return rows.findIndex((row) =>
+    row.kind === "message" ? row.message.id === id : row.kind === "sent-message" && row.id === id,
+  );
+}
+
+type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) => Promise<void>;
+
+function AskDetails(props: {
+  thread: ScopedThreadRef;
+  ask: LastCodeOpenDocketSummary;
+  canAct: boolean;
+  busy: boolean;
+  onAct: Act;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const loadEarlier = useAtomCommand(threadEnvironment.loadEarlierHistory, {
+    reportFailure: false,
+  });
+  const [jumpError, setJumpError] = useState(false);
+  const result = useAtomValue(
+    atoms.origin({
+      environmentId: props.thread.environmentId,
+      input: { askId: props.ask.id },
+    }),
+  );
+  if (!AsyncResult.isSuccess(result)) {
+    return (
+      <p className="p-3 text-muted-foreground">
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load the exchange.")
+            : msg("Loading exchange…"),
+        )}
+      </p>
+    );
+  }
+  const origin = result.value;
+  const target = origin.trigger ?? origin.response;
+  const goToMessage = async () => {
+    const list = props.listRef.current;
+    if (target === null || list === null) return;
+    let index = messageRow(list, target.id);
+    if (index < 0) {
+      await loadEarlier({
+        environmentId: props.thread.environmentId,
+        input: { threadId: props.thread.threadId, throughEntryId: target.id, detach: true },
+      });
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (props.listRef.current !== list) return;
+      index = messageRow(list, target.id);
+    }
+    if (index < 0) {
+      setJumpError(true);
+      return;
+    }
+    setJumpError(false);
+    list.cancelScroll();
+    await list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+  };
+
+  const closedByOwner = props.ask.state === "done" || props.ask.state === "dismissed";
+  const open =
+    props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
+  return (
+    <div className="space-y-3 p-3">
+      <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
+      <div className="space-y-2 rounded-md border border-border px-3 py-2">
+        <div>
+          <p className="font-medium">{m(msg("What started it"))}</p>
+          <p className="whitespace-pre-wrap break-words text-muted-foreground">
+            {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+          </p>
+        </div>
+        <div>
+          <p className="font-medium">{m(msg("Agent response"))}</p>
+          {origin.response === null ? (
+            <p className="text-muted-foreground">
+              {m(
+                origin.missingResponse
+                  ? msg("The agent response is unavailable.")
+                  : msg("The agent is still working on this response."),
+              )}
+            </p>
+          ) : (
+            <ChatMarkdown
+              text={origin.response.text}
+              cwd={undefined}
+              threadRef={props.thread}
+              parseRawHtml={false}
+              renderInsights={false}
+              taskListDisabled
+              headingLevelOffset={3}
+              className="mt-1 text-xs text-muted-foreground"
+            />
+          )}
+        </div>
+      </div>
+      {origin.unblocks === null ? null : (
+        <div>
+          <p className="font-medium">{m(msg("What it unblocks"))}</p>
+          <p className="whitespace-pre-wrap break-words text-muted-foreground">{origin.unblocks}</p>
+        </div>
+      )}
+      {origin.changes.length < 2 ? null : (
+        <div>
+          <p className="font-medium">{m(msg("What changed"))}</p>
+          <ul className="space-y-1 text-muted-foreground">
+            {origin.changes.slice(1).map((change) => (
+              <li className="flex flex-wrap gap-x-2" key={change.version}>
+                <span>{m(changeNames[change.kind])}</span>
+                <RelativeTime timestamp={change.createdAt} />
+                {change.note === null ? null : <span className="break-words">{change.note}</span>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
+        {props.canAct && open ? (
+          <>
+            <Button
+              type="button"
+              size="compact"
+              onMouseDown={preserveComposerFocus}
+              disabled={props.busy}
+              onClick={() => void props.onAct(props.ask, "done")}
+            >
+              {m(msg({ context: "mark an open ask complete" })`Done`)}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              onMouseDown={preserveComposerFocus}
+              disabled={props.busy}
+              onClick={() => void props.onAct(props.ask, "dismiss")}
+            >
+              {m(msg("Dismiss"))}
+            </Button>
+          </>
+        ) : null}
+        {props.canAct && closedByOwner ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="outline"
+            onMouseDown={preserveComposerFocus}
+            disabled={props.busy}
+            onClick={() => void props.onAct(props.ask, "undo")}
+          >
+            {m(msg("Undo"))}
+          </Button>
+        ) : null}
+        {target !== null ? (
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            onMouseDown={preserveComposerFocus}
+            onClick={() => void goToMessage()}
+          >
+            {m(msg("Go to message"))}
+          </Button>
+        ) : null}
+      </div>
+      {jumpError ? (
+        <p role="status" className="text-muted-foreground">
+          {m(msg("That message is unavailable in the transcript."))}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+function AskRow(props: {
+  ask: LastCodeOpenDocketSummary;
+  selected: boolean;
+  onSelect: () => void;
+}) {
+  const m = useMessages();
+  return (
+    <button
+      type="button"
+      aria-expanded={props.selected}
+      className="flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring"
+      onMouseDown={preserveComposerFocus}
+      onClick={props.onSelect}
+    >
+      <span aria-hidden className={`size-2 shrink-0 rounded-full ${dotClass[props.ask.state]}`} />
+      <span className="sr-only">{m(stateNames[props.ask.state])}</span>
+      <span className="min-w-0 grow truncate">{props.ask.title}</span>
+      {props.ask.state === "draft" ? (
+        <span aria-hidden className="shrink-0 text-muted-foreground">
+          {m(stateNames.draft)}
+        </span>
+      ) : null}
+      <span className="shrink-0 text-muted-foreground">
+        <RelativeTime timestamp={props.ask.createdAt} />
+      </span>
+    </button>
+  );
+}
+
+function History(props: {
+  thread: ScopedThreadRef;
+  selection: LastCodeOpenDocketAskId | null;
+  onSelect: (id: LastCodeOpenDocketAskId) => void;
+  canAct: boolean;
+  busy: boolean;
+  onAct: Act;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const result = useAtomValue(
+    atoms.history({
+      environmentId: props.thread.environmentId,
+      input: { threadId: props.thread.threadId },
+    }),
+  );
+  if (!AsyncResult.isSuccess(result)) {
+    return (
+      <p className="p-3 text-muted-foreground">
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load ask history.")
+            : msg("Loading history…"),
+        )}
+      </p>
+    );
+  }
+  return (
+    <div className="p-1.5">
+      {result.value.map((ask) => (
+        <div key={ask.id}>
+          <AskRow
+            ask={ask}
+            selected={ask.id === props.selection}
+            onSelect={() => props.onSelect(ask.id)}
+          />
+          {ask.id === props.selection ? (
+            <AskDetails
+              key={ask.version}
+              thread={props.thread}
+              ask={ask}
+              canAct={props.canAct}
+              busy={props.busy}
+              onAct={props.onAct}
+              listRef={props.listRef}
+            />
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+type Undo = {
+  result: LastCodeOpenDocketActResult;
+  before: string;
+  after: string;
+};
+
+function OpenDocketContent({
+  thread,
+  listing,
+  listRef,
+}: {
+  thread: ScopedThreadRef;
+  listing: LastCodeOpenDocketListing;
+  listRef: ListRef;
+}) {
+  const m = useMessages();
+  const registry = useContext(RegistryContext);
+  const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
+  const act = useAtomCommand(atoms.act, { reportFailure: false });
+  const [selection, setSelection] = useState<LastCodeOpenDocketAskId | null>(null);
+  const [history, setHistory] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<{
+    message: string;
+    current?: LastCodeOpenDocketSummary;
+  } | null>(null);
+  const [undo, setUndo] = useState<Undo | null>(null);
+
+  const asks = orderOpenAsks(listing.asks);
+  const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
+  const visibleUndo =
+    undo !== null && undoRowVisible(stripRevision(listing), undo.before, undo.after)
+      ? undo.result
+      : null;
+  const count = asks.length;
+  const ready = asks.filter(({ state }) => state === "ready").length;
+  const waiting = asks.filter(({ state }) => state === "waiting").length;
+  if (count === 0 && listing.closedCount === 0 && !visibleUndo) return null;
+
+  const chooseAsk = (id: LastCodeOpenDocketAskId) => {
+    setSelection(selection === id ? null : id);
+    setError(null);
+  };
+  const onAct: Act = async (ask, action) => {
+    if (!canAct || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await act({
+      environmentId: thread.environmentId,
+      input: { askId: ask.id, action, expectedVersion: ask.version },
+    });
+    setBusy(false);
+    if (result._tag === "Success") {
+      setSelection(null);
+      const after = afterCloseRevision(listing, ask.id);
+      setUndo(
+        action === "undo" ? null : { result: result.value, before: stripRevision(listing), after },
+      );
+    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const failure = squashAtomCommandFailure(result);
+      const message =
+        failure instanceof Error ? failure.message : m(msg("Could not change the ask."));
+      setError(
+        isDocketError(failure) && failure.current !== undefined
+          ? { message, current: failure.current }
+          : { message },
+      );
+    }
+    registry.refresh(
+      atoms.history({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.threadId },
+      }),
+    );
+  };
+  return (
+    <section
+      aria-label={m(msg("Open asks"))}
+      className="relative mb-1.5 rounded-lg border border-border bg-background text-xs"
+    >
+      {openAsk || history ? (
+        <div className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-[40dvh] overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-md">
+          {history ? (
+            <History
+              thread={thread}
+              selection={selection}
+              onSelect={chooseAsk}
+              canAct={canAct}
+              busy={busy}
+              onAct={onAct}
+              listRef={listRef}
+            />
+          ) : openAsk ? (
+            <AskDetails
+              key={`${openAsk.id}:${openAsk.version}`}
+              thread={thread}
+              ask={openAsk}
+              canAct={canAct}
+              busy={busy}
+              onAct={onAct}
+              listRef={listRef}
+            />
+          ) : null}
+        </div>
+      ) : null}
+      <div className="flex min-h-7 items-center justify-between gap-2 px-2">
+        <span className="font-medium">
+          {m(
+            msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })} · ${{ ready }} ready · ${{ waiting }} waiting`,
+          )}
+        </span>
+        {listing.closedCount > 0 ? (
+          <Button
+            size="micro"
+            variant="ghost-muted"
+            type="button"
+            aria-expanded={history}
+            onMouseDown={preserveComposerFocus}
+            onClick={() => {
+              setHistory(!history);
+              setSelection(null);
+              setError(null);
+            }}
+          >
+            <HistoryIcon aria-hidden />
+            {m(msg({ context: "closed asks history" })`History`)}
+            <ChevronDownIcon aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+      <div className="max-h-[24dvh] overflow-auto overscroll-contain px-1 pb-1">
+        {asks.map((ask) => (
+          <AskRow
+            key={ask.id}
+            ask={ask}
+            selected={openAsk?.id === ask.id}
+            onSelect={() => {
+              setHistory(false);
+              chooseAsk(ask.id);
+            }}
+          />
+        ))}
+      </div>
+      {visibleUndo ? (
+        <div
+          role="status"
+          className="flex flex-wrap items-center gap-2 border-t border-border px-2 py-1 text-muted-foreground"
+        >
+          <span>{m(visibleUndo.ask.state === "done" ? msg("Marked done") : msg("Dismissed"))}</span>
+          {visibleUndo.notification === "not-delivered" ? (
+            <span>{m(msg("The agent was not notified and will see this on its next turn."))}</span>
+          ) : null}
+          {canAct ? (
+            <Button
+              size="micro"
+              variant="ghost-muted"
+              type="button"
+              disabled={busy}
+              onMouseDown={preserveComposerFocus}
+              onClick={() => void onAct(visibleUndo.ask, "undo")}
+            >
+              {m(msg("Undo"))}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <p role="alert" className="px-2 py-1 text-destructive">
+          {error.message}
+          {error.current ? ` ${m(stateNames[error.current.state])}` : null}
+        </p>
+      ) : null}
+    </section>
+  );
+}
+
+function OpenDocketSubscription({
+  thread,
+  listRef,
+}: {
+  thread: ScopedThreadRef;
+  listRef: ListRef;
+}) {
+  const listing = useAtomValue(
+    atoms.open({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId },
+    }),
+  );
+  return AsyncResult.isSuccess(listing) ? (
+    <OpenDocketContent thread={thread} listing={listing.value} listRef={listRef} />
+  ) : null;
+}
+
+function AuthorizedOpenDocket({ thread, listRef }: { thread: ScopedThreadRef; listRef: ListRef }) {
+  const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
+  return canRead ? <OpenDocketSubscription thread={thread} listRef={listRef} /> : null;
+}
+
+export function OpenDocketStrip({
+  threadRef,
+  listRef,
+}: {
+  threadRef: ScopedThreadRef | null;
+  listRef: ListRef;
+}) {
+  return threadRef === null ? null : (
+    <AuthorizedOpenDocket key={scopedThreadKey(threadRef)} thread={threadRef} listRef={listRef} />
+  );
+}

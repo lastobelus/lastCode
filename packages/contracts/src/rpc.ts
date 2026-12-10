@@ -1,4 +1,14 @@
 import {
+  LastCodeOpenDocketActInput,
+  LastCodeOpenDocketActResult,
+  LastCodeOpenDocketError,
+  LastCodeOpenDocketListing,
+  LastCodeOpenDocketOrigin,
+  LastCodeOpenDocketOriginInput,
+  LastCodeOpenDocketSummary,
+  LastCodeOpenDocketThreadInput,
+} from "./lastcodeOpenDocket.ts";
+import {
   THREAD_TAG_RPC_METHODS,
   ThreadTagVocabularyInput,
   ThreadTagVocabularyResult,
@@ -627,6 +637,13 @@ import {
   ProjectMutation,
   ProjectMutationError,
 } from "./project.ts";
+
+export const OPEN_DOCKET_RPC_METHODS = {
+  subscribe: "openDocket.subscribe",
+  history: "openDocket.history",
+  origin: "openDocket.origin",
+  act: "openDocket.act",
+} as const;
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -3161,7 +3178,30 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
   { error: EnvironmentAuthorizationError },
 ) {}
 
+const OpenDocketRpcError = Schema.Union([LastCodeOpenDocketError, EnvironmentAuthorizationError]);
+
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.subscribe, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: LastCodeOpenDocketListing,
+    error: OpenDocketRpcError,
+    stream: true,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.history, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: Schema.Array(LastCodeOpenDocketSummary),
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.origin, {
+    payload: LastCodeOpenDocketOriginInput,
+    success: LastCodeOpenDocketOrigin,
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.act, {
+    payload: LastCodeOpenDocketActInput,
+    success: LastCodeOpenDocketActResult,
+    error: OpenDocketRpcError,
+  }),
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
