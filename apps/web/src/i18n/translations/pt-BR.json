@@ -25177,5 +25177,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% usado em ", ["accounts"], " contas"],
   "39b83a62239554fc": "Redefinir a direção das barras de limite de uso para o padrão",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"]
+  "4817dcff4ca87b3a": [["elapsed"], "% usado até agora"],
+  "1b8e20ddeab29101": "Pendente",
+  "40e80ab3a0629ae0": "Respondida",
+  "044c9f79ea8247ff": "Expirada",
+  "abc803687123451c": "Cancelada",
+  "c3b74ba91e0e8485": "Status indisponível",
+  "a15740346ba9e531": "Permitida nesta sessão",
+  "ca643225937335d9": "Sempre permitida",
+  "69b6e89a5f686f89": "Cancelada",
+  "81f598bca75a9bca": "O agente desta conversa parou. Interrompa ou reinicie a conversa para responder.",
+  "e1924a7db45cd32c": "Solicitação vinculada respondida"
 }

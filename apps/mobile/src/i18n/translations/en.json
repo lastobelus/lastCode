@@ -14486,5 +14486,14 @@
       "v": "v"
     },
     "% used by now"
-  ]
+  ],
+  "1b8e20ddeab29101": "Pending",
+  "40e80ab3a0629ae0": "Answered",
+  "044c9f79ea8247ff": "Expired",
+  "abc803687123451c": "Cancelled",
+  "c3b74ba91e0e8485": "Status unavailable",
+  "b18e3e588eda37c4": "Approved",
+  "a15740346ba9e531": "Allowed for this session",
+  "ca643225937335d9": "Always allowed",
+  "69b6e89a5f686f89": "Cancelled"
 }

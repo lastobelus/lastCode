@@ -25167,5 +25167,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % usado entre ", ["accounts"], " cuentas"],
   "39b83a62239554fc": "Restablecer la dirección de las barras de límites de uso al valor predeterminado",
   "1d28859f957f9a4b": "Usado",
-  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"]
+  "4817dcff4ca87b3a": ["Debería haberse usado un ", ["elapsed"], "% a estas alturas"],
+  "1b8e20ddeab29101": "Pendiente",
+  "40e80ab3a0629ae0": "Respondida",
+  "044c9f79ea8247ff": "Vencida",
+  "abc803687123451c": "Cancelada",
+  "c3b74ba91e0e8485": "Estado no disponible",
+  "a15740346ba9e531": "Permitida durante esta sesión",
+  "ca643225937335d9": "Permitida siempre",
+  "69b6e89a5f686f89": "Cancelada",
+  "81f598bca75a9bca": "El agente de este hilo se ha detenido. Interrumpe o reinicia el hilo para responder.",
+  "e1924a7db45cd32c": "Solicitud vinculada respondida"
 }

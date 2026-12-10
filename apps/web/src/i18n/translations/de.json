@@ -25230,5 +25230,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % verbraucht über ", ["accounts"], " Konten"],
   "39b83a62239554fc": "Richtung der Nutzungslimit-Balken auf Standard zurücksetzen",
   "1d28859f957f9a4b": "Verbraucht",
-  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"]
+  "4817dcff4ca87b3a": [["elapsed"], " % sollten jetzt verbraucht sein"],
+  "1b8e20ddeab29101": "Ausstehend",
+  "40e80ab3a0629ae0": "Beantwortet",
+  "044c9f79ea8247ff": "Abgelaufen",
+  "abc803687123451c": "Abgebrochen",
+  "c3b74ba91e0e8485": "Status nicht verfügbar",
+  "a15740346ba9e531": "Für diese Sitzung erlaubt",
+  "ca643225937335d9": "Immer erlaubt",
+  "69b6e89a5f686f89": "Abgebrochen",
+  "81f598bca75a9bca": "Der Agent in diesem Thread wurde gestoppt. Unterbrich den Thread oder starte ihn neu, um zu antworten.",
+  "e1924a7db45cd32c": "Verknüpfte Anfrage beantwortet"
 }

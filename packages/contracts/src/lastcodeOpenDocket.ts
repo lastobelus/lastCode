@@ -7,14 +7,17 @@ import {
   EnvironmentAuthorizationError,
 } from "./auth.ts";
 import {
+  EnvironmentId,
   isNonBlank,
   IsoDateTime,
   MessageId,
   PositiveInt,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+import { ProviderApprovalDecision } from "./providerPolicy.ts";
 
 export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxLength(16)).pipe(
   Schema.brand("LastCodeOpenDocketAskId"),
@@ -60,8 +63,46 @@ export const LastCodeOpenDocketChangeKind = Schema.Literals([
   "dismissed",
   "undone",
   "dropped",
+  "request-answered",
 ]);
 export type LastCodeOpenDocketChangeKind = typeof LastCodeOpenDocketChangeKind.Type;
+
+export const LastCodeOpenDocketRequestStatus = Schema.Literals([
+  "pending",
+  "answered",
+  "expired",
+  "cancelled",
+  "unavailable",
+]);
+export type LastCodeOpenDocketRequestStatus = typeof LastCodeOpenDocketRequestStatus.Type;
+
+const LinkedRequest = Schema.Struct({
+  id: RuntimeRequestId,
+  status: LastCodeOpenDocketRequestStatus,
+  decision: Schema.NullOr(ProviderApprovalDecision),
+});
+
+export const LastCodeOpenDocketRequestLink = Schema.Struct({
+  environmentId: Schema.NullOr(EnvironmentId),
+  threadId: ThreadId,
+  environmentLabel: Schema.NullOr(Schema.String),
+  threadTitle: Schema.NullOr(Schema.String),
+  // Null means the first readable pending set has yet to be captured.
+  requests: Schema.NullOr(Schema.Array(LinkedRequest)),
+});
+export type LastCodeOpenDocketRequestLink = typeof LastCodeOpenDocketRequestLink.Type;
+
+export const OPEN_DOCKET_PEER_REQUESTS_ROUTE = "/api/lastcode/peer/ask-requests";
+export const OpenDocketPeerRequestsInput = Schema.Struct({
+  threadId: ThreadId,
+  requestIds: Schema.NullOr(Schema.Array(RuntimeRequestId)),
+});
+export type OpenDocketPeerRequestsInput = typeof OpenDocketPeerRequestsInput.Type;
+export const OpenDocketPeerRequestsResult = Schema.Struct({
+  threadTitle: Schema.NullOr(Schema.String),
+  requests: Schema.Array(LinkedRequest),
+});
+export type OpenDocketPeerRequestsResult = typeof OpenDocketPeerRequestsResult.Type;
 
 export const LastCodeOpenDocketSummary = Schema.Struct({
   id: LastCodeOpenDocketAskId,
@@ -78,6 +119,13 @@ export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
 export const LastCodeOpenDocketListedAsk = Schema.Struct({
   ...LastCodeOpenDocketSummary.fields,
   notificationFailed: Schema.Boolean,
+  requestLink: Schema.optionalKey(LastCodeOpenDocketRequestLink),
+  linkReason: Schema.optionalKey(
+    Schema.Struct({
+      detail: Schema.String,
+      unblocks: Schema.NullOr(Schema.String),
+    }),
+  ),
 });
 export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Type;
 
@@ -95,11 +143,12 @@ export type LastCodeOpenDocketNotification = typeof NotificationStatus.Type;
 
 export const LastCodeOpenDocketChange = Schema.Struct({
   version: PositiveInt,
-  actor: Schema.Literals(["agent", "owner", "detector"]),
+  actor: Schema.Literals(["agent", "owner", "detector", "system"]),
   kind: LastCodeOpenDocketChangeKind,
   previousState: Schema.NullOr(LastCodeOpenDocketState),
   messageId: Schema.NullOr(MessageId),
   note: Schema.NullOr(Schema.String),
+  requestAnswers: Schema.optionalKey(Schema.Array(LinkedRequest)),
   createdAt: IsoDateTime,
   notification: Schema.NullOr(NotificationStatus),
 });
@@ -159,7 +208,8 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
     description: "ready: the owner can act now. waiting: something must happen first.",
   }),
   blocking: Schema.optionalKey(Schema.Boolean).annotate({
-    description: "True if your work stops until the owner acts. Done on it messages you.",
+    description:
+      "True if your work stops until the owner acts. Done or a linked request's answer messages you.",
   }),
   asStated: Schema.optionalKey(
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
@@ -171,6 +221,16 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
     description: "Why the ask changed, shown in its history.",
   }),
   outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
+  requestThreadId: Schema.optionalKey(Schema.NullOr(ThreadId)).annotate({
+    description: "Thread with the pending request. Use null to unlink on update.",
+  }),
+  requestEnvironmentId: Schema.optionalKey(EnvironmentId).annotate({
+    description: "Environment of requestThreadId, when it is not this environment.",
+  }),
+  requestId: Schema.optionalKey(RuntimeRequestId).annotate({
+    description:
+      "One pending request to link. Omit it to link every approval pending in requestThreadId the first time that thread can be read.",
+  }),
 });
 export type LastCodeOpenDocketAgentInput = typeof LastCodeOpenDocketAgentInput.Type;
 

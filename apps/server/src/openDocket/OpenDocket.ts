@@ -10,6 +10,7 @@ import {
   type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
+  LastCodeOpenDocketRequestLink,
   type OrchestrationV2ConversationMessage,
   type RunId,
   type ThreadId,
@@ -33,6 +34,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { observeLink, OpenDocketRequests } from "./OpenDocketRequests.ts";
 import { closingItemText, normalizeClosingItem } from "./OpenDocketReportText.ts";
 import {
   isOpen,
@@ -81,6 +83,7 @@ export class OpenDocket extends Context.Service<
   }
 >()("t3/openDocket/OpenDocket") {}
 
+const sameRequestLink = Schema.toEquivalence(Schema.NullOr(LastCodeOpenDocketRequestLink));
 const titleBytes = 56;
 const now = DateTime.now.pipe(Effect.map(DateTime.formatIso));
 const invalid = (message: string) => new LastCodeOpenDocketError({ message });
@@ -142,6 +145,7 @@ const make = Effect.gen(function* () {
   const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
   const random = yield* SecureRandom.SecureRandom;
   const sink = yield* EventSink.EventSinkV2;
+  const requests = yield* OpenDocketRequests;
   const changes = yield* PubSub.unbounded<ThreadId>();
   const notices = yield* KeyedLock.make<LastCodeOpenDocketAskId>();
 
@@ -188,7 +192,8 @@ const make = Effect.gen(function* () {
             return (
               ask.id === other?.id &&
               ask.version === other.version &&
-              ask.notificationFailed === other.notificationFailed
+              ask.notificationFailed === other.notificationFailed &&
+              sameRequestLink(ask.requestLink ?? null, other.requestLink ?? null)
             );
           }),
       ),
@@ -251,6 +256,62 @@ const make = Effect.gen(function* () {
           invalid(`An ask title must fit in ${titleBytes} UTF-8 bytes. Put the rest in detail.`),
         );
 
+  const readLinkInput = Effect.fn("OpenDocket.readLinkInput")(function* (
+    threadId: ThreadId,
+    { action, requestThreadId, requestEnvironmentId, requestId }: LastCodeOpenDocketAgentInput,
+  ) {
+    if (
+      requestThreadId === undefined &&
+      requestEnvironmentId === undefined &&
+      requestId === undefined
+    )
+      return undefined;
+    if (
+      action === "resolve" ||
+      requestThreadId === undefined ||
+      (requestThreadId === null &&
+        (action !== "update" || requestEnvironmentId !== undefined || requestId !== undefined))
+    ) {
+      return yield* invalid(
+        "To link, pass requestThreadId on open or update. To unlink, pass requestThreadId: null on update with no other request fields.",
+      );
+    }
+    if (requestThreadId === null) return null;
+    const environmentId =
+      requestEnvironmentId === requests.environmentId ? null : (requestEnvironmentId ?? null);
+    if (environmentId === null && requestThreadId === threadId)
+      return yield* invalid(
+        "Set requestThreadId to the thread with the pending request, not this one.",
+      );
+    const link: LastCodeOpenDocketRequestLink = {
+      threadId: requestThreadId,
+      environmentId,
+      threadTitle: null,
+      environmentLabel: null,
+      requests:
+        requestId === undefined ? null : [{ id: requestId, status: "unavailable", decision: null }],
+    };
+    const result = yield* requests.read(link);
+    if (result !== null && result.threadTitle === null) {
+      return yield* invalid(
+        "That thread was not found or its environment is not linked. Check requestThreadId and requestEnvironmentId.",
+      );
+    }
+    const observed = observeLink(link, result);
+    if (
+      result !== null &&
+      (observed.requests?.length === 0 ||
+        (requestId !== undefined && !result.requests.some(({ id }) => id === requestId)))
+    ) {
+      return yield* invalid(
+        requestId === undefined
+          ? "That thread has no pending approval to link."
+          : "That request ID was not found in the target thread.",
+      );
+    }
+    return observed;
+  });
+
   const changeAgent = Effect.fn("OpenDocket.changeAgent")(function* (
     caller: McpThreadCaller,
     input: LastCodeOpenDocketAgentInput,
@@ -260,6 +321,7 @@ const make = Effect.gen(function* () {
     if (title !== undefined) yield* validateTitle(title);
     const run = yield* runFor(caller);
     const messageId = run?.userMessageId ?? null;
+    const requestLink = yield* readLinkInput(threadId, input);
     const result = yield* sql
       .withTransaction(
         Effect.gen(function* () {
@@ -297,6 +359,7 @@ const make = Effect.gen(function* () {
                 unblocks: unblocks ?? null,
                 asStated: asStated ?? null,
                 detectedText: null,
+                requestLink: requestLink ?? null,
                 source: "agent",
               },
               run.userMessageId,
@@ -316,7 +379,7 @@ const make = Effect.gen(function* () {
                 );
               }
               if (
-                [title, detail, state, blocking, unblocks, asStated, note].every(
+                [title, detail, state, blocking, unblocks, asStated, note, requestLink].every(
                   (field) => field === undefined,
                 )
               ) {
@@ -333,6 +396,7 @@ const make = Effect.gen(function* () {
                 blocking: blocking ?? before.blocking,
                 unblocks: unblocks === undefined ? before.unblocks : unblocks,
                 asStated: asStated === undefined ? before.asStated : asStated,
+                requestLink: requestLink === undefined ? before.requestLink : requestLink,
               };
               kind = nextState === before.state || nextState === "draft" ? "updated" : nextState;
             } else {
@@ -434,6 +498,7 @@ const make = Effect.gen(function* () {
               unblocks: null,
               asStated: null,
               detectedText,
+              requestLink: null,
             },
             input.messageId,
           );
@@ -532,7 +597,7 @@ const make = Effect.gen(function* () {
       missingTrigger: trigger === null,
       missingResponse: finished && response === null,
       changes: (yield* store.changes(askId)).map(
-        ({ version, actor, kind, previousState, messageId, note, createdAt, notification }) => ({
+        ({
           version,
           actor,
           kind,
@@ -541,6 +606,17 @@ const make = Effect.gen(function* () {
           note,
           createdAt,
           notification,
+          requestAnswers,
+        }) => ({
+          version,
+          actor,
+          kind,
+          previousState,
+          messageId,
+          note,
+          createdAt,
+          notification,
+          ...(requestAnswers === undefined ? {} : { requestAnswers }),
         }),
       ),
     };
@@ -555,7 +631,7 @@ const make = Effect.gen(function* () {
         const ask = yield* store.get(id);
         if (ask === undefined) return;
         const target = yield* threads.getThreadShell(ask.threadId);
-        if (target === null || target.deletedAt !== null) return;
+        if (target === null || target.deletedAt !== null || target.archivedAt !== null) return;
 
         for (const change of pending) {
           if (change.notificationText === null || change.messageId === null) continue;
@@ -604,10 +680,9 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Revisit retrying if delivery becomes unreliable: https://github.com/lastobelus/lastCode/issues/1057
   const flush = Effect.fn("OpenDocket.flush")(
-    function* (threadId: ThreadId | undefined) {
-      const ids = yield* store.noticeIds(threadId);
+    function* (threadId: ThreadId | undefined, kind?: Change["kind"]) {
+      const ids = yield* store.noticeIds(threadId, kind);
       yield* Effect.forEach(
         ids,
         ({ id }) =>
@@ -665,6 +740,8 @@ const make = Effect.gen(function* () {
             state = latest.previousState;
           } else {
             if (!isOpen(before.state)) return yield* invalidState(before, action);
+            if (action === "done" && before.requestLink !== null)
+              return yield* invalid("Answer the linked request or dismiss this ask.");
             state = action === "done" ? "done" : "dismissed";
           }
 
@@ -715,8 +792,135 @@ const make = Effect.gen(function* () {
     return { ask: summary(ask), notification };
   }, Effect.mapError(operationError));
 
+  const refreshRequestLink = Effect.fn("OpenDocket.refreshRequestLink")(function* (ask: Ask) {
+    const link = ask.requestLink;
+    if (link === null) return;
+    const previous = link.requests;
+    const allAnswered = (rows: NonNullable<LastCodeOpenDocketRequestLink["requests"]>) =>
+      rows.length > 0 && rows.every(({ status }) => status === "answered");
+    if (
+      previous !== null &&
+      !allAnswered(previous) &&
+      !previous.some(({ status }) => status === "pending" || status === "unavailable")
+    )
+      return;
+    const nextLink = observeLink(link, yield* requests.read(link));
+    const answers = nextLink.requests ?? [];
+    const answered = allAnswered(answers);
+    if (!answered && sameRequestLink(link, nextLink)) return;
+
+    const previousAnswers = new Set(
+      previous?.filter(({ status }) => status === "answered").map(({ id }) => id),
+    );
+    const newAnswers = answers.filter(
+      ({ id, status }) => status === "answered" && !previousAnswers.has(id),
+    );
+
+    const updated = yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          const current = yield* store.get(ask.id);
+          if (
+            current === undefined ||
+            !isOpen(current.state) ||
+            current.version !== ask.version ||
+            !sameRequestLink(current.requestLink, link)
+          )
+            return false;
+          if (!answered && newAnswers.length === 0) {
+            yield* store.updateLink(current, nextLink, yield* now);
+            return true;
+          }
+          const next: Ask = {
+            ...current,
+            version: current.version + 1,
+            state: answered ? "resolved" : current.state,
+            updatedAt: yield* now,
+            requestLink: nextLink,
+          };
+          const messageId =
+            answered && current.blocking ? MessageId.make(noticeId(next.id, next.version)) : null;
+          const change = changeFor(next, {
+            actor: "system",
+            kind: "request-answered",
+            previousState: current.state,
+            messageId,
+            note: null,
+          });
+          const counts = new Map<string, number>();
+          for (const { decision } of answers) {
+            const label = decision ?? "answered";
+            counts.set(label, (counts.get(label) ?? 0) + 1);
+          }
+          const decisions = Array.from(counts, ([label, count]) =>
+            count === 1 ? label : `${count} ${label}`,
+          ).join(", ");
+          yield* write(next, {
+            ...change,
+            requestAnswers: answered && newAnswers.length === 0 ? answers : newAnswers,
+            ...(messageId === null
+              ? {}
+              : {
+                  notification: "owed" as const,
+                  notificationText: `[T3 Code: linked request for blocking ask ${next.id} ${yield* encodeTitle(next.title)} was answered (${decisions}). (change ${next.version})]`,
+                }),
+          });
+          return true;
+        }),
+      )
+      .pipe(
+        Effect.tap((changed) => (changed ? PubSub.publish(changes, ask.threadId) : Effect.void)),
+        Effect.uninterruptible,
+      );
+    if (updated && answered && ask.blocking) yield* flush(ask.threadId, "request-answered");
+  });
+
+  const refreshLinks = (threadId?: ThreadId) =>
+    store.linkedOpen(threadId).pipe(
+      Effect.flatMap((asks) =>
+        Effect.forEach(
+          asks,
+          (ask) =>
+            refreshRequestLink(ask).pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not refresh a linked ask request.", {
+                  askId: ask.id,
+                  cause,
+                }),
+              ),
+            ),
+          { concurrency: 4, discard: true },
+        ),
+      ),
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not refresh linked ask requests.", { cause }),
+      ),
+    );
+
   const latestSequence = yield* sink.latestSequence();
   yield* forkParked(Effect.suspend(() => flush(undefined)));
+  yield* forkParked(
+    Effect.repeat(
+      flush(undefined, "request-answered").pipe(Effect.andThen(refreshLinks())),
+      Schedule.spaced("15 seconds"),
+    ),
+  );
+  let requestCursor = latestSequence;
+  yield* forkParked(
+    Effect.suspend(() =>
+      sink.stream({ eventType: "runtime-request.updated", afterSequence: requestCursor }).pipe(
+        Stream.runForEach(({ event, sequence }) =>
+          refreshLinks(event.threadId).pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                requestCursor = sequence;
+              }),
+            ),
+          ),
+        ),
+      ),
+    ).pipe(Effect.retry({ schedule: Schedule.spaced("5 seconds") })),
+  );
   let cursor = latestSequence;
   yield* forkParked(
     Effect.suspend(() =>

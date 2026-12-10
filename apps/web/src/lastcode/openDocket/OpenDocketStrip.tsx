@@ -2,7 +2,8 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
-  createOpenDocketAtoms,
+  linkedRequestDecision,
+  linkedRequestStatus,
   orderOpenAsks,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
@@ -10,7 +11,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  AuthOrchestrationReadScope,
+  type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketAction,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAskId,
@@ -27,13 +28,12 @@ import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
 import { Button } from "~/components/ui/button";
-import { connectionAtomRuntime } from "~/connection/runtime";
-import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { undoRowVisible } from "./OpenDocketStrip.logic";
 
-const atoms = createOpenDocketAtoms(connectionAtomRuntime);
+import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
+import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 const triggerSenders = {
   owner: msg("Owner"),
   "child-callback": msg("Child thread"),
@@ -60,6 +60,7 @@ const changeNames = {
   dismissed: stateNames.dismissed,
   undone: msg("Reopened"),
   dropped: stateNames.dropped,
+  "request-answered": msg("Linked request answered"),
 };
 const dotClass = {
   ready: "bg-success",
@@ -88,7 +89,7 @@ type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) =>
 
 function AskDetails(props: {
   thread: ScopedThreadRef;
-  ask: LastCodeOpenDocketSummary;
+  ask: LastCodeOpenDocketListedAsk;
   historyRevision: string;
   canAct: boolean;
   busy: boolean;
@@ -246,6 +247,17 @@ function AskDetails(props: {
                 {change.notification === "not-delivered" ? (
                   <span className="text-warning-foreground">{m(msg("Agent not notified"))}</span>
                 ) : null}
+                {change.requestAnswers?.map(({ id, decision }) => (
+                  <span key={id} className="break-all">
+                    <code>{id}</code>
+                    {" · "}
+                    {m(
+                      decision === null
+                        ? linkedRequestStatus.answered
+                        : linkedRequestDecision[decision],
+                    )}
+                  </span>
+                ))}
                 {change.note === null ? null : <span className="break-words">{change.note}</span>}
               </li>
             ))}
@@ -255,15 +267,17 @@ function AskDetails(props: {
       <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
         {props.canAct && open ? (
           <>
-            <Button
-              type="button"
-              size="compact"
-              onMouseDown={preserveComposerFocus}
-              disabled={props.busy}
-              onClick={() => void props.onAct(props.ask, "done")}
-            >
-              {m(msg({ context: "mark an open ask complete" })`Done`)}
-            </Button>
+            {props.ask.requestLink === undefined ? (
+              <Button
+                type="button"
+                size="compact"
+                onMouseDown={preserveComposerFocus}
+                disabled={props.busy}
+                onClick={() => void props.onAct(props.ask, "done")}
+              >
+                {m(msg({ context: "mark an open ask complete" })`Done`)}
+              </Button>
+            ) : null}
             <Button
               type="button"
               variant="outline"
@@ -514,16 +528,24 @@ function OpenDocketContent({
       </div>
       <div className="max-h-[24dvh] overflow-auto overscroll-contain px-1 pb-1">
         {asks.map((ask) => (
-          <AskRow
-            key={ask.id}
-            ask={ask}
-            notificationFailed={ask.notificationFailed}
-            selected={openAsk?.id === ask.id}
-            onSelect={() => {
-              setHistory(false);
-              chooseAsk(ask.id);
-            }}
-          />
+          <div key={ask.id}>
+            <AskRow
+              ask={ask}
+              notificationFailed={ask.notificationFailed}
+              selected={openAsk?.id === ask.id}
+              onSelect={() => {
+                setHistory(false);
+                chooseAsk(ask.id);
+              }}
+            />
+            {ask.requestLink === undefined ? null : (
+              <OpenDocketLinkedRequest
+                source={thread}
+                link={ask.requestLink}
+                reason={ask.linkReason}
+              />
+            )}
+          </div>
         ))}
       </div>
       {visibleUndo ? (
@@ -567,20 +589,10 @@ function OpenDocketSubscription({
   thread: ScopedThreadRef;
   listRef: ListRef;
 }) {
-  const listing = useAtomValue(
-    atoms.open({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.threadId },
-    }),
+  const listing = useOpenDocketListing(thread);
+  return listing === null ? null : (
+    <OpenDocketContent thread={thread} listing={listing} listRef={listRef} />
   );
-  return AsyncResult.isSuccess(listing) ? (
-    <OpenDocketContent thread={thread} listing={listing.value} listRef={listRef} />
-  ) : null;
-}
-
-function AuthorizedOpenDocket({ thread, listRef }: { thread: ScopedThreadRef; listRef: ListRef }) {
-  const canRead = useEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope);
-  return canRead ? <OpenDocketSubscription thread={thread} listRef={listRef} /> : null;
 }
 
 export function OpenDocketStrip({
@@ -591,6 +603,6 @@ export function OpenDocketStrip({
   listRef: ListRef;
 }) {
   return threadRef === null ? null : (
-    <AuthorizedOpenDocket key={scopedThreadKey(threadRef)} thread={threadRef} listRef={listRef} />
+    <OpenDocketSubscription key={scopedThreadKey(threadRef)} thread={threadRef} listRef={listRef} />
   );
 }

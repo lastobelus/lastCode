@@ -25006,5 +25006,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], " % använt över ", ["accounts"], " konton"],
   "39b83a62239554fc": "Återställ riktning för användningsgränsstaplar till standard",
   "1d28859f957f9a4b": "Använt",
-  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"]
+  "4817dcff4ca87b3a": [["elapsed"], " % använt vid det här laget"],
+  "1b8e20ddeab29101": "Väntar",
+  "40e80ab3a0629ae0": "Besvarad",
+  "044c9f79ea8247ff": "Utgången",
+  "abc803687123451c": "Avbruten",
+  "c3b74ba91e0e8485": "Status otillgänglig",
+  "a15740346ba9e531": "Tillåten under den här sessionen",
+  "ca643225937335d9": "Alltid tillåten",
+  "69b6e89a5f686f89": "Avbruten",
+  "81f598bca75a9bca": "Agenten i den här tråden har stannat. Avbryt eller starta om tråden för att svara.",
+  "e1924a7db45cd32c": "Länkad begäran besvarad"
 }

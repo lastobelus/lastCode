@@ -10,11 +10,13 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as OpenDocket from "../../../openDocket/OpenDocket.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
+import { readCaller } from "../../threadAccess.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 
 const Ask = Tool.make("t3_ask", {
   description:
-    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
+    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. When an ask waits on another thread's pending approval, pass requestThreadId so the owner can answer it from the ask. A linked ask closes when the request is answered. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
   parameters: LastCodeOpenDocketAgentInput,
   success: LastCodeOpenDocketAgentResult,
   failure: Schema.Union([LastCodeOpenDocketError, OrchestratorMcpFailure]),
@@ -36,6 +38,11 @@ export const layer = McpToolAccess.toLayer(toolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const invocation = yield* McpInvocationContext.requireThreadScope(scope, "t3_ask");
+      if (
+        input.requestEnvironmentId !== undefined &&
+        input.requestEnvironmentId !== scope.environmentId
+      )
+        yield* assertNotLinked(yield* readCaller(), "link a request in another environment");
       const docket = yield* OpenDocket.requireOpenDocket;
       return yield* docket[input.action](invocation.thread, input);
     }),

@@ -25274,5 +25274,15 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "1b8e20ddeab29101": "En attente",
+  "40e80ab3a0629ae0": "Réponse donnée",
+  "044c9f79ea8247ff": "Expirée",
+  "abc803687123451c": "Annulée",
+  "c3b74ba91e0e8485": "Statut indisponible",
+  "a15740346ba9e531": "Autorisée pour cette session",
+  "ca643225937335d9": "Toujours autorisée",
+  "69b6e89a5f686f89": "Annulée",
+  "81f598bca75a9bca": "L’agent de cette conversation s’est arrêté. Interrompez ou redémarrez la conversation pour répondre.",
+  "e1924a7db45cd32c": "Réponse donnée à la demande liée"
 }
