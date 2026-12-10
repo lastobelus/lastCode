@@ -329,6 +329,45 @@ function dossierJson(summaryPath: string): CarryConflictDossier {
   ) as CarryConflictDossier;
 }
 
+function assertFirstCrossBaseDossier(
+  dossier: CarryConflictDossier,
+  fixture: ReturnType<typeof prepareCrossBaseConflicts>,
+): void {
+  assert.equal(dossier.stopped.group, "upstream-bugfixes");
+  assert.deepEqual(
+    dossier.stopped.files.map(({ path, kind }) => ({
+      path,
+      kind,
+    })),
+    [
+      { path: "deleted.txt", kind: "deleted upstream" },
+      { path: "shared.txt", kind: "content" },
+    ],
+  );
+  const shared = dossier.stopped.files.find(({ path }) => path === "shared.txt")!;
+  assert.equal(shared.ownership.ambiguous, true);
+  assert.deepEqual(
+    shared.ownership.candidates.map(({ sourceCommit }) => sourceCommit),
+    [fixture.first, fixture.second, fixture.distant],
+  );
+  assert.ok(shared.ownership.candidates[0]!.overlapLines! > 0);
+  assert.ok(shared.ownership.candidates[1]!.overlapLines! > 0);
+  assert.equal(shared.ownership.candidates[2]!.overlapLines, 0);
+  assert.deepEqual(shared.ownership.candidates[0]!.observations, ["retain the first behavior"]);
+  assert.deepEqual(shared.ownership.candidates[0]!.sourceRefs, [fixture.sourceRef]);
+  assert.equal(
+    dossier.stopped.files.find(({ path }) => path === "deleted.txt")!.ownership.ambiguous,
+    false,
+  );
+  assert.deepEqual(shared.upstreamCommits, [fixture.input.onto]);
+  assert.equal(dossier.forecast.advisory, true);
+  assert.deepEqual(
+    dossier.forecast.groups.find(({ group }) => group === "tooling")!.files.map(({ path }) => path),
+    ["later.txt", "shared.txt"],
+  );
+  assert.deepEqual(dossier.forecast.groups.find(({ group }) => group === "build-ci")!.files, []);
+}
+
 function makePartitionedSquash(
   repo: string,
   base: string,
@@ -660,51 +699,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
           assert.equal(recordedPath, undefined);
         } else {
           assert.equal(recordedPath, dossierPath);
-          const dossier = JSON.parse(
-            NodeFS.readFileSync(dossierPath.replace(/\.txt$/u, ".json"), "utf8"),
-          ) as CarryConflictDossier;
-          assert.equal(dossier.stopped.group, "upstream-bugfixes");
-          assert.deepEqual(
-            dossier.stopped.files.map(({ path, kind }: { path: string; kind: string }) => ({
-              path,
-              kind,
-            })),
-            [
-              { path: "deleted.txt", kind: "deleted upstream" },
-              { path: "shared.txt", kind: "content" },
-            ],
-          );
-          const shared = dossier.stopped.files.find(({ path }) => path === "shared.txt")!;
-          assert.equal(shared.ownership.ambiguous, true);
-          assert.deepEqual(
-            shared.ownership.candidates.map(
-              ({ sourceCommit }: { sourceCommit: string }) => sourceCommit,
-            ),
-            [fixture.first, fixture.second, fixture.distant],
-          );
-          assert.ok(shared.ownership.candidates[0]!.overlapLines! > 0);
-          assert.ok(shared.ownership.candidates[1]!.overlapLines! > 0);
-          assert.equal(shared.ownership.candidates[2]!.overlapLines, 0);
-          assert.deepEqual(shared.ownership.candidates[0]!.observations, [
-            "retain the first behavior",
-          ]);
-          assert.deepEqual(shared.ownership.candidates[0]!.sourceRefs, [fixture.sourceRef]);
-          assert.equal(
-            dossier.stopped.files.find(({ path }) => path === "deleted.txt")!.ownership.ambiguous,
-            false,
-          );
-          assert.deepEqual(shared.upstreamCommits, [input.onto]);
-          assert.equal(dossier.forecast.advisory, true);
-          assert.deepEqual(
-            dossier.forecast.groups
-              .find(({ group }) => group === "tooling")!
-              .files.map(({ path }) => path),
-            ["later.txt", "shared.txt"],
-          );
-          assert.deepEqual(
-            dossier.forecast.groups.find(({ group }) => group === "build-ci")!.files,
-            [],
-          );
+          assertFirstCrossBaseDossier(dossierJson(dossierPath), fixture);
           assert.ok(
             NodeFS.existsSync(NodePath.join(gitDirectory, "lastcode-carry-conflict-dossier.txt")),
           );
