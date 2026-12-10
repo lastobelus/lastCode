@@ -1273,18 +1273,20 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       git(repo, ["config", "rerere.enabled", "true"]);
       git(repo, ["config", "rerere.autoupdate", "true"]);
       const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile");
+      const replayOnto = (onto: string) =>
+        replayCarrySetOnto({
+          repo,
+          worktree: repo,
+          sourceBase: bootstrap.base,
+          compactHead: compact,
+          onto,
+        });
 
       checkout(repo, "upstream-adopts-actions", bootstrap.base);
       git(repo, ["read-tree", "--reset", "-u", bootstrap.historicalSource]);
       const adoptedUpstream = commit(repo, "upstream adopts the carried actions");
       checkout(repo, "replay-adopted", compact);
-      const adopted = replayCarrySetOnto({
-        repo,
-        worktree: repo,
-        sourceBase: bootstrap.base,
-        compactHead: compact,
-        onto: adoptedUpstream,
-      });
+      const adopted = replayOnto(adoptedUpstream);
       const adoptedAction = firstActionContribution(
         readCarryGroupChain(repo, adopted.head, adoptedUpstream),
       );
@@ -1295,13 +1297,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       write(repo, "upstream-only.txt", "from B\n");
       const upstreamB = commit(repo, "upstream B non-overlap");
       checkout(repo, "replay-b", compact);
-      const replayed = replayCarrySetOnto({
-        repo,
-        worktree: repo,
-        sourceBase: bootstrap.base,
-        compactHead: compact,
-        onto: upstreamB,
-      });
+      const replayed = replayOnto(upstreamB);
       const replayedGroups = readCarryGroupChain(repo, replayed.head, upstreamB);
       assert.equal(replayedGroups.length, CARRY_REPLAY_GROUPS.length);
       assert.equal(
@@ -1324,15 +1320,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       );
       const conflictingUpstream = commit(repo, "upstream conflicts with actions");
       checkout(repo, "replay-conflict", compact);
-      assert.throws(() =>
-        replayCarrySetOnto({
-          repo,
-          worktree: repo,
-          sourceBase: bootstrap.base,
-          compactHead: compact,
-          onto: conflictingUpstream,
-        }),
-      );
+      assert.throws(() => replayOnto(conflictingUpstream));
       assert.equal(readCarryReplayPlan(repo)?.phase, "replay");
       assert.equal(readCarryReplayPlan(repo)?.status, "running");
       const gitDirectory = git(repo, ["rev-parse", "--absolute-git-dir"]);
