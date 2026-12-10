@@ -1,3 +1,4 @@
+import { OPEN_DOCKET_RPC_READ_SCOPES } from "@t3tools/contracts";
 import { THREAD_TAG_RPC_METHODS } from "@t3tools/contracts";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
@@ -46,6 +47,7 @@ import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
+  ...OPEN_DOCKET_RPC_READ_SCOPES,
   ...CLIENT_GUARDED_RPC_SCOPES,
   [WS_METHODS.threadReadLocal]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadConnect]: AuthOrchestrationReadScope,

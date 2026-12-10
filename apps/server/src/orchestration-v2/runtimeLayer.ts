@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as OpenDocketModelContext from "../openDocket/OpenDocketModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -218,6 +219,7 @@ const layerThreadRecoveryProvided = ThreadRecovery.layer.pipe(
 );
 
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(
       McpAppModelContext.layer,
@@ -252,6 +254,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(
       layerEventSink,

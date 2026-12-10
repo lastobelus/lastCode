@@ -14,6 +14,7 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type ClientGuardedRpcTag,
+  OPEN_DOCKET_RPC_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type ServerConfig,
@@ -61,6 +62,7 @@ export type EnvironmentRpcTag = keyof WsRpcProtocolClient & string;
 type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
+  | typeof OPEN_DOCKET_RPC_METHODS.subscribe
   | typeof WS_METHODS.threadReadConnect
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe

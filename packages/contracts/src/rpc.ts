@@ -1,3 +1,4 @@
+import { OPEN_DOCKET_RPCS } from "./lastcodeOpenDocket.ts";
 import {
   THREAD_TAG_RPC_METHODS,
   ThreadTagVocabularyInput,
@@ -3162,6 +3163,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  ...OPEN_DOCKET_RPCS,
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,

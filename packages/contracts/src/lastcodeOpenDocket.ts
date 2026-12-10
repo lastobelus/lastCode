@@ -1,0 +1,236 @@
+import { Rpc } from "effect/rpc";
+import * as Schema from "effect/Schema";
+import { ChatAttachmentId } from "./chatAttachment.ts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  EnvironmentAuthorizationError,
+} from "./auth.ts";
+import {
+  isNonBlank,
+  IsoDateTime,
+  MessageId,
+  PositiveInt,
+  RunId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
+
+export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxLength(16)).pipe(
+  Schema.brand("LastCodeOpenDocketAskId"),
+);
+export type LastCodeOpenDocketAskId = typeof LastCodeOpenDocketAskId.Type;
+
+export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(56),
+  Schema.makeFilter((value) =>
+    /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? "An ask title must be one line." : true,
+  ),
+);
+export const LastCodeOpenDocketDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const LastCodeOpenDocketNote = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
+
+export const LastCodeOpenDocketAgentState = Schema.Literals(["ready", "waiting"]);
+export const LastCodeOpenDocketState = Schema.Literals([
+  "draft",
+  "ready",
+  "waiting",
+  "resolved",
+  "done",
+  "dismissed",
+  "dropped",
+]);
+export type LastCodeOpenDocketState = typeof LastCodeOpenDocketState.Type;
+
+export const LastCodeOpenDocketAction = Schema.Literals(["done", "dismiss", "undo"]);
+export type LastCodeOpenDocketAction = typeof LastCodeOpenDocketAction.Type;
+export const LastCodeOpenDocketOutcome = Schema.Literals([
+  "answered",
+  "no-longer-needed",
+  "drop-draft",
+]);
+
+export const LastCodeOpenDocketChangeKind = Schema.Literals([
+  "opened",
+  "updated",
+  "ready",
+  "waiting",
+  "resolved",
+  "done",
+  "dismissed",
+  "undone",
+  "dropped",
+]);
+export type LastCodeOpenDocketChangeKind = typeof LastCodeOpenDocketChangeKind.Type;
+
+export const LastCodeOpenDocketSummary = Schema.Struct({
+  id: LastCodeOpenDocketAskId,
+  version: PositiveInt,
+  state: LastCodeOpenDocketState,
+  blocking: Schema.Boolean,
+  source: Schema.Literals(["agent", "detector"]),
+  title: LastCodeOpenDocketTitle,
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+});
+export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
+
+export const LastCodeOpenDocketListedAsk = Schema.Struct({
+  ...LastCodeOpenDocketSummary.fields,
+  notificationFailed: Schema.Boolean,
+});
+export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Type;
+
+export const LastCodeOpenDocketListing = Schema.Struct({
+  asks: Schema.Array(LastCodeOpenDocketListedAsk),
+  closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  historyRevision: Schema.String,
+  hasUndeliveredNotice: Schema.Boolean,
+});
+export type LastCodeOpenDocketListing = typeof LastCodeOpenDocketListing.Type;
+
+const NotificationStatus = Schema.Literals(["owed", "sent", "not-delivered"]);
+export type LastCodeOpenDocketNotification = typeof NotificationStatus.Type;
+
+export const LastCodeOpenDocketChange = Schema.Struct({
+  version: PositiveInt,
+  actor: Schema.Literals(["agent", "owner", "detector"]),
+  kind: LastCodeOpenDocketChangeKind,
+  previousState: Schema.NullOr(LastCodeOpenDocketState),
+  messageId: Schema.NullOr(MessageId),
+  note: Schema.NullOr(Schema.String),
+  createdAt: IsoDateTime,
+  notification: Schema.NullOr(NotificationStatus),
+});
+export type LastCodeOpenDocketChange = typeof LastCodeOpenDocketChange.Type;
+
+const OriginMessage = Schema.Struct({ id: MessageId, text: Schema.String, createdAt: IsoDateTime });
+const OriginTrigger = Schema.Struct({
+  ...OriginMessage.fields,
+  sender: Schema.Literals(["owner", "child-callback", "scheduled-task", "system"]),
+  senderTitle: Schema.NullOr(Schema.String),
+  attachments: Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
+  canJumpToMessage: Schema.Boolean,
+});
+export const LastCodeOpenDocketOrigin = Schema.Struct({
+  runId: RunId,
+  detail: Schema.String,
+  unblocks: Schema.NullOr(Schema.String),
+  trigger: Schema.NullOr(OriginTrigger),
+  response: Schema.NullOr(OriginMessage),
+  missingTrigger: Schema.Boolean,
+  missingResponse: Schema.Boolean,
+  changes: Schema.Array(LastCodeOpenDocketChange),
+});
+export type LastCodeOpenDocketOrigin = typeof LastCodeOpenDocketOrigin.Type;
+
+export const LastCodeOpenDocketThreadInput = Schema.Struct({ threadId: ThreadId });
+export const LastCodeOpenDocketOriginInput = Schema.Struct({ askId: LastCodeOpenDocketAskId });
+export const LastCodeOpenDocketActInput = Schema.Struct({
+  askId: LastCodeOpenDocketAskId,
+  action: LastCodeOpenDocketAction,
+  expectedVersion: PositiveInt,
+});
+export type LastCodeOpenDocketActInput = typeof LastCodeOpenDocketActInput.Type;
+export const LastCodeOpenDocketActResult = Schema.Struct({
+  ask: LastCodeOpenDocketSummary,
+  notification: Schema.NullOr(NotificationStatus),
+});
+export type LastCodeOpenDocketActResult = typeof LastCodeOpenDocketActResult.Type;
+
+export class LastCodeOpenDocketError extends Schema.TaggedError<LastCodeOpenDocketError>()(
+  "LastCodeOpenDocketError",
+  {
+    message: Schema.String,
+    current: Schema.optionalKey(LastCodeOpenDocketSummary),
+  },
+) {}
+
+export const LastCodeOpenDocketAgentInput = Schema.Struct({
+  action: Schema.Literals(["open", "update", "resolve"]),
+  askId: Schema.optionalKey(LastCodeOpenDocketAskId),
+  title: Schema.optionalKey(LastCodeOpenDocketTitle),
+  detail: Schema.optionalKey(LastCodeOpenDocketDetail),
+  unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
+    description: "What the owner's answer lets you do next, shown with the ask.",
+  }),
+  state: Schema.optionalKey(LastCodeOpenDocketAgentState).annotate({
+    description: "ready: the owner can act now. waiting: something must happen first.",
+  }),
+  blocking: Schema.optionalKey(Schema.Boolean).annotate({
+    description: "True if your work stops until the owner acts. Done on it messages you.",
+  }),
+  asStated: Schema.optionalKey(
+    Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
+  ).annotate({
+    description:
+      "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
+  }),
+  note: Schema.optionalKey(LastCodeOpenDocketNote).annotate({
+    description: "Why the ask changed, shown in its history.",
+  }),
+  outcome: Schema.optionalKey(LastCodeOpenDocketOutcome),
+});
+export type LastCodeOpenDocketAgentInput = typeof LastCodeOpenDocketAgentInput.Type;
+
+export const LastCodeOpenDocketAgentResult = Schema.Struct({
+  asks: Schema.Array(
+    Schema.Struct({
+      id: LastCodeOpenDocketAskId,
+      state: LastCodeOpenDocketState,
+      title: LastCodeOpenDocketTitle,
+    }),
+  ),
+});
+export type LastCodeOpenDocketAgentResult = typeof LastCodeOpenDocketAgentResult.Type;
+
+export const OPEN_DOCKET_RPC_METHODS = {
+  subscribe: "openDocket.subscribe",
+  history: "openDocket.history",
+  origin: "openDocket.origin",
+  act: "openDocket.act",
+} as const;
+
+const OpenDocketRpcError = Schema.Union([LastCodeOpenDocketError, EnvironmentAuthorizationError]);
+
+export const OPEN_DOCKET_RPCS = [
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.subscribe, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: LastCodeOpenDocketListing,
+    error: OpenDocketRpcError,
+    stream: true,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.history, {
+    payload: LastCodeOpenDocketThreadInput,
+    success: Schema.Array(LastCodeOpenDocketListedAsk),
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.origin, {
+    payload: LastCodeOpenDocketOriginInput,
+    success: LastCodeOpenDocketOrigin,
+    error: OpenDocketRpcError,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.act, {
+    payload: LastCodeOpenDocketActInput,
+    success: LastCodeOpenDocketActResult,
+    error: OpenDocketRpcError,
+  }),
+] as const;
+
+export const OPEN_DOCKET_RPC_READ_SCOPES = {
+  [OPEN_DOCKET_RPC_METHODS.subscribe]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.history]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.origin]: AuthOrchestrationReadScope,
+} as const;
+
+export const OPEN_DOCKET_RPC_WRITE_SCOPES = {
+  [OPEN_DOCKET_RPC_METHODS.act]: AuthOrchestrationOperateScope,
+} as const;
+
+export const OPEN_DOCKET_RPC_AGGREGATES = {
+  [OPEN_DOCKET_RPC_METHODS.subscribe]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.history]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.origin]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.act]: "orchestration",
+} as const;

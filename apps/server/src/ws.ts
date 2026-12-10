@@ -1,3 +1,4 @@
+import * as OpenDocketRpc from "./openDocket/OpenDocketRpc.ts";
 import {
   captureLinkedArchivePreview,
   localArchivePreview,
@@ -3459,6 +3460,7 @@ const layerCoreWsRpc = (
       );
 
       const handlers = CoreServerWsRpcGroup.of({
+        ...OpenDocketRpc.handlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),

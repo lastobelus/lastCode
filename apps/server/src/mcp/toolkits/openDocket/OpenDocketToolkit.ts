@@ -1,0 +1,43 @@
+import {
+  LastCodeOpenDocketAgentInput,
+  LastCodeOpenDocketAgentResult,
+  LastCodeOpenDocketError,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as OpenDocket from "../../../openDocket/OpenDocket.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+
+const Ask = Tool.make("t3_ask", {
+  description:
+    "An ask is a decision or action the owner owes you. Open one for each your report names, before sending it; a quick question for their next reply can stay in chat. Update an ask when it changes or becomes actionable, and give a draft a state to keep it. Resolve an ask when it is answered or no longer needed, or drop a draft you do not want.",
+  parameters: LastCodeOpenDocketAgentInput,
+  success: LastCodeOpenDocketAgentResult,
+  failure: Schema.Union([LastCodeOpenDocketError, OrchestratorMcpFailure]),
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagement.ThreadManagementService,
+  ],
+})
+  .annotate(Tool.Title, "Record or change an open ask")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const toolkit = Toolkit.make(Ask);
+
+export const layer = McpToolAccess.toLayer(toolkit, {
+  t3_ask: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const invocation = yield* McpInvocationContext.requireThreadScope(scope, "t3_ask");
+      const docket = yield* OpenDocket.requireOpenDocket;
+      return yield* docket[input.action](invocation.thread, input);
+    }),
+  ),
+});

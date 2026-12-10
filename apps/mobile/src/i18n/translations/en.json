@@ -3807,6 +3807,32 @@
   "c2c58c0234355f79": "Subagent",
   "19706e06b349f9c3": "Earlier steps are not shown.",
   "31534e5a9b2104e4": "No transcript yet.",
+  "82e51b23022c7c0d": "Owner",
+  "e9b9744cb4396133": "Child thread",
+  "0462710704f77d56": "System",
+  "1005e2b11261fb18": "First detected",
+  "5d91deb6e6c5cb88": "Ready",
+  "58d2f89f470f1f63": "Dismissed",
+  "2263d9174fc07d1d": "Resolved",
+  "15a77cf7f2e0dd2b": "Dropped",
+  "38ea85f86126ee6a": "Could not load the exchange.",
+  "08156de8d935dfb6": "Loading exchange…",
+  "cb923db587a27ee4": "What started it",
+  "1cb81d6de7a0db37": "The triggering message is unavailable.",
+  "c47a4ff80b41d91f": "Agent response",
+  "89c28c4846982735": "The agent response is unavailable.",
+  "227db8ea42933d8b": "The agent is still working on this response.",
+  "862ade9bfd7c7c6e": "What it unblocks",
+  "04dfdfd962212976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " open ask"],
+        "other": [["count"], " open asks"]
+      }
+    ]
+  ],
   "13ab80ef96f9c2ad": [["statusLabel"], " · Runs on its own"],
   "5de8bd442d1af980": "Work",
   "43d4ed1d0f0b2b36": "Open parent",

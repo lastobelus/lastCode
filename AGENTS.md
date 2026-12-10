@@ -52,6 +52,8 @@ A status answer, including one given mid-task, ends with what happens next:
 what you are doing about each open item, and what, if anything, you need from
 me. If the next step is within what I already asked for, do it rather than
 offering it. Do not add offers for work beyond the request.
+Record each thing you need from me as an ask with `t3_ask`, and leave out one
+the open-asks block already lists unless it has changed or become actionable.
 
 ## Terminology
 

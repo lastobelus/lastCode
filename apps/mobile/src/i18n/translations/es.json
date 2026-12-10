@@ -14587,5 +14587,31 @@
   "1ab119761e56e578": "Define las apariencias clara y oscura",
   "24acaf6376f08666": ["Tema ", ["theme"]],
   "fc81bc22e1922b68": ["Apariencia ", ["mode"]],
+  "82e51b23022c7c0d": "Propietario",
+  "e9b9744cb4396133": "Hilo secundario",
+  "0462710704f77d56": "Sistema",
+  "1005e2b11261fb18": "Detectada por primera vez",
+  "5d91deb6e6c5cb88": "Lista",
+  "58d2f89f470f1f63": "Descartada",
+  "2263d9174fc07d1d": "Resuelta",
+  "15a77cf7f2e0dd2b": "Borrador descartado",
+  "38ea85f86126ee6a": "No se pudo cargar el intercambio.",
+  "08156de8d935dfb6": "Cargando intercambio…",
+  "cb923db587a27ee4": "Qué la inició",
+  "1cb81d6de7a0db37": "El mensaje que inició la solicitud no está disponible.",
+  "c47a4ff80b41d91f": "Respuesta del agente",
+  "89c28c4846982735": "La respuesta del agente no está disponible.",
+  "227db8ea42933d8b": "El agente aún está preparando esta respuesta.",
+  "862ade9bfd7c7c6e": "Qué desbloquea",
+  "04dfdfd962212976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " solicitud abierta"],
+        "other": [["count"], " solicitudes abiertas"]
+      }
+    ]
+  ],
   "8d545d54c0a9e950": "Oculta los comandos, ediciones y búsquedas que ejecutan los agentes. Ocultar las correctas mantiene los fallos. Zen solo muestra las respuestas finales. Las aprobaciones, preguntas y errores siempre se muestran."
 }

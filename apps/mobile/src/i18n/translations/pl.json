@@ -15657,5 +15657,33 @@
   "1ab119761e56e578": "Ustawia zarówno jasny, jak i ciemny wygląd",
   "24acaf6376f08666": ["Motyw ", ["theme"]],
   "fc81bc22e1922b68": ["Wygląd ", ["mode"]],
+  "82e51b23022c7c0d": "Właściciel",
+  "e9b9744cb4396133": "Wątek podrzędny",
+  "0462710704f77d56": "System",
+  "1005e2b11261fb18": "Wykryto po raz pierwszy",
+  "5d91deb6e6c5cb88": "Gotowe do działania",
+  "58d2f89f470f1f63": "Odrzucono",
+  "2263d9174fc07d1d": "Rozwiązano",
+  "15a77cf7f2e0dd2b": "Porzucono szkic",
+  "38ea85f86126ee6a": "Nie udało się wczytać rozmowy.",
+  "08156de8d935dfb6": "Wczytywanie rozmowy…",
+  "cb923db587a27ee4": "Co zapoczątkowało prośbę",
+  "1cb81d6de7a0db37": "Wiadomość, która rozpoczęła prośbę, jest niedostępna.",
+  "c47a4ff80b41d91f": "Odpowiedź agenta",
+  "89c28c4846982735": "Odpowiedź agenta jest niedostępna.",
+  "227db8ea42933d8b": "Agent nadal przygotowuje odpowiedź.",
+  "862ade9bfd7c7c6e": "Co to odblokowuje",
+  "04dfdfd962212976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " otwarta prośba"],
+        "few": [["count"], " otwarte prośby"],
+        "many": [["count"], " otwartych próśb"],
+        "other": [["count"], " otwartej prośby"]
+      }
+    ]
+  ],
   "8d545d54c0a9e950": "Ukrywa polecenia, edycje i wyszukiwania uruchamiane przez agentów. Ukryj udane zachowuje niepowodzenia. Zen pokazuje tylko końcowe odpowiedzi. Zatwierdzenia, pytania i błędy są zawsze widoczne."
 }

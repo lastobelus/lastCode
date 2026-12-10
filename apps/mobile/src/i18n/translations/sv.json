@@ -14429,5 +14429,31 @@
   "1ab119761e56e578": "Anger både ljust och mörkt utseende",
   "24acaf6376f08666": ["Temat ", ["theme"]],
   "fc81bc22e1922b68": ["Utseende ", ["mode"]],
+  "82e51b23022c7c0d": "Ägare",
+  "e9b9744cb4396133": "Undertråd",
+  "0462710704f77d56": "System",
+  "1005e2b11261fb18": "Upptäckt för första gången",
+  "5d91deb6e6c5cb88": "Redo",
+  "58d2f89f470f1f63": "Avfärdad",
+  "2263d9174fc07d1d": "Löst",
+  "15a77cf7f2e0dd2b": "Utkast kasserat",
+  "38ea85f86126ee6a": "Det gick inte att läsa in utbytet.",
+  "08156de8d935dfb6": "Läser in utbytet…",
+  "cb923db587a27ee4": "Vad som startade förfrågan",
+  "1cb81d6de7a0db37": "Meddelandet som startade förfrågan är inte tillgängligt.",
+  "c47a4ff80b41d91f": "Agentens svar",
+  "89c28c4846982735": "Agentens svar är inte tillgängligt.",
+  "227db8ea42933d8b": "Agenten arbetar fortfarande med svaret.",
+  "862ade9bfd7c7c6e": "Vad det gör möjligt",
+  "04dfdfd962212976": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " öppen förfrågan"],
+        "other": [["count"], " öppna förfrågningar"]
+      }
+    ]
+  ],
   "8d545d54c0a9e950": "Dölj kommandon, redigeringar och sökningar som agenter kör. Dölj lyckade behåller misslyckanden. Zen visar bara slutliga svar. Godkännanden, frågor och fel visas alltid."
 }
