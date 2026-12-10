@@ -1,0 +1,129 @@
+import type { MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { forkParked } from "../serverActivation.ts";
+import * as OpenDocket from "./OpenDocket.ts";
+import { closingItems, normalizeClosingItem } from "./OpenDocketReportText.ts";
+
+interface Report {
+  readonly runId: RunId;
+  readonly ordinal: number;
+  readonly messageId: MessageId | null;
+  readonly text: string | null;
+  readonly finishedAt: string | null;
+}
+
+export const make = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const docket = yield* OpenDocket.OpenDocket;
+
+  const previousReports = (threadId: ThreadId, ordinal: number, limit: number) =>
+    sql<Report>`
+    SELECT run.run_id AS "runId", run.ordinal, message.message_id AS "messageId",
+      json_extract(message.payload_json, '$.text') AS text, message.updated_at AS "finishedAt"
+    FROM (
+      SELECT run_id, ordinal FROM orchestration_v2_projection_runs
+      WHERE thread_id = ${threadId} AND ordinal <= ${ordinal} AND status = 'completed'
+      ORDER BY ordinal DESC LIMIT ${limit}
+    ) run
+    LEFT JOIN orchestration_v2_projection_messages message ON message.message_id = (
+      SELECT message_id FROM orchestration_v2_projection_messages
+      WHERE run_id = run.run_id AND role = 'assistant' AND streaming = 0
+      ORDER BY created_at DESC, message_id DESC LIMIT 1
+    )
+    ORDER BY run.ordinal DESC
+  `.pipe(NodeSqliteClient.readOnly);
+
+  const ownerSpokeBetween = (threadId: ThreadId, earlier: Report, later: Report) =>
+    sql<{ spoke: number }>`
+    SELECT EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_messages
+      WHERE thread_id = ${threadId} AND role = 'user'
+        AND (created_at, message_id) > (${earlier.finishedAt}, ${earlier.messageId})
+        AND (created_at, message_id) < (${later.finishedAt}, ${later.messageId})
+        AND json_extract(payload_json, '$.createdBy') = 'user'
+        AND json_extract(payload_json, '$.creationSource') IN ('web', 'mobile')
+        AND json_extract(payload_json, '$.senderThreadId') IS NULL
+        AND json_extract(payload_json, '$.linkedSender') IS NULL
+        AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
+    ) AS spoke
+  `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.spoke === 1),
+    );
+
+  const items = (report: Report) =>
+    new Map(closingItems(report.text ?? "").map((item) => [normalizeClosingItem(item), item]));
+
+  return Effect.fn("OpenDocketDetector.onCompletedRun")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    ordinal: number,
+  ) {
+    const [current, previous] = yield* previousReports(threadId, ordinal, 2);
+    if (current?.runId !== runId || current.messageId === null || previous?.messageId == null)
+      return;
+    const previousItems = items(previous);
+    const matches = Array.from(items(current)).filter(
+      ([key]) => key !== "" && previousItems.has(key),
+    );
+    if (matches.length === 0 || (yield* ownerSpokeBetween(threadId, previous, current))) return;
+    const keys = yield* docket.newDraftItems(
+      threadId,
+      matches.map(([key]) => key),
+    );
+    const repeated = matches.filter(([key]) => keys.has(key));
+    if (repeated.length === 0) return;
+
+    const origins = new Map(repeated.map(([key]) => [key, previous]));
+    let stillRepeating = new Set(origins.keys());
+    let later = previous;
+    while (stillRepeating.size > 0) {
+      const [earlier] = yield* previousReports(threadId, later.ordinal - 1, 1);
+      if (earlier?.messageId == null) break;
+      const earlierItems = items(earlier);
+      stillRepeating = new Set([...stillRepeating].filter((key) => earlierItems.has(key)));
+      if (stillRepeating.size === 0 || (yield* ownerSpokeBetween(threadId, earlier, later))) break;
+      for (const key of stillRepeating) origins.set(key, earlier);
+      later = earlier;
+    }
+
+    for (const [key, item] of repeated) {
+      const origin = origins.get(key);
+      if (origin?.messageId == null) continue;
+      yield* docket.draft({ threadId, runId: origin.runId, messageId: origin.messageId, item });
+    }
+  });
+});
+
+export const layer = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const detect = yield* make;
+    let cursor = yield* sink.latestSequence();
+    yield* forkParked(
+      Effect.suspend(() =>
+        sink.stream({ afterSequence: cursor, eventType: "run.updated" }).pipe(
+          Stream.runForEach(({ event, sequence }) =>
+            Effect.gen(function* () {
+              if (event.type === "run.updated" && event.payload.status === "completed") {
+                yield* detect(event.threadId, event.payload.id, event.payload.ordinal);
+              }
+              cursor = sequence;
+            }),
+          ),
+        ),
+      ).pipe(
+        Effect.tapError((cause) =>
+          Effect.logWarning("Open ask repeat detection failed.", { cause }),
+        ),
+        Effect.retry({ schedule: Schedule.spaced("5 seconds") }),
+      ),
+    );
+  }),
+);
