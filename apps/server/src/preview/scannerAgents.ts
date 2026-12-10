@@ -84,44 +84,59 @@ const windowsAgentListeners = (
     ]),
   );
 
-export const makeAgentOwners = ({
-  processRunner,
-  fileSystem,
-  hostPlatform,
-  processLauncher,
-  agentThreadsRef,
-  activity,
-}: ScannerResources) => {
-  const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
-    pids: ReadonlyArray<number>,
-  ) {
-    const cached = yield* Ref.get(agentThreadsRef);
-    const unread = pids.filter((pid) => !cached.has(pid));
-    const launcherPid = unread.length === 0 ? undefined : yield* processLauncher.currentPid;
-    const readProcListener = Effect.fnUntraced(function* (pid: number) {
-      const threadId = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
-        Effect.map(parseProcEnvironThread),
-        Effect.orElseSucceed(() => null),
-      );
-      if (threadId === null) return [pid, null] as const;
-      const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
-        Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
-        Effect.orElseSucceed(() => false),
-      );
-      if (isDevTools) return [pid, null] as const;
-      const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(
-        Effect.map(parseProcStatParent),
-        Effect.orElseSucceed(() => null),
-      );
-      return [
-        pid,
-        { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
-      ] as const;
-    });
-    const readWindowsListeners = WindowsProcessEnvironment.queryWindowsProcessEnvironments(
+const readProcListener = Effect.fnUntraced(function* (
+  fileSystem: ScannerResources["fileSystem"],
+  pid: number,
+  launcherPid: number | undefined,
+) {
+  const threadId = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+    Effect.map(parseProcEnvironThread),
+    Effect.orElseSucceed(() => null),
+  );
+  if (threadId === null) return [pid, null] as const;
+  const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
+    Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
+    Effect.orElseSucceed(() => false),
+  );
+  if (isDevTools) return [pid, null] as const;
+  const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(
+    Effect.map(parseProcStatParent),
+    Effect.orElseSucceed(() => null),
+  );
+  return [
+    pid,
+    { threadId, isAgentCli: isServerSpawnedChild(parent, process.pid, launcherPid) },
+  ] as const;
+});
+
+const readAgentListeners = Effect.fnUntraced(function* (
+  {
+    processRunner,
+    fileSystem,
+    hostPlatform,
+    processLauncher,
+    activity,
+  }: Pick<
+    ScannerResources,
+    "processRunner" | "fileSystem" | "hostPlatform" | "processLauncher" | "activity"
+  >,
+  pids: ReadonlyArray<number>,
+) {
+  const launcherPid = pids.length === 0 ? undefined : yield* processLauncher.currentPid;
+  const environment = yield* HostProcess.Environment;
+  if (pids.length === 0) return new Map<number, AgentListener | null>();
+  if (hostPlatform === "linux") {
+    return new Map(
+      yield* Effect.forEach(pids, (pid) => readProcListener(fileSystem, pid, launcherPid), {
+        concurrency: 16,
+      }),
+    );
+  }
+  if (hostPlatform === "win32") {
+    return yield* WindowsProcessEnvironment.queryWindowsProcessEnvironments(
       processRunner,
-      yield* HostProcess.Environment,
-      unread,
+      environment,
+      pids,
       AGENT_THREAD_ENV,
     ).pipe(
       Effect.map((processes) =>
@@ -134,45 +149,52 @@ export const makeAgentOwners = ({
         return new Map<number, AgentListener | null>();
       }),
     );
-    const read: ReadonlyMap<number, AgentListener | null> =
-      unread.length === 0
-        ? new Map()
-        : hostPlatform === "linux"
-          ? new Map(yield* Effect.forEach(unread, readProcListener, { concurrency: 16 }))
-          : hostPlatform === "win32"
-            ? yield* readWindowsListeners
-            : yield* processRunner
-                .run({
-                  command: "ps",
-                  args: ["-E", "-ww", "-o", "pid=,ppid=,command=", "-p", unread.join(",")],
-                  timeout: Duration.millis(PS_TIMEOUT_MS),
-                  maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-                })
-                .pipe(
-                  Effect.map((result) =>
-                    parsePsEnvironmentThreads(result.stdout, process.pid, launcherPid),
-                  ),
-                  Effect.orElseSucceed(() => {
-                    activity.agentScanPending = true;
-                    return new Map();
-                  }),
-                );
-    const next = new Map<number, AgentListener | null>();
-    for (const pid of pids) {
-      const listener = cached.has(pid) ? cached.get(pid) : read.get(pid);
-      if (listener !== undefined) next.set(pid, listener);
-    }
-    yield* Ref.set(agentThreadsRef, next);
-    return next;
-  });
+  }
+  return yield* processRunner
+    .run({
+      command: "ps",
+      args: ["-E", "-ww", "-o", "pid=,ppid=,command=", "-p", pids.join(",")],
+      timeout: Duration.millis(PS_TIMEOUT_MS),
+      maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+    })
+    .pipe(
+      Effect.map((result) => parsePsEnvironmentThreads(result.stdout, process.pid, launcherPid)),
+      Effect.orElseSucceed(() => {
+        activity.agentScanPending = true;
+        return new Map<number, AgentListener | null>();
+      }),
+    );
+});
 
-  const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners")(function* (
+const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
+  resources: ScannerResources,
+  pids: ReadonlyArray<number>,
+) {
+  const { agentThreadsRef } = resources;
+  const cached = yield* Ref.get(agentThreadsRef);
+  const unread = pids.filter((pid) => !cached.has(pid));
+  const read = yield* readAgentListeners(resources, unread);
+  const next = new Map<number, AgentListener | null>();
+  for (const pid of pids) {
+    const listener = cached.has(pid) ? cached.get(pid) : read.get(pid);
+    if (listener !== undefined) next.set(pid, listener);
+  }
+  yield* Ref.set(agentThreadsRef, next);
+  return next;
+});
+
+export const makeAgentOwners = (resources: ScannerResources) => {
+  const { activity } = resources;
+  return Effect.fn("PortDiscovery.withAgentOwners")(function* (
     terminalOwners: ReadonlyMap<number, ServerOwner>,
     pids: ReadonlyArray<number>,
   ) {
     // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
     activity.agentScanPending = false;
-    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
+    const threads = yield* readAgentThreads(
+      resources,
+      pids.filter((pid) => !terminalOwners.has(pid)),
+    );
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -181,6 +203,4 @@ export const makeAgentOwners = ({
     }
     return owners;
   });
-
-  return withAgentOwners;
 };
