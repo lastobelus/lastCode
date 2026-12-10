@@ -1,3 +1,5 @@
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
 export function undoRowVisible(revision: number, before: number) {
   return revision === before || revision === before + 1;
 }
@@ -6,8 +8,7 @@ export function isOpenAskEscapeTarget(panel: HTMLElement, target: EventTarget | 
   const doc = panel.ownerDocument;
   if (target === doc.body)
     return doc !== document || panel.closest("[data-side-chat-pane]") === null;
-  const Element = doc.defaultView?.Element;
-  if (Element === undefined || !(target instanceof Element)) return false;
+  if (!isElementOfAnyWindow(target)) return false;
   const chat = panel.closest("[data-chat-column]");
   return (
     panel.closest('[data-chat-composer-stack="true"]')?.contains(target) === true ||
