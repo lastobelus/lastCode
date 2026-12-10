@@ -39,12 +39,21 @@ export function commitTree(repo: string, tree: string, parent: string, message: 
   return git(repo, ["commit-tree", tree, "-p", parent, "-F", "-"], message);
 }
 
-export function initRepo(): { readonly repo: string; readonly cleanup: () => void } {
+function initRepo(): { readonly repo: string; readonly cleanup: () => void } {
   const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-carry-replay-test-"));
   git(repo, ["init", "--quiet", "--initial-branch=main"]);
   git(repo, ["config", "user.name", "Carry replay test"]);
   git(repo, ["config", "user.email", "carry-replay-test@localhost"]);
   return { repo, cleanup: () => NodeFS.rmSync(repo, { recursive: true, force: true }) };
+}
+
+export function withRepo(run: (repo: string) => void): void {
+  const { repo, cleanup } = initRepo();
+  try {
+    run(repo);
+  } finally {
+    cleanup();
+  }
 }
 
 export function checkout(repo: string, branch: string, commit: string): void {

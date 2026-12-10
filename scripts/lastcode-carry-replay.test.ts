@@ -23,7 +23,7 @@ import {
   compileHistoricalPartition,
   git,
   gitWrapper,
-  initRepo,
+  withRepo,
   readText,
   makePartitionedSquash,
   prepareBootstrap,
@@ -301,9 +301,8 @@ function assertDossierPreservesRebaseState(gitDirectory: string, input: ReplayCa
 }
 
 describe("carry conflict dossier", () => {
-  it("preserves the replay error when dossier git ignores SIGTERM", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("preserves the replay error when dossier git ignores SIGTERM", () =>
+    withRepo((repo) => {
       const { input } = prepareCrossBaseConflicts(repo);
       const result = gitWrapper(
         repo,
@@ -326,16 +325,12 @@ assert.throws(() => replayCarrySetOnto(${JSON.stringify(input)}), /could not app
         git(repo, ["rev-parse", "REBASE_HEAD"]),
         readCarryGroupChain(repo, input.compactHead, input.sourceBase)[0]!.commit,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
   it.each([false, true])(
     "keeps stopped details when forecast fails=%s and ignores merge helpers",
-    (failForecast) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (failForecast) =>
+      withRepo((repo) => {
         const { input } = prepareCrossBaseConflicts(repo);
         assert.throws(() => replayCarrySetOnto(input));
         const marker = NodePath.join(repo, ".git", "external-merge-ran");
@@ -376,15 +371,11 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
           NodeFS.readFileSync(summaryPath, "utf8"),
           new RegExp(`REBASE_HEAD: ${dossier.stopped.commit}`, "u"),
         );
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
-  it.each([false, true])("attributes deletion partitions using explicit paths=%s", (explicit) => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it.each([false, true])("attributes deletion partitions using explicit paths=%s", (explicit) =>
+    withRepo((repo) => {
       const fixture = prepareCrossBaseConflicts(repo);
       const { input } = fixture;
       assert.throws(() => replayCarrySetOnto(input));
@@ -432,14 +423,11 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
           .ownership.candidates.map(({ sourceCommit }) => sourceCommit),
         [fixture.first],
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }),
+  );
 
-  it("bounds the summary and stores upstream commits once", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("bounds the summary and stores upstream commits once", () =>
+    withRepo((repo) => {
       const { input: replay } = prepareCrossBaseConflicts(repo);
       checkout(repo, "more-upstream", replay.onto);
       for (let index = 0; index < 8; index += 1) {
@@ -474,14 +462,10 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
       assert.match(summary, /4 more upstream commits in JSON/u);
       assert.match(summary, /\[truncated\]/u);
       assert.ok(Buffer.byteLength(summary) <= 64 * 1024);
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("labels rename stages as conflicts rather than add/add", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("labels rename stages as conflicts rather than add/add", () =>
+    withRepo((repo) => {
       write(repo, "old.txt", "rename this content\n");
       const base = commit(repo, "old upstream");
       git(repo, ["mv", "old.txt", "carried.txt"]);
@@ -507,14 +491,10 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
       const dossier = dossierJson(summaryPath);
       assert.equal(dossier.stopped.files.length, 3);
       assert.ok(dossier.stopped.files.every(({ kind }) => kind === "conflict"));
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("keeps file-level owners when overlap ranking cannot read a source parent", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("keeps file-level owners when overlap ranking cannot read a source parent", () =>
+    withRepo((repo) => {
       const { input } = prepareCrossBaseConflicts(repo);
       assert.throws(() => replayCarrySetOnto(input));
       const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase).map(
@@ -553,16 +533,12 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
         NodeFS.readFileSync(NodePath.join(git(repo, ["rev-parse", "--absolute-git-dir"]), "index")),
         indexBefore,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
   it.each([false, true])(
     "retains cross-base recovery with dossier write failure=%s",
-    (failDossier) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (failDossier) =>
+      withRepo((repo) => {
         const fixture = prepareCrossBaseConflicts(repo);
         const { input } = fixture;
         const gitDirectory = git(repo, ["rev-parse", "--absolute-git-dir"]);
@@ -619,19 +595,15 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
           "later.txt",
           "shared.txt",
         ]);
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 });
 
 describe("carry replay core", () => {
   it.each([false, true])(
     "consolidates an existing path from retained sources (unpromoted checkpoint=%s)",
-    (unpromoted) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (unpromoted) =>
+      withRepo((repo) => {
         const fixture = prepareRepartitionCheckpoint(repo, unpromoted);
         const { path, intended, compact, checkpointBase, checkpoint, checkpointText } = fixture;
 
@@ -673,15 +645,11 @@ describe("carry replay core", () => {
           { head: result.head, declaration: head },
           unpromoted,
         );
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
-  it("compiles large provenance without passing commit messages as process arguments", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("compiles large provenance without passing commit messages as process arguments", () =>
+    withRepo((repo) => {
       write(repo, "upstream.txt", "upstream\n");
       const base = commit(repo, "upstream");
       write(repo, "feature.txt", "carried behavior\n");
@@ -713,16 +681,12 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         ][0],
         observation,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
   it.each([false, true])(
     "preserves later-group deletion with another source delta=%s",
-    (anotherDelta) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (anotherDelta) =>
+      withRepo((repo) => {
         write(repo, "build.txt", "build\n");
         const base = commit(repo, "upstream");
         write(repo, "action-evidence.txt", "obsolete action evidence\n");
@@ -760,17 +724,13 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         assert.equal(deletion?.group, "resumable-actions");
         assert.match(deletion?.metadata["Carry-Supersedes"][0] ?? "", /action-evidence\.txt/u);
         assert.equal(treeOf(repo, sourceHead), treeOf(repo, squash));
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
   it.each([false, true])(
     "retains later modification conflicts with carried introduction=%s",
-    (carriedIntroduction) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (carriedIntroduction) =>
+      withRepo((repo) => {
         write(repo, carriedIntroduction ? "upstream.txt" : "shared.txt", "upstream\n");
         const base = commit(repo, "upstream");
         write(repo, "shared.txt", "action behavior\n");
@@ -803,15 +763,11 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         );
         assert.equal(readCarryReplayPlan(repo)?.status, "running");
         assert.equal(readCarryReplayPlan(repo)?.expectedSourceTree, treeOf(repo, squash));
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
-  it("retains all groups when conflict recovery empties a contribution", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("retains all groups when conflict recovery empties a contribution", () =>
+    withRepo((repo) => {
       write(repo, "x.txt", "upstream\n");
       write(repo, "unchanged.txt", "preserve upstream\n");
       const base = commit(repo, "upstream");
@@ -857,14 +813,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         modification,
       );
       assert.equal(readCarryReplayPlan(repo)?.status, "complete");
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("compacts a frozen bootstrap partition plus a newer multi-group squash", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("compacts a frozen bootstrap partition plus a newer multi-group squash", () =>
+    withRepo((repo) => {
       const bootstrap = prepareBootstrap(repo);
       const pr = makePartitionedSquash(repo, bootstrap.historicalSource, () => {
         write(repo, "post-bootstrap.txt", "included after the frozen bootstrap source\n");
@@ -921,16 +873,12 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       assert.equal(plan.status, "complete");
       assert.equal(plan.resultHead, result.head);
       assert.equal(completeCarryReplay(repo).head, result.head);
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
   it.each([true, false])(
     "reselects only explicitly partitioned committed carry repairs (partitioned=%s)",
-    (partitioned) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (partitioned) =>
+      withRepo((repo) => {
         const { bootstrap, head: initialHead } = prepareCompiledBootstrap(repo, "selected-repair");
         write(repo, "committed-repair.txt", "preserve the operator's repair\n");
         const repaired = commit(
@@ -967,15 +915,11 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         assert.equal(readCarryReplayPlan(repo)?.resultHead, refreshed.head);
         assert.equal(completeCarryReplay(repo).head, refreshed.head);
         assert.equal(git(repo, ["show", `${initialHead}:new-name.txt`]), "rename me");
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
-  it("retains nested provenance when recompiling a prepared compact bootstrap", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("retains nested provenance when recompiling a prepared compact bootstrap", () =>
+    withRepo((repo) => {
       const { bootstrap, head: initialHead } = prepareCompiledBootstrap(repo, "initial-compile");
       const initialActions = readCarryGroupChain(repo, initialHead, bootstrap.base).find(
         ({ group }) => group === "resumable-actions",
@@ -1016,14 +960,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         readText(repo, "second-generation.txt"),
         "compiled bootstrap remains attributable\n",
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("keeps globally enabled rerere out of carry replay while retaining explicit conflict recovery", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("keeps globally enabled rerere out of carry replay while retaining explicit conflict recovery", () =>
+    withRepo((repo) => {
       git(repo, ["config", "rerere.enabled", "true"]);
       git(repo, ["config", "rerere.autoupdate", "true"]);
       const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile");
@@ -1084,14 +1024,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         firstActionContribution(recoveredGroups).metadata["Carry-Observation"][0] ?? "",
         /resolved action state/u,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("verifies an A-based squash before folding it into an unpromoted B compact chain", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("verifies an A-based squash before folding it into an unpromoted B compact chain", () =>
+    withRepo((repo) => {
       const { bootstrap, head: compactA } = prepareCompiledBootstrap(repo, "compile-a");
 
       checkout(repo, "upstream-b", bootstrap.base);
@@ -1130,14 +1066,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         2,
       );
       assert.equal(groups.find(({ group }) => group === "legacy-sidebar")?.contributions.length, 2);
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("accepts an exact carry squash after its base advances", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("accepts an exact carry squash after its base advances", () =>
+    withRepo((repo) => {
       const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile-a");
 
       checkout(repo, "reviewed-source", compact);
@@ -1198,14 +1130,10 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         () => expandCarrySource({ ...input, source: changedSquash }),
         /does not equal squash tree/u,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
-  it("rejects a partition whose recorded base is not the squash parent", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("rejects a partition whose recorded base is not the squash parent", () =>
+    withRepo((repo) => {
       const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile-a");
       const alternateBase = commitTree(
         repo,
@@ -1232,16 +1160,12 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           }),
         /does not equal squash parent/u,
       );
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 
   it.each(["upstream-bugfixes", "incubator"] as const)(
     "checks carry retirement ownership for %s",
-    (group) => {
-      const { repo, cleanup } = initRepo();
-      try {
+    (group) =>
+      withRepo((repo) => {
         write(repo, "adopted.txt", "upstream already includes the fix\n");
         const base = commit(repo, "upstream");
         const adopted = commitTree(
@@ -1288,15 +1212,11 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           ),
           [retained],
         );
-      } finally {
-        cleanup();
-      }
-    },
+      }),
   );
 
-  it("historical rollback starts from the latest compact result and appends the current tail", () => {
-    const { repo, cleanup } = initRepo();
-    try {
+  it("historical rollback starts from the latest compact result and appends the current tail", () =>
+    withRepo((repo) => {
       const { bootstrap, head: compactA } = prepareCompiledBootstrap(repo, "compile-a");
       checkout(repo, "upstream-b", bootstrap.base);
       write(repo, "resolved-on-b.txt", "semantic repair B\n");
@@ -1332,8 +1252,5 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       assert.equal(readText(repo, "after-compact.txt"), "new PR while compact B is unpromoted\n");
       assert.equal(readText(repo, "upstream-c.txt"), "from C\n");
       assert.equal(readCarryReplayPlan(repo)?.source, currentSource);
-    } finally {
-      cleanup();
-    }
-  });
+    }));
 });
