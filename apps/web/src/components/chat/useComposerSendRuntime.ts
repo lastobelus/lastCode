@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
-import { composerTargetKey, useComposerDraftStore } from "../../composerDraftStore";
+import { useComposerDraftStore } from "../../composerDraftStore";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
@@ -54,13 +54,9 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
     respondingRequestIdsRef.current = respondingRequestIds;
   }, [pendingApprovals, respondingRequestIds]);
   const isCurrentRouteThread = () => currentRouteThreadKeyRef.current === routeThreadKey;
-  const isCurrentDraftTarget = () =>
-    isCurrentRouteThread() &&
-    composerTargetKey(input.queuedRunEdit.readDraftTarget()) ===
-      composerTargetKey(composerDraftTarget);
   const readDraft = () => useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
   const clearVisiblePrompt = () => {
-    if (!isCurrentDraftTarget()) return;
+    if (!isCurrentRouteThread()) return;
     promptRef.current = "";
     composerRef.current?.resetCursorState();
   };
@@ -84,7 +80,6 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
     pendingApprovalsRef,
     respondingRequestIdsRef,
     isCurrentRouteThread,
-    isCurrentDraftTarget,
     readDraft,
     clearVisiblePrompt,
     releaseSendDock,

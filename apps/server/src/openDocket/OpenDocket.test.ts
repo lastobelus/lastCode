@@ -5,7 +5,6 @@ import {
   CommandId,
   ComposerContextId,
   EnvironmentId,
-  EventId,
   LastCodeOpenDocketAskId,
   MessageId,
   NodeId,
@@ -23,7 +22,6 @@ import {
   TurnItemId,
   type LastCodeOpenDocketAgentInput,
   type OrchestrationV2ConversationMessage,
-  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -62,7 +60,6 @@ import * as Receipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as OpenDocket from "./OpenDocket.ts";
-import { admitOpenDocketReplies } from "./OpenDocketReplyAdmission.ts";
 import * as Detector from "./OpenDocketDetector.ts";
 import { OpenDocketRequests, makeReadRequestStatus, requestStatus } from "./OpenDocketRequests.ts";
 import * as ModelContext from "./OpenDocketModelContext.ts";
@@ -849,83 +846,6 @@ it.effect.each(["owned", "promoted"] as const)(
       const id = yield* openAsk();
       expect((yield* docket.origin(id)).trigger?.isChildThread).toBe(ordinaryChild === "owned");
     }).pipe(Effect.provide(layerFixture(undefined, { ordinaryChild }))),
-);
-
-it.effect("checks the ask at message commit even after a browser read or confirmation", () =>
-  Effect.gen(function* () {
-    const docket = yield* OpenDocket.OpenDocket;
-    const sql = yield* SqlClient.SqlClient;
-    const projection = yield* ProjectionStore.ProjectionStoreV2;
-    const askId = yield* openAsk({ state: "waiting" });
-    const replyMessage = (confirmedVersion?: number, askVersion = 1) => {
-      const context = decodeMessageContext({
-        version: 1,
-        records: [
-          {
-            kind: "response",
-            version: 1,
-            contextId: "reply-to-ask",
-            label: "Choose a launch date?",
-            ask: {
-              askId,
-              askVersion,
-              threadId,
-              environmentId: invocation.environmentId,
-              ...(confirmedVersion === undefined ? {} : { confirmedVersion }),
-            },
-          },
-        ],
-      });
-      return message({
-        text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
-        context,
-      });
-    };
-    const check = (
-      payload: OrchestrationV2ConversationMessage,
-      commandType = "message.dispatch",
-    ) => {
-      const event: OrchestrationV2DomainEvent = {
-        id: EventId.make("event:ask-reply"),
-        type: "message.updated",
-        threadId,
-        occurredAt: createdAt,
-        payload,
-      };
-      return sql.withTransaction(
-        admitOpenDocketReplies(sql, projection.getMessagesById, {
-          commandType,
-          events: [event],
-        }),
-      );
-    };
-    const original = replyMessage();
-    expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: true, version: 1 });
-    yield* check(original);
-    yield* writeMessage(original);
-    yield* docket.act({ askId, action: "dismiss", expectedVersion: 1 });
-    expect(yield* docket.replyStatus({ threadId, askId })).toEqual({ open: false, version: 2 });
-    yield* check(original);
-    const newMessage = { ...original, id: MessageId.make("message:new-ask-reply") };
-    expect((yield* check(newMessage).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
-    yield* check(
-      { ...original, text: original.text.replace("Friday", "Saturday") },
-      "queued-run.edit",
-    );
-    expect(
-      (yield* check(replyMessage(undefined, 2), "queued-run.edit").pipe(Effect.flip))._tag,
-    ).toBe("OpenDocketReplyChanged");
-    yield* check(replyMessage(2), "queued-run.edit");
-    yield* docket.act({ askId, action: "undo", expectedVersion: 2 });
-    expect((yield* check(replyMessage(2)).pipe(Effect.flip))._tag).toBe("OpenDocketReplyChanged");
-  }).pipe(
-    Effect.provide(
-      ProjectionStore.layer.pipe(
-        Layer.provideMerge(layerFixture()),
-        Layer.provide(NodeCrypto.layer),
-      ),
-    ),
-  ),
 );
 
 it("carries the ask version into provider context without a transcript message", () => {

@@ -13,7 +13,6 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import type { ChatMessage } from "../../types";
-import type { ComposerSendSnapshot } from "../ChatView.logic";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachments";
@@ -157,56 +156,7 @@ function offerFailedMessage(
   );
 }
 
-export function recoverFailedReply(
-  runtime: ComposerSendRuntime,
-  sendSnapshot: ComposerSendSnapshot,
-  outcomeUnknown: boolean,
-): boolean {
-  const { replyTo } = sendSnapshot;
-  const current = runtime.readDraft();
-  const currentReply = current?.replyTo;
-  const sentAsk = replyTo !== null && "ask" in replyTo;
-  const draftingAsk = currentReply != null && "ask" in currentReply;
-  if (!sentAsk && !draftingAsk) return false;
-  if (!composerDraftHasUserContent(current)) {
-    restoreDraftForRetry(runtime, sendSnapshot);
-    return true;
-  }
-
-  const recoveryToastId = toastManager.add(
-    stackedThreadToast({
-      type: "error",
-      title: outcomeUnknown ? m(msg("Message may not have been sent")) : m(msg("Message not sent")),
-      description: m(
-        msg(
-          "Your newer draft is unchanged. Restore the failed prompt when this composer is empty.",
-        ),
-      ),
-      timeout: 0,
-      data: { hideCopyButton: true },
-      actionProps: {
-        children: m(msg("Restore prompt")),
-        onClick: () => {
-          if (runtime.sendInFlightRef.current || composerDraftHasUserContent(runtime.readDraft())) {
-            toastManager.update(recoveryToastId, {
-              description: m(
-                msg(
-                  "Return to the original draft and send or clear its current prompt before restoring.",
-                ),
-              ),
-            });
-            return;
-          }
-          restoreDraftForRetry(runtime, sendSnapshot);
-          toastManager.close(recoveryToastId);
-        },
-      },
-    }),
-  );
-  return true;
-}
-
-function restoreDraftForRetry(runtime: ComposerSendRuntime, sendSnapshot: ComposerSendSnapshot) {
+function restoreDraftForRetry(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
   const {
     composerRef,
     composerDraftTarget,
@@ -215,10 +165,12 @@ function restoreDraftForRetry(runtime: ComposerSendRuntime, sendSnapshot: Compos
     composerFilesRef,
     composerTerminalContextsRef,
   } = runtime.input;
+  const { isCurrentRouteThread } = runtime;
+  const { sendSnapshot } = turn;
   const { files: composerFilesSnapshot, terminalContexts: composerTerminalContextsSnapshot } =
     sendSnapshot;
   const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
-  if (runtime.isCurrentDraftTarget()) {
+  if (isCurrentRouteThread()) {
     promptRef.current = sendSnapshot.draftText;
     composerImagesRef.current = retryComposerImages;
     composerFilesRef.current = composerFilesSnapshot;
@@ -304,9 +256,10 @@ export function recoverFailedTurn(
   });
   // A restored draft clones its images, so the sent copies are no longer used.
   optimisticBlobPreviews.release(optimisticMessage);
-  if (!recoverFailedReply(runtime, turn.sendSnapshot, isAtomCommandInterrupted(failure))) {
-    if (composerDraftHasUserContent(readDraft())) offerFailedMessage(runtime, turn, failure);
-    else restoreDraftForRetry(runtime, turn.sendSnapshot);
+  if (composerDraftHasUserContent(readDraft())) {
+    offerFailedMessage(runtime, turn, failure);
+  } else {
+    restoreDraftForRetry(runtime, turn);
   }
   reportSendFailure(runtime, turn, failure, backgroundDraftOpened);
 }

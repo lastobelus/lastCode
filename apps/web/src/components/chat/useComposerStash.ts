@@ -42,10 +42,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
-import {
-  blockConflictingAskRestore,
-  replyContextMatchesThread,
-} from "~/lastcode/openDocket/OpenDocketReply";
+import { replyContextMatchesThread } from "~/lastcode/openDocket/OpenDocketReply";
 import {
   isResponseContextRecord,
   previewAnnotationContextRecord,
@@ -285,16 +282,6 @@ export function useComposerStash(input: {
       return;
     }
 
-    const replyTarget = editingQueuedMessage ? routeThreadRef : composerDraftTarget;
-    if (
-      blockConflictingAskRestore(
-        menuEntry.records?.find(isResponseContextRecord),
-        replyTarget,
-        getComposerDraft(composerDraftTarget)?.replyTo,
-      )
-    )
-      return;
-
     const { entry, durable } = takeStashEntry(menuEntry.id);
     if (!entry) return;
     if (!durable) {
@@ -318,8 +305,8 @@ export function useComposerStash(input: {
     if (
       stashedReply &&
       !getComposerDraft(composerDraftTarget)?.replyTo &&
-      typeof replyTarget !== "string" &&
-      replyContextMatchesThread(stashedReply, replyTarget)
+      typeof composerDraftTarget !== "string" &&
+      replyContextMatchesThread(stashedReply, composerDraftTarget)
     ) {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }

@@ -2,7 +2,6 @@ import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queu
 import { msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
 import {
@@ -63,7 +62,6 @@ import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { askReplyRejectionMessage } from "~/lastcode/openDocket/OpenDocketReply";
 import { environmentServerConfigsAtom } from "../../state/server";
 import { readPreparedConnection } from "../../state/session";
 import {
@@ -213,11 +211,7 @@ async function submitQueuedRunEdit(input: {
         },
       },
     });
-    if (result._tag !== "Failure") return null;
-    return (
-      askReplyRejectionMessage(squashAtomCommandFailure(result)) ??
-      m(msg("Could not save the edited queued message."))
-    );
+    return result._tag === "Failure" ? m(msg("Could not save the edited queued message.")) : null;
   } catch (error) {
     return thrownErrorMessage(error, m) ?? m(msg("Could not save the edited queued message."));
   }
@@ -641,11 +635,6 @@ export function useQueuedRunEdit(input: {
     ),
     isSaving,
     draftTarget,
-    readDraftTarget: () => {
-      const edit =
-        activeThreadId === null ? null : appAtomRegistry.get(queuedRunEdits.atom)[editKey];
-      return edit == null ? threadDraftTarget : queuedRunEditDraftId(routeThreadRef, edit.runId);
-    },
     editingAttachments,
     removedEditingAttachments,
     beginEdit,

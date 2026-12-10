@@ -12,8 +12,6 @@ import {
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
   LastCodeOpenDocketRequestLink,
-  type LastCodeOpenDocketReplyStatus,
-  type LastCodeOpenDocketReplyStatusInput,
   type OrchestrationV2ConversationMessage,
   type RunId,
   type ThreadId,
@@ -82,9 +80,6 @@ export class OpenDocket extends Context.Service<
     readonly origin: (
       askId: LastCodeOpenDocketAskId,
     ) => Effect.Effect<LastCodeOpenDocketOrigin, LastCodeOpenDocketError>;
-    readonly replyStatus: (
-      input: LastCodeOpenDocketReplyStatusInput,
-    ) => Effect.Effect<LastCodeOpenDocketReplyStatus, LastCodeOpenDocketError>;
     readonly subscribe: (
       threadId: ThreadId,
     ) => Stream.Stream<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
@@ -177,11 +172,6 @@ const make = Effect.gen(function* () {
 
   const listClosed = Effect.fn("OpenDocket.listClosed")(
     (threadId: ThreadId) => store.listClosed(threadId),
-    Effect.mapError(operationError),
-  );
-
-  const replyStatus = Effect.fn("OpenDocket.replyStatus")(
-    store.replyStatus,
     Effect.mapError(operationError),
   );
 
@@ -1029,7 +1019,6 @@ const make = Effect.gen(function* () {
     listOpen,
     listClosed,
     origin,
-    replyStatus,
     subscribe,
   });
 });

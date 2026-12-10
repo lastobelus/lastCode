@@ -7,17 +7,12 @@ import {
   snapshotComposerSend,
   withMessageContext,
 } from "../ChatView.logic";
-import {
-  isAtomCommandInterrupted,
-  settlePromise,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { buildMessageContext } from "../../lib/composerContextRecords";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
-import { recoverFailedReply } from "./composerSendRecovery";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ComposerSendInput, SendContext } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
@@ -137,21 +132,13 @@ export async function sendComposerSideChat(
     if (startedOk && capabilities.supportsAttachmentUploads) {
       releaseDraftAttachments(snapshot.attachments);
     }
-    const retrySnapshot = { ...snapshot, draftText: promptAtSend };
-    const handledReplyFailure =
-      !startedOk &&
-      recoverFailedReply(
-        runtime,
-        retrySnapshot,
-        started._tag === "Success" || isAtomCommandInterrupted(started),
-      );
-    // Restoring a draft clones its images; the send's previews can now be released.
-    if (!startedOk && !handledReplyFailure)
-      restoreComposerDraft(composerDraftTarget, retrySnapshot);
+    // A restore clones the images first, so the sent previews can go either way.
+    if (!startedOk)
+      restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
     for (const image of snapshot.images) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
-    if (!startedOk && !handledReplyFailure && runtime.isCurrentDraftTarget()) {
+    if (!startedOk && isCurrentRouteThread()) {
       const prompt = readDraft()?.prompt ?? promptAtSend;
       promptRef.current = prompt;
       composerRef.current?.resetCursorState({ prompt });

@@ -1,5 +1,4 @@
 import { admitAcceptedInput } from "../threadReadAuthority/Admission.ts";
-import { admitOpenDocketReplies } from "../openDocket/OpenDocketReplyAdmission.ts";
 import type { ThreadReadIntakeIntent } from "../threadReadAuthority/Types.ts";
 import {
   CommandId,
@@ -1168,7 +1167,6 @@ const layerBase: Layer.Layer<
           }
 
           const runId = input.updateDelegatedCompletionOnlyRunId;
-          yield* admitOpenDocketReplies(sql, projectionStore.getMessagesById, input);
           const admitted = yield* admitAcceptedInput(input).pipe(
             Effect.provideService(SqlClient.SqlClient, sql),
           );

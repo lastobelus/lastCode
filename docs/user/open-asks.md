@@ -6,7 +6,7 @@ Open an ask to see whether it is ready or waiting, what it is waiting for when t
 
 If an agent repeats the same request in two reports in a row without you replying in between, T3 Code adds it as a draft ask, and the agent keeps, rewrites or drops it. T3 Code looks for repeats in the list under the last heading or bold lead-in of each report, so this works in threads whose reports end with a labelled list of what the agent needs from you.
 
-Select **Reply** to ask a question or answer, even while the ask is waiting. The composer identifies the ask you are replying to. If the ask changes or closes before you send, the composer warns you. Send again to reply to the version you opened. If the ask is still open, you can also open it again to reply to the latest version.
+Select **Reply** to ask a question or answer, even while the ask is waiting. The composer identifies the ask you are replying to. The composer warns you before sending when its open-ask list shows a newer version or the ask has closed. Send again to reply to the version you opened. If the ask is still open, you can also open it again to reply to the latest version.
 
 **I’ve handled this** marks an unlinked ask complete. If the agent marked it as blocking, this also sends the agent a short message. **Dismiss ask** closes it without messaging the agent. **Undo** reopens it from the strip or from **History**.
 
