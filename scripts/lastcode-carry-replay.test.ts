@@ -145,6 +145,23 @@ function prepareCompiledBootstrap(repo: string, branch: string) {
   return { bootstrap, head };
 }
 
+function compileHistoricalPartition(repo: string, base: string, partition: string): string {
+  const source = commitTree(
+    repo,
+    git(repo, ["rev-parse", `${partition}^{tree}`]),
+    base,
+    "historical source",
+  );
+  checkout(repo, "compile-bootstrap", source);
+  return compileCarrySetSameBase({
+    repo,
+    worktree: repo,
+    base,
+    source,
+    preparedPartition: { base, source, head: partition },
+  }).head;
+}
+
 function firstActionContribution(groups: ReadonlyArray<CarryGroupResult>) {
   const contribution = groups.find(({ group }) => group === "resumable-actions")?.contributions[0];
   assert.ok(contribution);
@@ -949,24 +966,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         const base = commit(repo, "upstream");
         write(repo, "action-evidence.txt", "obsolete action evidence\n");
         const partition = commit(repo, "action evidence", "Carry-Group: resumable-actions");
-        const historicalSource = commitTree(
-          repo,
-          git(repo, ["rev-parse", `${partition}^{tree}`]),
-          base,
-          "historical source",
-        );
-        checkout(repo, "compile-bootstrap", historicalSource);
-        const compact = compileCarrySetSameBase({
-          repo,
-          worktree: repo,
-          base,
-          source: historicalSource,
-          preparedPartition: {
-            base,
-            source: historicalSource,
-            head: partition,
-          },
-        }).head;
+        const compact = compileHistoricalPartition(repo, base, partition);
         checkout(repo, "pr-source", compact);
         git(repo, ["rm", "--quiet", "action-evidence.txt"]);
         if (anotherDelta) write(repo, "build.txt", "build cleanup\n");
@@ -1029,20 +1029,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           write(repo, "shared.txt", "incubator modification\n");
           partition = commit(repo, "later modification", "Carry-Group: incubator");
         }
-        const historicalSource = commitTree(
-          repo,
-          git(repo, ["rev-parse", `${partition}^{tree}`]),
-          base,
-          "historical source",
-        );
-        checkout(repo, "compile-bootstrap", historicalSource);
-        const compact = compileCarrySetSameBase({
-          repo,
-          worktree: repo,
-          base,
-          source: historicalSource,
-          preparedPartition: { base, source: historicalSource, head: partition },
-        }).head;
+        const compact = compileHistoricalPartition(repo, base, partition);
         checkout(repo, "pr-source", compact);
         git(repo, ["rm", "--quiet", "shared.txt"]);
         const sourceHead = commit(repo, "remove modified upstream path", "Carry-Group: build-ci");
