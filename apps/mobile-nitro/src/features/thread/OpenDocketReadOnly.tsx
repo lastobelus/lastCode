@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
-  type LastCodeOpenDocketSummary,
+  type LastCodeOpenDocketListedAsk,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -37,12 +37,10 @@ const statuses = {
   dropped: msg("Dropped"),
 };
 
-function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketSummary }) {
+function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketListedAsk }) {
   const m = useMessages();
   const theme = useTheme();
-  const result = useAtomValue(
-    atoms.origin({ environmentId: thread.environmentId, input: { askId: ask.id } }),
-  );
+  const result = useAtomValue(atoms.origin({ environmentId: thread.environmentId, ask }));
   if (!AsyncResult.isSuccess(result))
     return (
       <Text fontSize={12} color={theme.muted}>
@@ -68,9 +66,11 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
           {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
         </Text>
       )}
-      <Text fontSize={12} color={theme.muted}>
-        {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
-      </Text>
+      {origin.trigger?.text === "" ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+        </Text>
+      )}
       {origin.trigger?.attachments.length ? (
         <Text fontSize={12} color={theme.muted}>
           {origin.trigger.attachments.map(({ name }) => name).join("\n")}
@@ -155,9 +155,7 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
                     {m(statuses[ask.state])}
                   </Text>
                 </Pressable>
-                {selected === ask.id ? (
-                  <Exchange key={ask.version} thread={thread} ask={ask} />
-                ) : null}
+                {selected === ask.id ? <Exchange thread={thread} ask={ask} /> : null}
               </View>
             ))}
           </ScrollViewContent>

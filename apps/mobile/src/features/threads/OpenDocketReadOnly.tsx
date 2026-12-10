@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
-  type LastCodeOpenDocketSummary,
+  type LastCodeOpenDocketListedAsk,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -36,11 +36,9 @@ const statuses = {
   dropped: msg("Dropped"),
 };
 
-function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketSummary }) {
+function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenDocketListedAsk }) {
   const m = useMessages();
-  const result = useAtomValue(
-    atoms.origin({ environmentId: thread.environmentId, input: { askId: ask.id } }),
-  );
+  const result = useAtomValue(atoms.origin({ environmentId: thread.environmentId, ask }));
   if (!AsyncResult.isSuccess(result))
     return (
       <AppText className="px-2 text-xs text-muted-foreground">
@@ -64,9 +62,11 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
           {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
         </AppText>
       )}
-      <AppText className="text-xs text-muted-foreground">
-        {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
-      </AppText>
+      {origin.trigger?.text === "" ? null : (
+        <AppText className="text-xs text-muted-foreground">
+          {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+        </AppText>
+      )}
       {origin.trigger?.attachments.length ? (
         <AppText className="text-xs text-muted-foreground">
           {origin.trigger.attachments.map(({ name }) => name).join("\n")}
@@ -145,9 +145,7 @@ function Listing({
                   {m(statuses[ask.state])}
                 </AppText>
               </Pressable>
-              {selected === ask.id ? (
-                <Exchange key={ask.version} thread={thread} ask={ask} />
-              ) : null}
+              {selected === ask.id ? <Exchange thread={thread} ask={ask} /> : null}
             </View>
           ))}
         </ScrollView>

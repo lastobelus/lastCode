@@ -28,7 +28,7 @@ import type { RpcSession } from "../rpc/session.ts";
 import { createOpenDocketAtoms } from "./lastcodeOpenDocket.ts";
 
 it.effect.each(["answered", "missing"] as const)(
-  "refreshes a mounted origin until the response is %s",
+  "refreshes a mounted origin until the response is %s and reads subsequent edits",
   (outcome) =>
     Effect.gen(function* () {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
@@ -61,11 +61,15 @@ it.effect.each(["answered", "missing"] as const)(
               }
             : null,
       };
-      let calls = 0;
+      let current = pending;
+      const requests: Array<{ readonly askId: LastCodeOpenDocketAskId }> = [];
       const session = {
         client: {
-          [OPEN_DOCKET_RPC_METHODS.origin]: () =>
-            Effect.sync(() => (++calls === 1 ? pending : finished)),
+          [OPEN_DOCKET_RPC_METHODS.origin]: (input: { askId: LastCodeOpenDocketAskId }) =>
+            Effect.sync(() => {
+              requests.push(input);
+              return current;
+            }),
         },
       } as unknown as RpcSession;
       const state = yield* SubscriptionRef.make<SupervisorConnectionState>({
@@ -97,10 +101,13 @@ it.effect.each(["answered", "missing"] as const)(
           stateChanges: () => SubscriptionRef.changes(state),
         }),
       );
-      const origin = createOpenDocketAtoms(runtime).origin({
-        environmentId: target.environmentId,
-        input: { askId: LastCodeOpenDocketAskId.make("rehearsal") },
-      });
+      const atoms = createOpenDocketAtoms(runtime);
+      const id = LastCodeOpenDocketAskId.make("rehearsal");
+      const originFor = (version: number, notificationFailed: boolean) =>
+        atoms.origin({
+          environmentId: target.environmentId,
+          ask: { id, version, notificationFailed },
+        });
       const registry = AtomRegistry.make({
         scheduleTask: (task) => {
           let cancelled = false;
@@ -113,17 +120,32 @@ it.effect.each(["answered", "missing"] as const)(
         },
       });
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      const unmount = registry.mount(origin);
-      yield* Effect.addFinalizer(() => Effect.sync(unmount));
-      const read = AtomRegistry.getResult(registry, origin, { suspendOnWaiting: true }).pipe(
-        Effect.tap(() => Effect.yieldNow),
-      );
+      const origin = originFor(1, false);
+      let unmount = registry.mount(origin);
+      yield* Effect.addFinalizer(() => Effect.sync(() => unmount()));
+      const read = (atom: typeof origin) =>
+        AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true }).pipe(
+          Effect.tap(() => Effect.yieldNow),
+        );
 
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
-      expect(yield* read).toEqual(pending);
+      expect(yield* read(origin)).toEqual(pending);
+      current = finished;
       yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
-      expect(yield* read).toEqual(finished);
+      expect(yield* read(origin)).toEqual(finished);
       vi.advanceTimersByTime(6_000);
-      expect(calls).toBe(2);
+      expect(requests).toEqual([{ askId: id }, { askId: id }]);
+
+      current = { ...finished, detail: "Only weekday rehearsals work." };
+      const edited = originFor(2, false);
+      unmount();
+      unmount = registry.mount(edited);
+      expect(yield* read(edited)).toEqual(current);
+
+      const afterRejection = originFor(2, true);
+      unmount();
+      unmount = registry.mount(afterRejection);
+      expect(yield* read(afterRejection)).toEqual(current);
+      expect(requests).toEqual(Array.from({ length: 4 }, () => ({ askId: id })));
     }),
 );

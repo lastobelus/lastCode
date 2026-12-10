@@ -51,11 +51,16 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     message_id AS "messageId", note, created_at AS "createdAt", notification,
     notification_text AS "notificationText", delivery, corrects_version AS "correctsVersion"
   `;
-  const failedNotices = sql`
-    c.version = a.version AND c.notification = 'not-delivered' AND (c.corrects_version IS NULL OR EXISTS (
-      SELECT 1 FROM ${changes} original WHERE original.ask_id = c.ask_id
-        AND original.version = c.corrects_version AND original.notification = 'sent'
-    ))
+  const notificationFailed = sql`
+    COALESCE((
+      SELECT c.notification FROM ${changes} c
+      WHERE c.ask_id = a.id AND c.notification IN ('sent', 'not-delivered')
+        AND (c.corrects_version IS NULL OR EXISTS (
+          SELECT 1 FROM ${changes} original WHERE original.ask_id = c.ask_id
+            AND original.version = c.corrects_version AND original.notification = 'sent'
+        ))
+      ORDER BY c.version DESC LIMIT 1
+    ) = 'not-delivered', 0)
   `;
   const decodeAsk = (row: AskRow): Ask => ({ ...row, blocking: row.blocking === 1 });
 
@@ -88,9 +93,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
       ),
     listClosed: (threadId: ThreadId) =>
       sql<AskRow & { readonly notificationFailed: number }>`
-        SELECT ${askFields}, EXISTS (
-          SELECT 1 FROM ${changes} c WHERE c.ask_id = a.id AND ${failedNotices}
-        ) AS "notificationFailed"
+        SELECT ${askFields}, ${notificationFailed} AS "notificationFailed"
         FROM ${asks} a
         WHERE a.thread_id = ${threadId} AND a.state NOT IN ${openStates}
         ORDER BY a.updated_at DESC, a.id DESC LIMIT 50
@@ -120,14 +123,11 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
             COALESCE(SUM(version), 0) AS versions
           FROM thread_asks
         ), failures AS (
-          SELECT COUNT(*) AS count FROM thread_asks a JOIN ${changes} c ON c.ask_id = a.id
-          WHERE ${failedNotices}
+          SELECT COUNT(*) AS count FROM thread_asks a WHERE ${notificationFailed}
         )
         SELECT counts."closedCount", counts.versions AS revision,
           counts.versions || ':' || failures.count AS "historyRevision", failures.count AS failures,
-          ${askFields}, EXISTS (
-            SELECT 1 FROM ${changes} c WHERE c.ask_id = a.id AND ${failedNotices}
-          ) AS "notificationFailed"
+          ${askFields}, ${notificationFailed} AS "notificationFailed"
         FROM counts CROSS JOIN failures LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
         ORDER BY a.created_at, a.id

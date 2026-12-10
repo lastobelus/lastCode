@@ -16,32 +16,32 @@ export function normalizeClosingItem(item: string): string {
 
 export function closingItems(report: string): ReadonlyArray<string> {
   const lines = report.split(/\r?\n/u);
-  let fence: string | null = null;
+  let fence: { marker: string; indent: number } | null = null;
   let section: string[] | null = null;
   let itemIndent: number | null = null;
   for (const line of lines) {
-    const [, marker, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line) ?? [];
+    if (line.trim() === "") continue;
+    const indent = line.length - line.trimStart().length;
+    if (fence !== null && indent < fence.indent) fence = null;
+    const continuationIndent: number = itemIndent !== null && indent >= itemIndent ? itemIndent : 0;
+    const containerIndent: number = fence?.indent ?? continuationIndent;
+    const [, marker, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line.slice(containerIndent)) ?? [];
     if (fence !== null) {
       if (
         marker !== undefined &&
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
+        marker[0] === fence.marker[0] &&
+        marker.length >= fence.marker.length &&
         info?.trim() === ""
       )
         fence = null;
       continue;
     }
     if (marker !== undefined && (marker[0] !== "`" || !info?.includes("`"))) {
-      fence = marker;
-      itemIndent = null;
+      fence = { marker, indent: containerIndent };
+      if (continuationIndent === 0) itemIndent = null;
       continue;
     }
-    if (
-      section !== null &&
-      itemIndent !== null &&
-      /^ +\S/u.test(line) &&
-      line.length - line.trimStart().length >= itemIndent
-    ) {
+    if (section !== null && continuationIndent > 0) {
       section[section.length - 1] += ` ${line.trim()}`;
       continue;
     }

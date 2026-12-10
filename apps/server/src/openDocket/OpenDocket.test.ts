@@ -6,6 +6,7 @@ import {
   EnvironmentId,
   LastCodeOpenDocketAskId,
   MessageId,
+  NodeId,
   OPEN_DOCKET_RPC_METHODS,
   OrchestrationV2ConversationMessageJson,
   ProviderInstanceId,
@@ -52,6 +53,7 @@ import { closingItems } from "./OpenDocketReportText.ts";
 import * as Rpc from "./OpenDocketRpc.ts";
 
 const threadId = ThreadId.make("thread:asks");
+const childId = ThreadId.make("thread:schedule-research");
 const runId = RunId.make("run:mcp-test");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const shell = liveThreadShell(threadId);
@@ -167,6 +169,7 @@ const fixture = (
     readonly activeFinal?: true;
     readonly commentaryOnly?: true;
     readonly rolledBack?: true;
+    readonly childQuestion?: true;
   },
 ) =>
   Layer.unwrap(
@@ -239,7 +242,22 @@ const fixture = (
               },
             ],
           })
-        : message({});
+        : options?.childQuestion
+          ? message({
+              text: "Can we rehearse on Tuesday?",
+              createdBy: "agent",
+              creationSource: "server",
+              notification: {
+                source: {
+                  kind: "delegated_task",
+                  taskIds: [NodeId.make("task:rehearsal")],
+                  childThreadId: childId,
+                },
+                outcome: "updated",
+                summary: "Scheduling research has a question",
+              },
+            })
+          : message({});
       const messages = [trigger, final];
       if (options?.activeFinal === true) {
         messages.push(
@@ -256,7 +274,10 @@ const fixture = (
           ? { ...run, status: "running" as const, completedAt: null }
           : run;
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
-        getThreadShell: () => Effect.succeed(shell),
+        getThreadShell: (id) =>
+          Effect.succeed(
+            id === childId ? { ...liveThreadShell(childId), title: "Scheduling research" } : shell,
+          ),
         getThreadRecords: <K extends ProjectionStore.ProjectionRecordField>(
           _threadId: ThreadId,
           _fields: ReadonlyArray<K>,
@@ -508,7 +529,7 @@ it.effect("reads an orchestrator rejection receipt before deciding not to retry 
 );
 
 it.effect(
-  "keeps a rejected Done in the audit and skips the correction when Undo has already reopened it",
+  "shows a rejected Done through a suppressed correction and silent edit until delivery succeeds",
   () =>
     Effect.gen(function* () {
       const docket = yield* OpenDocket.OpenDocket;
@@ -520,8 +541,8 @@ it.effect(
         (yield* docket.act({ askId: id, action: "undo", expectedVersion: 2 })).notification,
       ).toBeNull();
       expect(yield* docket.listOpen(threadId)).toMatchObject({
-        asks: [{ id, state: "ready", notificationFailed: false }],
-        hasUndeliveredNotice: false,
+        asks: [{ id, state: "ready", notificationFailed: true }],
+        hasUndeliveredNotice: true,
       });
       expect((yield* docket.origin(id)).changes.slice(1)).toMatchObject([
         { kind: "done", notification: "not-delivered" },
@@ -532,12 +553,19 @@ it.effect(
         `open-docket:${id}:2`,
         `open-docket:${id}:2`,
       ]);
+      yield* docket.update(caller, { action: "update", askId: id, detail: "Pick any weekday." });
+      expect(yield* docket.listOpen(threadId)).toMatchObject({
+        asks: [{ id, version: 4, notificationFailed: true }],
+        hasUndeliveredNotice: true,
+      });
       expect(
-        (yield* docket.act({ askId: id, action: "done", expectedVersion: 3 })).notification,
+        (yield* docket.act({ askId: id, action: "done", expectedVersion: 4 })).notification,
       ).toBe("sent");
       expect(yield* docket.listClosed(threadId)).toMatchObject([
         { id, state: "done", notificationFailed: false },
       ]);
+      expect((yield* docket.listOpen(threadId)).hasUndeliveredNotice).toBe(false);
+      expect((yield* docket.origin(id)).changes[1]?.notification).toBe("not-delivered");
     }).pipe(
       Effect.provide(
         layerFixture("reject-on-retry").pipe(
@@ -651,6 +679,18 @@ it.effect("shows the settled final answer while its run is active and identifies
   }).pipe(Effect.provide(layerFixture(undefined, { activeFinal: true }))),
 );
 
+it.effect("attributes a delegated question to the child named by the notification", () =>
+  Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const id = yield* openAsk();
+    expect((yield* docket.origin(id)).trigger).toMatchObject({
+      sender: "child-callback",
+      senderTitle: "Scheduling research",
+      canJumpToMessage: false,
+    });
+  }).pipe(Effect.provide(layerFixture(undefined, { childQuestion: true }))),
+);
+
 it.effect.each(["commentaryOnly", "rolledBack"] as const)(
   "does not show a response for %s",
   (reason) =>
@@ -682,6 +722,11 @@ it.each([
     "continued item",
     "## Decisions\n1. Choose a date\n   for the rehearsal.\n   - Use business hours.\n2. Review the copy.",
     ["Choose a date for the rehearsal. - Use business hours.", "Review the copy."],
+  ],
+  [
+    "loose nested list with bold lead-in and fenced block",
+    "## Decisions\n1. Pick a window\n\n   **Note:** mornings work\n\n   ```md\n   - Ignore this.\n   ```\n\n   - Tuesday\n2. Choose a room",
+    ["Pick a window **Note:** mornings work - Tuesday", "Choose a room"],
   ],
   [
     "code fences",

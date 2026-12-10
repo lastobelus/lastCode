@@ -459,13 +459,16 @@ const make = Effect.gen(function* () {
     if (message.linkedSender !== undefined) {
       return { ...base, sender: "child-callback", senderTitle: message.linkedSender.title || null };
     }
-    if (message.senderThreadId !== undefined) {
+    const source = message.notification?.source;
+    const fromChild = source?.kind === "delegated_task" || source?.kind === "subagent";
+    const senderThreadId = message.senderThreadId ?? (fromChild ? source.childThreadId : undefined);
+    if (senderThreadId !== undefined) {
       const child = yield* threads
-        .getThreadShell(message.senderThreadId)
+        .getThreadShell(senderThreadId)
         .pipe(Effect.orElseSucceed(() => null));
       return { ...base, sender: "child-callback", senderTitle: child?.title ?? null };
     }
-    if (message.delegatedCompletion !== undefined) {
+    if (message.delegatedCompletion !== undefined || fromChild) {
       return { ...base, sender: "child-callback", senderTitle: null };
     }
     if (message.scheduledTaskId !== undefined) {
@@ -581,6 +584,7 @@ const make = Effect.gen(function* () {
             .pipe(Effect.timeout("10 seconds"), Effect.result);
           if (outcome._tag === "Success") {
             yield* store.finishNotice(change, outcome.success.delivery);
+            yield* PubSub.publish(changes, ask.threadId);
             continue;
           }
           const receipt = yield* receipts.getByCommandId(commandId);

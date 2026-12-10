@@ -14,6 +14,7 @@ import {
   type LastCodeOpenDocketAction,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAskId,
+  type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketSummary,
   type MessageId,
@@ -88,7 +89,7 @@ type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) =>
 
 function AskDetails(props: {
   thread: ScopedThreadRef;
-  ask: LastCodeOpenDocketSummary;
+  ask: LastCodeOpenDocketListedAsk;
   canAct: boolean;
   busy: boolean;
   onAct: Act;
@@ -106,7 +107,7 @@ function AskDetails(props: {
   const result = useAtomValue(
     atoms.origin({
       environmentId: props.thread.environmentId,
-      input: { askId: props.ask.id },
+      ask: props.ask,
     }),
   );
   if (!AsyncResult.isSuccess(result)) {
@@ -383,7 +384,6 @@ function History(props: {
           />
           {ask.id === props.selection ? (
             <AskDetails
-              key={ask.version}
               thread={props.thread}
               ask={ask}
               canAct={props.canAct}
@@ -472,7 +472,7 @@ function OpenDocketContent({
             />
           ) : openAsk ? (
             <AskDetails
-              key={`${openAsk.id}:${openAsk.version}`}
+              key={openAsk.id}
               thread={thread}
               ask={openAsk}
               canAct={canAct}
