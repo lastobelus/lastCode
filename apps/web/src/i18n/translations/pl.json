@@ -26783,5 +26783,15 @@
   "ca834f7ebabb9f37": [["label"], ": wykorzystano ", ["used"], "% na ", ["accounts"], " kontach"],
   "39b83a62239554fc": "Zresetuj kierunek pasków limitów użycia do domyślnego",
   "1d28859f957f9a4b": "Wykorzystano",
-  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"]
+  "4817dcff4ca87b3a": ["Do tej pory wykorzystano ", ["elapsed"], "%"],
+  "1b8e20ddeab29101": "Oczekuje",
+  "40e80ab3a0629ae0": "Udzielono odpowiedzi",
+  "044c9f79ea8247ff": "Wygasła",
+  "abc803687123451c": "Anulowana",
+  "c3b74ba91e0e8485": "Stan niedostępny",
+  "a15740346ba9e531": "Dozwolona w tej sesji",
+  "ca643225937335d9": "Zawsze dozwolona",
+  "69b6e89a5f686f89": "Anulowana",
+  "81f598bca75a9bca": "Agent w tym wątku zatrzymał się. Przerwij lub uruchom ponownie wątek, aby odpowiedzieć.",
+  "e1924a7db45cd32c": "Udzielono odpowiedzi na powiązaną prośbę"
 }

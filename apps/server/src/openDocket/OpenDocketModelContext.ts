@@ -20,13 +20,20 @@ export const layer = Layer.effect(
         );
       if (lastChange === null) return entries;
 
-      const lines = asks.map(({ id, state, blocking, createdAt, title }) =>
+      const lines = asks.map(({ id, state, blocking, createdAt, title, requestLink }) =>
         [
           id,
           state,
           ...(blocking ? ["blocking"] : []),
           createdAt.slice(0, 10),
           title,
+          ...(requestLink === null
+            ? []
+            : [
+                requestLink.requests?.some(({ status }) => status === "pending")
+                  ? "(linked request pending; owner already has it in this ask)"
+                  : "(linked request: check it, update or resolve)",
+              ]),
           ...(state === "draft"
             ? ["(from your repeated report text: keep, rewrite or drop with t3_ask)"]
             : []),

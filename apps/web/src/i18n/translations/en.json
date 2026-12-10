@@ -24860,5 +24860,15 @@
   "ca834f7ebabb9f37": [["label"], ": ", ["used"], "% used across ", ["accounts"], " accounts"],
   "39b83a62239554fc": "Reset usage limit bar direction to default",
   "1d28859f957f9a4b": "Used",
-  "4817dcff4ca87b3a": [["elapsed"], "% used by now"]
+  "4817dcff4ca87b3a": [["elapsed"], "% used by now"],
+  "1b8e20ddeab29101": "Pending",
+  "40e80ab3a0629ae0": "Answered",
+  "044c9f79ea8247ff": "Expired",
+  "abc803687123451c": "Cancelled",
+  "c3b74ba91e0e8485": "Status unavailable",
+  "a15740346ba9e531": "Allowed for this session",
+  "ca643225937335d9": "Always allowed",
+  "69b6e89a5f686f89": "Cancelled",
+  "81f598bca75a9bca": "The agent in this thread has stopped. Interrupt or restart the thread to respond.",
+  "e1924a7db45cd32c": "Linked request answered"
 }

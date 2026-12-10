@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Option from "effect/Option";
+import { msg } from "gt-i18n";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { request } from "../rpc/client.ts";
 import {
@@ -58,3 +59,19 @@ export function orderOpenAsks<A extends LastCodeOpenDocketSummary>(asks: Readonl
       a.id.localeCompare(b.id),
   );
 }
+
+export const linkedRequestStatus = {
+  pending: msg({ context: "linked request status" })`Pending`,
+  answered: msg({ context: "linked request status" })`Answered`,
+  expired: msg({ context: "linked request status" })`Expired`,
+  cancelled: msg({ context: "linked request status" })`Cancelled`,
+  unavailable: msg("Status unavailable"),
+};
+
+export const linkedRequestDecision = {
+  accept: msg("Approved"),
+  acceptForSession: msg("Allowed for this session"),
+  acceptAlways: msg("Always allowed"),
+  decline: msg("Declined"),
+  cancel: msg({ context: "response to an approval request" })`Cancelled`,
+};

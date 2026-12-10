@@ -36,6 +36,7 @@ import LastCodeArchiveJournalMigration from "./Migrations/LastCodeArchiveJournal
 import LastUserMessageTargetIndexMigration from "./Migrations/OrchestrationV2/LastUserMessageTargetIndex.ts";
 import LastCodeThreadLaunchCancellationMigration from "./Migrations/LastCodeThreadLaunchCancellation.ts";
 import OpenDocketMigration from "../openDocket/OpenDocketMigration.ts";
+import OpenDocketRequestMigration from "../openDocket/OpenDocketRequestMigration.ts";
 
 export const lastcodeMigrationEntries = [
   [1, "ProjectionThreadAnnotation", Migration0048],
@@ -67,6 +68,7 @@ export const lastcodeMigrationEntries = [
   [27, "OrchestrationV2LastUserMessageTargetIndex", LastUserMessageTargetIndexMigration],
   [28, "LastCodeThreadLaunchCancellation", LastCodeThreadLaunchCancellationMigration],
   [29, "OpenDocket", OpenDocketMigration],
+  [30, "OpenDocketRequests", OpenDocketRequestMigration],
 ] as const;
 
 export const lastcodeMigrationManifest = lastcodeMigrationEntries.map(

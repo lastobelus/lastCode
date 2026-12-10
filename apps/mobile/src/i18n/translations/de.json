@@ -14748,5 +14748,14 @@
       "v": "v"
     },
     " % sollten jetzt verbraucht sein"
-  ]
+  ],
+  "1b8e20ddeab29101": "Ausstehend",
+  "40e80ab3a0629ae0": "Beantwortet",
+  "044c9f79ea8247ff": "Abgelaufen",
+  "abc803687123451c": "Abgebrochen",
+  "c3b74ba91e0e8485": "Status nicht verfügbar",
+  "b18e3e588eda37c4": "Genehmigt",
+  "a15740346ba9e531": "Für diese Sitzung erlaubt",
+  "ca643225937335d9": "Immer erlaubt",
+  "69b6e89a5f686f89": "Abgebrochen"
 }

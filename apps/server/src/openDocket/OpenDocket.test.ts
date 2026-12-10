@@ -8,9 +8,13 @@ import {
   MessageId,
   NodeId,
   OPEN_DOCKET_RPC_METHODS,
+  type OpenDocketPeerRequestsResult,
   OrchestrationV2ConversationMessageJson,
+  ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type LastCodeOpenDocketAgentInput,
@@ -28,6 +32,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 import { RpcTest } from "effect/rpc";
@@ -39,6 +44,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as Toolkit from "../mcp/toolkits/openDocket/OpenDocketToolkit.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -48,6 +54,7 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as OpenDocket from "./OpenDocket.ts";
 import * as Detector from "./OpenDocketDetector.ts";
+import { OpenDocketRequests, makeReadRequestStatus, requestStatus } from "./OpenDocketRequests.ts";
 import * as ModelContext from "./OpenDocketModelContext.ts";
 import { closingItems } from "./OpenDocketReportText.ts";
 import * as Rpc from "./OpenDocketRpc.ts";
@@ -170,6 +177,8 @@ const fixture = (
     readonly commentaryOnly?: true;
     readonly rolledBack?: true;
     readonly childQuestion?: true;
+    readonly readRequests?: OpenDocketRequests["Service"]["read"];
+    readonly sourceArchived?: () => boolean;
   },
 ) =>
   Layer.unwrap(
@@ -276,7 +285,11 @@ const fixture = (
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: (id) =>
           Effect.succeed(
-            id === childId ? { ...liveThreadShell(childId), title: "Scheduling research" } : shell,
+            id === childId
+              ? { ...liveThreadShell(childId), title: "Scheduling research" }
+              : options?.sourceArchived?.() === true
+                ? { ...shell, archivedAt: createdAt }
+                : shell,
           ),
         getThreadRecords: <K extends ProjectionStore.ProjectionRecordField>(
           _threadId: ThreadId,
@@ -300,7 +313,14 @@ const fixture = (
         sendToThread: sent,
       });
       const recorder = Layer.succeed(DeliveryLog, { calls, delivered });
-      return Layer.mergeAll(recorder, threads);
+      return Layer.mergeAll(
+        recorder,
+        threads,
+        Layer.succeed(OpenDocketRequests, {
+          environmentId: invocation.environmentId,
+          read: options?.readRequests ?? (() => Effect.succeed(null)),
+        }),
+      );
     }),
   );
 
@@ -983,4 +1003,430 @@ it.effect(
         { title: "Review the staging build", state: "dropped" },
       ]);
     }).pipe(Effect.provide(layerFixture())),
+);
+
+const firstApproval = RuntimeRequestId.make("first-approval");
+const secondApproval = RuntimeRequestId.make("second-approval");
+const observedRequest = (
+  id: RuntimeRequestId,
+  status: "pending" | "answered" | "expired" | "cancelled" | "unavailable",
+  decision: "accept" | "decline" | null = null,
+) => ({ id, status, decision });
+
+const targetRequests = (...requests: ReturnType<typeof observedRequest>[]) => ({
+  threadTitle: "Scheduling research",
+  environmentLabel: "Build host",
+  requests,
+});
+
+it.effect(
+  "keeps confirmed approval answers across refreshes and sends one notice when both are answered",
+  () => {
+    let snapshot = targetRequests(
+      observedRequest(firstApproval, "pending"),
+      observedRequest(secondApproval, "pending"),
+    );
+    const peer = EnvironmentId.make("environment:build-host");
+    const reads: Parameters<OpenDocketRequests["Service"]["read"]>[0][] = [];
+    return Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk({
+        requestThreadId: childId,
+        requestEnvironmentId: peer,
+        blocking: true,
+      });
+      expect(reads[0]).toMatchObject({ environmentId: peer, threadId: childId, requests: null });
+      expect(
+        (yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests?.map(({ id }) => id),
+      ).toEqual([firstApproval, secondApproval]);
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "answered", "accept"),
+        observedRequest(secondApproval, "pending"),
+        observedRequest(RuntimeRequestId.make("later-approval"), "pending"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      const stillOpen = yield* docket.listOpen(threadId);
+      expect(stillOpen.asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "answered", decision: "accept" },
+        { id: secondApproval, status: "pending" },
+      ]);
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "unavailable"),
+        observedRequest(secondApproval, "pending"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "answered", decision: "accept" },
+        { id: secondApproval, status: "pending" },
+      ]);
+      snapshot = targetRequests(observedRequest(secondApproval, "answered", "decline"));
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.listOpen(threadId)).asks).toHaveLength(0);
+      const history = (yield* docket.origin(id)).changes;
+      expect(history.at(-1)).toMatchObject({ kind: "request-answered", notification: "sent" });
+      expect(history.flatMap((change) => change.requestAnswers ?? [])).toMatchObject([
+        { id: firstApproval, decision: "accept" },
+        { id: secondApproval, decision: "decline" },
+      ]);
+      yield* TestClock.adjust("15 seconds");
+      const log = yield* DeliveryLog;
+      expect(log.calls).toHaveLength(1);
+      expect(log.calls[0]?.text).toContain("accept, decline");
+    }).pipe(
+      Effect.provide(
+        layerFixture(undefined, {
+          readRequests: (target) =>
+            Effect.sync(() => {
+              reads.push(target);
+              return snapshot;
+            }),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
+  "keeps a missing, expired or cancelled request open and restores the link after Dismiss and Undo",
+  () => {
+    let snapshot: ReturnType<typeof targetRequests> | null = targetRequests(
+      observedRequest(firstApproval, "pending"),
+      observedRequest(secondApproval, "pending"),
+    );
+    return Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const explicit = yield* openAsk({ requestThreadId: childId, requestId: firstApproval });
+      yield* TestClock.adjust(1);
+      const group = yield* openAsk({ requestThreadId: childId });
+      const log = yield* DeliveryLog;
+      const before = (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === explicit)!;
+      expect(before.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "pending" },
+      ]);
+      const dismissed = yield* docket.act({
+        action: "dismiss",
+        askId: explicit,
+        expectedVersion: before.version,
+      });
+      yield* docket.act({
+        action: "undo",
+        askId: explicit,
+        expectedVersion: dismissed.ask.version,
+      });
+      expect(
+        (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === explicit)?.requestLink,
+      ).toEqual(before.requestLink);
+      snapshot = null;
+      yield* TestClock.adjust("15 seconds");
+      expect(
+        (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === explicit)?.requestLink
+          ?.requests,
+      ).toMatchObject([{ id: firstApproval, status: "unavailable" }]);
+      const reader = yield* McpAppModelContext.McpAppModelContext;
+      const modelContext = McpAppModelContext.forProvider(reader, threadId);
+      expect((yield* modelContext)[0]?.text).toContain(
+        "(linked request: check it, update or resolve)",
+      );
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "expired"),
+        observedRequest(secondApproval, "pending"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      const groupLine = (yield* modelContext)[0]?.text
+        .split("\n")
+        .find((line) => line.startsWith(`${group} `));
+      expect(groupLine).toContain("(linked request pending; owner already has it in this ask)");
+      snapshot = targetRequests(
+        observedRequest(firstApproval, "expired"),
+        observedRequest(secondApproval, "cancelled"),
+      );
+      yield* TestClock.adjust("15 seconds");
+      expect(
+        (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === group)?.requestLink
+          ?.requests,
+      ).toMatchObject([
+        { id: firstApproval, status: "expired" },
+        { id: secondApproval, status: "cancelled" },
+      ]);
+      expect(log.calls).toHaveLength(0);
+      yield* docket.update(caller, { action: "update", askId: explicit, requestThreadId: null });
+      expect(
+        (yield* docket.listOpen(threadId)).asks.find(({ id }) => id === explicit)?.requestLink,
+      ).toBeUndefined();
+    }).pipe(
+      Effect.provide(
+        layerFixture(undefined, {
+          readRequests: () => Effect.sync(() => snapshot),
+        }),
+      ),
+    );
+  },
+);
+
+it("keeps dismissed questions and provisional provider replies distinct from answers", () => {
+  const request = {
+    id: firstApproval,
+    nodeId: NodeId.make("request"),
+    providerTurnId: null,
+    nativeRequestRef: null,
+    kind: "user_input",
+    status: "resolved",
+    responseCapability: { type: "message" },
+    createdAt,
+    resolvedAt: createdAt,
+    decision: "cancel",
+  } as const;
+  expect(requestStatus(request)).toMatchObject({ status: "cancelled", decision: null });
+  expect(requestStatus({ ...request, kind: "file-read" })).toMatchObject({
+    status: "cancelled",
+    decision: null,
+  });
+  const provisional = {
+    ...request,
+    kind: "file-read",
+    nativeRequestRef: {
+      driver: ProviderDriverKind.make("muse"),
+      nativeId: "approval",
+      strength: "strong",
+    },
+    decision: "decline",
+    responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+  } as const;
+  expect(requestStatus(provisional)).toMatchObject({ status: "unavailable", decision: null });
+  const liveCancel = { ...provisional, decision: "cancel", nativeRequestRef: null } as const;
+  expect(requestStatus(liveCancel, "running")).toMatchObject({ status: "pending", decision: null });
+  expect(requestStatus(liveCancel, "failed")).toMatchObject({
+    status: "unavailable",
+    decision: null,
+  });
+  expect(requestStatus(liveCancel, "succeeded")).toMatchObject({
+    status: "cancelled",
+    decision: null,
+  });
+  expect(requestStatus({ ...provisional, decision: "cancel" }, "succeeded")).toMatchObject({
+    status: "unavailable",
+    decision: null,
+  });
+  expect(requestStatus({ ...provisional, status: "cancelled" })).toMatchObject({
+    status: "cancelled",
+    decision: null,
+  });
+  expect(
+    requestStatus({
+      ...provisional,
+      responseCapability: { type: "not_resumable", reason: "Provider settled the request." },
+    }),
+  ).toMatchObject({ status: "answered", decision: "decline" });
+});
+
+it.effect.each(["opencode", "pi"] as const)(
+  "lets the agent clear a %s ask after the linked approval is answered",
+  (driver) => {
+    const initial = {
+      id: firstApproval,
+      nodeId: NodeId.make("request"),
+      providerTurnId: null,
+      nativeRequestRef: {
+        driver: ProviderDriverKind.make(driver),
+        nativeId: "approval",
+        strength: "strong",
+      },
+      kind: "file-read",
+      status: "pending",
+      responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+      createdAt,
+      resolvedAt: null,
+    } as const;
+    let observation = requestStatus(initial);
+    return Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const log = yield* DeliveryLog;
+      const id = yield* openAsk({
+        requestThreadId: childId,
+        requestId: firstApproval,
+        blocking: true,
+      });
+      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "pending" },
+      ]);
+      observation = requestStatus({
+        ...initial,
+        status: "resolved",
+        resolvedAt: createdAt,
+        decision: "acceptForSession",
+      });
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "unavailable", decision: null },
+      ]);
+      expect(log.calls).toHaveLength(0);
+      observation = requestStatus({
+        ...initial,
+        status: "resolved",
+        resolvedAt: createdAt,
+        decision: "decline",
+        responseCapability: { type: "not_resumable", reason: "Provider settled the request." },
+      });
+      yield* TestClock.adjust("30 seconds");
+      expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+        { id: firstApproval, status: "unavailable", decision: null },
+      ]);
+      yield* docket.resolve(caller, { action: "resolve", askId: id, outcome: "answered" });
+      expect((yield* docket.listOpen(threadId)).asks).toHaveLength(0);
+      const history = (yield* docket.origin(id)).changes;
+      expect(history.flatMap((change) => change.requestAnswers ?? [])).toEqual([]);
+      expect(log.calls).toHaveLength(0);
+    }).pipe(
+      Effect.provide(
+        layerFixture(undefined, {
+          readRequests: () => Effect.sync(() => ({ ...targetRequests(), requests: [observation] })),
+        }),
+      ),
+    );
+  },
+);
+
+it.effect("keeps a blocking ask open when its recorded reply was not delivered", () => {
+  const initial = {
+    id: firstApproval,
+    nodeId: NodeId.make("request"),
+    providerTurnId: null,
+    nativeRequestRef: {
+      driver: ProviderDriverKind.make("kiro"),
+      nativeId: "permission",
+      strength: "strong",
+    },
+    kind: "file-read",
+    status: "pending",
+    responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+    createdAt,
+    resolvedAt: null,
+  } as const;
+  const recorded = {
+    ...initial,
+    status: "resolved",
+    decision: "decline",
+    resolvedAt: createdAt,
+  } as const;
+  let observation = requestStatus(initial);
+  return Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const log = yield* DeliveryLog;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const sql = yield* SqlClient.SqlClient;
+    const readRequestStatus = yield* makeReadRequestStatus;
+    const id = yield* openAsk({
+      requestThreadId: childId,
+      requestId: firstApproval,
+      blocking: true,
+    });
+    const delivery = [
+      {
+        id: "approval-delivery",
+        commandId: CommandId.make("command:approval-delivery"),
+        threadId: childId,
+        request: {
+          type: "runtime-request.respond",
+          requestId: initial.id,
+          providerSessionId: initial.responseCapability.providerSessionId,
+          decision: "decline",
+        },
+      },
+    ] as const;
+    const expectOpenWithStatus = (status: "pending" | "unavailable") =>
+      Effect.gen(function* () {
+        observation = yield* readRequestStatus(childId, recorded);
+        yield* TestClock.adjust("15 seconds");
+        expect((yield* docket.listOpen(threadId)).asks[0]?.requestLink?.requests).toMatchObject([
+          { id: firstApproval, status, decision: null },
+        ]);
+        expect(
+          (yield* docket.origin(id)).changes.flatMap((change) => change.requestAnswers ?? []),
+        ).toEqual([]);
+        expect(log.calls).toHaveLength(0);
+      });
+    yield* outbox.enqueue(delivery);
+    for (const status of ["pending", "running", "failed", "cancelled"] as const) {
+      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = ${status} WHERE effect_id = 'approval-delivery'`;
+      yield* expectOpenWithStatus(
+        status === "pending" || status === "running" ? "pending" : "unavailable",
+      );
+    }
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET completed_at = '1900-01-01T00:00:00.000Z' WHERE effect_id = 'approval-delivery'`;
+    expect(yield* outbox.pruneSettled).toBe(1);
+    yield* expectOpenWithStatus("unavailable");
+
+    yield* outbox.enqueue(delivery);
+    yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded' WHERE effect_id = 'approval-delivery'`;
+    observation = yield* readRequestStatus(childId, recorded);
+    yield* TestClock.adjust("15 seconds");
+    expect((yield* docket.listOpen(threadId)).asks).toHaveLength(0);
+    expect(
+      (yield* docket.origin(id)).changes.flatMap((change) => change.requestAnswers ?? []),
+    ).toEqual([{ id: firstApproval, status: "answered", decision: "decline" }]);
+    expect(log.calls).toHaveLength(1);
+  }).pipe(
+    Effect.provide(
+      EffectOutbox.layer.pipe(
+        Layer.provideMerge(
+          layerFixture(undefined, {
+            readRequests: () =>
+              Effect.sync(() => ({ ...targetRequests(), requests: [observation] })),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
+it.effect(
+  "rejects a readable empty binding and retries the same automatic notice after an unknown result",
+  () => {
+    let snapshot: OpenDocketPeerRequestsResult & { environmentLabel: string } = targetRequests();
+    let archived = false;
+    return Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const log = yield* DeliveryLog;
+      const missing = yield* docket
+        .open(caller, { ...baseInput, requestThreadId: childId })
+        .pipe(Effect.flip);
+      expect(missing.message).toContain("no pending approval");
+      const missingId = yield* docket
+        .open(caller, {
+          ...baseInput,
+          requestThreadId: childId,
+          requestId: firstApproval,
+        })
+        .pipe(Effect.flip);
+      expect(missingId.message).toContain("not found");
+      snapshot = { ...targetRequests(), threadTitle: null };
+      const missingThread = yield* docket
+        .open(caller, { ...baseInput, requestThreadId: childId })
+        .pipe(Effect.flip);
+      expect(missingThread.message).toContain("thread was not found");
+      expect((yield* docket.listOpen(threadId)).asks).toEqual([]);
+      snapshot = targetRequests(observedRequest(firstApproval, "pending"));
+      const id = yield* openAsk({ requestThreadId: childId, blocking: true });
+      yield* TestClock.adjust("15 seconds");
+      snapshot = targetRequests(observedRequest(firstApproval, "answered", "accept"));
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.origin(id)).changes.at(-1)?.notification).toBe("owed");
+      archived = true;
+      yield* TestClock.adjust("15 seconds");
+      expect(log.calls).toHaveLength(1);
+      archived = false;
+      yield* TestClock.adjust("15 seconds");
+      expect((yield* docket.origin(id)).changes.at(-1)?.notification).toBe("sent");
+      expect(log.calls).toHaveLength(2);
+      expect(log.calls[0]?.messageId).toBe(log.calls[1]?.messageId);
+      expect(log.delivered.size).toBe(1);
+    }).pipe(
+      Effect.provide(
+        layerFixture("unknown", {
+          readRequests: () => Effect.sync(() => snapshot),
+          sourceArchived: () => archived,
+        }),
+      ),
+    );
+  },
 );

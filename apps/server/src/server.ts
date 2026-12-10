@@ -15,6 +15,7 @@ import * as WorkspaceLifecycle from "./workspace/WorkspaceLifecycle.ts";
 import * as CommandReceiptStore from "./orchestration-v2/CommandReceiptStore.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as OpenDocketRequests from "./openDocket/OpenDocketRequests.ts";
 import * as OpenDocketDetector from "./openDocket/OpenDocketDetector.ts";
 import * as LastCodeAnnotationHideTriggers from "./orchestration-v2/LastCodeAnnotationHideTriggers.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
@@ -840,7 +841,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   layerThreadPullRequestWorker,
   LastCodeAnnotationHideTriggers.layer.pipe(Layer.provide(layerPullRequestService)),
-  OpenDocketDetector.layer,
+  OpenDocketDetector.layer.pipe(
+    Layer.provide(OpenDocketRequests.layer),
+    Layer.provide(PeerLinks.layer),
+  ),
   KeepAwake.layer,
   DelegatedTaskAnalytics.layer,
   Layer.effectDiscard(
@@ -1075,6 +1079,7 @@ const layerRoutesWithServices = Layer.mergeAll(
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
   ),
+  OpenDocketRequests.routeLayer.pipe(Layer.provide(McpOAuth.layerMcpClientAuthenticator)),
   PeerArchiveTransport.routeLayer.pipe(
     Layer.provide(LinkedArchivePreview.layerHandler.pipe(Layer.provide(ProjectStore.layer))),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),

@@ -3,6 +3,8 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createOpenDocketAtoms,
   orderOpenAsks,
+  linkedRequestDecision,
+  linkedRequestStatus,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
@@ -156,6 +158,25 @@ function Listing({
                   {m(statuses[ask.state])}
                 </AppText>
               </Pressable>
+              {ask.requestLink === undefined ? null : (
+                <AppText className="text-xs text-muted-foreground">
+                  {[
+                    ...(ask.requestLink.requests?.length
+                      ? ask.requestLink.requests.map(({ status, decision }) =>
+                          m(
+                            status === "answered" && decision !== null
+                              ? linkedRequestDecision[decision]
+                              : linkedRequestStatus[status],
+                          ),
+                        )
+                      : [m(linkedRequestStatus.unavailable)]),
+                    ask.requestLink.threadTitle ?? ask.requestLink.threadId,
+                    ask.requestLink.environmentLabel ??
+                      ask.requestLink.environmentId ??
+                      thread.environmentId,
+                  ].join(" · ")}
+                </AppText>
+              )}
               {selected === ask.id ? (
                 <Exchange thread={thread} askId={ask.id} historyRevision={historyRevision} />
               ) : null}
