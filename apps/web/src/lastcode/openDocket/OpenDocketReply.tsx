@@ -1,11 +1,16 @@
 import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import { createEnvironmentRpcCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { OPEN_DOCKET_RPC_METHODS } from "@t3tools/contracts";
+import {
+  OPEN_DOCKET_REPLY_CHANGED_DETAIL,
+  OPEN_DOCKET_RPC_METHODS,
+  OrchestrationV2DispatchCommandError,
+} from "@t3tools/contracts";
 import type {
   LastCodeOpenDocketSummary,
   ResponseContextRecord,
   ScopedThreadRef,
 } from "@t3tools/contracts";
+import { Schema } from "effect";
 import {
   sanitizeComposerContextLabel,
   toKindScopedComposerContextId,
@@ -53,6 +58,38 @@ export function openDocketReply(
 export function replyContextMatchesThread(record: ResponseContextRecord, thread: ScopedThreadRef) {
   const source = "ask" in record ? record.ask : record.citation;
   return source.threadId === thread.threadId && source.environmentId === thread.environmentId;
+}
+
+const isOrchestrationDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
+
+export function askReplyRejectionMessage(error: unknown): string | undefined {
+  if (isOrchestrationDispatchError(error) && error.detail === OPEN_DOCKET_REPLY_CHANGED_DETAIL)
+    return m(openDocketCopy.replyChanged);
+}
+
+export function blockConflictingAskRestore(
+  reply: ResponseContextRecord | undefined,
+  target: ScopedThreadRef | string,
+  current: ResponseContextRecord | null | undefined,
+): boolean {
+  if (!reply || !("ask" in reply)) return false;
+  const wrongThread = typeof target === "string" || !replyContextMatchesThread(reply, target);
+  if (
+    !wrongThread &&
+    (!current ||
+      (current.contextId === reply.contextId && isSameComposerContextPayload(current, reply)))
+  )
+    return false;
+  toastManager.add(
+    stackedThreadToast({
+      type: "info",
+      title: m(wrongThread ? openDocketCopy.stashWrongThread : openDocketCopy.stashOtherReply),
+      description: m(
+        wrongThread ? openDocketCopy.stashWrongThreadDetail : openDocketCopy.stashOtherReplyDetail,
+      ),
+    }),
+  );
+  return true;
 }
 
 const warnedAtVersion = new WeakMap<ResponseContextRecord, number | null>();

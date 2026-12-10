@@ -1,5 +1,6 @@
 import {
   LastCodeOpenDocketReply,
+  OPEN_DOCKET_REPLY_CHANGED_DETAIL,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
@@ -61,7 +62,7 @@ export const admitOpenDocketReplies = Effect.fnUntraced(function* (
       if (current.version === ask.confirmedVersion) continue;
       if (!current.open || current.version !== ask.askVersion)
         return yield* new OpenDocketReplyChanged({
-          message: "This ask changed or closed while you were replying.",
+          message: OPEN_DOCKET_REPLY_CHANGED_DETAIL,
         });
     }
   }

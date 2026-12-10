@@ -210,11 +210,10 @@ function restoreDraftForRetry(runtime: ComposerSendRuntime, sendSnapshot: Compos
     composerFilesRef,
     composerTerminalContextsRef,
   } = runtime.input;
-  const { isCurrentRouteThread } = runtime;
   const { files: composerFilesSnapshot, terminalContexts: composerTerminalContextsSnapshot } =
     sendSnapshot;
   const retryComposerImages = restoreComposerDraft(composerDraftTarget, sendSnapshot);
-  if (isCurrentRouteThread()) {
+  if (runtime.isCurrentDraftTarget()) {
     promptRef.current = sendSnapshot.draftText;
     composerImagesRef.current = retryComposerImages;
     composerFilesRef.current = composerFilesSnapshot;

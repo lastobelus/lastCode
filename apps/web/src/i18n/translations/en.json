@@ -24882,5 +24882,9 @@
   "8826718256f9efa2": "Replying to ask",
   "6c4b9b7e6f8e3170": "Could not check whether this ask changed",
   "9059af7d2f10d978": "This ask changed or closed while you were replying",
-  "db9e081f71f68fba": "Your reply wasn’t sent. Send again to reply to the version you opened."
+  "db9e081f71f68fba": "Your reply wasn’t sent. Send again to reply to the version you opened.",
+  "36e54b55a5cca26b": "Open this ask’s thread to restore the reply.",
+  "1b86f12bba0ba83a": "It stays in the stash until then.",
+  "9cf6e0268155f9ce": "Send or cancel the reply you’re writing, then restore this one.",
+  "0ccaffa7eeabd708": "It stays in the stash."
 }

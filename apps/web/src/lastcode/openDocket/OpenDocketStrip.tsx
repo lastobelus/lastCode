@@ -103,7 +103,7 @@ function CloseAskDetails({ onClose }: { onClose: () => void }) {
   return (
     <ComposerBanner.Dismiss
       type="button"
-      className="ms-auto"
+      className="absolute end-1.5 top-1.5 z-10"
       aria-label={m(msg("Close"))}
       onMouseDown={preserveComposerFocus}
       onClick={onClose}
@@ -119,7 +119,6 @@ function AskDetails(props: {
   busy: boolean;
   onAct: Act;
   onReply?: () => void;
-  onClose: () => void;
   listRef: ListRef;
 }) {
   const m = useMessages();
@@ -139,16 +138,13 @@ function AskDetails(props: {
   );
   if (!AsyncResult.isSuccess(result)) {
     return (
-      <div className="flex items-center gap-2 p-3">
-        <p className="text-muted-foreground">
-          {m(
-            AsyncResult.isFailure(result)
-              ? msg("Could not load the exchange.")
-              : msg("Loading exchange…"),
-          )}
-        </p>
-        <CloseAskDetails onClose={props.onClose} />
-      </div>
+      <p className="p-3 pe-10 text-muted-foreground">
+        {m(
+          AsyncResult.isFailure(result)
+            ? msg("Could not load the exchange.")
+            : msg("Loading exchange…"),
+        )}
+      </p>
     );
   }
   const origin = result.value;
@@ -208,7 +204,7 @@ function AskDetails(props: {
   const open =
     props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
   return (
-    <div className="space-y-3 p-3">
+    <div className="space-y-3 px-3 pt-3 [&>*:first-child]:pe-8">
       {props.ask.state === "waiting" ? (
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="font-medium">
@@ -221,8 +217,8 @@ function AskDetails(props: {
           ) : null}
         </div>
       ) : null}
-      <p className="whitespace-pre-wrap break-words">{origin.detail}</p>
-      <div className="space-y-2 rounded-md border border-border px-3 pt-6 pb-2">
+      <p className="pb-4 whitespace-pre-wrap break-words">{origin.detail}</p>
+      <div className="space-y-2 border-s-2 border-border ps-2.5">
         <div>
           <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
             {m(openDocketExchangeCopy.turnStartedBy)}
@@ -302,7 +298,7 @@ function AskDetails(props: {
           </ul>
         </div>
       )}
-      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-background px-3 py-2">
+      <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-popover px-3 py-2">
         {props.canAct && open ? (
           <>
             {props.onReply && origin.askVersion !== undefined ? (
@@ -357,19 +353,19 @@ function AskDetails(props: {
             type="button"
             size="compact"
             variant="ghost"
+            className="ms-auto"
             onMouseDown={preserveComposerFocus}
             onClick={() => void goToMessage()}
           >
             {m(origin.response !== null ? copy.jumpToResponse : copy.jumpToTrigger)}
           </Button>
         ) : null}
-        <CloseAskDetails onClose={props.onClose} />
+        {jumpError ? (
+          <p role="status" className="basis-full text-muted-foreground">
+            {m(msg("That message is unavailable in the transcript."))}
+          </p>
+        ) : null}
       </div>
-      {jumpError ? (
-        <p role="status" className="text-muted-foreground">
-          {m(msg("That message is unavailable in the transcript."))}
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -423,7 +419,6 @@ function History(props: {
   historyRevision: string;
   selection: LastCodeOpenDocketAskId | null;
   onSelect: (id: LastCodeOpenDocketAskId) => void;
-  onClose: () => void;
   canAct: boolean;
   busy: boolean;
   onAct: Act;
@@ -438,7 +433,7 @@ function History(props: {
   );
   if (!AsyncResult.isSuccess(result)) {
     return (
-      <p className="p-3 text-muted-foreground">
+      <p className="p-3 pe-10 text-muted-foreground">
         {m(
           AsyncResult.isFailure(result)
             ? msg("Could not load ask history.")
@@ -448,7 +443,7 @@ function History(props: {
     );
   }
   return (
-    <div className="p-1.5">
+    <div className="p-1.5 pt-8">
       {result.value.length === 0 ? (
         <p className="px-2 py-1 text-muted-foreground">{m(msg("No closed asks."))}</p>
       ) : null}
@@ -468,7 +463,6 @@ function History(props: {
               canAct={props.canAct}
               busy={props.busy}
               onAct={props.onAct}
-              onClose={props.onClose}
               listRef={props.listRef}
             />
           ) : null}
@@ -585,36 +579,37 @@ function OpenDocketContent({
         <div
           ref={panelRef}
           data-open-ask-panel=""
-          className="absolute inset-x-0 bottom-full z-10 mb-1.5 max-h-[40dvh] overflow-auto overscroll-contain rounded-lg border border-border bg-background shadow-md"
+          className="surface-glass absolute inset-x-0 bottom-full z-10 mb-1.5 flex max-h-[40dvh] flex-col overflow-hidden rounded-lg border border-border shadow-sm"
         >
-          {history ? (
-            <History
-              thread={thread}
-              historyRevision={listing.historyRevision}
-              selection={selection}
-              onSelect={chooseAsk}
-              onClose={closePanel}
-              canAct={canAct}
-              busy={busy}
-              onAct={onAct}
-              listRef={listRef}
-            />
-          ) : openAsk ? (
-            <AskDetails
-              key={openAsk.id}
-              thread={thread}
-              ask={openAsk}
-              historyRevision={listing.historyRevision}
-              canAct={canAct}
-              busy={busy}
-              onAct={onAct}
-              onClose={closePanel}
-              onReply={() => {
-                if (replyToAsk(openDocketReply(thread, openAsk))) setSelection(null);
-              }}
-              listRef={listRef}
-            />
-          ) : null}
+          <CloseAskDetails onClose={closePanel} />
+          <div className="min-h-0 overflow-auto overscroll-contain">
+            {history ? (
+              <History
+                thread={thread}
+                historyRevision={listing.historyRevision}
+                selection={selection}
+                onSelect={chooseAsk}
+                canAct={canAct}
+                busy={busy}
+                onAct={onAct}
+                listRef={listRef}
+              />
+            ) : openAsk ? (
+              <AskDetails
+                key={openAsk.id}
+                thread={thread}
+                ask={openAsk}
+                historyRevision={listing.historyRevision}
+                canAct={canAct}
+                busy={busy}
+                onAct={onAct}
+                onReply={() => {
+                  if (replyToAsk(openDocketReply(thread, openAsk))) setSelection(null);
+                }}
+                listRef={listRef}
+              />
+            ) : null}
+          </div>
         </div>
       ) : null}
       <div className="flex min-h-7 items-center justify-between gap-2 px-2">

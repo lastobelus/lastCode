@@ -33,6 +33,8 @@ export const LastCodeOpenDocketReply = Schema.Struct({
 });
 
 export const OPEN_DOCKET_NOTICE_ID_PREFIX = "open-docket:";
+export const OPEN_DOCKET_REPLY_CHANGED_DETAIL =
+  "This ask changed or closed while you were replying.";
 
 export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
   Schema.isMaxLength(56),

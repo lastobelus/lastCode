@@ -25028,5 +25028,9 @@
   "8826718256f9efa2": "Svarar på frågan",
   "6c4b9b7e6f8e3170": "Det gick inte att kontrollera om frågan ändrades",
   "9059af7d2f10d978": "Frågan ändrades eller stängdes medan du svarade",
-  "db9e081f71f68fba": "Ditt svar skickades inte. Skicka igen för att svara på den version du öppnade."
+  "db9e081f71f68fba": "Ditt svar skickades inte. Skicka igen för att svara på den version du öppnade.",
+  "36e54b55a5cca26b": "Öppna tråden för den här frågan för att återställa svaret.",
+  "1b86f12bba0ba83a": "Svaret ligger kvar bland dina undanlagda promptar tills dess.",
+  "9cf6e0268155f9ce": "Skicka eller avbryt svaret du skriver och återställ sedan det här.",
+  "0ccaffa7eeabd708": "Det ligger kvar bland dina undanlagda promptar."
 }

@@ -143,7 +143,7 @@ export async function sendComposerSideChat(
       recoverFailedAskReply(
         runtime,
         retrySnapshot,
-        started._tag === "Failure" && isAtomCommandInterrupted(started),
+        started._tag === "Success" || isAtomCommandInterrupted(started),
       );
     // Restoring a draft clones its images; the send's previews can now be released.
     if (!startedOk && !handledAskReplyFailure)

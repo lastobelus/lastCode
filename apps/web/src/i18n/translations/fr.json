@@ -25296,5 +25296,9 @@
   "8826718256f9efa2": "Réponse à la demande en cours",
   "6c4b9b7e6f8e3170": "Impossible de vérifier si cette demande a changé",
   "9059af7d2f10d978": "Cette demande a changé ou a été fermée pendant votre réponse",
-  "db9e081f71f68fba": "Votre réponse n’a pas été envoyée. Envoyez-la de nouveau pour répondre à la version que vous avez ouverte."
+  "db9e081f71f68fba": "Votre réponse n’a pas été envoyée. Envoyez-la de nouveau pour répondre à la version que vous avez ouverte.",
+  "36e54b55a5cca26b": "Ouvrez le fil de cette demande pour restaurer la réponse.",
+  "1b86f12bba0ba83a": "Elle reste dans la réserve jusque-là.",
+  "9cf6e0268155f9ce": "Envoyez ou annulez la réponse en cours, puis restaurez celle-ci.",
+  "0ccaffa7eeabd708": "Elle reste dans la réserve."
 }
