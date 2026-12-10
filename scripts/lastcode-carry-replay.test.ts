@@ -408,6 +408,32 @@ function assertLaterCrossBaseDossier(
   );
 }
 
+function assertRepartitionedHistory(
+  repo: string,
+  { head, base, path }: { readonly head: string; readonly base: string; readonly path: string },
+): void {
+  const groups = readCarryGroupChain(repo, head, base);
+  assert.deepEqual(
+    groups
+      .filter(({ commit }) => git(repo, ["diff", "--name-only", `${commit}^`, commit, "--", path]))
+      .map(({ group }) => group),
+    ["resumable-actions"],
+  );
+  for (const [group, otherPath] of [
+    ["upstream-bugfixes", "bugfix.txt"],
+    ["build-ci", "build.txt"],
+  ]) {
+    const entry = groups.find((item) => item.group === group)!;
+    assert.equal(git(repo, ["diff", "--name-only", `${entry.commit}^`, entry.commit]), otherPath);
+    assert.equal(entry.contributions.length, 1);
+  }
+  assert.equal(git(repo, ["show", `${head}:fork.test.ts`]), "preserved fork suite");
+  const declaration = groups
+    .find(({ group }) => group === "resumable-actions")
+    ?.contributions.at(-1);
+  assert.deepEqual(declaration?.repartitionedPaths, [path]);
+}
+
 function assertRepartitionConflictOwnership(
   dossier: CarryConflictDossier,
   fixture: Pick<
@@ -907,31 +933,7 @@ describe("carry replay core", () => {
           representedSource: compact,
         });
 
-        const groups = readCarryGroupChain(repo, result.head, checkpointBase);
-        assert.deepEqual(
-          groups
-            .filter(({ commit }) =>
-              git(repo, ["diff", "--name-only", `${commit}^`, commit, "--", path]),
-            )
-            .map(({ group }) => group),
-          ["resumable-actions"],
-        );
-        for (const [group, otherPath] of [
-          ["upstream-bugfixes", "bugfix.txt"],
-          ["build-ci", "build.txt"],
-        ]) {
-          const entry = groups.find((item) => item.group === group)!;
-          assert.equal(
-            git(repo, ["diff", "--name-only", `${entry.commit}^`, entry.commit]),
-            otherPath,
-          );
-          assert.equal(entry.contributions.length, 1);
-        }
-        assert.equal(git(repo, ["show", `${result.head}:fork.test.ts`]), "preserved fork suite");
-        const declaration = groups
-          .find(({ group }) => group === "resumable-actions")
-          ?.contributions.at(-1);
-        assert.deepEqual(declaration?.repartitionedPaths, [path]);
+        assertRepartitionedHistory(repo, { head: result.head, base: checkpointBase, path });
         if (!unpromoted) {
           assert.equal(treeOf(repo, result.head), treeOf(repo, source));
         }
