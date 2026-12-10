@@ -2138,6 +2138,48 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([200, 404] as const)(
+    "reports the result of an OpenCode form reply with status %i",
+    (status) =>
+      Effect.gen(function* () {
+        const { runtime, thread } = yield* resumed(
+          [
+            out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+            promptAccepted,
+            event("form.created", { form: colorForm }),
+            out("session.form.reply", {
+              sessionID: SESSION,
+              formID: colorForm.id,
+              answer: { q0: "Red" },
+            }),
+            reply(
+              "session.form.reply",
+              status === 200
+                ? null
+                : {
+                    status,
+                    body: {
+                      _tag: "FormNotFoundError",
+                      id: colorForm.id,
+                      message: "Form not found",
+                    },
+                  },
+            ),
+          ],
+          { supervised: true },
+        );
+        const requested = yield* requestOf(runtime).pipe(Effect.forkScoped);
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn(turnInput(thread, bigPickle, "approval-required"));
+        const request = yield* Fiber.join(requested);
+        const result = yield* runtime
+          .respondToRuntimeRequest({ requestId: request!.id, answers: { q0: "Red" } })
+          .pipe(Effect.result);
+        assert.equal(result._tag, status === 200 ? "Success" : "Failure");
+        assert.isUndefined(terminal.pollUnsafe());
+      }),
+  );
+
   it.effect("declines a form T3 cannot show with the reason, instead of leaving it open", () =>
     Effect.gen(function* () {
       const { runtime, thread } = yield* resumed([
