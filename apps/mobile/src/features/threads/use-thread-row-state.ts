@@ -65,10 +65,12 @@ export function useThreadRowState(props: ThreadRowProps) {
   const isRevealUnread =
     status === "ready" && isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt);
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const syncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
-    ids.has(thread.environmentId),
-  );
-  const fresh = props.preview || !syncing;
+  const { fresh, pendingSync, pendingLabel, timeLabel, slimStatusLabel, syncDimmed } =
+    useThreadRowSyncPresentation(
+      props,
+      { status, snoozedRow, archiveLabel: archiveStatus?.label },
+      gt,
+    );
   const statusEntry = resolveThreadRowStatusEntry({
     status,
     cleanupStatus,
@@ -79,17 +81,7 @@ export function useThreadRowState(props: ThreadRowProps) {
   });
   const statusLabel =
     cleanupStatus?.label ?? (statusEntry?.label == null ? null : m(statusEntry.label));
-  const livePendingSync = useAtomValue(
-    threadEnvironment.pendingSyncAtom(thread.environmentId),
-    (threads) => threads.has(thread.id),
-  );
-  const pendingSync = !props.preview && livePendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
-  const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
-  const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
-  const { snoozeWakeLabelText } = props;
-  const slimStatusLabel =
-    archiveStatus?.label ?? (snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined);
   const liveHostPressure = useThreadHostPressureNote(thread.environmentId, thread.id);
   const hostPressure = props.preview ? null : liveHostPressure;
   const { issueBadgeLabel, showsSlimIssues, handleOpenIssues } = useThreadRowIssues(props, gt);
@@ -130,7 +122,7 @@ export function useThreadRowState(props: ThreadRowProps) {
     showActionWaitingIndicator,
     isRevealUnread,
     showsWoke,
-    syncDimmed: !fresh && status === "ready" && !pendingSync,
+    syncDimmed,
     statusEntry,
     statusLabel,
     recede,
@@ -145,6 +137,34 @@ export function useThreadRowState(props: ThreadRowProps) {
     slimStatusLabel,
     hostPressure,
   };
+}
+
+function useThreadRowSyncPresentation(
+  props: ThreadRowProps,
+  input: {
+    readonly status: ThreadListV2Status;
+    readonly snoozedRow: boolean;
+    readonly archiveLabel: string | undefined;
+  },
+  gt: ReturnType<typeof useGT>,
+) {
+  const { thread, preview, snoozeWakeLabelText } = props;
+  const { status, snoozedRow, archiveLabel } = input;
+  const syncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
+    ids.has(thread.environmentId),
+  );
+  const fresh = preview || !syncing;
+  const livePendingSync = useAtomValue(
+    threadEnvironment.pendingSyncAtom(thread.environmentId),
+    (threads) => threads.has(thread.id),
+  );
+  const pendingSync = !preview && livePendingSync;
+  const pendingLabel = gt({ context: "thread waiting to sync with its environment" })`Pending`;
+  const timeLabel = pendingSync ? pendingLabel : props.timeLabel;
+  const slimStatusLabel =
+    archiveLabel ?? (snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined);
+  const syncDimmed = !fresh && status === "ready" && !pendingSync;
+  return { fresh, pendingSync, pendingLabel, timeLabel, slimStatusLabel, syncDimmed };
 }
 
 function useThreadRowProviderPresentation(props: ThreadRowProps) {
