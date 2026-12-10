@@ -31,6 +31,10 @@ function treeOf(repo: string, ref: string): string {
   return git(repo, ["rev-parse", `${ref}^{tree}`]);
 }
 
+function readText(repo: string, path: string): string {
+  return NodeFS.readFileSync(NodePath.join(repo, path), "utf8");
+}
+
 function write(repo: string, path: string, contents: string): void {
   const target = NodePath.join(repo, path);
   NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
@@ -259,10 +263,7 @@ function prepareCrossBaseConflicts(repo: string) {
   write(
     repo,
     "shared.txt",
-    NodeFS.readFileSync(NodePath.join(repo, "shared.txt"), "utf8").replace(
-      "distant carry",
-      "later distant carry",
-    ),
+    readText(repo, "shared.txt").replace("distant carry", "later distant carry"),
   );
   const source = commit(repo, "later distant owner", "Carry-Group: tooling");
   const sourceRef = `refs/lastcode/carry-sources/pr-1/${source}`;
@@ -407,11 +408,7 @@ function makePartitionedSquash(
       "Carry-Applies-To: upstream-a",
     ].join("\n"),
   );
-  write(
-    repo,
-    "shared.txt",
-    `${NodeFS.readFileSync(NodePath.join(repo, "shared.txt"), "utf8")}badge=shown\n`,
-  );
+  write(repo, "shared.txt", `${readText(repo, "shared.txt")}badge=shown\n`);
   const head = commit(
     repo,
     "show resumed action badge",
@@ -576,12 +573,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
       const { input: replay } = prepareCrossBaseConflicts(repo);
       checkout(repo, "more-upstream", replay.onto);
       for (let index = 0; index < 8; index += 1) {
-        write(
-          repo,
-          "shared.txt",
-          NodeFS.readFileSync(NodePath.join(repo, "shared.txt"), "utf8") +
-            `upstream addition ${index}\n`,
-        );
+        write(repo, "shared.txt", readText(repo, "shared.txt") + `upstream addition ${index}\n`);
         commit(repo, `upstream context ${index}`);
       }
       const onto = git(repo, ["rev-parse", "HEAD"]);
@@ -854,10 +846,10 @@ describe("carry replay core", () => {
         if (!unpromoted) {
           assert.equal(treeOf(repo, result.head), treeOf(repo, source));
         }
-        assert.equal(NodeFS.readFileSync(NodePath.join(repo, path), "utf8"), checkpointText);
+        assert.equal(readText(repo, path), checkpointText);
 
         checkout(repo, "upstream-next", checkpointBase);
-        const upstreamText = NodeFS.readFileSync(NodePath.join(repo, path), "utf8");
+        const upstreamText = readText(repo, path);
         write(repo, path, upstreamText.replace("line 0\n", "upstream next\n"));
         const onto = commit(repo, "change line where the old carry conflicted");
         checkout(repo, "replay-repartition", result.head);
@@ -868,10 +860,7 @@ describe("carry replay core", () => {
           compactHead: result.head,
           onto,
         });
-        assert.equal(
-          NodeFS.readFileSync(NodePath.join(repo, path), "utf8"),
-          checkpointText.replace("line 0\n", "upstream next\n"),
-        );
+        assert.equal(readText(repo, path), checkpointText.replace("line 0\n", "upstream next\n"));
 
         if (!unpromoted) {
           checkout(repo, "later-source", result.head);
@@ -1137,7 +1126,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       assert.equal(NodeFS.existsSync(NodePath.join(repo, "new-name.txt")), true);
       assert.equal(NodeFS.existsSync(NodePath.join(repo, "delete-me.txt")), false);
       assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "post-bootstrap.txt"), "utf8"),
+        readText(repo, "post-bootstrap.txt"),
         "included after the frozen bootstrap source\n",
       );
       const groups = readCarryGroupChain(repo, result.head, bootstrap.base);
@@ -1261,7 +1250,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       );
       assert.equal(original?.metadata["Carry-Supersedes"][0], "lastcode#older-actions");
       assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "second-generation.txt"), "utf8"),
+        readText(repo, "second-generation.txt"),
         "compiled bootstrap remains attributable\n",
       );
     } finally {
@@ -1302,10 +1291,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       const replayed = replayOnto(upstreamB);
       const replayedGroups = readCarryGroupChain(repo, replayed.head, upstreamB);
       assert.equal(replayedGroups.length, CARRY_REPLAY_GROUPS.length);
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "upstream-only.txt"), "utf8"),
-        "from B\n",
-      );
+      assert.equal(readText(repo, "upstream-only.txt"), "from B\n");
       assert.match(
         firstActionContribution(replayedGroups).metadata["Carry-Observation"][0] ?? "",
         /resolved action state/u,
@@ -1315,10 +1301,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       write(
         repo,
         "shared.txt",
-        NodeFS.readFileSync(NodePath.join(repo, "shared.txt"), "utf8").replace(
-          /^actions=.*$/mu,
-          "actions=upstream",
-        ),
+        readText(repo, "shared.txt").replace(/^actions=.*$/mu, "actions=upstream"),
       );
       const conflictingUpstream = commit(repo, "upstream conflicts with actions");
       checkout(repo, "replay-conflict", compact);
@@ -1333,10 +1316,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       write(
         repo,
         "shared.txt",
-        NodeFS.readFileSync(NodePath.join(repo, "shared.txt"), "utf8").replace(
-          /^actions=.*$/mu,
-          "actions=resumable",
-        ),
+        readText(repo, "shared.txt").replace(/^actions=.*$/mu, "actions=resumable"),
       );
       git(repo, ["add", "shared.txt"]);
       git(repo, ["-c", "core.editor=true", "rebase", "--continue"]);
@@ -1385,14 +1365,8 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         readCarryGroupChain(repo, revision.head, upstreamB).length,
         CARRY_REPLAY_GROUPS.length,
       );
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "upstream-only.txt"), "utf8"),
-        "preserve B\n",
-      );
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "action-next.txt"), "utf8"),
-        "new action behavior\n",
-      );
+      assert.equal(readText(repo, "upstream-only.txt"), "preserve B\n");
+      assert.equal(readText(repo, "action-next.txt"), "new action behavior\n");
       const groups = readCarryGroupChain(repo, revision.head, upstreamB);
       assert.equal(
         groups.find(({ group }) => group === "resumable-actions")?.contributions.length,
@@ -1597,15 +1571,9 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         representedSource: compactA,
       });
       assert.equal(result.phase, "historical");
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "resolved-on-b.txt"), "utf8"),
-        "semantic repair B\n",
-      );
-      assert.equal(
-        NodeFS.readFileSync(NodePath.join(repo, "after-compact.txt"), "utf8"),
-        "new PR while compact B is unpromoted\n",
-      );
-      assert.equal(NodeFS.readFileSync(NodePath.join(repo, "upstream-c.txt"), "utf8"), "from C\n");
+      assert.equal(readText(repo, "resolved-on-b.txt"), "semantic repair B\n");
+      assert.equal(readText(repo, "after-compact.txt"), "new PR while compact B is unpromoted\n");
+      assert.equal(readText(repo, "upstream-c.txt"), "from C\n");
       assert.equal(readCarryReplayPlan(repo)?.source, currentSource);
     } finally {
       cleanup();
