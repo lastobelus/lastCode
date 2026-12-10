@@ -31,7 +31,7 @@ export const layer = Layer.effect(
             ? []
             : [
                 requestLink.requests?.some(({ status }) => status === "pending")
-                  ? "(linked request pending)"
+                  ? "(linked request pending; owner already has it in this ask)"
                   : "(linked request: check it, update or resolve)",
               ]),
           ...(state === "draft"

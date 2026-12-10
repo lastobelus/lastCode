@@ -1126,7 +1126,7 @@ it.effect(
       const groupLine = (yield* modelContext)[0]?.text
         .split("\n")
         .find((line) => line.startsWith(`${group} `));
-      expect(groupLine).toContain("(linked request pending)");
+      expect(groupLine).toContain("(linked request pending; owner already has it in this ask)");
       snapshot = targetRequests(
         observedRequest(firstApproval, "expired"),
         observedRequest(secondApproval, "cancelled"),
