@@ -26,6 +26,10 @@ function git(repo: string, args: ReadonlyArray<string>, input?: string): string 
   }).trim();
 }
 
+function treeOf(repo: string, ref: string): string {
+  return git(repo, ["rev-parse", `${ref}^{tree}`]);
+}
+
 function write(repo: string, path: string, contents: string): void {
   const target = NodePath.join(repo, path);
   NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
@@ -120,7 +124,7 @@ function prepareBootstrap(repo: string): {
   );
   const historicalSource = commitTree(
     repo,
-    git(repo, ["rev-parse", `${partition}^{tree}`]),
+    treeOf(repo, partition),
     base,
     "historical mixed squash",
   );
@@ -146,12 +150,7 @@ function prepareCompiledBootstrap(repo: string, branch: string) {
 }
 
 function compileHistoricalPartition(repo: string, base: string, partition: string): string {
-  const source = commitTree(
-    repo,
-    git(repo, ["rev-parse", `${partition}^{tree}`]),
-    base,
-    "historical source",
-  );
+  const source = commitTree(repo, treeOf(repo, partition), base, "historical source");
   checkout(repo, "compile-bootstrap", source);
   return compileCarrySetSameBase({
     repo,
@@ -317,7 +316,7 @@ function makePartitionedSquash(
     base,
     head,
   });
-  const squash = commitTree(repo, git(repo, ["rev-parse", `${head}^{tree}`]), base, message);
+  const squash = commitTree(repo, treeOf(repo, head), base, message);
   return { head, squash, sourceRef };
 }
 
@@ -786,7 +785,7 @@ describe("carry replay core", () => {
         commit(repo, "move test coverage", "Carry-Group: incubator");
         const head = commitTree(
           repo,
-          git(repo, ["rev-parse", "HEAD^{tree}"]),
+          treeOf(repo, "HEAD"),
           git(repo, ["rev-parse", "HEAD"]),
           `repartition test history\n\nCarry-Group: resumable-actions\nCarry-Repartition: ${path}\n`,
         );
@@ -795,12 +794,7 @@ describe("carry replay core", () => {
           base: compact,
           head,
         });
-        const source = commitTree(
-          repo,
-          git(repo, ["rev-parse", `${head}^{tree}`]),
-          compact,
-          message + "\n",
-        );
+        const source = commitTree(repo, treeOf(repo, head), compact, message + "\n");
         checkout(repo, "compile-repartition", source);
         const result = compileCarrySetSameBase({
           repo,
@@ -837,10 +831,7 @@ describe("carry replay core", () => {
           ?.contributions.at(-1);
         assert.deepEqual(declaration?.repartitionedPaths, [path]);
         if (!unpromoted) {
-          assert.equal(
-            git(repo, ["rev-parse", `${result.head}^{tree}`]),
-            git(repo, ["rev-parse", `${source}^{tree}`]),
-          );
+          assert.equal(treeOf(repo, result.head), treeOf(repo, source));
         }
         const checkpointText = unpromoted
           ? intended.replace("line 19\n", "upstream B\n")
@@ -945,7 +936,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       );
       assert.equal(child.status, 0, child.stderr);
       const result = JSON.parse(child.stdout) as ReturnType<typeof compileCarrySetSameBase>;
-      assert.equal(git(repo, ["rev-parse", `${result.head}^{tree}`]), tree);
+      assert.equal(treeOf(repo, result.head), tree);
       assert.equal(
         result.groups?.find((group) => group.group === "incubator")?.contributions[0]?.metadata[
           "Carry-Observation"
@@ -976,12 +967,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           base: compact,
           head: sourceHead,
         });
-        const squash = commitTree(
-          repo,
-          git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
-          compact,
-          message,
-        );
+        const squash = commitTree(repo, treeOf(repo, sourceHead), compact, message);
         checkout(repo, "compile-cleanup", squash);
         const result = compileCarrySetSameBase({
           repo,
@@ -990,10 +976,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           source: squash,
           previousCompactHead: compact,
         });
-        assert.equal(
-          git(repo, ["rev-parse", `${result.head}^{tree}`]),
-          git(repo, ["rev-parse", `${squash}^{tree}`]),
-        );
+        assert.equal(treeOf(repo, result.head), treeOf(repo, squash));
         assert.equal(NodeFS.existsSync(NodePath.join(repo, "action-evidence.txt")), false);
         const groups = readCarryGroupChain(repo, result.head, base);
         assert.equal(groups.length, CARRY_REPLAY_GROUPS.length);
@@ -1006,10 +989,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           ?.contributions.find(({ sourceCommit }) => sourceCommit === sourceHead);
         assert.equal(deletion?.group, "resumable-actions");
         assert.match(deletion?.metadata["Carry-Supersedes"][0] ?? "", /action-evidence\.txt/u);
-        assert.equal(
-          git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
-          git(repo, ["rev-parse", `${squash}^{tree}`]),
-        );
+        assert.equal(treeOf(repo, sourceHead), treeOf(repo, squash));
       } finally {
         cleanup();
       }
@@ -1038,12 +1018,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           base: compact,
           head: sourceHead,
         });
-        const squash = commitTree(
-          repo,
-          git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
-          compact,
-          message,
-        );
+        const squash = commitTree(repo, treeOf(repo, sourceHead), compact, message);
         checkout(repo, "compile-cleanup", squash);
         assert.throws(
           () =>
@@ -1057,10 +1032,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           /rebase .* failed/u,
         );
         assert.equal(readCarryReplayPlan(repo)?.status, "running");
-        assert.equal(
-          readCarryReplayPlan(repo)?.expectedSourceTree,
-          git(repo, ["rev-parse", `${squash}^{tree}`]),
-        );
+        assert.equal(readCarryReplayPlan(repo)?.expectedSourceTree, treeOf(repo, squash));
       } finally {
         cleanup();
       }
@@ -1077,12 +1049,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       const modification = commit(repo, "modify x", "Carry-Group: incubator");
       git(repo, ["rm", "--quiet", "x.txt"]);
       const partition = commit(repo, "delete x", "Carry-Group: build-ci");
-      const historicalSource = commitTree(
-        repo,
-        git(repo, ["rev-parse", `${partition}^{tree}`]),
-        base,
-        "historical source",
-      );
+      const historicalSource = commitTree(repo, treeOf(repo, partition), base, "historical source");
       checkout(repo, "compile-conflicts", historicalSource);
       assert.throws(
         () =>
@@ -1114,10 +1081,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       continueRebase();
       const result = completeCarryReplay(repo);
       assert.equal(result.groups?.length, CARRY_REPLAY_GROUPS.length);
-      assert.equal(
-        git(repo, ["rev-parse", `${result.head}^{tree}`]),
-        git(repo, ["rev-parse", `${historicalSource}^{tree}`]),
-      );
+      assert.equal(treeOf(repo, result.head), treeOf(repo, historicalSource));
       assert.equal(
         result.groups?.find(({ group }) => group === "incubator")?.contributions[0]?.sourceCommit,
         modification,
@@ -1150,10 +1114,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
 
       assert.equal(git(repo, ["branch", "--show-current"]), "compile-bootstrap");
       assert.equal(result.groups?.length, CARRY_REPLAY_GROUPS.length);
-      assert.equal(
-        git(repo, ["rev-parse", `${result.head}^{tree}`]),
-        git(repo, ["rev-parse", `${pr.squash}^{tree}`]),
-      );
+      assert.equal(treeOf(repo, result.head), treeOf(repo, pr.squash));
       assert.equal(NodeFS.existsSync(NodePath.join(repo, "old-name.txt")), false);
       assert.equal(NodeFS.existsSync(NodePath.join(repo, "new-name.txt")), true);
       assert.equal(NodeFS.existsSync(NodePath.join(repo, "delete-me.txt")), false);
@@ -1208,7 +1169,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           partitioned ? "Carry-Group: tooling\nCarry-Fix: fixture#committed-repair" : undefined,
         );
         const savedPlan = readCarryReplayPlan(repo);
-        const repairedTree = git(repo, ["rev-parse", `${repaired}^{tree}`]);
+        const repairedTree = treeOf(repo, repaired);
         assert.throws(() => completeCarryReplay(repo), /Completed carry replay recorded/u);
         assert.deepStrictEqual(readCarryReplayPlan(repo), savedPlan);
         assert.equal(git(repo, ["rev-parse", "HEAD"]), repaired);
@@ -1222,7 +1183,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           return;
         }
         const refreshed = completeCarryReplay(repo, { reselect: true });
-        assert.equal(git(repo, ["rev-parse", `${refreshed.head}^{tree}`]), repairedTree);
+        assert.equal(treeOf(repo, refreshed.head), repairedTree);
         const groups = readCarryGroupChain(repo, refreshed.head, bootstrap.base);
         assert.equal(groups.length, CARRY_REPLAY_GROUPS.length);
         const repair = groups
@@ -1267,10 +1228,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         },
       });
 
-      assert.equal(
-        git(repo, ["rev-parse", `${result.head}^{tree}`]),
-        git(repo, ["rev-parse", `${pr.squash}^{tree}`]),
-      );
+      assert.equal(treeOf(repo, result.head), treeOf(repo, pr.squash));
       const actions = readCarryGroupChain(repo, result.head, bootstrap.base).find(
         ({ group }) => group === "resumable-actions",
       );
@@ -1524,7 +1482,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
       const { bootstrap, head: compact } = prepareCompiledBootstrap(repo, "compile-a");
       const alternateBase = commitTree(
         repo,
-        git(repo, ["rev-parse", `${compact}^{tree}`]),
+        treeOf(repo, compact),
         compact,
         "alternate merge base with the same tree",
       );
@@ -1536,12 +1494,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         base: alternateBase,
         head: sourceHead,
       });
-      const squash = commitTree(
-        repo,
-        git(repo, ["rev-parse", `${sourceHead}^{tree}`]),
-        compact,
-        message,
-      );
+      const squash = commitTree(repo, treeOf(repo, sourceHead), compact, message);
       assert.throws(
         () =>
           expandCarrySource({
@@ -1566,7 +1519,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
         const base = commit(repo, "upstream");
         const adopted = commitTree(
           repo,
-          git(repo, ["rev-parse", "HEAD^{tree}"]),
+          treeOf(repo, "HEAD"),
           base,
           "adopted fix\n\nCarry-Group: upstream-bugfixes",
         );
@@ -1580,7 +1533,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           source: retained,
           preparedPartition: { base, source: retained, head: retained },
         }).head;
-        const tree = git(repo, ["rev-parse", "HEAD^{tree}"]);
+        const tree = treeOf(repo, "HEAD");
         const retirement = commitTree(
           repo,
           tree,
@@ -1601,7 +1554,7 @@ console.log(JSON.stringify(compileCarrySetSameBase(${JSON.stringify({ repo, work
           return;
         }
         const result = compile();
-        assert.equal(git(repo, ["rev-parse", `${result.head}^{tree}`]), tree);
+        assert.equal(treeOf(repo, result.head), tree);
         assert.deepEqual(
           result.groups?.flatMap(({ contributions }) =>
             contributions.map(({ sourceCommit }) => sourceCommit),
