@@ -135,6 +135,19 @@ function renderThreadRowPressable({
   };
   const baseRowStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
   const rowStyle = state.syncDimmed ? { ...baseRowStyle, opacity: 0.76 } : baseRowStyle;
+  const accessibilityModeProps = selectionMode
+    ? {
+        accessibilityRole: "checkbox" as const,
+        accessibilityActions: undefined,
+        onAccessibilityAction: undefined,
+        accessibilityState: { disabled: cleanupPending, checked: multiSelected },
+      }
+    : {
+        accessibilityRole: "button" as const,
+        accessibilityActions: accessibility.rowAccessibilityActions,
+        onAccessibilityAction: accessibility.onAccessibilityAction,
+        accessibilityState: { disabled: cleanupPending, selected },
+      };
 
   return (
     <RowPressable
@@ -148,14 +161,7 @@ function renderThreadRowPressable({
           ? `${props.outline.heading}, ${accessibility.threadAccessibilityLabel}`
           : accessibility.threadAccessibilityLabel
       }
-      accessibilityRole={selectionMode ? "checkbox" : "button"}
-      accessibilityActions={selectionMode ? undefined : accessibility.rowAccessibilityActions}
-      onAccessibilityAction={selectionMode ? undefined : accessibility.onAccessibilityAction}
-      accessibilityState={
-        selectionMode
-          ? { disabled: cleanupPending, checked: multiSelected }
-          : { disabled: cleanupPending, selected }
-      }
+      {...accessibilityModeProps}
       disabled={cleanupPending}
       onPress={handlePress}
       style={
