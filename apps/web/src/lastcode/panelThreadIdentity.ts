@@ -1,14 +1,16 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { useEffect } from "react";
+import type { RightPanelSurface } from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
+import { useCanReadConnectedThread } from "./connectedThreadAccess";
 
 type ThreadIdentity = NonNullable<Parameters<typeof sideThreadKindOf>[0]> & {
   readonly title: string;
@@ -41,14 +43,18 @@ export function usePanelThreadVisibility(ref: ScopedThreadRef | null, listed: bo
   return ref !== null && !listed && hiding ? "unlisted" : "visible";
 }
 
-export function usePanelThreadTab(ref: ScopedThreadRef | null) {
+export function usePanelThreadTab(ref: ScopedThreadRef | null, ordinaryOnly = false) {
   const shell = useQuietThreadShell(ref);
   const fallback = usePanelThreadIdentity(ref);
   const visibility = usePanelThreadVisibility(ref, shell !== null);
   const thread = shell ?? fallback;
   const kind = sideThreadKindOf(thread);
   const isSubagent = kind === "subagent" || kind === "provider-subagent";
-  if (thread === null || (kind === null && visibility !== "visible")) {
+  if (
+    thread === null ||
+    (ordinaryOnly && (kind !== null || shell?.deletedAt != null)) ||
+    (kind === null && visibility !== "visible")
+  ) {
     return { shell: null, isSubagent: false, title: null };
   }
   return {
@@ -56,6 +62,21 @@ export function usePanelThreadTab(ref: ScopedThreadRef | null) {
     isSubagent,
     title: isSubagent ? formatSubagentDisplayTitle(thread.title) : thread.title,
   };
+}
+
+export function usePanelThreadSurfaceTab(
+  surface: RightPanelSurface,
+  hostEnvironmentId: EnvironmentId | null,
+) {
+  const target = surface.kind === "connected-thread" ? surface.target : null;
+  const canRead = useCanReadConnectedThread(target?.environmentId ?? null);
+  const ref =
+    surface.kind === "thread" && hostEnvironmentId !== null
+      ? scopeThreadRef(hostEnvironmentId, surface.threadId)
+      : canRead
+        ? target
+        : null;
+  return usePanelThreadTab(ref, target !== null);
 }
 
 export function readPanelThreadKind(ref: ScopedThreadRef) {

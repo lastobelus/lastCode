@@ -9,9 +9,19 @@ export function useThreadVisibleInPane(ref: ScopedThreadRef): boolean {
   const hostKey = use(SidebarThreadPaneHostContext);
   const hostRef = hostKey === null ? null : parseScopedThreadKey(hostKey);
   return useRightPanelStore((state) => {
-    if (hostRef === null || hostRef.environmentId !== ref.environmentId) return false;
+    if (hostRef === null) return false;
     const surface = selectActiveRightPanelSurface(state.byThreadKey, hostRef);
-    return surface?.kind === "thread" && surface.threadId === ref.threadId;
+    if (surface?.kind === "connected-thread") {
+      return (
+        surface.target.environmentId === ref.environmentId &&
+        surface.target.threadId === ref.threadId
+      );
+    }
+    return (
+      surface?.kind === "thread" &&
+      hostRef.environmentId === ref.environmentId &&
+      surface.threadId === ref.threadId
+    );
   });
 }
 

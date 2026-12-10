@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { AuthOrchestrationReadScope } from "@t3tools/contracts";
@@ -7,23 +8,39 @@ import type { ComponentProps } from "react";
 import { useOpenThreadFamily } from "~/components/ThreadRouteView";
 import SideThreadPane from "~/components/chat/SideThreadPane";
 import { useQuietThreadShell } from "~/state/entities";
+import { environmentUnreachableAtom } from "~/state/presentation";
 import { useEnvironmentScopeDenied } from "~/state/session";
 import { useEnvironmentShellStatus } from "~/state/shell";
 import { useEnvironmentThread } from "~/state/threads";
 import { isThreadRouteSnapshotAuthoritative, resolveThreadRouteRenderState } from "~/threadRoutes";
 import { ConnectedReadOnlyThreadPane } from "./ConnectedReadOnlyThreadPane";
+import { useCanReadConnectedThread } from "./connectedThreadAccess";
+import type { ConnectedThreadSurface } from "./connectedThreadSurface";
 import {
   usePanelThreadIdentity,
   usePanelThreadVisibility,
   usePublishPanelThreadIdentity,
 } from "./panelThreadIdentity";
 
+type SideThreadPaneProps = ComponentProps<typeof SideThreadPane>;
+
 export function LastCodeThreadPanelSurface({
+  surface,
   visible,
   ...pane
-}: ComponentProps<typeof SideThreadPane> & { readonly visible: boolean }) {
+}: Omit<SideThreadPaneProps, "surface"> & {
+  readonly surface: SideThreadPaneProps["surface"] | ConnectedThreadSurface;
+  readonly visible: boolean;
+}) {
   const gt = useGT();
-  const threadRef = scopeThreadRef(pane.parentRef.environmentId, pane.surface.threadId);
+  const connected = surface.kind === "connected-thread";
+  const threadRef = connected
+    ? surface.target
+    : scopeThreadRef(pane.parentRef.environmentId, surface.threadId);
+  const connectedEnvironmentId = connected ? threadRef.environmentId : null;
+  const connectedRead = useCanReadConnectedThread(connectedEnvironmentId);
+  const unreachable = useAtomValue(environmentUnreachableAtom(connectedEnvironmentId));
+  const canRead = !connected || connectedRead;
   const shell = useQuietThreadShell(threadRef);
   const fallback = usePanelThreadIdentity(threadRef);
   const knownKind = sideThreadKindOf(shell ?? fallback);
@@ -33,7 +50,12 @@ export function LastCodeThreadPanelSurface({
     useEnvironmentShellStatus(threadRef.environmentId),
   );
   const readDetail =
-    visible && !denied && shell?.deletedAt == null && knownKind === null && visibility !== "hidden";
+    visible &&
+    canRead &&
+    !denied &&
+    shell?.deletedAt == null &&
+    knownKind === null &&
+    visibility !== "hidden";
   const detail = useEnvironmentThread(
     readDetail ? threadRef.environmentId : null,
     readDetail ? threadRef.threadId : null,
@@ -42,7 +64,7 @@ export function LastCodeThreadPanelSurface({
   const kind = sideThreadKindOf(shell ?? cachedProjection?.thread ?? fallback);
   useOpenThreadFamily(
     threadRef,
-    visible && !denied && bootstrapComplete && shell === null && kind === null,
+    visible && canRead && !denied && bootstrapComplete && shell === null && kind === null,
   );
   const projection = detail.authorization === "allowed" ? cachedProjection : null;
   const renderState = resolveThreadRouteRenderState({
@@ -54,6 +76,7 @@ export function LastCodeThreadPanelSurface({
   });
   const unavailable =
     denied ||
+    (connected && (unreachable || kind !== null)) ||
     visibility === "hidden" ||
     detail.authorization === "denied" ||
     renderState === "missing" ||
@@ -61,14 +84,15 @@ export function LastCodeThreadPanelSurface({
     cachedProjection?.thread.deletedAt != null;
   usePublishPanelThreadIdentity(
     threadRef,
-    kind !== null
+    !connected && kind !== null
       ? (shell ?? cachedProjection?.thread)
-      : unavailable || visibility === "unlisted"
+      : !canRead || unavailable || visibility === "unlisted"
         ? null
         : (shell ?? projection?.thread),
   );
 
-  if (kind !== null) return <SideThreadPane {...pane} />;
+  if (surface.kind === "thread" && kind !== null)
+    return <SideThreadPane {...pane} surface={surface} />;
   if (unavailable) {
     return (
       <p className="p-3 text-xs text-muted-foreground" role="status">

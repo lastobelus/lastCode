@@ -11,6 +11,11 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { recordBrowserTabSelection } from "./browser/lastcodePreviewTabSelection";
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
+import {
+  connectedThreadSurface,
+  decodeConnectedThreadSurface,
+  type ConnectedThreadSurface,
+} from "./lastcode/connectedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -34,6 +39,7 @@ const RIGHT_PANEL_KINDS = [
   "subagents",
   "issue",
   "thread",
+  "connected-thread",
   "linked-thread",
   "workflow-run",
   "handoffs",
@@ -117,6 +123,7 @@ export type RightPanelSurface =
    * the thread's own lineage, so the surface only names it.
    */
   | ThreadSurface
+  | ConnectedThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
   /** A run opened on the Workflows page, titled as the run is for its tab. */
@@ -148,7 +155,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -214,11 +221,19 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "connected-thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openConnectedThread: (ref: ScopedThreadRef, target: ScopedThreadRef) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
@@ -314,7 +329,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "connected-thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -351,6 +373,7 @@ const singletonSurface = (
     | "pull-request"
     | "issue"
     | "thread"
+    | "connected-thread"
     | "linked-thread"
     | "workflow-run"
   >,
@@ -776,6 +799,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (surface.kind === "connected-thread") {
+                      const decoded = decodeConnectedThreadSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -1133,6 +1160,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ? state
             : userAction(state, scopedThreadKey(ref), (current) =>
                 upsertSurface(current, threadSurface(threadId)),
+              ),
+        ),
+      openConnectedThread: (ref, target) =>
+        set((state) =>
+          rightPanelHostRef(ref).environmentId === target.environmentId
+            ? state
+            : userAction(state, scopedThreadKey(ref), (current) =>
+                upsertSurface(current, connectedThreadSurface(target)),
               ),
         ),
       openLinkedThread: (ref, target) =>

@@ -8,6 +8,7 @@ import type { AppRouter } from "~/router";
 import { readThreadShell } from "~/state/entities";
 import { readEnvironmentScope } from "~/state/session";
 import { isThreadRoutePathname, resolveThreadRouteTarget } from "~/threadRoutes";
+import { canReadConnectedThread } from "./connectedThreadAccess";
 import { readPanelThreadTagHidden } from "./panelThreadIdentity";
 
 export const OPEN_SIDEBAR_THREAD_IN_PANEL = "open-sidebar-thread-in-panel";
@@ -19,11 +20,13 @@ export function readSidebarThreadPaneHost(
   const target = resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {});
   if (target?.kind !== "server") return null;
   const hostRef = target.threadRef;
+  const sameEnvironment = hostRef.environmentId === threadRef.environmentId;
   if (
-    hostRef.environmentId !== threadRef.environmentId ||
-    hostRef.threadId === threadRef.threadId ||
+    (sameEnvironment && hostRef.threadId === threadRef.threadId) ||
     !isThreadRoutePathname(router.latestLocation.pathname, hostRef) ||
-    !readEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope)
+    !(sameEnvironment
+      ? readEnvironmentScope(threadRef.environmentId, AuthOrchestrationReadScope)
+      : canReadConnectedThread(threadRef.environmentId))
   ) {
     return null;
   }
@@ -56,7 +59,12 @@ export function openSidebarThreadPane(
   threadRef: ScopedThreadRef,
 ): boolean {
   if (!hostRef || !isCurrentHost(router, hostRef, threadRef)) return false;
-  useRightPanelStore.getState().openThread(hostRef, threadRef.threadId);
+  const panels = useRightPanelStore.getState();
+  if (hostRef.environmentId === threadRef.environmentId) {
+    panels.openThread(hostRef, threadRef.threadId);
+  } else {
+    panels.openConnectedThread(hostRef, threadRef);
+  }
   return true;
 }
 

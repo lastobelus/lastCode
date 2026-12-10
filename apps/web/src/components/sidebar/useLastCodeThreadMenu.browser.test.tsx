@@ -40,6 +40,8 @@ const mocks = vi.hoisted(() => ({
   >(),
   confirm: vi.fn(async () => true),
   canOperate: true,
+  connectedIds: [] as string[],
+  deniedEnvironment: null as string | null,
   readProject: vi.fn(() => undefined),
   shell: vi.fn(),
   hiddenThreads: new Set<string>(),
@@ -100,7 +102,14 @@ vi.mock("../../state/entities", () => ({
   readEnvironmentSupportsThreadAnnotations: () => true,
   readEnvironmentSupportsPersistence: () => true,
 }));
-vi.mock("../../state/session", () => ({ readEnvironmentScope: () => mocks.canOperate }));
+vi.mock("../../state/session", () => ({
+  readEnvironmentScope: (environmentId: string) =>
+    mocks.canOperate && environmentId !== mocks.deniedEnvironment,
+}));
+vi.mock("../../state/presentation", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return { environmentSummaries: { connectedEnvironmentIdsAtom: Atom.make(mocks.connectedIds) } };
+});
 vi.mock("../../state/server", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
@@ -304,6 +313,48 @@ describe("thread menu binding and scoped targets", () => {
         menu.resolve(OPEN_SIDEBAR_THREAD_IN_PANEL);
         await fixture.pending;
       });
+    }
+    expect(openThread).toHaveBeenCalledTimes(1);
+  });
+  it("uses the target environment even when the main chat has the same thread ID", async () => {
+    setup();
+    const hostRef = scopeThreadRef(representative.environmentId, thread.id);
+    const host = { ...baseThread, environmentId: hostRef.environmentId };
+    mocks.route.pathname = `/${hostRef.environmentId}/${hostRef.threadId}`;
+    mocks.route.params = { environmentId: hostRef.environmentId, threadId: hostRef.threadId };
+    mocks.shell.mockImplementation((target) => (target.environmentId === env ? thread : host));
+    const openThread = vi
+      .spyOn(useRightPanelStore.getState(), "openConnectedThread")
+      .mockImplementation(() => {});
+    using _restore = { [Symbol.dispose]: () => openThread.mockRestore() };
+    await using screen = await render(null, { router: false });
+    await show(screen);
+
+    mocks.connectedIds.push(env);
+    await select(screen.container, OPEN_SIDEBAR_THREAD_IN_PANEL);
+    expect(openThread).toHaveBeenCalledExactlyOnceWith(hostRef, ref);
+
+    for (const invalidate of [
+      () => {
+        mocks.deniedEnvironment = env;
+      },
+      () => {
+        mocks.connectedIds.length = 0;
+      },
+    ]) {
+      const menu = deferred<string | null>();
+      mocks.menu.mockReturnValueOnce(menu.promise);
+      await act(() => screen.container.querySelector<HTMLButtonElement>("button")!.click());
+      await vi.waitFor(() => expect(mocks.menu.mock.results.at(-1)?.value).toBe(menu.promise));
+      expect(mocks.menu.mock.calls.at(-1)?.[0].map(({ id }) => id)).toContain(
+        OPEN_SIDEBAR_THREAD_IN_PANEL,
+      );
+      invalidate();
+      await act(async () => {
+        menu.resolve(OPEN_SIDEBAR_THREAD_IN_PANEL);
+        await fixture.pending;
+      });
+      mocks.deniedEnvironment = null;
     }
     expect(openThread).toHaveBeenCalledTimes(1);
   });
@@ -584,6 +635,8 @@ describe("bulk menu selection snapshot", () => {
 
 function setup() {
   mocks.hiddenThreads.clear();
+  mocks.connectedIds.length = 0;
+  mocks.deniedEnvironment = null;
   mocks.route.pathname = "/";
   mocks.route.params = {};
   useRightPanelStore.setState({ open: mocks.openPanel });
