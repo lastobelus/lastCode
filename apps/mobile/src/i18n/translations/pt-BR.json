@@ -14109,7 +14109,6 @@
   "15a77cf7f2e0dd2b": "Rascunho descartado",
   "38ea85f86126ee6a": "Não foi possível carregar a conversa.",
   "08156de8d935dfb6": "Carregando conversa…",
-  "cb923db587a27ee4": "O que iniciou a solicitação",
   "1cb81d6de7a0db37": "A mensagem que iniciou a solicitação não está disponível.",
   "c47a4ff80b41d91f": "Resposta do agente",
   "89c28c4846982735": "A resposta do agente não está disponível.",
@@ -14703,5 +14702,10 @@
   "b18e3e588eda37c4": "Aprovada",
   "a15740346ba9e531": "Permitida nesta sessão",
   "ca643225937335d9": "Sempre permitida",
-  "69b6e89a5f686f89": "Cancelada"
+  "69b6e89a5f686f89": "Cancelada",
+  "f1634da646f6c2b0": "Aguardando por",
+  "d570bbb836b3646d": "Turno em que esta solicitação foi aberta",
+  "3efd22e5e3dfb5e5": "Turno em que esta solicitação foi detectada",
+  "c5288e54cb527fa6": "Turno iniciado por",
+  "af72647a40943a95": "Conversa de agente"
 }

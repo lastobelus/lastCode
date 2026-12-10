@@ -15165,7 +15165,6 @@
   "15a77cf7f2e0dd2b": "Porzucono szkic",
   "38ea85f86126ee6a": "Nie udało się wczytać rozmowy.",
   "08156de8d935dfb6": "Wczytywanie rozmowy…",
-  "cb923db587a27ee4": "Co zapoczątkowało prośbę",
   "1cb81d6de7a0db37": "Wiadomość, która rozpoczęła prośbę, jest niedostępna.",
   "c47a4ff80b41d91f": "Odpowiedź agenta",
   "89c28c4846982735": "Odpowiedź agenta jest niedostępna.",
@@ -15799,5 +15798,10 @@
   "b18e3e588eda37c4": "Zatwierdzona",
   "a15740346ba9e531": "Dozwolona w tej sesji",
   "ca643225937335d9": "Zawsze dozwolona",
-  "69b6e89a5f686f89": "Anulowana"
+  "69b6e89a5f686f89": "Anulowana",
+  "f1634da646f6c2b0": "Oczekuje na",
+  "d570bbb836b3646d": "Tura, w której otwarto tę prośbę",
+  "3efd22e5e3dfb5e5": "Tura, w której wykryto tę prośbę",
+  "c5288e54cb527fa6": "Turę rozpoczął",
+  "af72647a40943a95": "Wątek agenta"
 }

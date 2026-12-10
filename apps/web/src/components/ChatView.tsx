@@ -4431,7 +4431,11 @@ export default function ChatView(props: ChatViewProps) {
                     }
                   >
                     <ChildThreadApprovals threadRef={activeThreadRef} />
-                    <OpenDocketStrip threadRef={activeThreadRef} listRef={legendListRef} />
+                    <OpenDocketStrip
+                      threadRef={activeThreadRef}
+                      listRef={legendListRef}
+                      replyToAsk={replyToResponseStable}
+                    />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>
                         <ComposerSurface.Host

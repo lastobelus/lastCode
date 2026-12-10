@@ -3,6 +3,7 @@ import {
   LastCodeOpenDocketAskId,
   LastCodeOpenDocketError,
   MessageId,
+  OPEN_DOCKET_NOTICE_ID_PREFIX,
   type LastCodeOpenDocketActInput,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAgentInput,
@@ -106,7 +107,8 @@ const invalidState = (ask: Ask, action: string) =>
     current: summary(ask),
   });
 
-const noticeId = (id: LastCodeOpenDocketAskId, version: number) => `open-docket:${id}:${version}`;
+const noticeId = (id: LastCodeOpenDocketAskId, version: number) =>
+  `${OPEN_DOCKET_NOTICE_ID_PREFIX}${id}:${version}`;
 
 function changeFor(
   ask: Ask,
@@ -317,7 +319,8 @@ const make = Effect.gen(function* () {
     input: LastCodeOpenDocketAgentInput,
   ) {
     const { threadId } = caller;
-    const { askId, title, detail, state, blocking, unblocks, asStated, note, outcome } = input;
+    const { askId, title, detail, state, blocking, unblocks, waitsOn, asStated, note, outcome } =
+      input;
     if (title !== undefined) yield* validateTitle(title);
     const run = yield* runFor(caller);
     const messageId = run?.userMessageId ?? null;
@@ -357,6 +360,7 @@ const make = Effect.gen(function* () {
                 detail,
                 blocking: blocking ?? false,
                 unblocks: unblocks ?? null,
+                waitsOn: state === "waiting" ? (waitsOn ?? null) : null,
                 asStated: asStated ?? null,
                 detectedText: null,
                 requestLink: requestLink ?? null,
@@ -379,9 +383,17 @@ const make = Effect.gen(function* () {
                 );
               }
               if (
-                [title, detail, state, blocking, unblocks, asStated, note, requestLink].every(
-                  (field) => field === undefined,
-                )
+                [
+                  title,
+                  detail,
+                  state,
+                  blocking,
+                  unblocks,
+                  waitsOn,
+                  asStated,
+                  note,
+                  requestLink,
+                ].every((field) => field === undefined)
               ) {
                 return yield* invalid("Update needs a change or a note.");
               }
@@ -395,6 +407,12 @@ const make = Effect.gen(function* () {
                 detail: detail ?? before.detail,
                 blocking: blocking ?? before.blocking,
                 unblocks: unblocks === undefined ? before.unblocks : unblocks,
+                waitsOn:
+                  nextState === "waiting"
+                    ? waitsOn === undefined
+                      ? before.waitsOn
+                      : waitsOn
+                    : null,
                 asStated: asStated === undefined ? before.asStated : asStated,
                 requestLink: requestLink === undefined ? before.requestLink : requestLink,
               };
@@ -406,6 +424,7 @@ const make = Effect.gen(function* () {
                 detail !== undefined ||
                 state !== undefined ||
                 unblocks !== undefined ||
+                waitsOn !== undefined ||
                 asStated !== undefined ||
                 blocking !== undefined
               ) {
@@ -496,6 +515,7 @@ const make = Effect.gen(function* () {
               detail: input.item.slice(0, 4_000),
               blocking: false,
               unblocks: null,
+              waitsOn: null,
               asStated: null,
               detectedText,
               requestLink: null,
@@ -512,6 +532,7 @@ const make = Effect.gen(function* () {
   }, Effect.mapError(operationError));
 
   const triggerMessage = Effect.fn("OpenDocket.triggerMessage")(function* (
+    threadId: ThreadId,
     message: OrchestrationV2ConversationMessage | undefined,
   ): Effect.fn.Return<LastCodeOpenDocketOrigin["trigger"]> {
     if (message === undefined) return null;
@@ -528,13 +549,22 @@ const make = Effect.gen(function* () {
     const fromChild = source?.kind === "delegated_task" || source?.kind === "subagent";
     const senderThreadId = message.senderThreadId ?? (fromChild ? source.childThreadId : undefined);
     if (senderThreadId !== undefined) {
-      const child = yield* threads
+      const sender = yield* threads
         .getThreadShell(senderThreadId)
         .pipe(Effect.orElseSucceed(() => null));
-      return { ...base, sender: "child-callback", senderTitle: child?.title ?? null };
+      return {
+        ...base,
+        sender: "child-callback",
+        senderTitle: sender?.title ?? null,
+        isChildThread:
+          fromChild ||
+          (sender?.lineage.parentThreadId === threadId &&
+            sender.lineage.relationshipToParent === "subagent") ||
+          (sender?.creatorThreadId === threadId && sender.creatorGrouping === "grouped"),
+      };
     }
     if (message.delegatedCompletion !== undefined || fromChild) {
-      return { ...base, sender: "child-callback", senderTitle: null };
+      return { ...base, sender: "child-callback", senderTitle: null, isChildThread: true };
     }
     if (message.scheduledTaskId !== undefined) {
       return { ...base, sender: "scheduled-task", senderTitle: null };
@@ -567,7 +597,7 @@ const make = Effect.gen(function* () {
         : (yield* threads.getThreadRecords(threadId, ["messages"], {
             messageIds: [run.userMessageId],
           })).messages;
-    const trigger = yield* triggerMessage(triggers[0]);
+    const trigger = yield* triggerMessage(threadId, triggers[0]);
     const finalAnswerIds = new Set(
       turnItems.flatMap((item) =>
         item.type === "assistant_message" && item.phase === "final_answer" && !item.streaming
@@ -590,8 +620,10 @@ const make = Effect.gen(function* () {
     const response = report === undefined ? null : originMessage(report);
     return {
       runId,
+      askVersion: ask.version,
       detail: ask.detail,
       unblocks: ask.unblocks,
+      waitsOn: ask.waitsOn,
       trigger,
       response,
       missingTrigger: trigger === null,

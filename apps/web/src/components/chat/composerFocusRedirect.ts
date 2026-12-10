@@ -37,6 +37,7 @@ export const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="combobox-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
   '[data-context-menu="true"]',
+  "[data-open-ask-panel]",
 ].join(",");
 
 export function eventPathContainsSelector(event: Event, selector: string): boolean {

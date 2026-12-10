@@ -3569,7 +3569,6 @@
   "15a77cf7f2e0dd2b": "Dropped",
   "38ea85f86126ee6a": "Could not load the exchange.",
   "08156de8d935dfb6": "Loading exchange…",
-  "cb923db587a27ee4": "What started it",
   "1cb81d6de7a0db37": "The triggering message is unavailable.",
   "c47a4ff80b41d91f": "Agent response",
   "89c28c4846982735": "The agent response is unavailable.",
@@ -14495,5 +14494,10 @@
   "b18e3e588eda37c4": "Approved",
   "a15740346ba9e531": "Allowed for this session",
   "ca643225937335d9": "Always allowed",
-  "69b6e89a5f686f89": "Cancelled"
+  "69b6e89a5f686f89": "Cancelled",
+  "f1634da646f6c2b0": "Waiting for",
+  "d570bbb836b3646d": "Turn where this ask was opened",
+  "3efd22e5e3dfb5e5": "Turn where this ask was detected",
+  "c5288e54cb527fa6": "Turn started by",
+  "af72647a40943a95": "Agent thread"
 }

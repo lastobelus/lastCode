@@ -24,6 +24,15 @@ export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxL
 );
 export type LastCodeOpenDocketAskId = typeof LastCodeOpenDocketAskId.Type;
 
+export const LastCodeOpenDocketReply = Schema.Struct({
+  askId: LastCodeOpenDocketAskId,
+  askVersion: PositiveInt,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+
+export const OPEN_DOCKET_NOTICE_ID_PREFIX = "open-docket:";
+
 export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
   Schema.isMaxLength(56),
   Schema.makeFilter((value) =>
@@ -159,13 +168,16 @@ const OriginTrigger = Schema.Struct({
   ...OriginMessage.fields,
   sender: Schema.Literals(["owner", "child-callback", "scheduled-task", "system"]),
   senderTitle: Schema.NullOr(Schema.String),
+  isChildThread: Schema.optionalKey(Schema.Boolean),
   attachments: Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
   canJumpToMessage: Schema.Boolean,
 });
 export const LastCodeOpenDocketOrigin = Schema.Struct({
   runId: RunId,
+  askVersion: Schema.optionalKey(PositiveInt),
   detail: Schema.String,
   unblocks: Schema.NullOr(Schema.String),
+  waitsOn: Schema.optionalKey(Schema.NullOr(Schema.String)),
   trigger: Schema.NullOr(OriginTrigger),
   response: Schema.NullOr(OriginMessage),
   missingTrigger: Schema.Boolean,
@@ -203,6 +215,9 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   detail: Schema.optionalKey(LastCodeOpenDocketDetail),
   unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
     description: "What the owner's answer lets you do next, shown with the ask.",
+  }),
+  waitsOn: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
+    description: "For a waiting ask, what must happen before the owner can act. Null clears it.",
   }),
   state: Schema.optionalKey(LastCodeOpenDocketAgentState).annotate({
     description: "ready: the owner can act now. waiting: something must happen first.",

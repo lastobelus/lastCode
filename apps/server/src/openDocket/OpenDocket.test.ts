@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   ChatAttachmentId,
   CommandId,
+  ComposerContextId,
   EnvironmentId,
   LastCodeOpenDocketAskId,
   MessageId,
@@ -11,6 +12,7 @@ import {
   type OpenDocketPeerRequestsResult,
   OrchestrationV2ConversationMessageJson,
   ProviderDriverKind,
+  OrchestrationMessageContext,
   ProviderInstanceId,
   ProviderSessionId,
   RunId,
@@ -23,6 +25,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
+import { resolveUserMessagePresentation } from "@t3tools/shared/userMessage";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -130,6 +134,7 @@ function message(
   };
 }
 
+const decodeMessageContext = Schema.decodeUnknownSync(OrchestrationMessageContext);
 const asMessageJson = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
 );
@@ -179,6 +184,7 @@ const fixture = (
     readonly childQuestion?: true;
     readonly readRequests?: OpenDocketRequests["Service"]["read"];
     readonly sourceArchived?: () => boolean;
+    readonly peerMessage?: true;
   },
 ) =>
   Layer.unwrap(
@@ -266,7 +272,18 @@ const fixture = (
                 summary: "Scheduling research has a question",
               },
             })
-          : message({});
+          : options?.peerMessage
+            ? message({
+                linkedSender: {
+                  environmentId: EnvironmentId.make("environment:peer"),
+                  threadId: ThreadId.make("thread:preview"),
+                  title: "Preview report",
+                },
+                text: "The documentation preview finished.",
+                createdBy: "agent",
+                creationSource: "mcp",
+              })
+            : message({});
       const messages = [trigger, final];
       if (options?.activeFinal === true) {
         messages.push(
@@ -404,14 +421,20 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
           Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    expect((yield* call(baseInput)).isError).not.toBe(true);
+    expect(
+      (yield* call({ ...baseInput, state: "waiting", waitsOn: "The staging check passes." }))
+        .isError,
+    ).not.toBe(true);
     const id = yield* Deferred.await(opened);
+    expect(yield* rpc[OPEN_DOCKET_RPC_METHODS.origin]({ askId: id })).toMatchObject({
+      waitsOn: "The staging check passes.",
+    });
     expect((yield* call({ action: "resolve", askId: id, outcome: "answered" })).isError).not.toBe(
       true,
     );
     expect(yield* Fiber.join(updates)).toMatchObject([
       { asks: [], closedCount: 0 },
-      { asks: [{ title: baseInput.title, state: "ready", version: 1 }], closedCount: 0 },
+      { asks: [{ title: baseInput.title, state: "waiting", version: 1 }], closedCount: 0 },
       { asks: [], closedCount: 1 },
     ]);
     expect(yield* rpc[OPEN_DOCKET_RPC_METHODS.history]({ threadId })).toMatchObject([
@@ -425,7 +448,11 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const docket = yield* OpenDocket.OpenDocket;
-      const id = yield* openAsk({ state: "waiting" });
+      const id = yield* openAsk({ state: "waiting", waitsOn: "The staging check passes." });
+      expect(yield* docket.origin(id)).toMatchObject({
+        askVersion: 1,
+        waitsOn: "The staging check passes.",
+      });
       yield* docket.update(caller, {
         action: "update",
         askId: id,
@@ -446,6 +473,8 @@ it.effect(
       ]);
       expect(yield* docket.origin(id)).toMatchObject({
         runId,
+        askVersion: 5,
+        waitsOn: null,
         trigger: { id: run.userMessageId, text: "Get the launch ready." },
         response: { text: "Which day works?" },
         changes: [
@@ -509,6 +538,11 @@ it.effect("deduplicates blocking Done and Undo and queues correction after queue
         ({ createdBy, creationSource }) => createdBy === "system" && creationSource === "server",
       ),
     ).toBe(true);
+    for (const { messageId, ...call } of log.calls) {
+      expect(
+        resolveUserMessagePresentation({ ...call, id: messageId, role: "user" }).attribution,
+      ).toBe("t3code");
+    }
     yield* docket.act({ askId: id, action: "done", expectedVersion: 3 });
     expect((yield* docket.act(done).pipe(Effect.flip)).current?.version).toBe(4);
   }).pipe(Effect.provide(layerFixture("queued"))),
@@ -718,10 +752,47 @@ it.effect("attributes a delegated question to the child named by the notificatio
     expect((yield* docket.origin(id)).trigger).toMatchObject({
       sender: "child-callback",
       senderTitle: "Scheduling research",
+      isChildThread: true,
       canJumpToMessage: false,
     });
   }).pipe(Effect.provide(layerFixture(undefined, { childQuestion: true }))),
 );
+
+it.effect("does not attribute a peer message to a child", () =>
+  Effect.gen(function* () {
+    const docket = yield* OpenDocket.OpenDocket;
+    const id = yield* openAsk();
+    const { trigger } = yield* docket.origin(id);
+    expect(trigger?.senderTitle).toBe("Preview report");
+    expect(trigger?.isChildThread).not.toBe(true);
+  }).pipe(Effect.provide(layerFixture(undefined, { peerMessage: true }))),
+);
+
+it("carries the ask version into provider context without a transcript message", () => {
+  const context = decodeMessageContext({
+    version: 1,
+    records: [
+      {
+        kind: "response",
+        version: 1,
+        contextId: ComposerContextId.make("reply-to-ask"),
+        label: "Choose a launch date?",
+        ask: {
+          askId: "launch-date",
+          askVersion: 2,
+          environmentId: invocation.environmentId,
+          threadId,
+        },
+      },
+    ],
+  });
+  const prompt = projectComposerContextForProvider({
+    text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
+    records: context.records,
+  });
+  expect(prompt).toContain('"askId":"launch-date","askVersion":2');
+  expect(prompt).toContain("Is Friday an option?");
+});
 
 it.effect.each(["commentaryOnly", "rolledBack"] as const)(
   "does not show a response for %s",

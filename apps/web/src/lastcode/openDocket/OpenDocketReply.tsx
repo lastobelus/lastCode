@@ -1,0 +1,98 @@
+import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
+import type {
+  LastCodeOpenDocketSummary,
+  ResponseContextRecord,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  sanitizeComposerContextLabel,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
+import { AsyncResult } from "effect/reactivity";
+import { useMessages } from "gt-react";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import { connectionAtomRuntime } from "~/connection/runtime";
+import { m } from "~/i18n/messages";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { openDocketCopy } from "./OpenDocketCopy";
+
+export const openDocketAtoms = createOpenDocketAtoms(connectionAtomRuntime);
+
+export function openDocketReply(
+  thread: ScopedThreadRef,
+  ask: LastCodeOpenDocketSummary,
+): ResponseContextRecord {
+  return {
+    kind: "response",
+    version: 1,
+    contextId: toKindScopedComposerContextId(
+      "response",
+      `ask:${thread.environmentId}:${thread.threadId}:${ask.id}:${ask.version}`,
+    ),
+    label: sanitizeComposerContextLabel(ask.title, "response"),
+    ask: {
+      askId: ask.id,
+      askVersion: ask.version,
+      environmentId: thread.environmentId,
+      threadId: thread.threadId,
+    },
+  };
+}
+
+export function replyContextMatchesThread(record: ResponseContextRecord, thread: ScopedThreadRef) {
+  const source = "ask" in record ? record.ask : record.citation;
+  return source.threadId === thread.threadId && source.environmentId === thread.environmentId;
+}
+
+const warnedAtVersion = new WeakMap<ResponseContextRecord, number | "closed" | "unknown">();
+
+export function warnBeforeSendingAskReply(
+  thread: ScopedThreadRef,
+  reply: ResponseContextRecord | null,
+): boolean {
+  if (reply === null || !("ask" in reply) || !replyContextMatchesThread(reply, thread))
+    return false;
+  const listing = appAtomRegistry.get(
+    openDocketAtoms.open({
+      environmentId: thread.environmentId,
+      input: { threadId: thread.threadId },
+    }),
+  );
+  const current = AsyncResult.isSuccess(listing)
+    ? (listing.value.asks.find((ask) => ask.id === reply.ask.askId)?.version ?? "closed")
+    : "unknown";
+  if (current === reply.ask.askVersion) return false;
+  if (warnedAtVersion.get(reply) === current) {
+    warnedAtVersion.delete(reply);
+    return false;
+  }
+  warnedAtVersion.set(reply, current);
+  toastManager.add(
+    stackedThreadToast({
+      type: "warning",
+      title: m(
+        current === "unknown" ? openDocketCopy.replyUnverified : openDocketCopy.replyChanged,
+      ),
+      description: m(openDocketCopy.replySendAgain),
+    }),
+  );
+  return true;
+}
+
+export function OpenDocketReplyCard({
+  label,
+  copyMarkdown,
+}: {
+  label: string;
+  copyMarkdown: string;
+}) {
+  const m = useMessages();
+  return (
+    <span
+      className="block rounded-lg bg-muted px-2.5 py-1.5 text-sm text-muted-foreground"
+      data-markdown-copy={copyMarkdown}
+    >
+      {m(openDocketCopy.replyToAsk)} · {label}
+    </span>
+  );
+}

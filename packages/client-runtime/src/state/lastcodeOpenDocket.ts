@@ -1,6 +1,7 @@
 import {
   OPEN_DOCKET_RPC_METHODS,
   type LastCodeOpenDocketAskId,
+  type LastCodeOpenDocketOrigin,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -75,3 +76,21 @@ export const linkedRequestDecision = {
   decline: msg("Declined"),
   cancel: msg({ context: "response to an approval request" })`Cancelled`,
 };
+
+export const openDocketExchangeCopy = {
+  waitsOn: msg("Waiting for"),
+  opened: msg("Turn where this ask was opened"),
+  detected: msg("Turn where this ask was detected"),
+  turnStartedBy: msg("Turn started by"),
+};
+
+const triggerSenders = {
+  owner: msg("Owner"),
+  "child-callback": msg("Agent thread"),
+  "scheduled-task": msg("Scheduled task"),
+  system: msg("System"),
+};
+
+export function openDocketTriggerSender(trigger: NonNullable<LastCodeOpenDocketOrigin["trigger"]>) {
+  return trigger.isChildThread ? msg("Child thread") : triggerSenders[trigger.sender];
+}

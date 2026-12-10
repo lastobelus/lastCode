@@ -13979,7 +13979,6 @@
   "15a77cf7f2e0dd2b": "Utkast kasserat",
   "38ea85f86126ee6a": "Det gick inte att läsa in utbytet.",
   "08156de8d935dfb6": "Läser in utbytet…",
-  "cb923db587a27ee4": "Vad som startade förfrågan",
   "1cb81d6de7a0db37": "Meddelandet som startade förfrågan är inte tillgängligt.",
   "c47a4ff80b41d91f": "Agentens svar",
   "89c28c4846982735": "Agentens svar är inte tillgängligt.",
@@ -14565,5 +14564,10 @@
   "b18e3e588eda37c4": "Godkänd",
   "a15740346ba9e531": "Tillåten under den här sessionen",
   "ca643225937335d9": "Alltid tillåten",
-  "69b6e89a5f686f89": "Avbruten"
+  "69b6e89a5f686f89": "Avbruten",
+  "f1634da646f6c2b0": "Väntar på",
+  "d570bbb836b3646d": "Tur då den här frågan öppnades",
+  "3efd22e5e3dfb5e5": "Tur då den här frågan upptäcktes",
+  "c5288e54cb527fa6": "Turen startades av",
+  "af72647a40943a95": "Agenttråd"
 }
