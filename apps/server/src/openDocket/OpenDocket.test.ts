@@ -452,7 +452,7 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
       properties: {
         asStated: {
           description:
-            "The sentence in your report that states this ask, verbatim. Write it to stand alone: each option and what it does. T3 Code will not draft a duplicate from it.",
+            "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
         },
       },
     });

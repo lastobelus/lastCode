@@ -213,9 +213,11 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
   action: Schema.Literals(["open", "update", "resolve"]),
   askId: Schema.optionalKey(LastCodeOpenDocketAskId),
   title: Schema.optionalKey(LastCodeOpenDocketTitle).annotate({
-    description: "One line, at most 56 bytes, naming the decision and its options.",
+    description: "One line, at most 56 bytes.",
   }),
-  detail: Schema.optionalKey(LastCodeOpenDocketDetail),
+  detail: Schema.optionalKey(LastCodeOpenDocketDetail).annotate({
+    description: "Required to open: what the owner needs to know to act.",
+  }),
   unblocks: Schema.optionalKey(Schema.NullOr(LastCodeOpenDocketNote)).annotate({
     description: "What the owner's answer lets you do next, shown with the ask.",
   }),
@@ -232,7 +234,7 @@ export const LastCodeOpenDocketAgentInput = Schema.Struct({
     Schema.NullOr(Schema.String.check(isNonBlank, Schema.isMaxLength(1_000))),
   ).annotate({
     description:
-      "The sentence in your report that states this ask, verbatim. Write it to stand alone: each option and what it does. T3 Code will not draft a duplicate from it.",
+      "Your report's sentence for this ask, verbatim, so T3 Code does not draft a duplicate from it.",
   }),
   note: Schema.optionalKey(LastCodeOpenDocketNote).annotate({
     description: "Why the ask changed, shown in its history.",
