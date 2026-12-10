@@ -763,10 +763,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  if (!recovery) for (const test of crossFileTests(files)) tests.add(test);
-  // It reads files other than the ones beside it, so no changed file selects it.
-  if (!recovery && affected.includes("t3"))
-    tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (recoveryHead) {
+    // This suite builds its own thread projections. A clean upstream replay can
+    // change what thread reads require from those fixtures without a conflict.
+    const projectionChanges = yield* lines(
+      "diff",
+      "--name-only",
+      "--no-renames",
+      base,
+      recoveryHead,
+      "--",
+      "packages/contracts/src/orchestrationV2.ts",
+    );
+    if (projectionChanges.length > 0) {
+      tests.add("apps/server/src/mcp/OrchestratorMcpService.activity.test.ts");
+    }
+  } else {
+    for (const test of crossFileTests(files)) tests.add(test);
+    // It reads files other than the ones beside it, so no changed file selects it.
+    if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  }
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
