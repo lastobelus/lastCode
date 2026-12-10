@@ -214,3 +214,82 @@ export function prepareCompiledBootstrap(repo: string, branch: string) {
   });
   return { bootstrap, head };
 }
+
+export function compileHistoricalPartition(repo: string, base: string, partition: string): string {
+  const source = commitTree(repo, treeOf(repo, partition), base, "historical source");
+  checkout(repo, "compile-bootstrap", source);
+  return compileCarrySetSameBase({
+    repo,
+    worktree: repo,
+    base,
+    source,
+    preparedPartition: { base, source, head: partition },
+  }).head;
+}
+
+export function prepareCrossBaseConflicts(repo: string) {
+  const contents = Array.from({ length: 40 }, (_, i) => `line-${i}\n`).join("");
+  write(repo, ".gitattributes", "* merge=fixture\n");
+  write(repo, "shared.txt", contents);
+  write(repo, "deleted.txt", "base\n");
+  write(repo, "later.txt", "base\n");
+  const base = commit(repo, "old upstream");
+  write(repo, "shared.txt", contents.replace("line-5\n", "first carry\n"));
+  write(repo, "deleted.txt", "carried modification\n");
+  write(repo, "introduced.txt", "introduced by the first group\n");
+  const first = commit(
+    repo,
+    "first owner",
+    "Carry-Group: upstream-bugfixes\nCarry-Observation: retain the first behavior",
+  );
+  write(repo, "shared.txt", contents.replace("line-5\n", "second carry\n"));
+  const second = commit(
+    repo,
+    "overlapping owner",
+    "Carry-Group: upstream-bugfixes\nCarry-Observation: retain the second behavior",
+  );
+  write(
+    repo,
+    "shared.txt",
+    contents.replace("line-5\n", "second carry\n").replace("line-30\n", "distant carry\n"),
+  );
+  const distant = commit(repo, "distant owner", "Carry-Group: upstream-bugfixes");
+  write(repo, "later.txt", "tooling\n");
+  write(
+    repo,
+    "shared.txt",
+    contents.replace("line-5\n", "tooling carry\n").replace("line-30\n", "distant carry\n"),
+  );
+  write(repo, "introduced.txt", "extended by the later group\n");
+  const later = commit(repo, "later group owner", "Carry-Group: tooling");
+  write(
+    repo,
+    "shared.txt",
+    readText(repo, "shared.txt").replace("distant carry", "later distant carry"),
+  );
+  const source = commit(repo, "later distant owner", "Carry-Group: tooling");
+  const sourceRef = `refs/lastcode/carry-sources/pr-1/${source}`;
+  git(repo, ["update-ref", sourceRef, source]);
+  const compact = compileCarrySetSameBase({
+    repo,
+    worktree: repo,
+    base,
+    source,
+    preparedPartition: { base, source, head: source },
+  }).head;
+  checkout(repo, "new-upstream", base);
+  write(repo, "shared.txt", contents.replace("line-5\n", "upstream\n"));
+  git(repo, ["rm", "--quiet", "deleted.txt"]);
+  write(repo, "later.txt", "upstream\n");
+  const onto = commit(repo, "new upstream changes both groups");
+  checkout(repo, "replay", compact);
+  return {
+    input: { repo, worktree: repo, sourceBase: base, compactHead: compact, onto },
+    first,
+    second,
+    distant,
+    later,
+    source,
+    sourceRef,
+  };
+}
