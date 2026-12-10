@@ -1214,6 +1214,82 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  it.effect.each([
+    { name: "confirmed decline", decision: "decline", reply: "reject", expected: "decline" },
+    {
+      name: "confirmed session approval",
+      decision: "acceptForSession",
+      reply: "once",
+      expected: "acceptForSession",
+    },
+    {
+      name: "independent reply after a failed send",
+      decision: "acceptForSession",
+      reply: "once",
+      expected: "accept",
+      failed: true,
+    },
+  ] as const)("records the decision for $name", (sample) =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const failed = "failed" in sample;
+      const harness = yield* makeOpenCodeRuntimeHarness("permission-echo", "root", {
+        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
+        session: {
+          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
+          promptAsync: async () => ({ data: true }),
+        },
+        permission: {
+          reply: async () => {
+            if (failed) throw new Error("Approval delivery failed");
+            return { data: true };
+          },
+        },
+      });
+      yield* harness.startTurn();
+      const requests = yield* harness.events.pipe(
+        Stream.filter((event) => event.type === "runtime_request.updated"),
+        Stream.tap((event) =>
+          Effect.gen(function* () {
+            if (event.runtimeRequest.status !== "pending") return;
+            const result = yield* harness.runtime
+              .respondToRuntimeRequest({
+                requestId: event.runtimeRequest.id,
+                decision: sample.decision,
+              })
+              .pipe(Effect.result);
+            assert.equal(result._tag, failed ? "Failure" : "Success");
+            yield* Effect.promise(() =>
+              nativeEvents.push({
+                type: "permission.replied",
+                properties: { requestID: "permission", sessionID: "root", reply: sample.reply },
+              }),
+            );
+          }),
+        ),
+        Stream.take(2),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() =>
+        nativeEvents.push({
+          type: "permission.asked",
+          properties: {
+            id: "permission",
+            sessionID: "root",
+            permission: "read",
+            patterns: ["sample.txt"],
+            always: [],
+            metadata: {},
+          },
+        }),
+      );
+      const resolved = (yield* Fiber.join(requests)).at(-1)?.runtimeRequest;
+      assert.equal(resolved?.status, "resolved");
+      assert.equal(resolved?.decision, sample.expected);
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect(
     "preserves tool lifecycle, approval kinds, and late assistant text without cached tool payloads",
     () =>

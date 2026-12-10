@@ -3918,6 +3918,7 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
               ...pending.runtimeRequest,
               status: "resolved",
               resolvedAt,
+              ...(requestInput.decision === undefined ? {} : { decision: requestInput.decision }),
             };
             yield* emit({
               type: "runtime_request.updated",

@@ -4242,33 +4242,43 @@ describe("PiAdapterV2", () => {
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("emits session-start dialogs before a turn exists", () =>
-    Effect.gen(function* () {
-      const fake = yield* makeFakePi;
-      const { runtime, takeEvent } = yield* openRuntime(fake);
-      yield* runtime.ensureThread({
-        threadId: THREAD_ID,
-        modelSelection: modelSelection("default"),
-        runtimePolicy,
-      });
-      yield* fake.emit({
-        type: "extension_ui_request",
-        id: "ui-trust",
-        method: "confirm",
-        title: "Run project extensions?",
-        message: "This project has .pi/extensions.",
-      });
-      const pending = yield* takeEvent(
-        (event) =>
-          event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
-      );
-      const requestId =
-        pending.type === "runtime_request.updated" ? pending.runtimeRequest.id : undefined;
-      yield* runtime.respondToRuntimeRequest({ requestId: requestId!, decision: "accept" });
-      const uiResponse = yield* fake.takeRequest("extension_ui_response");
-      assert.equal(uiResponse["id"], "ui-trust");
-      assert.equal(uiResponse["confirmed"], true);
-    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  it.effect.each(["accept", "decline"] as const)(
+    "records $0 for a session-start approval before a turn exists",
+    (decision) =>
+      Effect.gen(function* () {
+        const fake = yield* makeFakePi;
+        const { runtime, takeEvent } = yield* openRuntime(fake);
+        yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-trust",
+          method: "confirm",
+          title: "Run project extensions?",
+          message: "This project has .pi/extensions.",
+        });
+        const pending = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "pending",
+        );
+        const requestId =
+          pending.type === "runtime_request.updated" ? pending.runtimeRequest.id : undefined;
+        yield* runtime.respondToRuntimeRequest({ requestId: requestId!, decision });
+        const uiResponse = yield* fake.takeRequest("extension_ui_response");
+        assert.equal(uiResponse["id"], "ui-trust");
+        assert.equal(uiResponse["confirmed"], decision === "accept");
+        const resolved = yield* takeEvent(
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.status === "resolved",
+        );
+        assert.equal(
+          resolved.type === "runtime_request.updated" && resolved.runtimeRequest.decision,
+          decision,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect("remembers session approvals only for identical confirmation content", () =>
