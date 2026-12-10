@@ -166,30 +166,35 @@ const readAgentListeners = Effect.fnUntraced(function* (
     );
 });
 
-export const makeAgentOwners = (resources: ScannerResources) => {
-  const { agentThreadsRef, activity } = resources;
-  const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
-    pids: ReadonlyArray<number>,
-  ) {
-    const cached = yield* Ref.get(agentThreadsRef);
-    const unread = pids.filter((pid) => !cached.has(pid));
-    const read = yield* readAgentListeners(resources, unread);
-    const next = new Map<number, AgentListener | null>();
-    for (const pid of pids) {
-      const listener = cached.has(pid) ? cached.get(pid) : read.get(pid);
-      if (listener !== undefined) next.set(pid, listener);
-    }
-    yield* Ref.set(agentThreadsRef, next);
-    return next;
-  });
+const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
+  resources: ScannerResources,
+  pids: ReadonlyArray<number>,
+) {
+  const { agentThreadsRef } = resources;
+  const cached = yield* Ref.get(agentThreadsRef);
+  const unread = pids.filter((pid) => !cached.has(pid));
+  const read = yield* readAgentListeners(resources, unread);
+  const next = new Map<number, AgentListener | null>();
+  for (const pid of pids) {
+    const listener = cached.has(pid) ? cached.get(pid) : read.get(pid);
+    if (listener !== undefined) next.set(pid, listener);
+  }
+  yield* Ref.set(agentThreadsRef, next);
+  return next;
+});
 
-  const withAgentOwners = Effect.fn("PortDiscovery.withAgentOwners")(function* (
+export const makeAgentOwners = (resources: ScannerResources) => {
+  const { activity } = resources;
+  return Effect.fn("PortDiscovery.withAgentOwners")(function* (
     terminalOwners: ReadonlyMap<number, ServerOwner>,
     pids: ReadonlyArray<number>,
   ) {
     // Runs only once a listener snapshot exists, so a failed read leaves the scan pending.
     activity.agentScanPending = false;
-    const threads = yield* readAgentThreads(pids.filter((pid) => !terminalOwners.has(pid)));
+    const threads = yield* readAgentThreads(
+      resources,
+      pids.filter((pid) => !terminalOwners.has(pid)),
+    );
     const owners = new Map(terminalOwners);
     for (const [pid, listener] of threads) {
       if (listener !== null && !listener.isAgentCli) {
@@ -198,6 +203,4 @@ export const makeAgentOwners = (resources: ScannerResources) => {
     }
     return owners;
   });
-
-  return withAgentOwners;
 };
