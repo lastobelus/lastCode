@@ -192,30 +192,10 @@ function renderThreadRowContent(
 ) {
   const { selectionMode, multiSelected, sidebarPane } = state;
   const selectionCheckbox = selectionMode ? (
-    <View
-      pointerEvents="none"
-      importantForAccessibility="no-hide-descendants"
-      className="justify-center"
-      style={row.variant === "card" ? { height: metrics.titleLineHeight } : undefined}
-    >
-      <View
-        className={cn(
-          "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
-        )}
-        style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.75 }}
-      >
-        {multiSelected ? (
-          <SymbolView
-            name="checkmark"
-            size={12}
-            tintColorClassName="accent-primary-foreground"
-            type="monochrome"
-            weight="bold"
-          />
-        ) : null}
-      </View>
-    </View>
+    <ThreadRowSelectionCheckbox
+      checked={multiSelected}
+      height={row.variant === "card" ? metrics.titleLineHeight : undefined}
+    />
   ) : null;
 
   if (!card) {
@@ -244,5 +224,40 @@ function renderThreadRowContent(
         cardContent
       )}
     </ThreadRowCardFrame>
+  );
+}
+
+function ThreadRowSelectionCheckbox({
+  checked,
+  height,
+}: {
+  readonly checked: boolean;
+  readonly height: number | undefined;
+}) {
+  return (
+    <View
+      pointerEvents="none"
+      importantForAccessibility="no-hide-descendants"
+      className="justify-center"
+      style={height === undefined ? undefined : { height }}
+    >
+      <View
+        className={cn(
+          "items-center justify-center",
+          checked ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+        )}
+        style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.75 }}
+      >
+        {checked ? (
+          <SymbolView
+            name="checkmark"
+            size={12}
+            tintColorClassName="accent-primary-foreground"
+            type="monochrome"
+            weight="bold"
+          />
+        ) : null}
+      </View>
+    </View>
   );
 }
