@@ -1,7 +1,7 @@
 import { orderOpenAsks } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import { LastCodeOpenDocketAskId, type LastCodeOpenDocketSummary } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { afterCloseRevision, stripRevision, undoRowVisible } from "./OpenDocketStrip.logic";
+import { undoRowVisible } from "./OpenDocketStrip.logic";
 
 const createdAt = "2026-01-01T12:00:00.000Z";
 const sample = (
@@ -28,21 +28,10 @@ it("orders ready, waiting, and detector drafts with stable ties", () => {
   expect(orderOpenAsks(asks).map(({ id }) => id)).toEqual(["b", "c", "a", "f"]);
 });
 
-it("keeps Undo during its own stream update and clears it on the next change", () => {
-  const ask = sample("first", "waiting");
-  const other = sample("second", "ready");
-  const initial = { closedCount: 1, asks: [ask, other] };
-  const before = stripRevision(initial);
-  const after = afterCloseRevision(initial, ask.id);
-  expect(undoRowVisible(before, before, after)).toBe(true);
-  expect(undoRowVisible(stripRevision({ closedCount: 2, asks: [other] }), before, after)).toBe(
-    true,
-  );
-  expect(
-    undoRowVisible(
-      stripRevision({ closedCount: 2, asks: [{ ...other, version: 2 }] }),
-      before,
-      after,
-    ),
-  ).toBe(false);
+it("keeps Undo for its own change and cannot revive it after reopening and closing again", () => {
+  const beforeDone = 5;
+  expect(undoRowVisible(5, beforeDone)).toBe(true);
+  expect(undoRowVisible(6, beforeDone)).toBe(true);
+  expect(undoRowVisible(7, beforeDone)).toBe(false);
+  expect(undoRowVisible(8, beforeDone)).toBe(false);
 });

@@ -7,7 +7,7 @@ import {
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAgentInput,
   type LastCodeOpenDocketAgentResult,
-  type LastCodeOpenDocketHistoryAsk,
+  type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
   type OrchestrationV2ConversationMessage,
@@ -71,7 +71,7 @@ export class OpenDocket extends Context.Service<
     ) => Effect.Effect<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
     readonly listClosed: (
       threadId: ThreadId,
-    ) => Effect.Effect<ReadonlyArray<LastCodeOpenDocketHistoryAsk>, LastCodeOpenDocketError>;
+    ) => Effect.Effect<ReadonlyArray<LastCodeOpenDocketListedAsk>, LastCodeOpenDocketError>;
     readonly origin: (
       askId: LastCodeOpenDocketAskId,
     ) => Effect.Effect<LastCodeOpenDocketOrigin, LastCodeOpenDocketError>;
@@ -185,7 +185,11 @@ const make = Effect.gen(function* () {
           a.asks.length === b.asks.length &&
           a.asks.every((ask, index) => {
             const other = b.asks[index];
-            return ask.id === other?.id && ask.version === other.version;
+            return (
+              ask.id === other?.id &&
+              ask.version === other.version &&
+              ask.notificationFailed === other.notificationFailed
+            );
           }),
       ),
     );
@@ -446,7 +450,12 @@ const make = Effect.gen(function* () {
     message: OrchestrationV2ConversationMessage | undefined,
   ): Effect.fn.Return<LastCodeOpenDocketOrigin["trigger"]> {
     if (message === undefined) return null;
-    const base = originMessage(message);
+    const base = {
+      ...originMessage(message),
+      attachments: message.attachments.map(({ id, name }) => ({ id, name })),
+      canJumpToMessage:
+        message.notification === undefined && message.delegatedCompletion === undefined,
+    };
     if (message.linkedSender !== undefined) {
       return { ...base, sender: "child-callback", senderTitle: message.linkedSender.title || null };
     }
@@ -485,7 +494,7 @@ const make = Effect.gen(function* () {
     );
     const run = runs[0];
     const triggers =
-      run === undefined
+      run === undefined || run.status === "rolled_back"
         ? []
         : (yield* threads.getThreadRecords(threadId, ["messages"], {
             messageIds: [run.userMessageId],
@@ -498,11 +507,18 @@ const make = Effect.gen(function* () {
           : [],
       ),
     );
+    const phasedIds = new Set(
+      turnItems.flatMap((item) =>
+        item.type === "assistant_message" && item.phase !== undefined ? [item.messageId] : [],
+      ),
+    );
     const settled = messages.filter((message) => !message.streaming);
     const finished = run === undefined || ThreadManagement.isTerminalRunStatus(run.status);
     const report =
-      settled.findLast((message) => finalAnswerIds.has(message.id)) ??
-      (finished ? settled.at(-1) : undefined);
+      run?.status === "rolled_back"
+        ? undefined
+        : (settled.findLast((message) => finalAnswerIds.has(message.id)) ??
+          (finished ? settled.findLast((message) => !phasedIds.has(message.id)) : undefined));
     const response = report === undefined ? null : originMessage(report);
     return {
       runId,
@@ -546,7 +562,7 @@ const make = Effect.gen(function* () {
               : yield* store.change(id, change.correctsVersion);
           if (original?.notification === "owed") return;
           if (original?.notification === "not-delivered") {
-            yield* store.finishNotice(change, null);
+            yield* store.clearNotice(change);
             continue;
           }
           const commandId = CommandId.make(noticeId(id, change.version));

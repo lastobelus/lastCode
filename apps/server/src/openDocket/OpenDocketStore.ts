@@ -52,7 +52,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     notification_text AS "notificationText", delivery, corrects_version AS "correctsVersion"
   `;
   const failedNotices = sql`
-    c.notification = 'not-delivered' AND (c.corrects_version IS NULL OR EXISTS (
+    c.version = a.version AND c.notification = 'not-delivered' AND (c.corrects_version IS NULL OR EXISTS (
       SELECT 1 FROM ${changes} original WHERE original.ask_id = c.ask_id
         AND original.version = c.corrects_version AND original.notification = 'sent'
     ))
@@ -108,7 +108,9 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
         AskRow & {
           readonly closedCount: number;
           readonly historyRevision: string;
+          readonly revision: number;
           readonly failures: number;
+          readonly notificationFailed: number;
         }
       >`
         WITH thread_asks AS (
@@ -121,8 +123,11 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
           SELECT COUNT(*) AS count FROM thread_asks a JOIN ${changes} c ON c.ask_id = a.id
           WHERE ${failedNotices}
         )
-        SELECT counts."closedCount", counts.versions || ':' || failures.count AS "historyRevision",
-          failures.count AS failures, ${askFields}
+        SELECT counts."closedCount", counts.versions AS revision,
+          counts.versions || ':' || failures.count AS "historyRevision", failures.count AS failures,
+          ${askFields}, EXISTS (
+            SELECT 1 FROM ${changes} c WHERE c.ask_id = a.id AND ${failedNotices}
+          ) AS "notificationFailed"
         FROM counts CROSS JOIN failures LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
         ORDER BY a.created_at, a.id
@@ -130,9 +135,19 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
         NodeSqliteClient.readOnly,
         Effect.map((rows) => ({
           closedCount: rows[0]?.closedCount ?? 0,
+          revision: rows[0]?.revision ?? 0,
           historyRevision: rows[0]?.historyRevision ?? "0:0",
           hasUndeliveredNotice: (rows[0]?.failures ?? 0) > 0,
-          asks: rows.flatMap((row) => (row.id === null ? [] : [summary(decodeAsk(row))])),
+          asks: rows.flatMap((row) =>
+            row.id === null
+              ? []
+              : [
+                  {
+                    ...summary(decodeAsk(row)),
+                    notificationFailed: row.notificationFailed === 1,
+                  },
+                ],
+          ),
         })),
       ),
     insert: (ask: Ask) => sql`
@@ -181,6 +196,10 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
     finishNotice: (change: Change, delivery: Delivery | null) => sql`
       UPDATE ${changes}
       SET notification = ${delivery === null ? "not-delivered" : "sent"}, delivery = ${delivery}
+      WHERE ask_id = ${change.askId} AND version = ${change.version} AND notification = 'owed'
+    `,
+    clearNotice: (change: Change) => sql`
+      UPDATE ${changes} SET notification = NULL
       WHERE ask_id = ${change.askId} AND version = ${change.version} AND notification = 'owed'
     `,
     detectorMatches: (threadId: ThreadId) =>

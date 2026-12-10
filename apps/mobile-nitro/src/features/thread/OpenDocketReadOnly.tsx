@@ -55,7 +55,7 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
     );
   const origin = result.value;
   return (
-    <View layout={{ gap: 4, padding: 8 }}>
+    <View layout={{ gap: 4, padding: 8 }} style={{ background: theme.cardAlt, cornerRadius: 8 }}>
       <Text fontSize={12} color={theme.foreground}>
         {origin.detail}
       </Text>
@@ -71,6 +71,11 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
       <Text fontSize={12} color={theme.muted}>
         {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
       </Text>
+      {origin.trigger?.attachments.length ? (
+        <Text fontSize={12} color={theme.muted}>
+          {origin.trigger.attachments.map(({ name }) => name).join("\n")}
+        </Text>
+      ) : null}
       <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
         {m(msg("Agent response"))}
       </Text>
@@ -112,7 +117,10 @@ function Listing({ thread }: { thread: ScopedThreadRef }) {
     msg`${plural({ count }, { one: part`${{ count }} open ask`, other: part`${{ count }} open asks` })}`,
   );
   return (
-    <View layout={{ paddingHorizontal: 8, gap: 4 }}>
+    <View
+      layout={{ paddingHorizontal: 8, gap: 4, borderWidth: 1 }}
+      style={{ background: theme.cardAlt, borderColor: theme.border, cornerRadius: 8 }}
+    >
       {keyboardVisible ? (
         <Text fontSize={12} color={theme.foreground}>
           {label}

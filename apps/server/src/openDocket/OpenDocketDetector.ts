@@ -21,6 +21,15 @@ interface Report {
 export const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const docket = yield* OpenDocket.OpenDocket;
+  const candidateItems = sql`
+    SELECT 1 FROM orchestration_v2_projection_turn_items item
+    WHERE item.run_id = candidate.run_id AND item.type = 'assistant_message'
+      AND json_extract(item.payload_json, '$.messageId') = candidate.message_id
+  `;
+  const settledFinal = sql`EXISTS (
+    ${candidateItems} AND json_extract(item.payload_json, '$.phase') = 'final_answer'
+      AND json_extract(item.payload_json, '$.streaming') = 0
+  )`;
 
   const previousReports = (threadId: ThreadId, ordinal: number, limit: number) =>
     sql<Report>`
@@ -35,13 +44,10 @@ export const make = Effect.gen(function* () {
       SELECT candidate.message_id FROM orchestration_v2_projection_messages candidate
       WHERE candidate.run_id = run.run_id AND candidate.role = 'assistant'
         AND candidate.streaming = 0
-      ORDER BY EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_turn_items item
-        WHERE item.run_id = candidate.run_id AND item.type = 'assistant_message'
-          AND json_extract(item.payload_json, '$.messageId') = candidate.message_id
-          AND json_extract(item.payload_json, '$.phase') = 'final_answer'
-          AND json_extract(item.payload_json, '$.streaming') = 0
-      ) DESC, candidate.created_at DESC, candidate.message_id DESC
+        AND (${settledFinal} OR NOT EXISTS (
+          ${candidateItems} AND json_extract(item.payload_json, '$.phase') IS NOT NULL
+        ))
+      ORDER BY ${settledFinal} DESC, candidate.created_at DESC, candidate.message_id DESC
       LIMIT 1
     )
     ORDER BY run.ordinal DESC
@@ -50,17 +56,25 @@ export const make = Effect.gen(function* () {
   const ownerSpokeBetween = (threadId: ThreadId, earlier: Report, later: Report) =>
     sql<{ spoke: number }>`
     SELECT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_messages
-      WHERE thread_id = ${threadId} AND role = 'user'
-        AND (created_at, message_id) > (${earlier.finishedAt}, ${earlier.messageId})
-        AND (created_at, message_id) < (${later.finishedAt}, ${later.messageId})
-        AND json_extract(payload_json, '$.createdBy') = 'user'
-        AND json_extract(payload_json, '$.creationSource') IN ('web', 'mobile')
-        AND json_extract(payload_json, '$.senderThreadId') IS NULL
-        AND json_extract(payload_json, '$.linkedSender') IS NULL
-        AND json_extract(payload_json, '$.scheduledTaskId') IS NULL
-        AND json_extract(payload_json, '$.delegatedCompletion') IS NULL
-        AND json_extract(payload_json, '$.notification') IS NULL
+      SELECT 1 FROM orchestration_v2_projection_messages message
+      LEFT JOIN orchestration_v2_projection_runs member ON member.run_id = message.run_id
+      WHERE message.thread_id = ${threadId} AND message.role = 'user'
+        AND (message.created_at, message.message_id) < (${later.finishedAt}, ${later.messageId})
+        AND (
+          (member.ordinal > ${earlier.ordinal} AND member.ordinal <= ${later.ordinal}
+            AND member.status NOT IN ('cancelled', 'queued', 'rolled_back'))
+          OR (
+            (member.ordinal IS NULL OR member.ordinal <= ${earlier.ordinal})
+            AND (message.created_at, message.message_id) > (${earlier.finishedAt}, ${earlier.messageId})
+          )
+        )
+        AND json_extract(message.payload_json, '$.createdBy') = 'user'
+        AND json_extract(message.payload_json, '$.creationSource') IN ('web', 'mobile')
+        AND json_extract(message.payload_json, '$.senderThreadId') IS NULL
+        AND json_extract(message.payload_json, '$.linkedSender') IS NULL
+        AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+        AND json_extract(message.payload_json, '$.delegatedCompletion') IS NULL
+        AND json_extract(message.payload_json, '$.notification') IS NULL
     ) AS spoke
   `.pipe(
       NodeSqliteClient.readOnly,

@@ -67,6 +67,11 @@ function Exchange({ thread, ask }: { thread: ScopedThreadRef; ask: LastCodeOpenD
       <AppText className="text-xs text-muted-foreground">
         {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
       </AppText>
+      {origin.trigger?.attachments.length ? (
+        <AppText className="text-xs text-muted-foreground">
+          {origin.trigger.attachments.map(({ name }) => name).join("\n")}
+        </AppText>
+      ) : null}
       <AppText className="font-t3-bold text-xs text-foreground">{m(msg("Agent response"))}</AppText>
       <AppText className="text-xs text-muted-foreground">
         {origin.response?.text ??

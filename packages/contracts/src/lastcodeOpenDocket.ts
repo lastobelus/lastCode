@@ -1,5 +1,6 @@
 import { Rpc } from "effect/rpc";
 import * as Schema from "effect/Schema";
+import { ChatAttachmentId } from "./chatAttachment.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -74,15 +75,16 @@ export const LastCodeOpenDocketSummary = Schema.Struct({
 });
 export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
 
-export const LastCodeOpenDocketHistoryAsk = Schema.Struct({
+export const LastCodeOpenDocketListedAsk = Schema.Struct({
   ...LastCodeOpenDocketSummary.fields,
   notificationFailed: Schema.Boolean,
 });
-export type LastCodeOpenDocketHistoryAsk = typeof LastCodeOpenDocketHistoryAsk.Type;
+export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Type;
 
 export const LastCodeOpenDocketListing = Schema.Struct({
-  asks: Schema.Array(LastCodeOpenDocketSummary),
+  asks: Schema.Array(LastCodeOpenDocketListedAsk),
   closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   historyRevision: Schema.String,
   hasUndeliveredNotice: Schema.Boolean,
 });
@@ -108,6 +110,8 @@ const OriginTrigger = Schema.Struct({
   ...OriginMessage.fields,
   sender: Schema.Literals(["owner", "child-callback", "scheduled-task", "system"]),
   senderTitle: Schema.NullOr(Schema.String),
+  attachments: Schema.Array(Schema.Struct({ id: ChatAttachmentId, name: Schema.String })),
+  canJumpToMessage: Schema.Boolean,
 });
 export const LastCodeOpenDocketOrigin = Schema.Struct({
   runId: RunId,
@@ -199,7 +203,7 @@ export const OPEN_DOCKET_RPCS = [
   }),
   Rpc.make(OPEN_DOCKET_RPC_METHODS.history, {
     payload: LastCodeOpenDocketThreadInput,
-    success: Schema.Array(LastCodeOpenDocketHistoryAsk),
+    success: Schema.Array(LastCodeOpenDocketListedAsk),
     error: OpenDocketRpcError,
   }),
   Rpc.make(OPEN_DOCKET_RPC_METHODS.origin, {

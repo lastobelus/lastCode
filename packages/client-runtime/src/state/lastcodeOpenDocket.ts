@@ -32,6 +32,8 @@ export function createOpenDocketAtoms<R, E>(runtime: Atom.AtomRuntime<Environmen
     tag: OPEN_DOCKET_RPC_METHODS.origin,
     idleTtlMs: 0,
     staleTimeMs: 0,
+    refreshIntervalMs: 2_000,
+    isFinal: (origin) => origin.response !== null || origin.missingResponse,
   });
   const act = createEnvironmentRpcCommand(runtime, {
     label: "open-asks:act",

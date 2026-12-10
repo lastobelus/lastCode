@@ -1,4 +1,4 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import type { LegendListRef } from "@legendapp/list/react";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
@@ -11,7 +11,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationReadScope,
-  LastCodeOpenDocketError,
   type LastCodeOpenDocketAction,
   type LastCodeOpenDocketActResult,
   type LastCodeOpenDocketAskId,
@@ -21,22 +20,20 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg, part, plural, useMessages } from "gt-react";
 import { ChevronDownIcon, HistoryIcon } from "lucide-react";
-import { useState, type MouseEvent, type RefObject } from "react";
+import { useContext, useEffect, useRef, useState, type MouseEvent, type RefObject } from "react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
 import { Button } from "~/components/ui/button";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { useEnvironmentScope } from "~/state/session";
-import { threadEnvironment } from "~/state/threads";
+import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { afterCloseRevision, stripRevision, undoRowVisible } from "./OpenDocketStrip.logic";
+import { undoRowVisible } from "./OpenDocketStrip.logic";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
-const isDocketError = Schema.is(LastCodeOpenDocketError);
 const triggerSenders = {
   owner: msg("Owner"),
   "child-callback": msg("Child thread"),
@@ -102,6 +99,10 @@ function AskDetails(props: {
     reportFailure: false,
   });
   const [jumpError, setJumpError] = useState(false);
+  const registry = useContext(RegistryContext);
+  const jump = useRef<AbortController | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Cancel the history registry subscription if the exchange closes during a jump.
+  useEffect(() => () => jump.current?.abort(), []);
   const result = useAtomValue(
     atoms.origin({
       environmentId: props.thread.environmentId,
@@ -120,27 +121,59 @@ function AskDetails(props: {
     );
   }
   const origin = result.value;
-  const target = origin.trigger ?? origin.response;
+  const trigger = origin.trigger?.canJumpToMessage ? origin.trigger : null;
+  const target = trigger ?? origin.response;
   const goToMessage = async () => {
     const list = props.listRef.current;
     if (target === null || list === null) return;
-    let index = messageRow(list, target.id);
-    if (index < 0) {
-      await loadEarlier({
-        environmentId: props.thread.environmentId,
-        input: { threadId: props.thread.threadId, throughEntryId: target.id, detach: true },
-      });
-      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-      if (props.listRef.current !== list) return;
-      index = messageRow(list, target.id);
-    }
-    if (index < 0) {
-      setJumpError(true);
-      return;
-    }
+    jump.current?.abort();
+    const controller = new AbortController();
+    jump.current = controller;
     setJumpError(false);
-    list.cancelScroll();
-    await list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+    const history = environmentThreadDetails.historyAtom(props.thread);
+    const waitUntilIdle = () =>
+      new Promise<void>((resolve) => {
+        const finish = () => {
+          unsubscribe();
+          controller.signal.removeEventListener("abort", finish);
+          resolve();
+        };
+        const unsubscribe = registry.subscribe(history, (value) => {
+          if (!value.loading) finish();
+        });
+        controller.signal.addEventListener("abort", finish, { once: true });
+        if (!registry.get(history).loading || controller.signal.aborted) finish();
+      });
+    const current = () => !controller.signal.aborted && props.listRef.current === list;
+    const tryScroll = async (id: MessageId) => {
+      const index = messageRow(list, id);
+      if (index < 0) return false;
+      list.cancelScroll();
+      await list.scrollToIndex({ index, viewPosition: 0.2, animated: false });
+      return true;
+    };
+    for (const candidate of new Set([target, origin.response])) {
+      if (candidate === null || !current()) continue;
+      if (await tryScroll(candidate.id)) return;
+      while (current()) {
+        await waitUntilIdle();
+        if (!current()) return;
+        const result = await loadEarlier({
+          environmentId: props.thread.environmentId,
+          input: {
+            threadId: props.thread.threadId,
+            throughEntryId: candidate.id,
+            runId: origin.runId,
+            detach: true,
+          },
+        });
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        if (!current()) return;
+        if (await tryScroll(candidate.id)) return;
+        if (result._tag !== "Success" || result.value._tag !== "busy") break;
+      }
+    }
+    if (current()) setJumpError(true);
   };
 
   const closedByOwner = props.ask.state === "done" || props.ask.state === "dismissed";
@@ -163,6 +196,13 @@ function AskDetails(props: {
           <p className="whitespace-pre-wrap break-words text-muted-foreground">
             {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
           </p>
+          {origin.trigger?.attachments.length ? (
+            <ul className="break-words text-muted-foreground">
+              {origin.trigger.attachments.map(({ id, name }) => (
+                <li key={id}>{name}</li>
+              ))}
+            </ul>
+          ) : null}
         </div>
         <div>
           <p className="font-medium">{m(msg("Agent response"))}</p>
@@ -202,6 +242,9 @@ function AskDetails(props: {
               <li className="flex flex-wrap gap-x-2" key={change.version}>
                 <span>{m(changeNames[change.kind])}</span>
                 <RelativeTime timestamp={change.createdAt} />
+                {change.notification === "not-delivered" ? (
+                  <span className="text-warning-foreground">{m(msg("Agent not notified"))}</span>
+                ) : null}
                 {change.note === null ? null : <span className="break-words">{change.note}</span>}
               </li>
             ))}
@@ -357,8 +400,7 @@ function History(props: {
 
 type Undo = {
   result: LastCodeOpenDocketActResult;
-  before: string;
-  after: string;
+  before: number;
 };
 
 function OpenDocketContent({
@@ -376,18 +418,13 @@ function OpenDocketContent({
   const [selection, setSelection] = useState<LastCodeOpenDocketAskId | null>(null);
   const [history, setHistory] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{
-    message: string;
-    current?: LastCodeOpenDocketSummary;
-  } | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
 
   const asks = orderOpenAsks(listing.asks);
   const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
   const visibleUndo =
-    undo !== null && undoRowVisible(stripRevision(listing), undo.before, undo.after)
-      ? undo.result
-      : null;
+    undo !== null && undoRowVisible(listing.revision, undo.before) ? undo.result : null;
   const count = asks.length;
   const ready = asks.filter(({ state }) => state === "ready").length;
   const waiting = asks.filter(({ state }) => state === "waiting").length;
@@ -408,19 +445,12 @@ function OpenDocketContent({
     setBusy(false);
     if (result._tag === "Success") {
       setSelection(null);
-      const after = afterCloseRevision(listing, ask.id);
-      setUndo(
-        action === "undo" ? null : { result: result.value, before: stripRevision(listing), after },
-      );
+      setUndo(action === "undo" ? null : { result: result.value, before: listing.revision });
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
       const message =
         failure instanceof Error ? failure.message : m(msg("Could not change the ask."));
-      setError(
-        isDocketError(failure) && failure.current !== undefined
-          ? { message, current: failure.current }
-          : { message },
-      );
+      setError(message);
     }
   };
   return (
@@ -483,6 +513,7 @@ function OpenDocketContent({
           <AskRow
             key={ask.id}
             ask={ask}
+            notificationFailed={ask.notificationFailed}
             selected={openAsk?.id === ask.id}
             onSelect={() => {
               setHistory(false);
@@ -518,8 +549,7 @@ function OpenDocketContent({
       ) : null}
       {error ? (
         <p role="alert" className="px-2 py-1 text-destructive">
-          {error.message}
-          {error.current ? ` ${m(stateNames[error.current.state])}` : null}
+          {error}
         </p>
       ) : null}
     </section>

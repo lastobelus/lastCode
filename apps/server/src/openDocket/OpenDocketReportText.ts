@@ -18,35 +18,45 @@ export function closingItems(report: string): ReadonlyArray<string> {
   const lines = report.split(/\r?\n/u);
   let fence: string | null = null;
   let section: string[] | null = null;
-  let inItem = false;
+  let itemIndent: number | null = null;
   for (const line of lines) {
-    const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
-    if (marker !== undefined) {
-      if (fence === null) fence = marker;
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = null;
-      inItem = false;
+    const [, marker, info] = /^ {0,3}(`{3,}|~{3,})(.*)$/u.exec(line) ?? [];
+    if (fence !== null) {
+      if (
+        marker !== undefined &&
+        marker[0] === fence[0] &&
+        marker.length >= fence.length &&
+        info?.trim() === ""
+      )
+        fence = null;
       continue;
     }
-    if (fence !== null) continue;
+    if (marker !== undefined && (marker[0] !== "`" || !info?.includes("`"))) {
+      fence = marker;
+      itemIndent = null;
+      continue;
+    }
     if (
-      /^ {0,3}#{1,6}\s+\S|^\s*(?:\*\*.+\*\*|__.+__):?\s*$/u.test(line) ||
-      /^\s*(?:\*\*[^*\n]+(?::\*\*|\*\*:)|__[^_\n]+(?::__|__:))(?:\s|$)/u.test(line)
+      section !== null &&
+      itemIndent !== null &&
+      /^ +\S/u.test(line) &&
+      line.length - line.trimStart().length >= itemIndent
+    ) {
+      section[section.length - 1] += ` ${line.trim()}`;
+      continue;
+    }
+    if (
+      /^ {0,3}#{1,6}\s+\S|^ {0,3}(?:\*\*(?:(?!\*\*).)+\*\*|__(?:(?!__).)+__):?\s*$/u.test(line) ||
+      /^ {0,3}(?:\*\*[^*\n]+(?::\*\*|\*\*:)|__[^_\n]+(?::__|__:))(?:\s|$)/u.test(line)
     ) {
       section = [];
-      inItem = false;
+      itemIndent = null;
       continue;
     }
     if (section === null) continue;
-    const item = /^ {0,3}(?:[-*+]|\d+[.)])\s+(.+?)\s*$/u.exec(line)?.[1];
-    if (item !== undefined) {
-      section.push(item);
-      inItem = true;
-    } else if (inItem && /^ {2,}\S/u.test(line)) {
-      const last = section.length - 1;
-      section[last] += ` ${line.trim()}`;
-    } else {
-      inItem = false;
-    }
+    const item = /^( {0,3}(?:[-*+]|\d+[.)])\s+)(.+?)\s*$/u.exec(line);
+    if (item?.[1] !== undefined && item[2] !== undefined) section.push(item[2]);
+    itemIndent = item?.[1]?.length ?? null;
   }
   return section ?? [];
 }

@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   LastCodeOpenDocketAskId,
@@ -161,9 +162,11 @@ const settledReportItem = (
 });
 
 const fixture = (
-  mode?: "unknown" | "rejected" | "queued" | "reject-on-retry",
+  mode?: "unknown" | "rejected" | "queued" | "reject-on-retry" | "reject-undo",
   options?: {
     readonly activeFinal?: true;
+    readonly commentaryOnly?: true;
+    readonly rolledBack?: true;
   },
 ) =>
   Layer.unwrap(
@@ -181,7 +184,11 @@ const fixture = (
             mode: "steer",
           });
           if (mode === "reject-on-retry" && calls.length === 1) return yield* lost;
-          if ((mode === "rejected" || mode === "reject-on-retry") && delivered.size === 0) {
+          if (
+            (mode === "rejected" && calls.length === 1) ||
+            (mode === "reject-on-retry" && calls.length === 2) ||
+            (mode === "reject-undo" && calls.length === 2)
+          ) {
             yield* receipts
               .upsert({
                 commandId: input.commandId,
@@ -219,7 +226,21 @@ const fixture = (
         creationSource: "provider",
         text: "Which day works?",
       });
-      const messages = [message({}), final];
+      const trigger = options?.activeFinal
+        ? message({
+            text: "",
+            attachments: [
+              {
+                type: "file",
+                id: ChatAttachmentId.make("attachment-report"),
+                name: "schedule.txt",
+                mimeType: "text/plain",
+                sizeBytes: 30,
+              },
+            ],
+          })
+        : message({});
+      const messages = [trigger, final];
       if (options?.activeFinal === true) {
         messages.push(
           message({
@@ -229,9 +250,11 @@ const fixture = (
           }),
         );
       }
-      const currentRun = options?.activeFinal
-        ? { ...run, status: "running" as const, completedAt: null }
-        : run;
+      const currentRun = options?.rolledBack
+        ? { ...run, status: "rolled_back" as const }
+        : options?.activeFinal
+          ? { ...run, status: "running" as const, completedAt: null }
+          : run;
       const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
         getThreadShell: () => Effect.succeed(shell),
         getThreadRecords: <K extends ProjectionStore.ProjectionRecordField>(
@@ -242,7 +265,11 @@ const fixture = (
           Effect.succeed({
             ...idleThreadProjection(shell),
             runs: filter?.runStatuses === undefined ? [currentRun] : [],
-            turnItems: options?.activeFinal === true ? [settledReportItem(final)] : [],
+            turnItems: options?.activeFinal
+              ? [settledReportItem(final)]
+              : options?.commentaryOnly
+                ? [{ ...settledReportItem(final), phase: "commentary" }]
+                : [],
             messages: messages.filter(
               (entry) =>
                 (filter?.messageRoles === undefined || filter.messageRoles.includes(entry.role)) &&
@@ -480,44 +507,59 @@ it.effect("reads an orchestrator rejection receipt before deciding not to retry 
   }).pipe(Effect.provide(layerFixture("rejected"))),
 );
 
-it.effect("publishes a rejected Done retry and suppresses the owed Undo correction", () =>
+it.effect(
+  "keeps a rejected Done in the audit and skips the correction when Undo has already reopened it",
+  () =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk({ blocking: true });
+      const done = { askId: id, action: "done" as const, expectedVersion: 1 };
+      expect((yield* docket.act(done)).notification).toBe("owed");
+      expect(yield* docket.listClosed(threadId)).toMatchObject([{ notificationFailed: false }]);
+      expect(
+        (yield* docket.act({ askId: id, action: "undo", expectedVersion: 2 })).notification,
+      ).toBeNull();
+      expect(yield* docket.listOpen(threadId)).toMatchObject({
+        asks: [{ id, state: "ready", notificationFailed: false }],
+        hasUndeliveredNotice: false,
+      });
+      expect((yield* docket.origin(id)).changes.slice(1)).toMatchObject([
+        { kind: "done", notification: "not-delivered" },
+        { kind: "undone", notification: null },
+      ]);
+      const log = yield* DeliveryLog;
+      expect(log.calls.map(({ commandId }) => commandId)).toEqual([
+        `open-docket:${id}:2`,
+        `open-docket:${id}:2`,
+      ]);
+      expect(
+        (yield* docket.act({ askId: id, action: "done", expectedVersion: 3 })).notification,
+      ).toBe("sent");
+      expect(yield* docket.listClosed(threadId)).toMatchObject([
+        { id, state: "done", notificationFailed: false },
+      ]);
+    }).pipe(
+      Effect.provide(
+        layerFixture("reject-on-retry").pipe(
+          Layer.provide(Layer.succeed(ServerActivation, Effect.never)),
+        ),
+      ),
+    ),
+);
+
+it.effect("shows a rejected Undo correction on the reopened ask", () =>
   Effect.gen(function* () {
     const docket = yield* OpenDocket.OpenDocket;
     const id = yield* openAsk({ blocking: true });
-    const done = { askId: id, action: "done" as const, expectedVersion: 1 };
-    expect((yield* docket.act(done)).notification).toBe("owed");
-    expect(yield* docket.listClosed(threadId)).toMatchObject([{ notificationFailed: false }]);
-    const waiting = yield* Deferred.make<void>();
-    const observed = yield* docket.subscribe(threadId).pipe(
-      Stream.tap(() => Deferred.succeed(waiting, undefined)),
-      Stream.filter((listing) => listing.hasUndeliveredNotice),
-      Stream.runHead,
-      Effect.forkScoped,
-    );
-    yield* Deferred.await(waiting);
-
+    yield* docket.act({ askId: id, action: "done", expectedVersion: 1 });
     expect(
       (yield* docket.act({ askId: id, action: "undo", expectedVersion: 2 })).notification,
     ).toBe("not-delivered");
-    expect(yield* Fiber.join(observed)).toMatchObject({
-      value: { asks: [{ id, state: "ready" }], hasUndeliveredNotice: true },
+    expect(yield* docket.listOpen(threadId)).toMatchObject({
+      asks: [{ id, state: "ready", notificationFailed: true }],
+      hasUndeliveredNotice: true,
     });
-    expect((yield* docket.origin(id)).changes.slice(1)).toMatchObject([
-      { kind: "done", notification: "not-delivered" },
-      { kind: "undone", notification: "not-delivered" },
-    ]);
-    const log = yield* DeliveryLog;
-    expect(log.calls.map(({ commandId }) => commandId)).toEqual([
-      `open-docket:${id}:2`,
-      `open-docket:${id}:2`,
-    ]);
-  }).pipe(
-    Effect.provide(
-      layerFixture("reject-on-retry").pipe(
-        Layer.provide(Layer.succeed(ServerActivation, Effect.never)),
-      ),
-    ),
-  ),
+  }).pipe(Effect.provide(layerFixture("reject-undo"))),
 );
 
 it.effect(
@@ -596,11 +638,29 @@ it.effect("shows the settled final answer while its run is active and identifies
     const docket = yield* OpenDocket.OpenDocket;
     const id = yield* openAsk();
     expect(yield* docket.origin(id)).toMatchObject({
-      trigger: { sender: "owner", senderTitle: null },
+      trigger: {
+        sender: "owner",
+        senderTitle: null,
+        text: "",
+        attachments: [{ id: "attachment-report", name: "schedule.txt" }],
+        canJumpToMessage: true,
+      },
       response: { text: "Which day works?" },
       missingResponse: false,
     });
   }).pipe(Effect.provide(layerFixture(undefined, { activeFinal: true }))),
+);
+
+it.effect.each(["commentaryOnly", "rolledBack"] as const)(
+  "does not show a response for %s",
+  (reason) =>
+    Effect.gen(function* () {
+      const docket = yield* OpenDocket.OpenDocket;
+      const id = yield* openAsk();
+      const origin = yield* docket.origin(id);
+      expect(origin).toMatchObject({ response: null, missingResponse: true });
+      expect(origin.missingTrigger).toBe(reason === "rolledBack");
+    }).pipe(Effect.provide(layerFixture(undefined, { [reason]: true }))),
 );
 
 it.each([
@@ -612,9 +672,15 @@ it.each([
     ["Choose a date."],
   ],
   ["no section", "Progress is up to date.\n- Checked logs.", []],
+  ["multiple bold spans", "**Build** then **test**\n- Checked logs.", []],
+  [
+    "nested bullets and lead-ins",
+    "## Decisions\n- Pick a time\n  **Note:** mornings work\n  - Tuesday\n- Choose a room",
+    ["Pick a time **Note:** mornings work - Tuesday", "Choose a room"],
+  ],
   [
     "continued item",
-    "## Decisions\n1. Choose a date\n   for the rehearsal.\n    - Use business hours.\n2. Review the copy.",
+    "## Decisions\n1. Choose a date\n   for the rehearsal.\n   - Use business hours.\n2. Review the copy.",
     ["Choose a date for the rehearsal. - Use business hours.", "Review the copy."],
   ],
   [
@@ -622,41 +688,53 @@ it.each([
     "## Decisions\n~~~md\n# Example heading\n- Ignore this.\n~~~\n- Choose a date.",
     ["Choose a date."],
   ],
+  [
+    "inline backticks and nested fence marker",
+    "```ready``` text\n## Decisions\n- Choose a date.\n```md\n```ts\n## Example\n- Ignore it.\n```",
+    ["Choose a date."],
+  ],
 ] as const)("parses a closing section with %s", (_shape, report, expected) => {
   expect(closingItems(report)).toEqual(expected);
 });
 
-it.effect(
-  "drafts repeated items from the provider's final answer even after a later progress message",
-  () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const docket = yield* OpenDocket.OpenDocket;
-      const detect = yield* Detector.make;
-      for (const ordinal of [1, 2]) {
-        const id = RunId.make(`run:child-report:${ordinal}`);
-        const time = DateTime.add(createdAt, { minutes: ordinal });
-        const at = DateTime.formatIso(time);
-        yield* sql`INSERT INTO orchestration_v2_projection_runs
+it.effect.each([
+  "final",
+  "commentary",
+  "owner queued for this run",
+  "owner queued for a later run",
+] as const)("detector selects the report and respects queued owner inputs: %s", (scenario) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const docket = yield* OpenDocket.OpenDocket;
+    const detect = yield* Detector.make;
+    for (const ordinal of [1, 2]) {
+      const id = RunId.make(`run:child-report:${ordinal}`);
+      const time = DateTime.add(createdAt, { minutes: ordinal });
+      const at = DateTime.formatIso(time);
+      yield* sql`INSERT INTO orchestration_v2_projection_runs
           (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
           VALUES (${id}, ${threadId}, ${ordinal}, 'codex', 'completed', ${at}, ${at}, '{}')`;
-        const final = message({
-          id: MessageId.make(`message:final:${ordinal}`),
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "provider",
-          runId: id,
-          createdAt: time,
-          updatedAt: time,
-          text: "**Decisions:** One choice remains.\n1. Pick a backup window.",
-        });
-        yield* writeMessage(final);
-        const item = settledReportItem(final);
-        yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+      const final = message({
+        id: MessageId.make(`message:final:${ordinal}`),
+        role: "assistant",
+        createdBy: "agent",
+        creationSource: "provider",
+        runId: id,
+        createdAt: time,
+        updatedAt: time,
+        text: "**Decisions:** One choice remains.\n1. Pick a backup window.",
+      });
+      yield* writeMessage(final);
+      const item = {
+        ...settledReportItem(final),
+        phase: scenario === "commentary" ? "commentary" : "final_answer",
+      };
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
           VALUES (${item.id}, ${threadId}, ${id}, ${item.ordinal}, ${item.type}, ${item.status},
             ${at}, ${JSON.stringify(item)})`;
-        const later = DateTime.add(time, { seconds: 5 });
+      const later = DateTime.add(time, { seconds: 5 });
+      if (scenario !== "commentary") {
         yield* writeMessage({
           ...final,
           id: MessageId.make(`message:progress:${ordinal}`),
@@ -664,12 +742,33 @@ it.effect(
           updatedAt: later,
           text: "## Progress\n- Backup test passed.",
         });
-        yield* detect(threadId, id, ordinal);
       }
-      expect((yield* docket.listOpen(threadId)).asks.map(({ title }) => title)).toEqual([
-        "Pick a backup window.",
-      ]);
-    }).pipe(Effect.provide(layerFixture())),
+      if (ordinal === 2 && scenario.startsWith("owner queued")) {
+        const dueThisRun = scenario === "owner queued for this run";
+        const queuedRunId = dueThisRun ? id : RunId.make("run:later");
+        if (!dueThisRun) {
+          yield* sql`INSERT INTO orchestration_v2_projection_runs
+              (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+              VALUES (${queuedRunId}, ${threadId}, 3, 'codex', 'queued', ${at}, '{}')`;
+        }
+        const queuedAt = DateTime.subtract(time, { seconds: dueThisRun ? 90 : 15 });
+        yield* writeMessage(
+          message({
+            id: MessageId.make("message:queued-owner"),
+            runId: queuedRunId,
+            createdAt: queuedAt,
+            updatedAt: queuedAt,
+          }),
+        );
+      }
+      yield* detect(threadId, id, ordinal);
+    }
+    expect((yield* docket.listOpen(threadId)).asks.map(({ title }) => title)).toEqual(
+      scenario === "final" || scenario === "owner queued for a later run"
+        ? ["Pick a backup window."]
+        : [],
+    );
+  }).pipe(Effect.provide(layerFixture())),
 );
 
 it.effect(
