@@ -210,7 +210,15 @@ function prepareCrossBaseConflicts(repo: string) {
   write(repo, "later.txt", "upstream\n");
   const onto = commit(repo, "new upstream changes both groups");
   checkout(repo, "replay", compact);
-  return { base, compact, onto, first, second, distant, later, source, sourceRef };
+  return {
+    input: { repo, worktree: repo, sourceBase: base, compactHead: compact, onto },
+    first,
+    second,
+    distant,
+    later,
+    source,
+    sourceRef,
+  };
 }
 
 function gitWrapper(
@@ -300,14 +308,7 @@ describe("carry conflict dossier", () => {
   it("preserves the replay error when dossier git ignores SIGTERM", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const fixture = prepareCrossBaseConflicts(repo);
-      const input = {
-        repo,
-        worktree: repo,
-        sourceBase: fixture.base,
-        compactHead: fixture.compact,
-        onto: fixture.onto,
-      };
+      const { input } = prepareCrossBaseConflicts(repo);
       const result = gitWrapper(
         repo,
         `
@@ -327,7 +328,7 @@ assert.throws(() => replayCarrySetOnto(${JSON.stringify(input)}), /could not app
       assert.equal(result.status, 0, result.stderr);
       assert.equal(
         git(repo, ["rev-parse", "REBASE_HEAD"]),
-        readCarryGroupChain(repo, fixture.compact, fixture.base)[0]!.commit,
+        readCarryGroupChain(repo, input.compactHead, input.sourceBase)[0]!.commit,
       );
     } finally {
       cleanup();
@@ -339,14 +340,7 @@ assert.throws(() => replayCarrySetOnto(${JSON.stringify(input)}), /could not app
     (failForecast) => {
       const { repo, cleanup } = initRepo();
       try {
-        const fixture = prepareCrossBaseConflicts(repo);
-        const input = {
-          repo,
-          worktree: repo,
-          sourceBase: fixture.base,
-          compactHead: fixture.compact,
-          onto: fixture.onto,
-        };
+        const { input } = prepareCrossBaseConflicts(repo);
         assert.throws(() => replayCarrySetOnto(input));
         const marker = NodePath.join(repo, ".git", "external-merge-ran");
         git(repo, ["config", "merge.fixture.driver", `touch '${marker}'; exit 1`]);
@@ -362,7 +356,7 @@ assert.throws(() => replayCarrySetOnto(${JSON.stringify(input)}), /could not app
           `
 import { readCarryGroupChain } from ${JSON.stringify(new URL("./lastcode-carry-replay.ts", import.meta.url).href)};
 import { writeCarryConflictDossier } from ${JSON.stringify(new URL("./lastcode-carry-dossier.ts", import.meta.url).href)};
-writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.stringify(repo)}, ${JSON.stringify(fixture.compact)}, ${JSON.stringify(fixture.base)}));
+writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.stringify(repo)}, ${JSON.stringify(input.compactHead)}, ${JSON.stringify(input.sourceBase)}));
 `,
         );
         assert.equal(result.status, 0, result.stderr);
@@ -396,15 +390,9 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
     const { repo, cleanup } = initRepo();
     try {
       const fixture = prepareCrossBaseConflicts(repo);
-      const input = {
-        repo,
-        worktree: repo,
-        sourceBase: fixture.base,
-        compactHead: fixture.compact,
-        onto: fixture.onto,
-      };
+      const { input } = fixture;
       assert.throws(() => replayCarrySetOnto(input));
-      const groups = readCarryGroupChain(repo, fixture.compact, fixture.base);
+      const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase);
       const original = groups[0]!.contributions[0]!;
       const partition = {
         ...original,
@@ -456,8 +444,8 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
   it("bounds the summary and stores upstream commits once", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const fixture = prepareCrossBaseConflicts(repo);
-      checkout(repo, "more-upstream", fixture.onto);
+      const { input: replay } = prepareCrossBaseConflicts(repo);
+      checkout(repo, "more-upstream", replay.onto);
       for (let index = 0; index < 8; index += 1) {
         write(
           repo,
@@ -468,22 +456,18 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
         commit(repo, `upstream context ${index}`);
       }
       const onto = git(repo, ["rev-parse", "HEAD"]);
-      checkout(repo, "replay", fixture.compact);
-      const input = {
-        repo,
-        worktree: repo,
-        sourceBase: fixture.base,
-        compactHead: fixture.compact,
-        onto,
-      };
+      checkout(repo, "replay", replay.compactHead);
+      const input = { ...replay, onto };
       assert.throws(() => replayCarrySetOnto(input));
-      const groups = readCarryGroupChain(repo, fixture.compact, fixture.base).map((group) => ({
-        ...group,
-        contributions: group.contributions.map((source) => ({
-          ...source,
-          metadata: { ...source.metadata, "Carry-Observation": ["long note ".repeat(10_000)] },
-        })),
-      }));
+      const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase).map(
+        (group) => ({
+          ...group,
+          contributions: group.contributions.map((source) => ({
+            ...source,
+            metadata: { ...source.metadata, "Carry-Observation": ["long note ".repeat(10_000)] },
+          })),
+        }),
+      );
       const summaryPath = writeCarryConflictDossier(input, groups)!;
       const summary = NodeFS.readFileSync(summaryPath, "utf8");
       const dossier = dossierJson(summaryPath);
@@ -540,22 +524,16 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
   it("keeps file-level owners when overlap ranking cannot read a source parent", () => {
     const { repo, cleanup } = initRepo();
     try {
-      const fixture = prepareCrossBaseConflicts(repo);
-      const input = {
-        repo,
-        worktree: repo,
-        sourceBase: fixture.base,
-        compactHead: fixture.compact,
-        onto: fixture.onto,
-      };
+      const { input } = prepareCrossBaseConflicts(repo);
       assert.throws(() => replayCarrySetOnto(input));
-      const groups = readCarryGroupChain(repo, fixture.compact, fixture.base).map((group, index) =>
-        index === 0
-          ? {
-              ...group,
-              contributions: [{ ...group.contributions[0]!, sourceCommit: fixture.base }],
-            }
-          : group,
+      const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase).map(
+        (group, index) =>
+          index === 0
+            ? {
+                ...group,
+                contributions: [{ ...group.contributions[0]!, sourceCommit: input.sourceBase }],
+              }
+            : group,
       );
       const indexBefore = NodeFS.readFileSync(
         NodePath.join(git(repo, ["rev-parse", "--absolute-git-dir"]), "index"),
@@ -568,7 +546,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
       const shared = dossier.stopped.files.find(({ path }) => path === "shared.txt")!;
       assert.deepEqual(
         shared.ownership.candidates.map(({ sourceCommit }) => sourceCommit),
-        [fixture.base],
+        [input.sourceBase],
       );
       assert.deepEqual(shared.ownership.candidates[0]!.observations, ["retain the first behavior"]);
       assert.equal(shared.ownership.candidates[0]!.overlapLines, null);
@@ -595,18 +573,13 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
       const { repo, cleanup } = initRepo();
       try {
         const fixture = prepareCrossBaseConflicts(repo);
+        const { input } = fixture;
         const gitDirectory = git(repo, ["rev-parse", "--absolute-git-dir"]);
         const dossierPath = NodePath.join(gitDirectory, "lastcode-carry-conflict-dossier.txt");
         if (failDossier) NodeFS.mkdirSync(dossierPath);
         let failure: unknown;
         try {
-          replayCarrySetOnto({
-            repo,
-            worktree: repo,
-            sourceBase: fixture.base,
-            compactHead: fixture.compact,
-            onto: fixture.onto,
-          });
+          replayCarrySetOnto(input);
         } catch (error) {
           failure = error;
         }
@@ -651,7 +624,7 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
             dossier.stopped.files.find(({ path }) => path === "deleted.txt")!.ownership.ambiguous,
             false,
           );
-          assert.deepEqual(shared.upstreamCommits, [fixture.onto]);
+          assert.deepEqual(shared.upstreamCommits, [input.onto]);
           assert.equal(dossier.forecast.advisory, true);
           assert.deepEqual(
             dossier.forecast.groups
@@ -679,24 +652,18 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
             NodeFS.readFileSync(NodePath.join(gitDirectory, path)),
           );
           writeCarryConflictDossier(
-            {
-              repo,
-              worktree: repo,
-              sourceBase: fixture.base,
-              compactHead: fixture.compact,
-              onto: fixture.onto,
-            },
-            readCarryGroupChain(repo, fixture.compact, fixture.base),
+            input,
+            readCarryGroupChain(repo, input.compactHead, input.sourceBase),
           );
           assert.deepEqual(
             retained.map((path) => NodeFS.readFileSync(NodePath.join(gitDirectory, path))),
             before,
           );
         }
-        assert.equal(git(repo, ["rev-parse", "HEAD"]), fixture.onto);
-        const groups = readCarryGroupChain(repo, fixture.compact, fixture.base);
+        assert.equal(git(repo, ["rev-parse", "HEAD"]), input.onto);
+        const groups = readCarryGroupChain(repo, input.compactHead, input.sourceBase);
         assert.equal(git(repo, ["rev-parse", "REBASE_HEAD"]), groups[0]?.commit);
-        assert.equal(git(repo, ["rev-parse", "ORIG_HEAD"]), fixture.compact);
+        assert.equal(git(repo, ["rev-parse", "ORIG_HEAD"]), input.compactHead);
         assert.equal(readCarryReplayPlan(repo)?.status, "running");
         assert.equal(NodeFS.existsSync(NodePath.join(gitDirectory, "rebase-merge")), true);
         assert.deepEqual(git(repo, ["diff", "--name-only", "--diff-filter=U"]).split("\n"), [
@@ -717,20 +684,9 @@ writeCarryConflictDossier(${JSON.stringify(input)}, readCarryGroupChain(${JSON.s
         assert.equal(git(repo, ["rev-parse", "REBASE_HEAD"]), groups[1]?.commit);
         if (failDossier) NodeFS.rmdirSync(dossierPath);
         const ours = git(repo, ["rev-parse", "HEAD"]);
-        const later = dossierJson(
-          writeCarryConflictDossier(
-            {
-              repo,
-              worktree: repo,
-              sourceBase: fixture.base,
-              compactHead: fixture.compact,
-              onto: fixture.onto,
-            },
-            groups,
-          )!,
-        );
+        const later = dossierJson(writeCarryConflictDossier(input, groups)!);
         assert.equal(later.ours, ours);
-        assert.notEqual(later.ours, fixture.onto);
+        assert.notEqual(later.ours, input.onto);
         assert.equal(later.stopped.group, "tooling");
         assert.equal(
           later.forecast.groups.some(
