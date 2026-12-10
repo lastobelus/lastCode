@@ -161,6 +161,59 @@ function compileHistoricalPartition(repo: string, base: string, partition: strin
   }).head;
 }
 
+function prepareRepartitionCheckpoint(repo: string, unpromoted: boolean) {
+  const path = "shared.test.ts";
+  const original = Array.from({ length: 20 }, (_, n) => `line ${n}\n`).join("");
+  const intended = original.replace("line 6\n", "retained fixture\n");
+  const observation = "Keep the fixture for the imported behavior.";
+  write(repo, path, original);
+  const base = commit(repo, "upstream A");
+  write(repo, path, intended.replace("line 0\n", "first carry\n"));
+  write(repo, "bugfix.txt", "unrelated bugfix\n");
+  const originalFix = commit(
+    repo,
+    "import test fix",
+    `Carry-Group: upstream-bugfixes\nCarry-Observation: ${observation}`,
+  );
+  write(repo, path, intended.replace("line 0\n", "build carry\n"));
+  write(repo, "build.txt", "unrelated build fix\n");
+  const partition = commit(repo, "adjust test fixtures", "Carry-Group: build-ci");
+  const compact = compileCarrySetSameBase({
+    repo,
+    worktree: repo,
+    base,
+    source: partition,
+    preparedPartition: { base, source: partition, head: partition },
+  }).head;
+
+  let checkpointBase = base;
+  let checkpoint = compact;
+  if (unpromoted) {
+    checkout(repo, "upstream-b", base);
+    write(repo, path, original.replace("line 19\n", "upstream B\n"));
+    checkpointBase = commit(repo, "upstream B");
+    checkout(repo, "compact-b", compact);
+    checkpoint = replayCarrySetOnto({
+      repo,
+      worktree: repo,
+      sourceBase: base,
+      compactHead: compact,
+      onto: checkpointBase,
+    }).head;
+  }
+  const checkpointText = unpromoted ? intended.replace("line 19\n", "upstream B\n") : intended;
+  return {
+    path,
+    intended,
+    observation,
+    originalFix,
+    compact,
+    checkpointBase,
+    checkpoint,
+    checkpointText,
+  };
+}
+
 function firstActionContribution(groups: ReadonlyArray<CarryGroupResult>) {
   const contribution = groups.find(({ group }) => group === "resumable-actions")?.contributions[0];
   assert.ok(contribution);
@@ -739,45 +792,16 @@ describe("carry replay core", () => {
     (unpromoted) => {
       const { repo, cleanup } = initRepo();
       try {
-        const path = "shared.test.ts";
-        const original = Array.from({ length: 20 }, (_, n) => `line ${n}\n`).join("");
-        const intended = original.replace("line 6\n", "retained fixture\n");
-        const observation = "Keep the fixture for the imported behavior.";
-        write(repo, path, original);
-        const base = commit(repo, "upstream A");
-        write(repo, path, intended.replace("line 0\n", "first carry\n"));
-        write(repo, "bugfix.txt", "unrelated bugfix\n");
-        const originalFix = commit(
-          repo,
-          "import test fix",
-          `Carry-Group: upstream-bugfixes\nCarry-Observation: ${observation}`,
-        );
-        write(repo, path, intended.replace("line 0\n", "build carry\n"));
-        write(repo, "build.txt", "unrelated build fix\n");
-        const partition = commit(repo, "adjust test fixtures", "Carry-Group: build-ci");
-        const compact = compileCarrySetSameBase({
-          repo,
-          worktree: repo,
-          base,
-          source: partition,
-          preparedPartition: { base, source: partition, head: partition },
-        }).head;
-
-        let checkpointBase = base;
-        let checkpoint = compact;
-        if (unpromoted) {
-          checkout(repo, "upstream-b", base);
-          write(repo, path, original.replace("line 19\n", "upstream B\n"));
-          checkpointBase = commit(repo, "upstream B");
-          checkout(repo, "compact-b", compact);
-          checkpoint = replayCarrySetOnto({
-            repo,
-            worktree: repo,
-            sourceBase: base,
-            compactHead: compact,
-            onto: checkpointBase,
-          }).head;
-        }
+        const {
+          path,
+          intended,
+          observation,
+          originalFix,
+          compact,
+          checkpointBase,
+          checkpoint,
+          checkpointText,
+        } = prepareRepartitionCheckpoint(repo, unpromoted);
 
         checkout(repo, "repartition-pr", compact);
         write(repo, path, intended);
@@ -833,9 +857,6 @@ describe("carry replay core", () => {
         if (!unpromoted) {
           assert.equal(treeOf(repo, result.head), treeOf(repo, source));
         }
-        const checkpointText = unpromoted
-          ? intended.replace("line 19\n", "upstream B\n")
-          : intended;
         assert.equal(NodeFS.readFileSync(NodePath.join(repo, path), "utf8"), checkpointText);
 
         checkout(repo, "upstream-next", checkpointBase);
