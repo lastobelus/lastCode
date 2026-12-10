@@ -154,8 +154,7 @@ function renderThreadRowPressable({
   readonly close: () => void;
 }) {
   const { thread, variant, onSelectThread, onToggleMultiSelect } = props;
-  const { cleanupFailed, cleanupPending, selected, selectionMode, multiSelected, rowAppearance } =
-    state;
+  const { cleanupFailed, cleanupPending, selectionMode, rowAppearance } = state;
   const card = variant === "card" || props.outline !== undefined;
   const handlePress = () => {
     if (cleanupFailed) return;
@@ -163,20 +162,6 @@ function renderThreadRowPressable({
     if (selectionMode) onToggleMultiSelect?.(thread);
     else onSelectThread(thread);
   };
-  const accessibilityModeProps = selectionMode
-    ? {
-        accessibilityRole: "checkbox" as const,
-        accessibilityActions: undefined,
-        onAccessibilityAction: undefined,
-        accessibilityState: { disabled: cleanupPending, checked: multiSelected },
-      }
-    : {
-        accessibilityRole: "button" as const,
-        accessibilityActions: accessibility.rowAccessibilityActions,
-        onAccessibilityAction: accessibility.onAccessibilityAction,
-        accessibilityState: { disabled: cleanupPending, selected },
-      };
-
   return (
     <RowPressable
       key={threadRowKey(thread)}
@@ -184,12 +169,8 @@ function renderThreadRowPressable({
       interactionOpacity={rowAppearance.interactionOpacity}
       className={rowAppearance.className}
       accessibilityHint={accessibility.rowAccessibilityHint}
-      accessibilityLabel={
-        props.outline?.heading
-          ? `${props.outline.heading}, ${accessibility.threadAccessibilityLabel}`
-          : accessibility.threadAccessibilityLabel
-      }
-      {...accessibilityModeProps}
+      accessibilityLabel={threadRowAccessibilityLabel(props, accessibility)}
+      {...threadRowAccessibilityModeProps(state, accessibility)}
       disabled={cleanupPending}
       onPress={handlePress}
       style={resolveThreadRowPressableStyle(state, card)}
@@ -197,6 +178,34 @@ function renderThreadRowPressable({
       {renderThreadRowContent({ row: props, state, metrics, accessibility }, card)}
     </RowPressable>
   );
+}
+
+function threadRowAccessibilityLabel(
+  { outline }: ThreadRowProps,
+  { threadAccessibilityLabel }: ThreadRowAccessibility,
+) {
+  return outline?.heading
+    ? `${outline.heading}, ${threadAccessibilityLabel}`
+    : threadAccessibilityLabel;
+}
+
+function threadRowAccessibilityModeProps(
+  { selectionMode, cleanupPending, multiSelected, selected }: ThreadRowState,
+  accessibility: ThreadRowAccessibility,
+) {
+  if (selectionMode)
+    return {
+      accessibilityRole: "checkbox" as const,
+      accessibilityActions: undefined,
+      onAccessibilityAction: undefined,
+      accessibilityState: { disabled: cleanupPending, checked: multiSelected },
+    };
+  return {
+    accessibilityRole: "button" as const,
+    accessibilityActions: accessibility.rowAccessibilityActions,
+    onAccessibilityAction: accessibility.onAccessibilityAction,
+    accessibilityState: { disabled: cleanupPending, selected },
+  };
 }
 
 function resolveThreadRowPressableStyle(state: ThreadRowState, card: boolean) {
