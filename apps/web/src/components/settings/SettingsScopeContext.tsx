@@ -6,6 +6,9 @@ import { useMessages } from "gt-react";
 import { createContext, type ReactNode, useContext } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { useClientSettingsHydrated } from "../../hooks/useSettings";
+import { isHostedStaticApp } from "../../hostedPairing";
+import { useAllEnvironmentProjectSnapshotsReady } from "../../state/entities";
 import {
   type EnvironmentPresentation,
   useEnvironments,
@@ -69,7 +72,8 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
   const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
-  const { environments: orderedEnvironments } = useEnvironments();
+  const { environments: orderedEnvironments, isReady: environmentsReady } =
+    useEnvironments();
   const environmentById = new Map(
     orderedEnvironments.map((environment) => [environment.environmentId, environment]),
   );
@@ -81,6 +85,8 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     catalogOrderedEnvironments.length === orderedEnvironments.length
       ? catalogOrderedEnvironments
       : orderedEnvironments;
+  const settingsHydrated = useClientSettingsHydrated();
+  const projectSnapshotsReady = useAllEnvironmentProjectSnapshotsReady();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const m = useMessages();
   const search = singleEnvironment
@@ -94,6 +100,8 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
   const scope = resolveSettingsScope(search, groups, availableEnvironments, m);
   const projectFiles = useMemberProjectFiles(scope);
   const pendingWrites = useAtomValue(pendingScopedWritesAtom);
+  const isReady =
+    environmentsReady && settingsHydrated && (isHostedStaticApp() || primaryEnvironmentId !== null);
   const selected = selectScopedSettingsEnvironments(
     scope,
     availableEnvironments,
@@ -108,7 +116,7 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
     targets.find((candidate) => candidate.environmentId === selected.environment?.environmentId) ??
     targets[0] ??
     null;
-  return { scope, groups, search, ...selected, targets, target };
+  return { scope, groups, search, ...selected, targets, target, isReady, projectSnapshotsReady };
 }
 
 const SettingsScopeContext = createContext<

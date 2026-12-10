@@ -92,6 +92,8 @@ import { expandHomeVariable } from "@t3tools/provider-core/server/pathExpansion"
 import * as ProcessRunner from "../processRunner.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import * as NativeTelemetryClient from "../resourceTelemetry/NativeTelemetryClient.ts";
+import * as TerminalInput from "./lastcodeTerminalInput.ts";
+import * as TerminalProcessInspection from "./lastcodeTerminalProcessInspection.ts";
 import { terminalOutputStream } from "./OutputProtocol.ts";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 
@@ -125,8 +127,7 @@ const SHELL_LOOKUP_TIMEOUT = "2 seconds";
 // `ps` and WMI can take seconds on a loaded host and their tables are still
 // valid then; the timeout only ends a query that is truly stuck.
 const PROCESS_TABLE_QUERY_TIMEOUT = "15 seconds";
-// closeIdle queries while holding the thread lock, so it keeps a short budget
-// rather than stalling other operations on that thread behind a slow table.
+// Cleanup keeps a short query budget so idle checks finish promptly.
 const CLOSE_IDLE_QUERY_TIMEOUT = { posix: "1 second", win32: "1500 millis" } as const;
 // Discover children started without terminal input or output.
 const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
@@ -283,6 +284,8 @@ export class TerminalManager extends Context.Service<
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
     ) => Effect.Effect<() => void>;
+
+    readonly refreshMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
   }
 >()("t3/terminal/Manager/TerminalManager") {}
 
@@ -290,12 +293,15 @@ interface TerminalSubprocessInspectResult {
   readonly hasRunningSubprocess: boolean;
   readonly childCommand: string | null;
   readonly processIds: ReadonlyArray<number>;
+  /** Present only for process-table inspections before the first input. */
+  readonly startupShellName?: string | null;
 }
 
 interface TerminalSubprocessInspector {
   (
     terminalPid: number,
-    shell: string | null,
+    spawnedShellName: string | null,
+    beforeFirstInput?: boolean,
   ): Effect.Effect<TerminalSubprocessInspectResult, TerminalSubprocessCheckError>;
 }
 
@@ -337,7 +343,8 @@ interface TerminalOutputDeltaEntry {
   readonly pendingAfter: boolean;
 }
 
-interface TerminalSessionState {
+interface TerminalSessionState
+  extends TerminalInput.TerminalInputState, TerminalProcessInspection.TerminalProcessSnapshotState {
   threadId: string;
   terminalId: string;
   cwd: string;
@@ -364,6 +371,9 @@ interface TerminalSessionState {
   updatedAt: string;
   eventSequence: number;
   inputCount: number;
+  /** Successful opens/attachments invalidate earlier idle inspections. */
+  attachmentGeneration: number;
+  observedProcessIds: ReadonlyArray<number>;
   cols: number;
   rows: number;
   process: PtyAdapter.PtyProcess | null;
@@ -371,7 +381,12 @@ interface TerminalSessionState {
   unsubscribeData: (() => void) | null;
   unsubscribeExit: (() => void) | null;
   hasRunningSubprocess: boolean;
+  /** Normalized active command name when `hasRunningSubprocess`; cleared when idle. */
   childCommandLabel: string | null;
+  /** Startup identity; null when first-input capture could not verify it. */
+  spawnedShellName: string | null;
+  /** Final capture runs under the thread lock immediately before first input. */
+  captureShellIdentity: Effect.Effect<void> | null;
   runtimeEnv: Record<string, string> | null;
   /** Inherited variables the shell must not see, such as an instance secret that did not resolve. */
   runtimeUnsetEnv: ReadonlyArray<string>;
@@ -452,9 +467,16 @@ function normalizeChildCommandName(raw: string, platform: NodeJS.Platform): stri
   // Process names and macOS `comm` paths can contain spaces ("Google Chrome").
   const separators = platform === "win32" ? /[\\/]/ : /\//;
   const base = (trimmed.split(separators).at(-1) ?? trimmed).trim();
-  const withoutExe =
+  const normalized =
     platform === "win32" && base.toLowerCase().endsWith(".exe") ? base.slice(0, -4) : base;
-  return withoutExe.length > 0 ? withoutExe : null;
+  return normalized.length > 0 ? normalized : null;
+}
+
+function normalizeRootCommandName(raw: string, platform: NodeJS.Platform): string | null {
+  const name = normalizeChildCommandName(raw, platform);
+  // Only the PTY root can carry a login-shell marker. A child executable
+  // named `-zsh` is real work, not a forked `zsh` prompt helper.
+  return platform === "win32" ? name : name?.replace(/^-/, "") || null;
 }
 
 function terminalWireLabel(session: TerminalSessionState): string {
@@ -1028,38 +1050,47 @@ const INTERACTIVE_SHELL_NAMES = new Set([
   "nu",
 ]);
 
+function isRecognizedPosixShell(name: string | null): name is string {
+  return TerminalInput.isRecognizedPosixShell(name);
+}
+
 function deriveSubprocessInspectResult(
   snapshot: TerminalProcessTableSnapshot,
   terminalPid: number,
-  shell: string | null,
   platform: NodeJS.Platform,
+  spawnedShellName: string | null,
+  beforeFirstInput = false,
   foregroundProcessGroup?: number | null,
 ): TerminalSubprocessInspectResult {
   const commandName = (pid: number) =>
     normalizeChildCommandName(snapshot.commandById.get(pid) ?? "", platform);
-  const shellName = commandName(terminalPid);
-  // `exec <command>` replaces the shell, leaving the command itself as the root.
-  const rootIsCommand =
-    platform !== "win32" &&
-    shell !== null &&
-    shellName !== null &&
-    shellName !== normalizeChildCommandName(shell, platform) &&
-    !INTERACTIVE_SHELL_NAMES.has(shellName.replace(/^-/, ""));
-  // Async prompt themes fork childless shell helpers that are not user commands;
-  // a foreground job owns the terminal's process group, and an unknown one counts as foreground.
-  // Windows never forks, so a shell-named child there is a nested shell.
-  const childPid = rootIsCommand
-    ? terminalPid
-    : (snapshot.childrenByParent.get(terminalPid) ?? []).find(
-        (pid) =>
-          platform === "win32" ||
-          shellName === null ||
-          commandName(pid) !== shellName ||
-          (snapshot.childrenByParent.get(pid)?.length ?? 0) > 0 ||
-          (foregroundProcessGroup !== undefined && foregroundProcessGroup !== terminalPid),
-      );
-  if (childPid === undefined) {
-    return { hasRunningSubprocess: false, childCommand: null, processIds: [] };
+  const rawShellName = snapshot.commandById.get(terminalPid) ?? "";
+  const shellName = normalizeRootCommandName(rawShellName, platform);
+  const { rootIsActive, startupIdentity } = TerminalProcessInspection.inspectTerminalRoot(
+    rawShellName,
+    shellName,
+    spawnedShellName,
+    platform,
+    beforeFirstInput,
+    INTERACTIVE_SHELL_NAMES,
+  );
+  // Async prompt themes fork childless shell helpers that are not user commands.
+  const childPid = (snapshot.childrenByParent.get(terminalPid) ?? []).find(
+    (pid) =>
+      platform === "win32" ||
+      shellName === null ||
+      commandName(pid) !== shellName ||
+      (snapshot.childrenByParent.get(pid)?.length ?? 0) > 0 ||
+      (foregroundProcessGroup !== undefined && foregroundProcessGroup !== terminalPid),
+  );
+  const activePid = rootIsActive ? terminalPid : childPid;
+  if (activePid === undefined) {
+    return {
+      hasRunningSubprocess: false,
+      childCommand: null,
+      processIds: [],
+      ...startupIdentity,
+    };
   }
   const processIds = new Set<number>([terminalPid]);
   const pending = [terminalPid];
@@ -1072,11 +1103,12 @@ function deriveSubprocessInspectResult(
       pending.push(pid);
     }
   }
-  const normalized = commandName(childPid);
+  const normalized = activePid === terminalPid ? shellName : commandName(activePid);
   return {
     hasRunningSubprocess: true,
     childCommand: normalized ? truncateTerminalWireLabel(normalized) : null,
     processIds: [...processIds],
+    ...startupIdentity,
   };
 }
 
@@ -2212,7 +2244,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   // `fallbackTimeout` only bounds the ps/WMI fallback; a native process table
   // or custom inspector is unaffected.
-  const fetchProcessTableSnapshot = (
+  const processTableSnapshot = (
     fallbackTimeout: Duration.Input,
   ): Effect.Effect<{
     readonly snapshot: Result.Result<TerminalProcessTableSnapshot, TerminalSubprocessCheckError>;
@@ -2287,28 +2319,45 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => undefined),
             ));
+  const processSnapshots = TerminalProcessInspection.makeTerminalProcessSnapshots(
+    processTableSnapshot,
+    PROCESS_TABLE_QUERY_TIMEOUT,
+  );
+  const invalidateProcessTableSnapshot = (session: TerminalSessionState, outputOnly = false) => {
+    processSnapshots.invalidate(session, outputOnly);
+    if (session.captureShellIdentity !== null) TerminalInput.clearObservedShellIdentity(session);
+  };
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
+    freshSnapshot = false,
   ): Effect.Effect<{
     readonly inspector: Result.Result<TerminalSubprocessInspector, TerminalSubprocessCheckError>;
+    readonly generation: number | undefined;
     readonly snapshotSucceeded: boolean;
     readonly queryElapsedMs: number;
   }> =>
     customSubprocessInspector !== undefined
       ? Effect.succeed({
           inspector: Result.succeed(customSubprocessInspector),
+          generation: undefined,
           snapshotSucceeded: true,
           queryElapsedMs: 0,
         })
       : Effect.map(
-          fetchProcessTableSnapshot(fallbackTimeout),
-          ({ snapshot, snapshotSucceeded, queryElapsedMs }) => ({
+          freshSnapshot ? processSnapshots.fresh(fallbackTimeout) : processSnapshots.shared,
+          ({ snapshot, snapshotSucceeded, queryElapsedMs, generation }) => ({
             inspector: Result.map(
               snapshot,
               (table): TerminalSubprocessInspector =>
-                (terminalPid, shell) => {
-                  const result = deriveSubprocessInspectResult(table, terminalPid, shell, platform);
+                (terminalPid, spawnedShellName, beforeFirstInput) => {
+                  const result = deriveSubprocessInspectResult(
+                    table,
+                    terminalPid,
+                    platform,
+                    spawnedShellName,
+                    beforeFirstInput,
+                  );
                   // Only shell-named childless children are ambiguous; read the foreground group for those alone.
                   if (
                     result.hasRunningSubprocess ||
@@ -2318,12 +2367,20 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                     return Effect.succeed(result);
                   }
                   return Effect.map(foregroundProcessGroup(terminalPid), (group) =>
-                    deriveSubprocessInspectResult(table, terminalPid, shell, platform, group),
+                    deriveSubprocessInspectResult(
+                      table,
+                      terminalPid,
+                      platform,
+                      spawnedShellName,
+                      beforeFirstInput,
+                      group,
+                    ),
                   );
                 },
             ),
             snapshotSucceeded,
             queryElapsedMs,
+            generation,
           }),
         );
   const subprocessPollIntervalMs =
@@ -2331,6 +2388,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const processKillGraceMs = options.processKillGraceMs ?? DEFAULT_PROCESS_KILL_GRACE_MS;
   const maxRetainedInactiveSessions =
     options.maxRetainedInactiveSessions ?? DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS;
+  const processSnapshotApplicationLock = yield* Semaphore.make(1);
   const registerTerminalProcesses = options.registerTerminalProcesses ?? (() => Effect.void);
   const unregisterTerminal = options.unregisterTerminal ?? (() => Effect.void);
 
@@ -2497,10 +2555,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           Deferred.doneUnsafe(raw, Effect.succeed(ready));
         }),
       ),
+      Effect.interruptible,
       Effect.forkIn(workerScope),
     );
     return raw;
-  });
+  }, Effect.uninterruptible);
+
+  const hasPendingInput = (session: TerminalSessionState) =>
+    session.pendingInputCount > 0 ||
+    (session.process !== null && activePastes.has(session.process));
 
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
@@ -2606,7 +2669,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   };
 
   // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
-  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
+  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined, claim = true) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
@@ -2614,8 +2677,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     for (const other of viewers?.values() ?? []) {
       if (other.answersQueries && other.behindStreams === 0) return false;
     }
-    for (const other of viewers?.values() ?? []) other.answersQueries = false;
-    if (viewer) viewer.answersQueries = true;
+    if (claim) {
+      for (const other of viewers?.values() ?? []) other.answersQueries = false;
+      if (viewer) viewer.answersQueries = true;
+    }
     return true;
   };
 
@@ -3205,6 +3270,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
+          // Output invalidates idle evidence, but an active observation remains
+          // useful even when the command produces output throughout every scan.
+          invalidateProcessTableSnapshot(session, true);
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
@@ -3333,7 +3401,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     index = 0,
     lastError: PtyAdapter.PtySpawnError | Cause.TimeoutError | null = null,
   ): Effect.fn.Return<
-    { process: PtyAdapter.PtyProcess; shell: string; shellLabel: string },
+    {
+      process: PtyAdapter.PtyProcess;
+      shell: string;
+      shellLabel: string;
+      shellName: string | null;
+    },
     PtyAdapter.PtySpawnError | Cause.TimeoutError
   > {
     const candidate = shellCandidates[index];
@@ -3419,6 +3492,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         process: attempt.success,
         shell: candidate.shell,
         shellLabel: formatShellCandidate(candidate),
+        shellName: normalizeChildCommandName(
+          basenameForPlatform(candidate.shell, platform),
+          platform,
+        ),
       };
     }
 
@@ -3462,6 +3539,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
+      session.spawnedShellName = null;
+      TerminalInput.clearObservedShellIdentity(session);
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -3528,10 +3607,27 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }
             }
             const spawnResult = yield* trySpawn(shellCandidates, terminalEnv, session);
+            invalidateProcessTableSnapshot(session);
+            session.processOutputGeneration = 0;
+            session.observedProcessIds = [];
             ptyProcess = spawnResult.process;
             startedShell = spawnResult.shellLabel;
 
             const processPid = ptyProcess.pid;
+            const captureShellIdentity =
+              platform === "win32" || customSubprocessInspector !== undefined
+                ? null
+                : TerminalInput.captureTerminalShellIdentity(
+                    session,
+                    TerminalProcessInspection.readStartupShellIdentity(
+                      processSnapshots.shared,
+                      processPid,
+                      spawnResult.shellName,
+                      platform,
+                      normalizeRootCommandName,
+                    ),
+                    () => session.process === spawnResult.process,
+                  );
             let eventsActivated = false;
 
             let eventStamp: ReturnType<typeof advanceEventSequence> = {
@@ -3543,6 +3639,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.shell = spawnResult.shell;
               session.pid = processPid;
               session.status = "running";
+              session.spawnedShellName = spawnResult.shellName;
+              session.captureShellIdentity = captureShellIdentity;
               // onExit may replay an exit immediately; accept it before subscribing.
               session.unsubscribeData = spawnResult.process.onData((data) => {
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
@@ -3596,6 +3694,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.process = null;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
+        session.spawnedShellName = null;
+        TerminalInput.clearObservedShellIdentity(session);
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3696,7 +3796,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       : STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS;
   };
 
-  const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* () {
+  const pollSubprocessActivity = Effect.fn("terminal.pollSubprocessActivity")(function* (
+    freshSnapshot = false,
+  ) {
     const state = yield* readManagerState;
     const runningSessions = [...state.sessions.values()]
       .filter(
@@ -3714,15 +3816,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const snapshotEveryTicks = Math.min(
       ...runningSessions.map(({ session }) => quietSnapshotEveryTicks(session)),
     );
-    if (skippedQuietTicks < snapshotEveryTicks - 1) {
+    if (!freshSnapshot && skippedQuietTicks < snapshotEveryTicks - 1) {
       skippedQuietTicks += 1;
       return { snapshotSucceeded: true, queryElapsedMs: 0 };
     }
     skippedQuietTicks = 0;
 
-    const { inspector, snapshotSucceeded, queryElapsedMs } = yield* acquireSubprocessInspector(
-      PROCESS_TABLE_QUERY_TIMEOUT,
-    );
+    const { inspector, snapshotSucceeded, queryElapsedMs, generation } =
+      yield* acquireSubprocessInspector(PROCESS_TABLE_QUERY_TIMEOUT, freshSnapshot);
     if (Result.isFailure(inspector)) {
       yield* Effect.logWarning("failed to snapshot processes for terminal subprocess polling", {
         reason: inspector.failure,
@@ -3739,7 +3840,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       let mark = candidate.mark;
       const previous = quietSessions.get(session);
       quietSessions.delete(session);
-      const inspectResult = yield* subprocessInspector(terminalPid, session.shell).pipe(
+      const inspectResult = yield* subprocessInspector(
+        terminalPid,
+        session.spawnedShellName,
+        session.captureShellIdentity !== null,
+      ).pipe(
         Effect.asSome,
         Effect.catch((reason) =>
           Effect.logWarning("failed to check terminal subprocess activity", {
@@ -3761,46 +3866,97 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
 
       const next = inspectResult.value;
-      yield* registerTerminalProcesses({
-        threadId: session.threadId,
-        terminalId: session.terminalId,
-        processIds: next.processIds,
-      });
       const nextChildLabel = next.hasRunningSubprocess ? next.childCommand : null;
-      const event = yield* modifyManagerState((state) => {
-        const liveSession: Option.Option<TerminalSessionState> = Option.fromNullishOr(
-          state.sessions.get(toSessionKey(session.threadId, session.terminalId)),
-        );
-        if (
-          Option.isNone(liveSession) ||
-          liveSession.value !== session ||
-          liveSession.value.status !== "running" ||
-          liveSession.value.pid !== terminalPid ||
-          liveSession.value.process !== process ||
-          (liveSession.value.hasRunningSubprocess === next.hasRunningSubprocess &&
-            liveSession.value.childCommandLabel === nextChildLabel)
-        ) {
-          return [Option.none(), state] as const;
-        }
+      // Serialize ownership and metadata application, not process inspection.
+      // A replaced scan must never overwrite a newer refresh's owned PIDs.
+      const event = yield* processSnapshotApplicationLock.withPermit(
+        Effect.gen(function* () {
+          if (!TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation))
+            return Option.none();
+          const current = yield* getSession(session.threadId, session.terminalId);
+          if (
+            Option.isNone(current) ||
+            current.value !== session ||
+            current.value.status !== "running" ||
+            current.value.pid !== terminalPid
+          ) {
+            return Option.none();
+          }
+          const outputInvalidated = () =>
+            generation !== undefined && generation < session.processOutputGeneration;
+          const register = (processIds: ReadonlyArray<number>) =>
+            registerTerminalProcesses({
+              threadId: session.threadId,
+              terminalId: session.terminalId,
+              processIds,
+            });
+          yield* register(next.processIds);
 
-        liveSession.value.hasRunningSubprocess = next.hasRunningSubprocess;
-        liveSession.value.childCommandLabel = nextChildLabel;
-        const eventStamp = advanceEventSequence(liveSession.value);
-        // Only this poll's own event may advance the mark without waking it.
-        mark += 1;
+          // Registration may yield while input arrives. A hard-invalidated
+          // scan must restore the last accepted ownership before returning.
+          const live = yield* getSession(session.threadId, session.terminalId);
+          if (
+            Option.isNone(live) ||
+            live.value !== session ||
+            live.value.status !== "running" ||
+            live.value.pid !== terminalPid
+          ) {
+            return Option.none();
+          }
+          if (!TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation)) {
+            yield* register(session.observedProcessIds);
+            return Option.none();
+          }
+          return yield* modifyManagerState((state) => {
+            const liveSession = state.sessions.get(
+              toSessionKey(session.threadId, session.terminalId),
+            );
+            if (
+              !TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation) ||
+              liveSession !== session ||
+              liveSession.status !== "running" ||
+              liveSession.pid !== terminalPid
+            ) {
+              return [Option.none(), state] as const;
+            }
+            // A newer applied scan or input supersedes this observation.
+            // Output can preserve activity and its label, but ownership must
+            // reflect this scan's command tree so exited PIDs do not accumulate.
+            if (generation !== undefined) liveSession.processSnapshotGeneration = generation;
+            liveSession.observedProcessIds = next.processIds;
+            TerminalInput.observeShellIdentity(liveSession, next.startupShellName, generation);
+            const preserveActivity = outputInvalidated() && liveSession.hasRunningSubprocess;
+            const hasRunningSubprocess = preserveActivity ? true : next.hasRunningSubprocess;
+            const childCommandLabel = preserveActivity
+              ? liveSession.childCommandLabel
+              : nextChildLabel;
+            if (
+              liveSession.hasRunningSubprocess === hasRunningSubprocess &&
+              liveSession.childCommandLabel === childCommandLabel
+            ) {
+              return [Option.none(), state] as const;
+            }
 
-        return [
-          Option.some({
-            type: "activity" as const,
-            threadId: liveSession.value.threadId,
-            terminalId: liveSession.value.terminalId,
-            sequence: eventStamp.sequence,
-            hasRunningSubprocess: next.hasRunningSubprocess,
-            label: terminalWireLabel(liveSession.value),
-          }),
-          state,
-        ] as const;
-      });
+            liveSession.hasRunningSubprocess = hasRunningSubprocess;
+            liveSession.childCommandLabel = childCommandLabel;
+            const eventStamp = advanceEventSequence(liveSession);
+            // Only this scan may advance its quiet mark without waking the terminal.
+            mark += 1;
+
+            return [
+              Option.some({
+                type: "activity" as const,
+                threadId: liveSession.threadId,
+                terminalId: liveSession.terminalId,
+                sequence: eventStamp.sequence,
+                hasRunningSubprocess,
+                label: terminalWireLabel(liveSession),
+              }),
+              state,
+            ] as const;
+          });
+        }),
+      );
 
       if (Option.isSome(event)) {
         yield* publishEvent(event.value);
@@ -3811,6 +3967,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : null;
       if (
         snapshotSucceeded &&
+        TerminalProcessInspection.isCurrentProcessTableSnapshot(session, generation) &&
+        next.hasRunningSubprocess === session.hasRunningSubprocess &&
         session.status === "running" &&
         session.pid === terminalPid &&
         session.process === process &&
@@ -3956,6 +4114,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         updatedAt: yield* nowIso,
         eventSequence: 0,
         inputCount: 0,
+        attachmentGeneration: 0,
+        ...TerminalProcessInspection.makeTerminalProcessSnapshotState(),
+        ...TerminalInput.makeTerminalInputState(),
+        observedProcessIds: [],
         cols,
         rows,
         process: null,
@@ -3964,6 +4126,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeExit: null,
         hasRunningSubprocess: false,
         childCommandLabel: null,
+        spawnedShellName: null,
+        captureShellIdentity: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
         runtimeUnsetEnv: normalizedRuntimeUnsetEnv(input.unsetEnv, platform),
         stopOnSettle: input.stopOnSettle ?? false,
@@ -4056,6 +4220,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* resizeSession(liveSession, liveSession.process, targetCols, targetRows);
     }
 
+    liveSession.attachmentGeneration += 1;
     return liveSession;
   });
 
@@ -4145,6 +4310,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.resume && input.stopOnSettle !== undefined) {
       session.stopOnSettle = input.stopOnSettle;
     }
+    session.attachmentGeneration += 1;
     return snapshotForAttach(session, input);
   });
 
@@ -4541,19 +4707,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }),
     );
 
+  // The outer write operation owns the span, including any wait for input readiness.
   const writeInput = Effect.fnUntraced(function* (
     input: TerminalWriteInput,
     viewerId: string | undefined,
-    hold: { release?: (written: boolean) => void },
+    state: { written: boolean; releaseHeldLine?: (written: boolean) => void },
     canWrite: Effect.Effect<boolean> | undefined,
   ) {
-    const terminalId = input.terminalId;
+    const target = { threadId: input.threadId, terminalId: input.terminalId };
+    const sessionKey = toSessionKey(target.threadId, target.terminalId);
     const phase = input.bracketedPaste ?? input.plainWrite;
     const bracketed = input.bracketedPaste !== undefined;
-    const found = yield* getSession(input.threadId, terminalId);
+    const found = yield* getSession(target.threadId, target.terminalId);
     if (Option.isNone(found)) {
       if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
-      return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
+      return yield* new TerminalSessionLookupError(target);
     }
     const session = found.value;
     const process = session.process;
@@ -4565,187 +4733,233 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }
     if (!process || session.status !== "running") {
       if (session.status === "exited") return;
-      return yield* new TerminalNotRunningError({
-        threadId: input.threadId,
-        terminalId,
-      });
+      return yield* new TerminalNotRunningError(target);
     }
-    const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
-    // Every viewer's emulator answers the queries it was handed, and native mobile replies are
-    // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
-    const delivered =
-      viewerId === undefined
-        ? undefined
-        : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
-    if (
-      delivered !== undefined &&
-      session.omittedQueries.length > 0 &&
-      (delivered.generation === null || delivered.generation === session.sessionGeneration)
-    ) {
-      session.omittedQueries = session.omittedQueries.filter(
-        (query) => query.sequence > delivered.sequence,
-      );
-    }
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId, false)) return;
+
     const writeError = (cause: unknown) =>
-      new TerminalWriteError({
-        threadId: input.threadId,
-        terminalId,
-        terminalPid: process.pid,
-        cause,
-      });
-    const writeData = (data: string, binary?: boolean) =>
-      Effect.try({
-        try: () => {
-          session.inputCount += 1;
-          process.write(PtyAdapter.ptyInput(data, binary));
-        },
-        catch: writeError,
-      });
+      new TerminalWriteError({ ...target, terminalPid: process.pid, cause });
     if (
-      phase &&
+      phase !== undefined &&
       (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
     ) {
       return yield* writeError("Invalid split terminal write");
     }
-    if (phase === "continue" || phase === "end" || phase === "abort") {
-      const paste = activePastes.get(process);
-      if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
-        if (phase === "abort") return;
-        return yield* writeError("Split terminal write is no longer active");
-      }
-      if (
-        bracketed &&
-        phase === "end" &&
-        !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
-      ) {
-        return yield* writeError("Missing end of bracketed paste");
-      }
-      paste.lastWrite = clock.currentTimeMillisUnsafe();
-      if (phase === "continue") {
-        yield* writeData(input.data);
-        paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
-        return;
-      }
-      if (phase !== "abort" || bracketed) {
-        yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
-      }
-      return releasePaste(process);
-    }
-
-    // A command can reach a new shell before its line editor reads raw. Only a line the kernel
-    // would cut waits for that, so a startup prompt can still be answered.
-    if (!input.reply && canonicalLineBytes !== undefined) {
-      // Input after a held line that has no Enter yet continues that line, so it keeps its place.
-      let held = heldLines.get(process);
-      // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
-      if (held && /[\x03\x04]/.test(input.data)) {
-        Deferred.doneUnsafe(held.cancel, Effect.void);
-        held = undefined;
-      }
-      while (held) {
-        const written = yield* Deferred.await(held.written);
-        if (session.process !== process || session.status !== "running") {
-          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
-        }
-        if (!written) return;
-        held = heldLines.get(process);
-      }
-      const overlong = exceedsCanonicalLine(input.data);
-      const raw =
-        firstInputs.get(process) ??
-        (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
-      if (overlong && raw !== true) {
-        // A split write's first chunk stays cancellable even when it happens to end a line.
-        const line =
-          /[\r\n]$/.test(input.data) && phase !== "start"
-            ? undefined
-            : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
-        if (line) {
-          heldLines.set(process, line);
-          hold.release = (written) => {
-            if (heldLines.get(process) === line) heldLines.delete(process);
-            Deferred.doneUnsafe(line.written, Effect.succeed(written));
-          };
-        }
-        const ready = yield* line
-          ? Effect.raceFirst(
-              Deferred.await(raw),
-              Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
-            )
-          : Deferred.await(raw);
-        if (ready === "cancelled") {
-          return yield* writeError("Input cancelled before the shell was ready");
-        }
-        if (session.process !== process || session.status !== "running") {
-          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
-        }
-        if (!ready) {
-          return yield* writeError("The shell reads whole lines and would cut this input");
-        }
-      }
-    }
-
-    // A write that waits for a paste belongs to the same PTY even if its session restarts.
-    while (true) {
-      const active = activePastes.get(process);
-      if (active) {
-        if (phase === "start" && active.owner === viewerId) {
-          return yield* writeError("Split terminal write already active");
-        }
-        yield* Deferred.await(active.finished);
-        if (session.process !== process || session.status !== "running") {
-          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
-        }
-        continue;
-      }
-      if (canWrite === undefined) break;
-      if (!(yield* canWrite)) return false;
-      if (session.process !== process || session.status !== "running") {
-        return yield* new TerminalProcessChangedError();
-      }
-      if (!activePastes.has(process)) break;
-    }
-    if (phase !== "start" || viewerId === undefined) {
-      yield* writeData(input.data, input.binary);
-      return true;
-    }
-    if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
+    if (phase === "start" && bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
       return yield* writeError("Missing start of bracketed paste");
     }
 
-    const paste = {
-      owner: viewerId,
-      bracketed,
-      finished: Deferred.makeUnsafe<void>(),
-      lastWrite: clock.currentTimeMillisUnsafe(),
-      trailingData: input.data.slice(-pasteEndOverlap),
-    };
-    // A disconnected sender cannot close its bracket. Close it on the original PTY
-    // before releasing queued input, even when the rest of the paste never arrives.
-    yield* Effect.uninterruptible(
-      Effect.gen(function* () {
-        yield* writeData(input.data);
-        activePastes.set(process, paste);
-        yield* Effect.gen(function* () {
-          while (activePastes.get(process) === paste && session.process === process) {
-            const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
-            if (remaining <= 0) {
-              if (bracketed) {
-                yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
-                  Effect.ignoreCause({ log: true }),
-                );
-              }
-              break;
-            }
-            const finished = yield* Deferred.await(paste.finished).pipe(
-              Effect.timeoutOption(Duration.millis(remaining)),
-            );
-            if (Option.isSome(finished)) return;
+    const isCurrentProcess = () => session.process === process && session.status === "running";
+    const processChanged = () =>
+      input.expectedPid !== undefined
+        ? new TerminalProcessChangedError()
+        : new TerminalNotRunningError(target);
+    const attemptWrite = (
+      write: () =>
+        TerminalWriteError | TerminalProcessChangedError | TerminalNotRunningError | void,
+    ) =>
+      Effect.try({ try: write, catch: writeError }).pipe(
+        Effect.flatMap((error) => (error ? Effect.fail(error) : Effect.void)),
+      );
+    const writeData = (data: string, binary?: boolean) =>
+      TerminalInput.forwardTerminalInput(session, () => {
+        process.write(PtyAdapter.ptyInput(data, binary));
+        invalidateProcessTableSnapshot(session);
+        // Every viewer's emulator answers the queries it was handed, and native mobile replies are
+        // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
+        const delivered =
+          viewerId === undefined
+            ? undefined
+            : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+        if (
+          delivered !== undefined &&
+          session.omittedQueries.length > 0 &&
+          (delivered.generation === null || delivered.generation === session.sessionGeneration)
+        ) {
+          session.omittedQueries = session.omittedQueries.filter(
+            (query) => query.sequence > delivered.sequence,
+          );
+    ||||||| parent of 85b573c12c0 (carry(upstream-bugfixes): compile downstream group)
+          return yield* new TerminalNotRunningError({
+            threadId: input.threadId,
+            terminalId,
+          });
+        }
+      });
+
+    const continuesPaste = phase !== undefined && phase !== "start";
+    // A second start from the same owner cannot queue behind its unfinished paste.
+    if (phase === "start" && activePastes.get(process)?.owner === viewerId) {
+      return yield* writeError("Split terminal write already active");
+    }
+    const writeToSession = Effect.gen(function* () {
+      if (!isCurrentProcess()) return yield* processChanged();
+      if (continuesPaste) {
+        return yield* attemptWrite(() => {
+          if (!isCurrentProcess()) return processChanged();
+          const paste = activePastes.get(process);
+          if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
+            if (phase === "abort") return;
+            return writeError("Split terminal write is no longer active");
           }
-          if (activePastes.get(process) === paste) releasePaste(process);
-        }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+          if (
+            bracketed &&
+            phase === "end" &&
+            !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
+          ) {
+            return writeError("Missing end of bracketed paste");
+          }
+          paste.lastWrite = clock.currentTimeMillisUnsafe();
+          if (phase === "continue") {
+            writeData(input.data);
+            paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
+            return;
+          }
+          if (phase !== "abort" || bracketed) {
+            writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
+          }
+          releasePaste(process);
+        });
+      }
+
+      const captureShellIdentity = session.captureShellIdentity;
+      if (captureShellIdentity !== null) yield* captureShellIdentity;
+      // Queued input stays bound to the PTY that accepted its reservation. Authorization
+      // may change while the shell starts or an earlier paste still owns the input.
+      while (true) {
+        if (!isCurrentProcess()) return yield* processChanged();
+        const active = activePastes.get(process);
+        if (active) {
+          if (phase === "start" && active.owner === viewerId) {
+            return yield* writeError("Split terminal write already active");
+          }
+          yield* Deferred.await(active.finished);
+          continue;
+        }
+        if (canWrite === undefined) break;
+        if (!(yield* canWrite)) return;
+        if (!activePastes.has(process)) break;
+      }
+
+      const paste =
+        phase === "start" && viewerId !== undefined
+          ? {
+              owner: viewerId,
+              bracketed,
+              finished: Deferred.makeUnsafe<void>(),
+              lastWrite: clock.currentTimeMillisUnsafe(),
+              trailingData: input.data.slice(-pasteEndOverlap),
+            }
+          : null;
+      const forward = attemptWrite(() => {
+        if (!isCurrentProcess()) return processChanged();
+        // A viewer can detach or fall behind while its reply waits.
+        if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+        writeData(input.data, input.binary);
+        state.written = true;
+        if (paste !== null) activePastes.set(process, paste);
+      });
+      if (paste === null) return yield* forward;
+
+      // Finish an abandoned bracket on its original PTY before releasing queued input.
+      yield* Effect.uninterruptible(
+        Effect.gen(function* () {
+          yield* forward;
+          yield* Effect.gen(function* () {
+            while (activePastes.get(process) === paste && isCurrentProcess()) {
+              const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
+              if (remaining <= 0) {
+                if (bracketed) {
+                  yield* attemptWrite(() => {
+                    if (activePastes.get(process) !== paste || !isCurrentProcess()) return;
+                    session.inputCount += 1;
+                    writeData(TERMINAL_BRACKETED_PASTE_END);
+                  }).pipe(Effect.ignoreCause({ log: true }));
+                }
+                break;
+              }
+              const finished = yield* Deferred.await(paste.finished).pipe(
+                Effect.timeoutOption(Duration.millis(remaining)),
+              );
+              if (Option.isSome(finished)) return;
+            }
+            if (activePastes.get(process) === paste) releasePaste(process);
+          }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+        }),
+      );
+    });
+    const forward = TerminalInput.withTerminalInputReservation(session, {
+      continuesPaste,
+      forward: writeToSession,
+      prefetchSnapshot: processSnapshots.shared,
+      withLifecycleLock: (forward) => withThreadLock(target.threadId, forward),
+    });
+    if (input.reply || continuesPaste || canonicalLineBytes === undefined) return yield* forward;
+
+    // Input after an incomplete held line stays behind that line. Ctrl+C or Ctrl+D
+    // cancels it and reaches the startup shell immediately.
+    let held = heldLines.get(process);
+    if (held && /[\x03\x04]/.test(input.data)) {
+      Deferred.doneUnsafe(held.cancel, Effect.void);
+      held = undefined;
+    }
+    while (held) {
+      const written = yield* Deferred.await(held.written);
+      if (!isCurrentProcess()) return yield* processChanged();
+      if (!written) return;
+      held = heldLines.get(process);
+    }
+
+    if (!exceedsCanonicalLine(input.data)) {
+      if (!firstInputs.has(process) && !watchedInputs.has(process)) {
+        yield* watchRawInput(session, process);
+      }
+      return yield* forward;
+    }
+    if (firstInputs.get(process) === true) return yield* forward;
+
+    // Keep the reservation queue free for short startup answers, while ensuring
+    // an idle cleanup sees the command waiting on the shell.
+    return yield* Effect.acquireUseRelease(
+      Effect.sync(() => {
+        session.pendingInputCount += 1;
       }),
+      () =>
+        Effect.gen(function* () {
+          const raw = firstInputs.get(process) ?? (yield* watchRawInput(session, process));
+          if (raw !== true) {
+            // A split write's first chunk stays cancellable even if it ends a line.
+            const line =
+              /[\r\n]$/.test(input.data) && phase !== "start"
+                ? undefined
+                : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+            if (line) {
+              heldLines.set(process, line);
+              state.releaseHeldLine = (written) => {
+                if (heldLines.get(process) === line) heldLines.delete(process);
+                Deferred.doneUnsafe(line.written, Effect.succeed(written));
+              };
+            }
+            const ready = yield* line
+              ? Effect.raceFirst(
+                  Deferred.await(raw),
+                  Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
+                )
+              : Deferred.await(raw);
+            if (ready === "cancelled") {
+              return yield* writeError("Input cancelled before the shell was ready");
+            }
+            if (!isCurrentProcess()) return yield* processChanged();
+            if (!ready) {
+              return yield* writeError("The shell reads whole lines and would cut this input");
+            }
+          }
+          return yield* forward;
+        }),
+      () =>
+        Effect.sync(() => {
+          session.pendingInputCount -= 1;
+        }),
     );
   });
 
@@ -4754,18 +4968,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     viewerId?: string,
     canWrite?: Effect.Effect<boolean>,
   ) {
-    const hold: { release?: (written: boolean) => void } = {};
-    // A held line lets later input through only once it is written or has failed.
-    return yield* writeInput(input, viewerId, hold, canWrite).pipe(
-      Effect.onExit((exit) =>
-        Effect.sync(() => hold.release?.(Exit.isSuccess(exit) && exit.value !== false)),
-      ),
+    const state: { written: boolean; releaseHeldLine?: (written: boolean) => void } = {
+      written: false,
+    };
+    yield* writeInput(input, viewerId, state, canWrite).pipe(
+      Effect.ensuring(Effect.sync(() => state.releaseHeldLine?.(state.written))),
     );
+    return state.written;
   });
   const write: TerminalManager["Service"]["write"] = (input, viewerId) =>
     performWrite(input, viewerId).pipe(Effect.asVoid);
   const writeAuthorized: TerminalManager["Service"]["writeAuthorized"] = (input, canWrite) =>
-    performWrite(input, undefined, canWrite).pipe(Effect.map((result) => result === true));
+    performWrite(input, undefined, canWrite);
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
@@ -4886,39 +5100,78 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
 
   const closeIdle: TerminalManager["Service"]["closeIdle"] = (input) =>
-    withThreadLock(
-      input.threadId,
-      Effect.gen(function* () {
-        const running = (yield* sessionsForThread(input.threadId)).filter(
-          (session): session is TerminalSessionState & { pid: number } =>
-            session.status === "running" &&
-            Number.isInteger(session.pid) &&
-            (input.terminalId === undefined || session.terminalId === input.terminalId),
-        );
-        if (running.length === 0) return;
-        const marks = new Map(
-          running.map((session) => [session.terminalId, terminalActivityMark(session)]),
-        );
-        // Inspect now so commands started after the last poll still protect their terminals.
-        const { inspector: inspectorResult } = yield* acquireSubprocessInspector(
-          platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
-        );
-        const inspector = yield* Effect.fromResult(inspectorResult);
-        yield* Effect.forEach(
-          running,
-          (session) =>
-            inspector(session.pid, session.shell).pipe(
-              Effect.flatMap((result) =>
-                result.hasRunningSubprocess ||
-                terminalActivityMark(session) !== marks.get(session.terminalId)
+    Effect.gen(function* () {
+      const candidates = yield* withThreadLock(
+        input.threadId,
+        sessionsForThread(input.threadId).pipe(
+          Effect.map((sessions) =>
+            sessions
+              .filter(
+                (session): session is TerminalSessionState & { pid: number } =>
+                  session.status === "running" &&
+                  !hasPendingInput(session) &&
+                  Number.isInteger(session.pid) &&
+                  (input.terminalId === undefined || session.terminalId === input.terminalId),
+              )
+              .map((session) => ({
+                session,
+                process: session.process,
+                pid: session.pid,
+                spawnedShellName: session.spawnedShellName,
+                beforeFirstInput: session.captureShellIdentity !== null,
+                activityMark: terminalActivityMark(session),
+                attachmentGeneration: session.attachmentGeneration,
+              })),
+          ),
+        ),
+      );
+      if (candidates.length === 0) return;
+
+      // Process inspection can stall. Release the thread lock while it runs,
+      // so input and lifecycle operations do not wait for the monitor.
+      // A poll started after the last write may still have sampled the shell
+      // before a quiet command began. Cleanup needs a scan started after its
+      // candidates were captured, even when no output invalidated the poll.
+      const { inspector: inspectorResult } = yield* acquireSubprocessInspector(
+        platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+        true,
+      );
+      const inspector = yield* Effect.fromResult(inspectorResult);
+      const inspected = yield* Effect.forEach(candidates, (candidate) =>
+        inspector(candidate.pid, candidate.spawnedShellName, candidate.beforeFirstInput).pipe(
+          Effect.map((result) => ({
+            candidate,
+            hasRunningSubprocess: result.hasRunningSubprocess,
+          })),
+        ),
+      );
+      yield* withThreadLock(
+        input.threadId,
+        Effect.forEach(
+          inspected,
+          ({ candidate, hasRunningSubprocess }) =>
+            getSession(input.threadId, candidate.session.terminalId).pipe(
+              Effect.flatMap((current) => {
+                if (Option.isNone(current)) return Effect.void;
+                const session = current.value;
+                // Input, output, attachment, or replacement makes the captured
+                // idle result obsolete, even when the terminal ID is reused.
+                return hasRunningSubprocess ||
+                  session !== candidate.session ||
+                  session.process !== candidate.process ||
+                  session.status !== "running" ||
+                  hasPendingInput(session) ||
+                  session.attachmentGeneration !== candidate.attachmentGeneration ||
+                  terminalActivityMark(session) !== candidate.activityMark
                   ? Effect.void
-                  : closeSession(input.threadId, session.terminalId, false),
-              ),
+                  : closeSession(input.threadId, session.terminalId, false);
+              }),
             ),
           { discard: true },
-        );
-      }),
-    ).pipe(
+        ),
+      );
+    }).pipe(
+      // The process check failed, so every terminal stays open.
       Effect.catch((error) =>
         Effect.logWarning("failed to close idle terminals", {
           threadId: input.threadId,
@@ -4953,17 +5206,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status === "running" && Number.isInteger(session.pid) && !session.stopOnSettle,
     );
     if (running.length === 0) return false;
+    // Use the settlement query budget even when the longer background poll is in flight.
     const { inspector } = yield* acquireSubprocessInspector(
       platform === "win32" ? CLOSE_IDLE_QUERY_TIMEOUT.win32 : CLOSE_IDLE_QUERY_TIMEOUT.posix,
+      true,
     );
     // A failed process query falls back to the last poll's answer.
     const isActive = (session: (typeof running)[number]) =>
       Result.isFailure(inspector)
         ? Effect.succeed(session.hasRunningSubprocess)
-        : inspector.success(session.pid, session.shell).pipe(
-            Effect.map((result) => result.hasRunningSubprocess),
-            Effect.orElseSucceed(() => session.hasRunningSubprocess),
-          );
+        : inspector
+            .success(session.pid, session.spawnedShellName, session.captureShellIdentity !== null)
+            .pipe(
+              Effect.map((result) => result.hasRunningSubprocess),
+              Effect.orElseSucceed(() => session.hasRunningSubprocess),
+            );
     return Option.isSome(yield* Effect.findFirst(running, isActive));
   });
 
@@ -4985,6 +5242,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     subscribe,
     listMetadata,
     subscribeMetadata,
+    refreshMetadata: pollSubprocessActivity(true).pipe(Effect.andThen(readAllTerminalMetadata())),
   });
 });
 

@@ -161,7 +161,10 @@ describe("Firefox Snap profiles", () => {
           assert.deepEqual(yield* listSourceProfiles(firefox, context), [
             { directory, name: "abcd.default", cookieCount: 2 },
           ]);
-        }),
+        }).pipe(
+          // Fixture locks use these addresses; avoid resolving the runner's hostname.
+          Effect.provideService(HostProcess.Addresses, Effect.succeed(new Set(["127.0.0.1"]))),
+        ),
       ),
   );
 });
