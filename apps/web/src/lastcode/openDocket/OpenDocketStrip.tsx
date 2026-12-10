@@ -42,14 +42,13 @@ import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/compose
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
 import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
-import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { openDocketCopy as copy } from "./OpenDocketCopy";
-import { openDocketAtoms as atoms, openDocketReply } from "./OpenDocketReply";
+import { openDocketReply } from "./OpenDocketReply";
 import { isOpenAskEscapeTarget, undoRowVisible } from "./OpenDocketStrip.logic";
-
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
+import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 
 const stateNames = {
   draft: msg("First detected"),
@@ -702,21 +701,8 @@ type OpenDocketThreadProps = {
 };
 
 function OpenDocketSubscription(props: OpenDocketThreadProps) {
-  const { thread } = props;
-  const listing = useAtomValue(
-    atoms.open({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.threadId },
-    }),
-  );
-  return AsyncResult.isSuccess(listing) ? (
-    <OpenDocketContent {...props} listing={listing.value} />
-  ) : null;
-}
-
-function AuthorizedOpenDocket(props: OpenDocketThreadProps) {
-  const canRead = useEnvironmentScope(props.thread.environmentId, AuthOrchestrationReadScope);
-  return canRead ? <OpenDocketSubscription {...props} /> : null;
+  const listing = useOpenDocketListing(props.thread);
+  return listing === null ? null : <OpenDocketContent {...props} listing={listing} />;
 }
 
 export function OpenDocketStrip({
@@ -724,6 +710,6 @@ export function OpenDocketStrip({
   ...props
 }: Omit<OpenDocketThreadProps, "thread"> & { threadRef: ScopedThreadRef | null }) {
   return threadRef === null ? null : (
-    <AuthorizedOpenDocket key={scopedThreadKey(threadRef)} thread={threadRef} {...props} />
+    <OpenDocketSubscription key={scopedThreadKey(threadRef)} thread={threadRef} {...props} />
   );
 }

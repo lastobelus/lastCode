@@ -1,4 +1,3 @@
-import { createOpenDocketAtoms } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import type {
   ComposerContextRecord,
   LastCodeOpenDocketSummary,
@@ -14,13 +13,11 @@ import { msg, useMessages } from "gt-react";
 import { ReplyIcon } from "lucide-react";
 import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { connectionAtomRuntime } from "~/connection/runtime";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { isSameComposerContextPayload } from "~/lib/composerContextRecords";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { openDocketAtoms } from "./openDocketAtoms";
 import { openDocketCopy } from "./OpenDocketCopy";
-
-export const openDocketAtoms = createOpenDocketAtoms(connectionAtomRuntime);
 
 export function openDocketReply(
   thread: ScopedThreadRef,

@@ -9,10 +9,8 @@ import {
   MessageId,
   NodeId,
   OPEN_DOCKET_RPC_METHODS,
-  type OpenDocketPeerRequestsResult,
-  OrchestrationV2ConversationMessageJson,
-  ProviderDriverKind,
   OrchestrationMessageContext,
+  OrchestrationV2ConversationMessageJson,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -21,6 +19,7 @@ import {
   ThreadId,
   TurnItemId,
   type LastCodeOpenDocketAgentInput,
+  type OpenDocketPeerRequestsResult,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
@@ -1185,6 +1184,8 @@ it.effect(
         requestThreadId: childId,
         requestEnvironmentId: peer,
         blocking: true,
+        state: "waiting",
+        waitsOn: "Both approvals must be answered.",
       });
       expect(reads[0]).toMatchObject({ environmentId: peer, threadId: childId, requests: null });
       expect(
@@ -1197,6 +1198,7 @@ it.effect(
       );
       yield* TestClock.adjust("15 seconds");
       const stillOpen = yield* docket.listOpen(threadId);
+      expect((yield* docket.origin(id)).waitsOn).toBe("Both approvals must be answered.");
       expect(stillOpen.asks[0]?.requestLink?.requests).toMatchObject([
         { id: firstApproval, status: "answered", decision: "accept" },
         { id: secondApproval, status: "pending" },
