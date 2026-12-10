@@ -28,45 +28,20 @@ export function ThreadCardRowContent({
   readonly accessibility: ThreadRowAccessibility;
 }) {
   const { thread, rowLayout, outline } = row;
-  const { fadeCard, rawStatus, archiveStatus, status, selected, pinnedRow, hostPressure } = state;
-  const hasTopTrailing = Boolean(
-    row.hasQueuedMessages ||
-    pinnedRow ||
-    hostPressure ||
-    accessibility.actionWaitingAccessibilityLabel,
-  );
-  const showsError =
-    (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+  const { fadeCard, selected } = state;
   const content = cardItemContent(row, state, metrics);
   const cardContent = (
     <ThreadRowLines
       content={content}
       layout={outline?.differences.layout ?? rowLayout}
-      error={
-        showsError
-          ? {
-              text: thread.runtime?.lastError ?? "",
-              className: selected
-                ? selectedThreadRowColors.mutedForegroundClassName
-                : runErrorColor(status),
-            }
-          : null
-      }
-      topTrailing={
-        hasTopTrailing ? (
-          <ThreadCardRowIndicators
-            hasQueuedMessages={row.hasQueuedMessages}
-            state={state}
-            actionWaitingAccessibilityLabel={accessibility.actionWaitingAccessibilityLabel}
-          />
-        ) : undefined
-      }
+      error={cardRowError(thread, state)}
+      topTrailing={cardRowTopTrailing(
+        row.hasQueuedMessages,
+        state,
+        accessibility.actionWaitingAccessibilityLabel,
+      )}
       status={renderThreadRowStatus(thread, state, accessibility.handleAcknowledgeWoke)}
-      belowTitle={
-        archiveStatus?.status === "archive-failed" || row.searchMatch ? (
-          <ThreadCardRowDetails row={row} state={state} />
-        ) : null
-      }
+      belowTitle={cardRowBelowTitle(row, state)}
     />
   );
   const fadedContent = fadeCard ? (
@@ -100,8 +75,17 @@ export function ThreadCardRowContent({
   );
 }
 
-function runErrorColor(status: ThreadRowState["status"]) {
-  return status === "limited" ? "text-warning-foreground" : "text-danger-foreground";
+function cardRowError(thread: ThreadRowProps["thread"], state: ThreadRowState) {
+  const { rawStatus, status, selected } = state;
+  if (rawStatus !== "failed" && rawStatus !== "limited") return null;
+  const text = thread.runtime?.lastError;
+  if (!text) return null;
+  const errorClassName =
+    status === "limited" ? "text-warning-foreground" : "text-danger-foreground";
+  return {
+    text,
+    className: selected ? selectedThreadRowColors.mutedForegroundClassName : errorClassName,
+  };
 }
 
 function cardItemContent(
@@ -206,6 +190,12 @@ function cardBadgeActions(preview: ThreadRowProps["preview"], state: ThreadRowSt
   };
 }
 
+function cardRowBelowTitle(row: ThreadRowProps, state: ThreadRowState) {
+  return state.archiveStatus?.status === "archive-failed" || row.searchMatch ? (
+    <ThreadCardRowDetails row={row} state={state} />
+  ) : null;
+}
+
 function ThreadCardRowDetails({
   row: props,
   state,
@@ -230,6 +220,28 @@ function ThreadCardRowDetails({
         />
       ) : null}
     </>
+  );
+}
+
+function cardRowTopTrailing(
+  hasQueuedMessages: ThreadRowProps["hasQueuedMessages"],
+  state: ThreadRowState,
+  actionWaitingAccessibilityLabel: ThreadRowAccessibility["actionWaitingAccessibilityLabel"],
+) {
+  if (
+    !hasQueuedMessages &&
+    !state.pinnedRow &&
+    !state.hostPressure &&
+    !actionWaitingAccessibilityLabel
+  ) {
+    return undefined;
+  }
+  return (
+    <ThreadCardRowIndicators
+      hasQueuedMessages={hasQueuedMessages}
+      state={state}
+      actionWaitingAccessibilityLabel={actionWaitingAccessibilityLabel}
+    />
   );
 }
 
