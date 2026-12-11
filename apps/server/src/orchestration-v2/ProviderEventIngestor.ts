@@ -35,6 +35,7 @@ import {
 } from "../telemetry/ProviderUsageAnalytics.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -214,6 +215,8 @@ export interface ProviderEventIngestorV2Shape {
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2DomainEvent>, ProviderEventIngestorV2Error>;
   readonly ingestNormalized: (
     input: ProviderEventIngestInput & {
+      /** The first root turn and its Stop ownership check share the caller's lock. */
+      readonly threadCommandLockHeld?: true;
       readonly writeIfRunCurrent?: {
         readonly runId: RunId;
         readonly activeAttemptId: RunAttemptId;
@@ -239,19 +242,6 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
-
-/**
- * A live question a running turn starts to wait on. Session-scoped requests (no turn) arrive
- * under the session's request permit and never block a steer, so they stay unlocked.
- */
-const opensLiveTurnQuestion = (
-  event: ProviderAdapter.ProviderAdapterV2Event,
-): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }> =>
-  event.type === "runtime_request.updated" &&
-  event.runtimeRequest.status === "pending" &&
-  event.runtimeRequest.kind === "user_input" &&
-  event.runtimeRequest.responseCapability.type === "live" &&
-  event.runtimeRequest.providerTurnId !== null;
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -499,7 +489,7 @@ export const layer: Layer.Layer<
                 return [];
               const now = yield* DateTime.now;
               // Reannounced children may refresh provider metadata without replacing
-              // durable app state, including promotion and archive ownership.
+              // durable app state, including archive ownership.
               if (existing !== null)
                 return [
                   yield* makeDomainEvent(input, {
@@ -515,14 +505,7 @@ export const layer: Layer.Layer<
                   }),
                 ];
               const parentId = offered.lineage.parentThreadId;
-              const parent =
-                parentId === null
-                  ? null
-                  : yield* projections.getThread(parentId).pipe(
-                      Effect.catchTags({
-                        ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
-                      }),
-                    );
+              const parent = parentId === null ? null : yield* projections.findThread(parentId);
               const archiveOwner =
                 parent !== null && parent.archivedAt !== null && parent.deletedAt === null
                   ? (parent.archivedWith ?? {
@@ -569,8 +552,8 @@ export const layer: Layer.Layer<
               ];
             }
             case "thread_model_selection.updated": {
-              const { instanceId, changes } = input.event;
-              const thread = yield* projections.getThread(input.event.threadId).pipe(
+              const { instanceId, changes, threadId } = providerEvent;
+              const thread = yield* projections.getThread(threadId).pipe(
                 Effect.catchTags({
                   ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
                 }),
@@ -729,14 +712,14 @@ export const layer: Layer.Layer<
             }
             case "steer.updated": {
               const item = yield* projections.getTurnItem({
-                threadId: input.event.threadId,
-                itemId: idAllocator.derive.userTurnItem({ messageId: input.event.messageId }),
+                threadId: providerEvent.threadId,
+                itemId: idAllocator.derive.userTurnItem({ messageId: providerEvent.messageId }),
               });
               // A steered delegated completion or notification is shown as a notification item.
               if (
                 (item?.type !== "user_message" && item?.type !== "notification") ||
-                item.runId !== input.event.runId ||
-                item.status === input.event.status ||
+                item.runId !== providerEvent.runId ||
+                item.status === providerEvent.status ||
                 (item.status !== "pending" && item.status !== "completed")
               ) {
                 return [];
@@ -748,8 +731,8 @@ export const layer: Layer.Layer<
                   threadId: item.threadId,
                   payload: {
                     ...item,
-                    status: input.event.status,
-                    completedAt: input.event.status === "pending" ? null : occurredAt,
+                    status: providerEvent.status,
+                    completedAt: providerEvent.status === "pending" ? null : occurredAt,
                     updatedAt: occurredAt,
                   },
                   runId: item.runId,
@@ -881,8 +864,12 @@ export const layer: Layer.Layer<
             // arrives. Later turns need fresh cleanup even after an earlier unload.
             const effects: Array<PendingOrchestrationEffectV2> = [...summaries.effects];
             const incoming = input.event;
+            const backgroundRosterOnly =
+              incoming.type === "provider_thread.updated" &&
+              incoming.sessionScoped === true &&
+              incoming.backgroundRosterOnly === true;
             if (
-              incoming.type === "provider_thread.updated" ||
+              (incoming.type === "provider_thread.updated" && !backgroundRosterOnly) ||
               (incoming.type === "provider_turn.updated" &&
                 (incoming.providerTurn.status === "pending" ||
                   incoming.providerTurn.status === "running"))
@@ -981,9 +968,9 @@ export const layer: Layer.Layer<
                 events,
               };
               return yield* (
-                effects.length === 0
+                effects.length === 0 && !backgroundRosterOnly
                   ? eventSink.write(writeInput)
-                  : eventSink.writeWithEffects({ ...writeInput, effects })
+                  : eventSink.writeWithEffects({ ...writeInput, effects, backgroundRosterOnly })
               ).pipe(retryLockTimeout, Effect.mapError(mapWriteError));
             }
             const result = yield* eventSink
@@ -1007,6 +994,13 @@ export const layer: Layer.Layer<
                     input.event.type !== "turn.terminal" ||
                     input.event.status !== "failed" ||
                     input.event.failure.class !== "usage_limit"
+                  )
+                    return;
+                  if (
+                    (input.event.driver === "codex" ||
+                      input.event.driver === "claudeAgent" ||
+                      input.event.driver === "antigravity") &&
+                    (yield* Effect.serviceOption(ProviderUsageChecks))._tag === "Some"
                   )
                     return;
                   const instance = yield* instances.getInstance(input.providerInstanceId);
@@ -1098,6 +1092,7 @@ export const layer: Layer.Layer<
                 }),
               ),
               (ingest) => {
+                if (input.threadCommandLockHeld) return ingest;
                 if (input.event.type === "app_thread.created") {
                   const { id, lineage } = input.event.appThread;
                   const threadIds = [
@@ -1118,8 +1113,7 @@ export const layer: Layer.Layer<
                   input.event.providerThread.appThreadId !== null
                   ? threadCommands.withLock(input.event.providerThread.appThreadId, ingest)
                   : input.event.type === "provider_turn.updated" ||
-                      input.event.type === "runtime_request.updated" ||
-                      opensLiveTurnQuestion(input.event)
+                      input.event.type === "runtime_request.updated"
                     ? threadCommands.withLock(input.event.threadId ?? input.threadId, ingest)
                     : input.event.type === "message.updated" ||
                         input.event.type === "turn_item.updated"

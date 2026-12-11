@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -48,11 +49,15 @@ import {
   listProjectThreads,
   outputSchemaFlag,
   sendMcpThreadMessage,
+  threadCapacityCommand,
   threadStartCommand,
   threadShowCommand,
   ThreadUsageError,
   reportThreadErrors,
 } from "./threadMcp.ts";
+import * as ThreadCliAuth from "./threadCliAuth.ts";
+import { callingAgentThreadForStateDir } from "./lastCodeCliAgent.ts";
+import { presentThreadReadRun, readOfflineThreadProjection } from "./threadReadRun.ts";
 
 export {
   jsonFlag,
@@ -86,7 +91,13 @@ export interface ThreadCliActivity {
 
 type ThreadCliProjection = Pick<
   OrchestrationV2ThreadProjection,
-  "thread" | "runs" | "messages" | "turnItems" | "providerThreads" | "providerSessions"
+  | "thread"
+  | "runs"
+  | "messages"
+  | "turnItems"
+  | "providerThreads"
+  | "providerSessions"
+  | "providerTurns"
 >;
 
 const THREAD_READ_DEFAULT_TURN_LIMIT = 5;
@@ -108,9 +119,6 @@ export class ThreadCliError extends Schema.TaggedError<ThreadCliError>()("Thread
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const isThreadCliError = Schema.is(ThreadCliError);
-
-const currentThreadIdForHome = (home: string): string | undefined =>
-  process.env.T3CODE_HOME?.trim() === home ? process.env.T3CODE_THREAD_ID?.trim() : undefined;
 
 const ThreadIdentity = Schema.Struct({
   environmentId: Schema.String,
@@ -163,6 +171,7 @@ export const ThreadListResult = Schema.Struct({
 export const ThreadReadResult = Schema.Struct({
   kind: Schema.Literal("read"),
   ...ThreadIdentity.fields,
+  archived: Schema.optional(Schema.Literal(true)),
   title: Schema.String,
   persistent: Schema.Boolean,
   lifecycle: Schema.String,
@@ -308,6 +317,9 @@ export type ThreadTargetResolution =
     }
   | { readonly kind: "not-found"; readonly identifier: string };
 
+const isActiveThreadShell = (thread: OrchestrationV2ThreadShell) =>
+  thread.archivedAt === null && thread.deletedAt === null;
+
 export function resolveThreadTarget(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   identifier: string,
@@ -315,8 +327,14 @@ export function resolveThreadTarget(
   const normalized = identifier.trim();
   if (normalized.length === 0) return { kind: "not-found", identifier: normalized };
   const exact = threads.find((thread) => thread.id === normalized);
-  if (exact) return { kind: "resolved", thread: exact };
-  const matches = threads.filter((thread) => thread.id.startsWith(normalized));
+  if (exact) {
+    return isActiveThreadShell(exact)
+      ? { kind: "resolved", thread: exact }
+      : { kind: "not-found", identifier: normalized };
+  }
+  const matches = threads.filter(
+    (thread) => isActiveThreadShell(thread) && thread.id.startsWith(normalized),
+  );
   if (matches.length === 1) return { kind: "resolved", thread: matches[0]! };
   if (matches.length > 1) {
     const candidates = matches
@@ -335,6 +353,24 @@ export function resolveThreadTarget(
   }
   return { kind: "not-found", identifier: normalized };
 }
+
+const resolveActiveThreadTarget = Effect.fn("ThreadCli.resolveActiveThreadTarget")(function* (
+  source: ThreadTargetSource,
+  identifier: string,
+): Effect.fn.Return<ThreadTargetResolution, ThreadCliError> {
+  const normalized = identifier.trim();
+  const resolution = resolveThreadTarget(source.shell.threads, normalized);
+  if (
+    resolution.kind === "not-found" ||
+    (resolution.kind === "resolved" && resolution.thread.id === normalized)
+  ) {
+    return resolution;
+  }
+  // The roster omits archived threads and deleted IDs whose cleanup has finished.
+  return (yield* source.hasThreadRecord(ThreadId.make(normalized)))
+    ? { kind: "not-found", identifier: normalized }
+    : resolution;
+});
 
 export function validateThreadTurnLimit(value: number): number {
   if (!Number.isInteger(value) || value < 1 || value > THREAD_READ_MAX_TURN_LIMIT) {
@@ -503,7 +539,7 @@ export function threadLifecycle(
 
 function projectForThread(
   snapshot: OrchestrationV2ShellSnapshot,
-  thread: OrchestrationV2ThreadShell,
+  thread: Pick<OrchestrationV2ThreadShell, "id" | "projectId">,
 ): OrchestrationProjectShell {
   const project = snapshot.projects.find(({ id }) => id === thread.projectId);
   if (!project)
@@ -515,11 +551,18 @@ function projectOutput(project: OrchestrationProjectShell) {
   return { id: project.id, title: project.title, workspaceRoot: project.workspaceRoot };
 }
 
-function workspaceOutput(project: OrchestrationProjectShell, thread: OrchestrationV2ThreadShell) {
+function workspaceOutput(
+  project: OrchestrationProjectShell,
+  thread: Pick<OrchestrationV2ThreadShell, "worktreePath" | "branch">,
+) {
   return { root: thread.worktreePath ?? project.workspaceRoot, branch: thread.branch };
 }
 
-function providerOutput(thread: OrchestrationV2ThreadShell, projection?: ThreadCliProjection) {
+function providerOutput(
+  thread: Pick<OrchestrationV2ThreadShell, "activeProviderThreadId" | "providerInstanceId"> &
+    Partial<Pick<OrchestrationV2ThreadShell, "status">>,
+  projection?: ThreadCliProjection,
+) {
   const providerThread = projection?.providerThreads.find(
     ({ id }) => id === thread.activeProviderThreadId,
   );
@@ -529,26 +572,29 @@ function providerOutput(thread: OrchestrationV2ThreadShell, projection?: ThreadC
   return {
     name: providerThread?.driver ?? null,
     instanceId: thread.providerInstanceId,
-    status: session?.status ?? thread.status,
+    status: session?.status ?? thread.status ?? null,
     ...(providerThread?.driver === "codex" && providerThread.nativeThreadRef?.nativeId
       ? { codexThreadId: providerThread.nativeThreadRef.nativeId }
       : {}),
   };
 }
 
-export interface ThreadReadSource {
+interface ThreadTargetSource {
+  readonly shell: OrchestrationV2ShellSnapshot;
+  readonly hasThreadRecord: (threadId: ThreadId) => Effect.Effect<boolean, ThreadCliError>;
+}
+
+export interface ThreadReadSource extends ThreadTargetSource {
   readonly descriptor: ExecutionEnvironmentDescriptor;
   readonly home: string;
-  readonly shell: OrchestrationV2ShellSnapshot;
   readonly getThread: (
     threadId: ThreadId,
     turnLimit: number,
-  ) => Effect.Effect<ThreadCliProjection, ThreadCliError>;
+  ) => Effect.Effect<ThreadCliProjection | null, ThreadCliError>;
 }
 
-export interface ThreadSendSource {
+export interface ThreadSendSource extends ThreadTargetSource {
   readonly descriptor: ExecutionEnvironmentDescriptor;
-  readonly shell: OrchestrationV2ShellSnapshot;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadCliError | ThreadDispatchUnknownError>;
@@ -562,12 +608,11 @@ export const sendThreadOutput = Effect.fn("sendThreadOutput")(function* (
     readonly commandId: CommandId;
     readonly messageId: MessageId;
     readonly steerNative?: boolean;
-    readonly sourceThreadId?: ThreadId;
     readonly trackRequestCorrelation?: true;
     readonly rejectWaitForThreadId?: ThreadId;
   },
 ) {
-  const resolution = resolveThreadTarget(source.shell.threads, input.identifier);
+  const resolution = yield* resolveActiveThreadTarget(source, input.identifier);
   if (resolution.kind !== "resolved") {
     return yield* new ThreadSendTargetError({
       reason: resolution.kind,
@@ -615,11 +660,8 @@ export const sendThreadOutput = Effect.fn("sendThreadOutput")(function* (
       input.steerNative && activeRunId != null
         ? { type: "steer_active_native", targetRunId: activeRunId }
         : { type: "queue_after_active" },
-    createdBy: input.sourceThreadId ? "agent" : "user",
+    createdBy: "user",
     creationSource: "server",
-    ...(input.sourceThreadId !== undefined && input.sourceThreadId !== resolution.thread.id
-      ? { senderThreadId: input.sourceThreadId }
-      : {}),
   });
   return yield* decodeThreadSendAcceptedResult({
     kind: "accepted",
@@ -652,7 +694,9 @@ export const currentThreadOutput = Effect.fn("currentThreadOutput")(function* (
       cause: new Error(`Current LastCode home '${contextHome}' does not match '${source.home}'.`),
     });
   }
-  const target = source.shell.threads.find(({ id }) => id === currentId);
+  const target = source.shell.threads.find(
+    (thread) => thread.id === currentId && isActiveThreadShell(thread),
+  );
   if (!target) {
     return yield* new ThreadCliError({
       operation: "current context lookup",
@@ -661,6 +705,12 @@ export const currentThreadOutput = Effect.fn("currentThreadOutput")(function* (
   }
   const project = projectForThread(source.shell, target);
   const detail = yield* source.getThread(target.id, 1);
+  if (detail === null) {
+    return yield* new ThreadCliError({
+      operation: "current context lookup",
+      cause: new Error(`Current LastCode thread '${currentId}' was not found.`),
+    });
+  }
   return yield* decodeThreadCurrentResult({
     kind: "current",
     environmentId: source.descriptor.environmentId,
@@ -676,12 +726,14 @@ export const listThreadsOutput = Effect.fn("listThreadsOutput")(function* (
   source: ThreadReadSource,
 ) {
   const now = DateTime.formatIso(yield* DateTime.now);
-  const sortedThreads = source.shell.threads.toSorted(
-    (left, right) =>
-      Number(right.persistent === true) - Number(left.persistent === true) ||
-      DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
-      left.id.localeCompare(right.id),
-  );
+  const sortedThreads = source.shell.threads
+    .filter(isActiveThreadShell)
+    .sort(
+      (left, right) =>
+        Number(right.persistent === true) - Number(left.persistent === true) ||
+        DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
+        left.id.localeCompare(right.id),
+    );
   const threadsTruncated = sortedThreads.length > THREAD_LIST_MAX_RESULTS;
   return yield* decodeThreadListResult({
     kind: "list",
@@ -706,6 +758,37 @@ export const listThreadsOutput = Effect.fn("listThreadsOutput")(function* (
   });
 });
 
+type ThreadCliTurnItem = ThreadCliProjection["turnItems"][number];
+
+function activitySummary(item: ThreadCliTurnItem): string {
+  if (item.type === "approval_request") return item.prompt ?? item.title ?? "Approval requested";
+  if (item.type === "user_input_request") {
+    return item.questions.map((question) => question.question).join("\n");
+  }
+  if ("text" in item) return String(item.text);
+  if ("message" in item) return String(item.message);
+  if ("summary" in item) return String(item.summary);
+  if ("input" in item) return String(item.input);
+  if ("markdown" in item) return String(item.markdown);
+  return item.title ?? item.type.replaceAll("_", " ");
+}
+
+function presentActivity(item: ThreadCliTurnItem): ThreadCliActivity {
+  const pending = item.status === "pending" || item.status === "waiting";
+  let kind = item.type as string;
+  if (item.type === "approval_request") kind = `approval.${pending ? "requested" : "resolved"}`;
+  if (item.type === "user_input_request") kind = `user-input.${pending ? "requested" : "resolved"}`;
+  return {
+    id: item.id,
+    kind,
+    tone: item.status === "failed" ? "error" : pending && "requestId" in item ? "approval" : "tool",
+    summary: activitySummary(item),
+    runId: item.runId,
+    createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
+    ...("requestId" in item ? { payload: { requestId: item.requestId } } : {}),
+  };
+}
+
 function projectThreadCliPresentation(projection: ThreadCliProjection, turnLimit: number) {
   const selectedRuns = projection.runs
     .toSorted((left, right) => right.ordinal - left.ordinal)
@@ -729,41 +812,11 @@ function projectThreadCliPresentation(projection: ThreadCliProjection, turnLimit
         item.type !== "assistant_message" &&
         (item.runId === null || runIds.has(item.runId)),
     )
-    .map((item): ThreadCliActivity => {
-      const summary =
-        item.type === "approval_request"
-          ? (item.prompt ?? item.title ?? "Approval requested")
-          : item.type === "user_input_request"
-            ? item.questions.map((question) => question.question).join("\n")
-            : "text" in item
-              ? String(item.text)
-              : "message" in item
-                ? String(item.message)
-                : "summary" in item
-                  ? String(item.summary)
-                  : "input" in item
-                    ? String(item.input)
-                    : "markdown" in item
-                      ? String(item.markdown)
-                      : (item.title ?? item.type.replaceAll("_", " "));
-      const pending = item.status === "pending" || item.status === "waiting";
-      return {
-        id: item.id,
-        kind:
-          item.type === "approval_request"
-            ? `approval.${pending ? "requested" : "resolved"}`
-            : item.type === "user_input_request"
-              ? `user-input.${pending ? "requested" : "resolved"}`
-              : item.type,
-        tone:
-          item.status === "failed" ? "error" : pending && "requestId" in item ? "approval" : "tool",
-        summary: typeof summary === "string" ? summary : String(summary),
-        runId: item.runId,
-        createdAt: DateTime.formatIso(item.startedAt ?? item.updatedAt),
-        ...("requestId" in item ? { payload: { requestId: item.requestId } } : {}),
-      };
-    });
-  return { latestRun: selectedRuns[0] ?? null, ...boundThreadPresentation(messages, activities) };
+    .map(presentActivity);
+  return {
+    latestRun: presentThreadReadRun(selectedRuns[0], projection.providerTurns),
+    ...boundThreadPresentation(messages, activities),
+  };
 }
 
 export const readThreadOutput = Effect.fn("readThreadOutput")(function* (
@@ -771,23 +824,46 @@ export const readThreadOutput = Effect.fn("readThreadOutput")(function* (
   identifier: string,
   turnLimitInput: number,
 ) {
-  const resolution = resolveThreadTarget(source.shell.threads, identifier);
-  if (resolution.kind !== "resolved")
-    return { ...resolution, environmentId: source.descriptor.environmentId };
+  const normalized = identifier.trim();
+  const { environmentId } = source.descriptor;
+  const notFound = { kind: "not-found" as const, identifier: normalized, environmentId };
+  if (normalized.length === 0) return notFound;
+
   const turnLimit = validateThreadTurnLimit(turnLimitInput);
-  const detail = yield* source.getThread(resolution.thread.id, turnLimit);
-  const project = projectForThread(source.shell, resolution.thread);
+  const exact = yield* source.getThread(ThreadId.make(normalized), turnLimit);
+  const resolution =
+    exact === null
+      ? yield* resolveActiveThreadTarget(source, normalized)
+      : resolveThreadTarget(source.shell.threads, normalized);
+  if (exact === null && resolution.kind !== "resolved") return { ...resolution, environmentId };
+
+  const target = resolution.kind === "resolved" ? resolution.thread : undefined;
+  const detail =
+    exact ??
+    (target && target.id !== normalized ? yield* source.getThread(target.id, turnLimit) : null);
+  if (detail === null || detail.thread.deletedAt !== null) return notFound;
+  const archived = detail.thread.archivedAt !== null;
+  if (archived && exact === null) return notFound;
+
+  const shellThread = target?.id === detail.thread.id ? target : undefined;
+  const thread = shellThread ?? detail.thread;
+  const project = projectForThread(source.shell, thread);
   const presentation = projectThreadCliPresentation(detail, turnLimit);
   return yield* decodeThreadReadResult({
     kind: "read",
-    environmentId: source.descriptor.environmentId,
-    threadId: resolution.thread.id,
-    title: resolution.thread.title,
-    persistent: resolution.thread.persistent === true,
-    lifecycle: threadLifecycle(resolution.thread, { now: DateTime.formatIso(yield* DateTime.now) }),
+    environmentId,
+    threadId: thread.id,
+    ...(archived ? { archived: true } : {}),
+    title: thread.title,
+    persistent: thread.persistent === true,
+    lifecycle: archived
+      ? "archived"
+      : shellThread === undefined
+        ? "active"
+        : threadLifecycle(shellThread, { now: DateTime.formatIso(yield* DateTime.now) }),
     project: projectOutput(project),
-    workspace: workspaceOutput(project, resolution.thread),
-    provider: providerOutput(resolution.thread, detail),
+    workspace: workspaceOutput(project, thread),
+    provider: providerOutput(thread, detail),
     latestRun: presentation.latestRun,
     messages: presentation.messages,
     activities: presentation.activities.map(({ id, kind, tone, summary, runId, createdAt }) => ({
@@ -810,7 +886,10 @@ export const readThreadOutput = Effect.fn("readThreadOutput")(function* (
 });
 
 // Inspection never initializes, migrates, or writes either database.
-const ThreadCliOfflineRuntimeLive = Layer.mergeAll(ProjectionStore.layer, ProjectStore.layer).pipe(
+const ThreadCliOfflineRuntimeLive = Layer.mergeAll(
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+  ProjectStore.layer,
+).pipe(
   Layer.provide(
     Layer.unwrap(
       Effect.gen(function* () {
@@ -819,6 +898,23 @@ const ThreadCliOfflineRuntimeLive = Layer.mergeAll(ProjectionStore.layer, Projec
       }),
     ),
   ),
+);
+
+const threadRecordLookupError = (cause: unknown) =>
+  new ThreadCliError({ operation: "exact thread lookup", cause });
+
+const hasThreadRecord = Effect.fn("ThreadCli.hasThreadRecord")((threadId: ThreadId) =>
+  ProjectionStore.ProjectionStoreV2.use((store) => store.findThread(threadId)).pipe(
+    Effect.map((thread) => thread !== null),
+  ),
+);
+
+const hasLocalThreadRecord = Effect.fn("ThreadCli.hasLocalThreadRecord")(
+  (config: ServerConfig.ServerConfig["Service"], threadId: ThreadId) =>
+    hasThreadRecord(threadId).pipe(
+      Effect.provide(ThreadCliOfflineRuntimeLive.pipe(Layer.provide(ServerConfig.layer(config)))),
+      Effect.mapError(threadRecordLookupError),
+    ),
 );
 
 const THREAD_CLI_LIVE_TIMEOUT = Duration.seconds(3);
@@ -856,12 +952,15 @@ export const withReadSession = <A, E, R>(
 
 export const withSendSession = <A, E, R>(
   auth: EnvironmentAuth.EnvironmentAuth["Service"],
+  cliSenderThreadId: ThreadId | undefined,
   run: (token: string) => Effect.Effect<A, E, R>,
 ) =>
   Effect.acquireUseRelease(
     auth.issueSession({
       scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
       label: "lastcode thread cli",
+      ttl: Duration.minutes(2),
+      cliSenderThreadId: cliSenderThreadId ?? null,
     }),
     ({ token }) => run(token),
     ({ sessionId }) => auth.revokeSession(sessionId).pipe(Effect.ignore({ log: true })),
@@ -901,10 +1000,17 @@ const tryRunLiveThreadRead = Effect.fn("tryRunLiveThreadRead")(function* (
               descriptor: descriptorResult.success,
               home: config.baseDir,
               shell: sourceResult.success,
+              hasThreadRecord: (threadId) => hasLocalThreadRecord(config, threadId),
               getThread: (threadId, _turnLimit) =>
                 client.orchestration.threadSnapshot({ params: { threadId }, headers }).pipe(
                   Effect.timeout(THREAD_CLI_LIVE_TIMEOUT),
                   Effect.map(({ projection }) => projection),
+                  Effect.catchTags({
+                    EnvironmentResourceNotFoundError: (cause) =>
+                      cause.reason === "thread_not_found"
+                        ? Effect.succeed(null)
+                        : Effect.fail(cause),
+                  }),
                   Effect.mapError(
                     (cause) => new ThreadCliError({ operation: "live detail read", cause }),
                   ),
@@ -916,7 +1022,7 @@ const tryRunLiveThreadRead = Effect.fn("tryRunLiveThreadRead")(function* (
       );
     }).pipe(
       Effect.provide(
-        EnvironmentAuth.layerRuntime.pipe(
+        ThreadCliAuth.layer.pipe(
           Layer.provide(ServerConfig.layer(config)),
           Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
         ),
@@ -936,9 +1042,9 @@ const runThreadRead = Effect.fn("runThreadRead")(function* (
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const resolveConfig = resolveThreadInspectionConfig(flags, logLevel);
-  const config = yield* (flags.json
+  const config = yield* flags.json
     ? resolveConfig.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolveConfig);
+    : resolveConfig;
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
   return yield* Effect.gen(function* () {
     const live = yield* tryRunLiveThreadRead(config, minimumLogLevel, run).pipe(
@@ -970,18 +1076,20 @@ const runThreadRead = Effect.fn("runThreadRead")(function* (
         },
         home: config.baseDir,
         shell,
+        hasThreadRecord: (threadId) =>
+          hasThreadRecord(threadId).pipe(
+            Effect.provideService(ProjectionStore.ProjectionStoreV2, query),
+            Effect.mapError(threadRecordLookupError),
+          ),
         getThread: (threadId, turnLimit) =>
-          query
-            .getThreadSnapshotWindow(threadId, {
-              rowLimit: 2_000,
-              userTurnLimit: turnLimit,
-            })
-            .pipe(
-              Effect.map(({ projection }) => projection),
-              Effect.mapError(
-                (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
-              ),
+          readOfflineThreadProjection(query, threadId, turnLimit).pipe(
+            Effect.catchTags({
+              ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
+            }),
+            Effect.mapError(
+              (cause) => new ThreadCliError({ operation: "offline detail read", cause }),
             ),
+          ),
       };
       const output = yield* run(source);
       yield* Console.log(yield* encodeJson(output));
@@ -999,9 +1107,9 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
 ) {
   const logLevel = yield* GlobalFlag.LogLevel;
   const resolveConfig = resolveThreadInspectionConfig(flags, logLevel);
-  const config = yield* (flags.json
+  const config = yield* flags.json
     ? resolveConfig.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolveConfig);
+    : resolveConfig;
   const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
   if (Option.isNone(runtimeState)) {
     return yield* new ThreadSendServerUnavailableError({
@@ -1014,13 +1122,13 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
     Effect.mapError((cause) => new ThreadSendServerUnavailableError({ cause })),
   );
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  const currentThreadId = currentThreadIdForHome(config.baseDir);
+  const currentThreadId = yield* callingAgentThreadForStateDir(config.stateDir);
 
   return yield* Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
     let waitHandle: ThreadWaitHandle | undefined;
     const dispatched = yield* Effect.result(
-      withSendSession(auth, (token) =>
+      withSendSession(auth, currentThreadId, (token) =>
         Effect.gen(function* () {
           const headers = {
             authorization: `Bearer ${token}`,
@@ -1040,33 +1148,35 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
           }
           const random = yield* SecureRandom.SecureRandom;
           const commandId = CommandId.make(
-            yield* random.uuidV4().pipe(
-              Effect.mapError(
-                (cause) => new ThreadCliError({ operation: "send command id generation", cause }),
+            yield* random
+              .uuidV4()
+              .pipe(
+                Effect.mapError(
+                  (cause) => new ThreadCliError({ operation: "send command id generation", cause }),
+                ),
               ),
-            ),
           );
           const messageId = MessageId.make(
-            yield* random.uuidV4().pipe(
-              Effect.mapError(
-                (cause) => new ThreadCliError({ operation: "send message id generation", cause }),
+            yield* random
+              .uuidV4()
+              .pipe(
+                Effect.mapError(
+                  (cause) => new ThreadCliError({ operation: "send message id generation", cause }),
+                ),
               ),
-            ),
           );
-          const resolution = resolveThreadTarget(shell.threads, identifier);
-          if (resolution.kind === "resolved") {
-            waitHandle = {
-              kind: "wait-handle",
-              environmentId: descriptor.environmentId,
-              threadId: resolution.thread.id,
-              messageId,
-            };
-          }
           return yield* sendThreadOutput(
             {
               descriptor,
               shell,
+              hasThreadRecord: (threadId) => hasLocalThreadRecord(config, threadId),
               dispatch: (command) => {
+                waitHandle = {
+                  kind: "wait-handle",
+                  environmentId: descriptor.environmentId,
+                  threadId: command.threadId,
+                  messageId,
+                };
                 const dispatch = client.orchestration
                   .dispatch({
                     headers,
@@ -1090,10 +1200,9 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
               commandId,
               messageId,
               steerNative,
-              ...(currentThreadId ? { sourceThreadId: ThreadId.make(currentThreadId) } : {}),
               ...(waitForCompletion ? { trackRequestCorrelation: true as const } : {}),
               ...(waitForCompletion && currentThreadId
-                ? { rejectWaitForThreadId: ThreadId.make(currentThreadId) }
+                ? { rejectWaitForThreadId: currentThreadId }
                 : {}),
             },
           );
@@ -1145,7 +1254,7 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
   }).pipe(
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
     Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
+      ThreadCliAuth.layer.pipe(
         Layer.provide(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
@@ -1163,9 +1272,9 @@ const runThreadWait = Effect.fn("runThreadWait")(function* (
   );
   const logLevel = yield* GlobalFlag.LogLevel;
   const resolveConfig = resolveThreadInspectionConfig(flags, logLevel);
-  const config = yield* (flags.json
+  const config = yield* flags.json
     ? resolveConfig.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolveConfig);
+    : resolveConfig;
   const minimumLogLevel = flags.json ? "Error" : config.logLevel;
   const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
   if (Option.isNone(runtimeState)) {
@@ -1186,7 +1295,7 @@ const runThreadWait = Effect.fn("runThreadWait")(function* (
       ),
     });
   }
-  const currentThreadId = currentThreadIdForHome(config.baseDir);
+  const currentThreadId = yield* callingAgentThreadForStateDir(config.stateDir);
   const waitingOnCurrentThread = currentThreadId === waitHandle.threadId;
   return yield* Effect.gen(function* () {
     const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -1226,7 +1335,7 @@ const runThreadWait = Effect.fn("runThreadWait")(function* (
     Effect.scoped,
     Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
     Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
+      ThreadCliAuth.layer.pipe(
         Layer.provide(ServerConfig.layer(config)),
         Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
       ),
@@ -1304,14 +1413,16 @@ const readCommand = Command.make("read", {
   ...threadLocationFlags,
   json: threadJsonFlag,
   thread: Argument.String("thread").pipe(
-    Argument.withDescription("Exact LastCode thread id or unambiguous id prefix."),
+    Argument.withDescription("Exact active or archived thread ID, or unique active thread prefix."),
   ),
   turnLimit: Flag.Int("turn-limit").pipe(
     Flag.withDescription(`Recent user-turn window (1-${THREAD_READ_MAX_TURN_LIMIT}).`),
     Flag.withDefault(THREAD_READ_DEFAULT_TURN_LIMIT),
   ),
 }).pipe(
-  Command.withDescription("Read a bounded recent transcript for one thread."),
+  Command.withDescription(
+    'Read a bounded recent transcript. An exact archived ID returns kind: "read" with archived: true.',
+  ),
   Command.withHandler((flags) =>
     runThreadRead(flags, (source) =>
       readThreadOutput(source, flags.thread, flags.turnLimit).pipe(
@@ -1366,7 +1477,8 @@ const sendCommand = Command.make("send", {
     Effect.gen(function* () {
       if (Option.isSome(flags.message) === Option.isSome(flags.positionalMessage)) {
         return yield* new ThreadUsageError({
-          detail: "Pass exactly one message: --message <text> for tracked LastCode JSON, or a positional message for MCP reply output.",
+          detail:
+            "Pass exactly one message: --message <text> for tracked LastCode JSON, or a positional message for MCP reply output.",
         });
       }
       if (Option.isSome(flags.message) && Option.isSome(flags.outputSchema)) {
@@ -1385,10 +1497,7 @@ const sendCommand = Command.make("send", {
       const message = Option.getOrThrow(flags.message);
       const timeoutMs = yield* decodeThreadWaitDuration(
         Option.getOrElse(flags.timeout, () => "10 minutes"),
-      ).pipe(
-        Effect.map(Duration.toMillis),
-        Effect.flatMap(decodeThreadWaitTimeoutMs),
-      );
+      ).pipe(Effect.map(Duration.toMillis), Effect.flatMap(decodeThreadWaitTimeoutMs));
       return yield* runThreadSend(
         flags,
         flags.thread,
@@ -1426,6 +1535,7 @@ const waitCommand = Command.make("wait", {
 export const threadCommand = Command.make("thread").pipe(
   Command.withDescription("Inspect, start, and message LastCode threads."),
   Command.withSubcommands([
+    threadCapacityCommand,
     currentCommand,
     listCommand,
     readCommand,

@@ -1,26 +1,51 @@
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 // @effect-diagnostics globalTimers:off globalFetch:off - This browser and WebView transport runs without an Effect runtime.
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
-  type PreviewStreamHostSetup,
+  PreviewStreamHostSetup,
+  PreviewThreadLinkIntent,
+  type PreviewViewerAppearance,
   type PreviewViewportSetting,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
+const decodeThreadLinkIntent = Schema.decodeUnknownOption(PreviewThreadLinkIntent);
+const decodeHostSetupPayload = Schema.decodeUnknownOption(PreviewStreamHostSetup);
+
+function isPreviewStreamThreadLinkHref(href: unknown): href is string {
+  return typeof href === "string" && parseThreadLinkHref(href) !== null;
+}
 
 export interface PreviewStreamViewport {
   readonly width: number;
   readonly height: number;
 }
 
+function isPreviewStreamViewport(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamViewport {
+  return typeof message.width === "number" && typeof message.height === "number";
+}
+
 export type PreviewStreamMouseButton = "none" | "left" | "middle" | "right";
+
+const PREVIEW_STREAM_CONTROLLERS = [
+  "agent",
+  "you",
+  "taking-control",
+  "another-viewer",
+  "unclaimed",
+] as const;
 
 export interface PreviewStreamControl {
   readonly canOperate: boolean;
-  readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
+  readonly controller: (typeof PREVIEW_STREAM_CONTROLLERS)[number];
   readonly generation: number;
   readonly dialog: null | {
     readonly dialogId?: string;
@@ -41,11 +66,15 @@ export const previewStreamControlLabel = (
       ? resolve(msg("Read-only"))
       : control.controller === "you"
         ? resolve(msg("You have control"))
-        : control.controller === "agent"
-          ? resolve(msg("Agent has control"))
-          : control.controller === "another-viewer"
-            ? resolve(msg("Another viewer has control"))
-            : resolve(msg({ context: "preview stream status, viewing without control" })`Watching`);
+        : control.controller === "taking-control"
+          ? resolve(msg("Taking control…"))
+          : control.controller === "agent"
+            ? resolve(msg("Agent has control"))
+            : control.controller === "another-viewer"
+              ? resolve(msg("Another viewer has control"))
+              : resolve(
+                  msg({ context: "preview stream status, viewing without control" })`Watching`,
+                );
 
 const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["dialog"] =>
   value === null ||
@@ -58,6 +87,18 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
     typeof value.defaultValue === "string" &&
     (!("dialogId" in value) || typeof value.dialogId === "string") &&
     (!("authChallengeId" in value) || typeof value.authChallengeId === "string"));
+
+function isPreviewStreamControl(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamControl {
+  const { canOperate, controller, generation, dialog } = message;
+  return (
+    typeof canOperate === "boolean" &&
+    PREVIEW_STREAM_CONTROLLERS.some((value) => value === controller) &&
+    typeof generation === "number" &&
+    isPreviewStreamDialog(dialog)
+  );
+}
 
 /** Coordinates are page CSS px. */
 export type PreviewStreamInput =
@@ -82,6 +123,7 @@ export type PreviewStreamInput =
       readonly buttons: number;
       readonly clickCount: number;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | {
       readonly type: "wheel";
@@ -101,6 +143,7 @@ export type PreviewStreamInput =
       /** Only for printable keys without Ctrl or Meta. */
       readonly text?: string;
       readonly modifiers: number;
+      readonly threadLinkInputAt?: number;
     }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "resize"; readonly width: number; readonly height: number }
@@ -118,12 +161,34 @@ export interface PreviewStreamDownload {
   readonly url: string;
 }
 
+type PreviewStreamDownloadOffer = Pick<PreviewStreamDownload, "fileName" | "sizeBytes"> & {
+  readonly id: string;
+};
+
+function isPreviewStreamDownloadOffer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamDownloadOffer {
+  const { id, fileName, sizeBytes } = message;
+  return typeof id === "string" && typeof fileName === "string" && typeof sizeBytes === "number";
+}
+
 export interface PreviewStreamFileChooser {
   readonly multiple: boolean;
   readonly accept: string;
   /** POST multipart `file` parts here; an empty form cancels the page's picker. */
   readonly uploadUrl: string;
   readonly credentials: boolean;
+}
+
+type PreviewStreamFileChooserOffer = Pick<PreviewStreamFileChooser, "multiple" | "accept"> & {
+  readonly id: string;
+};
+
+function isPreviewStreamFileChooserOffer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamFileChooserOffer {
+  const { id, multiple, accept } = message;
+  return typeof id === "string" && typeof multiple === "boolean" && typeof accept === "string";
 }
 
 const previewStreamUploadUrl = (
@@ -187,10 +252,35 @@ const isSelectMenuOptions = (value: unknown): value is PreviewStreamSelectMenu["
       typeof option.disabled === "boolean",
   );
 
+function hasPreviewStreamPoint(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & { readonly x: number; readonly y: number } {
+  return typeof message.x === "number" && typeof message.y === "number";
+}
+
+function isPreviewStreamSelectMenu(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamSelectMenu {
+  const { id, options, selectedIndex } = message;
+  return (
+    typeof id === "string" &&
+    isSelectMenuOptions(options) &&
+    typeof selectedIndex === "number" &&
+    hasPreviewStreamPoint(message) &&
+    isPreviewStreamViewport(message)
+  );
+}
+
 export interface PreviewStreamProbe {
   readonly x: number;
   readonly y: number;
   readonly editable: boolean;
+}
+
+function isPreviewStreamProbe(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamProbe {
+  return hasPreviewStreamPoint(message) && typeof message.editable === "boolean";
 }
 
 export interface PreviewStreamPointer {
@@ -198,6 +288,17 @@ export interface PreviewStreamPointer {
   readonly x: number;
   readonly y: number;
   readonly sequence: number;
+}
+
+function isPreviewStreamPointer(
+  message: Record<string, unknown>,
+): message is Record<string, unknown> & PreviewStreamPointer {
+  const { phase, sequence } = message;
+  return (
+    (phase === "move" || phase === "click") &&
+    hasPreviewStreamPoint(message) &&
+    typeof sequence === "number"
+  );
 }
 
 export const previewStreamModifiers = (event: {
@@ -222,6 +323,10 @@ export interface PreviewStreamTarget {
   readonly interactive?: boolean;
   /** Starts with frame streaming paused while keeping viewer presence attached. */
   readonly paused?: boolean;
+  readonly appearance?: {
+    readonly current: () => PreviewViewerAppearance;
+    readonly subscribe?: (listener: () => void) => () => void;
+  };
 }
 
 export interface PreviewStreamEvents {
@@ -232,6 +337,8 @@ export interface PreviewStreamEvents {
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
+  readonly onThreadLink?: (href: string) => void;
+  readonly onThreadLinkIntent?: (link: PreviewThreadLinkIntent) => void;
   readonly onPopup?: (tabId: string) => void;
   readonly onFileChooser?: (chooser: PreviewStreamFileChooser | null) => void;
   /** `null` when the page withdraws the menu or the connection that offered it ends. */
@@ -256,6 +363,46 @@ export interface PreviewStreamClient {
   readonly stop: () => void;
 }
 
+function parsePreviewStreamMessage(data: unknown): Record<string, unknown> | null {
+  if (typeof data !== "string") return null;
+  try {
+    const message: unknown = JSON.parse(data);
+    return typeof message === "object" && message !== null
+      ? (message as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function classifyPreviewStreamClose(code: number, opened: boolean) {
+  switch (code) {
+    case 4404:
+      return "gone";
+    case PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE:
+      return "hostSetup";
+    case 1008:
+    case 4401:
+      return "unauthorized";
+    case 1006:
+      // Rejected upgrades surface as 1006 before open for both cookies and tickets.
+      return opened ? "retry" : "unauthorized";
+    default:
+      return "retry";
+  }
+}
+
+function canSendPreviewStreamInput(
+  control: PreviewStreamControl | null,
+  input: PreviewStreamInput,
+): boolean {
+  if (!control?.canOperate) return false;
+  if (control.controller === "taking-control") {
+    return input.type === "dialog" || input.type === "releaseControl";
+  }
+  return input.type === "takeControl" || control.controller === "you";
+}
+
 const ACK_MESSAGE = JSON.stringify({ type: "ack" });
 const PAUSE_MESSAGE = JSON.stringify({ type: "pause" });
 const RESUME_MESSAGE = JSON.stringify({ type: "resume" });
@@ -276,10 +423,13 @@ export function createPreviewStreamClient(
     });
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
+    lastAppearance = target.appearance?.current();
+    if (lastAppearance !== undefined) query.set("appearance", lastAppearance);
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
   };
   let stopped = false;
   let socket: WebSocket | null = null;
+  let lastAppearance: PreviewViewerAppearance | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let failures = 0;
   let control: PreviewStreamControl | null = null;
@@ -287,6 +437,15 @@ export function createPreviewStreamClient(
   let selectMenu: string | null = null;
   // Older servers ignore pause; their latest frame paints on resume so an idle page is not stale.
   let pausedFrame: ArrayBuffer | null = null;
+
+  const reportAppearance = () => {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    const appearance = target.appearance?.current();
+    if (appearance === undefined || appearance === lastAppearance) return;
+    lastAppearance = appearance;
+    socket.send(JSON.stringify({ type: "appearance", appearance }));
+  };
+  const stopReporting = target.appearance?.subscribe?.(reportAppearance);
 
   // The server re-offers a picker still open, under a new id, when this viewer reattaches.
   const withdrawFileChooser = () => {
@@ -301,6 +460,164 @@ export function createPreviewStreamClient(
     events.onSelectMenu?.(null);
   };
 
+  const handleFileChooserMessage = (
+    type: "fileChooser" | "fileChooserClosed",
+    payload: Record<string, unknown>,
+  ) => {
+    if (type === "fileChooserClosed") {
+      if (payload.id === fileChooser) withdrawFileChooser();
+      return;
+    }
+    if (!isPreviewStreamFileChooserOffer(payload)) return;
+    const { id, multiple, accept } = payload;
+    fileChooser = id;
+    events.onFileChooser?.({
+      multiple,
+      accept,
+      uploadUrl: previewStreamUploadUrl(target, id),
+      credentials: target.access.credentials,
+    });
+  };
+
+  const handleSelectMenuMessage = (
+    type: "selectMenu" | "selectMenuClosed",
+    payload: Record<string, unknown>,
+  ) => {
+    if (type === "selectMenuClosed") {
+      if (payload.id === selectMenu) withdrawSelectMenu();
+      return;
+    }
+    if (!isPreviewStreamSelectMenu(payload)) return;
+    const { id, options, selectedIndex, x, y, width, height } = payload;
+    selectMenu = id;
+    events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
+  };
+
+  const offerDownload = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamDownloadOffer(payload)) return;
+    const { id, fileName, sizeBytes } = payload;
+    events.onDownload?.({
+      fileName,
+      sizeBytes,
+      url: previewStreamDownloadUrl(target, id),
+    });
+  };
+
+  const forwardThreadLinkIntent = (payload: Record<string, unknown>) => {
+    const link = Option.getOrNull(decodeThreadLinkIntent(payload));
+    if (link && isPreviewStreamThreadLinkHref(link.href)) events.onThreadLinkIntent?.(link);
+  };
+
+  const forwardThreadLink = ({ href }: Record<string, unknown>) => {
+    if (isPreviewStreamThreadLinkHref(href)) events.onThreadLink?.(href);
+  };
+
+  const forwardPopup = ({ tabId }: Record<string, unknown>) => {
+    if (typeof tabId === "string") events.onPopup?.(tabId);
+  };
+
+  const forwardPointerMessage = (type: "pointer" | "probe", payload: Record<string, unknown>) => {
+    if (type === "pointer") {
+      if (!isPreviewStreamPointer(payload)) return;
+      const { phase, x, y, sequence } = payload;
+      events.onPointer?.({ phase, x, y, sequence });
+    } else if (isPreviewStreamProbe(payload)) {
+      const { x, y, editable } = payload;
+      events.onProbe?.({ x, y, editable });
+    }
+  };
+
+  const receiveFrame = (ws: WebSocket, frame: ArrayBuffer) => {
+    failures = 0;
+    ws.send(ACK_MESSAGE);
+    // An empty message is the server timing the link by its ack.
+    if (frame.byteLength === 0) return;
+    if (paused) pausedFrame = frame;
+    else events.onFrame(frame);
+  };
+
+  const receiveViewport = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamViewport(payload)) return;
+    const { width, height } = payload;
+    failures = 0;
+    events.onViewport({ width, height });
+  };
+
+  const receiveControl = (payload: Record<string, unknown>) => {
+    if (!isPreviewStreamControl(payload)) return;
+    const { canOperate, controller, generation, dialog } = payload;
+    const nextControl = { canOperate, controller, generation, dialog };
+    control = nextControl;
+    events.onControl?.(nextControl);
+  };
+
+  const receiveClipboard = (payload: Record<string, unknown>) => {
+    const { text } = payload;
+    if (typeof text === "string") events.onClipboard?.(text);
+  };
+
+  const messageHandlers = new Map<string, (payload: Record<string, unknown>) => void>([
+    ["fileChooser", (payload) => handleFileChooserMessage("fileChooser", payload)],
+    ["fileChooserClosed", (payload) => handleFileChooserMessage("fileChooserClosed", payload)],
+    ["selectMenu", (payload) => handleSelectMenuMessage("selectMenu", payload)],
+    ["selectMenuClosed", (payload) => handleSelectMenuMessage("selectMenuClosed", payload)],
+    ["pointer", (payload) => forwardPointerMessage("pointer", payload)],
+    ["probe", (payload) => forwardPointerMessage("probe", payload)],
+    ["clipboard", receiveClipboard],
+    ["download", offerDownload],
+    ["viewport", receiveViewport],
+    ["control", receiveControl],
+    ["threadLink", forwardThreadLink],
+    ["threadLinkIntent", forwardThreadLinkIntent],
+    ["popup", forwardPopup],
+  ]);
+
+  const dispatchMessage = (payload: Record<string, unknown>) => {
+    if (typeof payload.type === "string") messageHandlers.get(payload.type)?.(payload);
+  };
+
+  const finishSocketClose = (
+    event: CloseEvent,
+    opened: boolean,
+    hostSetup: PreviewStreamHostSetup | null,
+    unavailable: string | null,
+  ) => {
+    if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
+      stopped = true;
+      stopReporting?.();
+      events.onUnavailable?.(unavailable ?? event.reason);
+      return;
+    }
+    const outcome = classifyPreviewStreamClose(event.code, opened);
+    if (outcome === "retry") {
+      retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
+      return;
+    }
+    stopped = true;
+    stopReporting?.();
+    switch (outcome) {
+      case "gone":
+        events.onGone?.();
+        break;
+      case "hostSetup":
+        events.onHostSetup?.(hostSetup ?? decodeHostSetup(parsePreviewStreamMessage(event.reason)));
+        break;
+      case "unauthorized":
+        events.onUnauthorized();
+        break;
+    }
+  };
+
+  const listenToCurrentSocket = <Type extends keyof WebSocketEventMap>(
+    ws: WebSocket,
+    type: Type,
+    listener: (event: WebSocketEventMap[Type]) => void,
+  ) => {
+    ws.addEventListener(type, (event) => {
+      if (socket === ws) listener(event);
+    });
+  };
+
   const connect = () => {
     if (stopped) return;
     const connectedPaused = paused;
@@ -311,147 +628,30 @@ export function createPreviewStreamClient(
     let opened = false;
     let hostSetup: PreviewStreamHostSetup | null = null;
     let unavailable: string | null = null;
-    ws.addEventListener("open", () => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "open", () => {
       opened = true;
       if (paused !== connectedPaused) ws.send(paused ? PAUSE_MESSAGE : RESUME_MESSAGE);
+      reportAppearance();
       events.onConnectedChange(true);
     });
-    ws.addEventListener("message", (event) => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "message", (event) => {
       if (event.data instanceof ArrayBuffer) {
-        failures = 0;
-        ws.send(ACK_MESSAGE);
-        // An empty message is the server timing the link by its ack.
-        if (event.data.byteLength === 0) return;
-        if (paused) pausedFrame = event.data;
-        else events.onFrame(event.data);
+        receiveFrame(ws, event.data);
         return;
       }
-      if (typeof event.data !== "string") return;
-      let message: unknown;
-      try {
-        message = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (typeof message !== "object" || message === null) return;
-      const {
-        type,
-        x,
-        y,
-        width,
-        height,
-        editable,
-        canOperate,
-        controller,
-        generation,
-        dialog,
-        text,
-        id,
-        fileName,
-        sizeBytes,
-        multiple,
-        accept,
-        phase,
-        sequence,
-        tabId,
-        options,
-        selectedIndex,
-        message: reason,
-      } = message as Record<string, unknown>;
-      if (type === "frameCapSupported") {
+      const payload = parsePreviewStreamMessage(event.data);
+      if (payload === null) return;
+      if (payload.type === "frameCapSupported") {
         frameCapSupported = true;
-      } else if (type === "hostSetup") {
-        hostSetup = decodeHostSetup(event.data);
-      } else if (type === "unavailable" && typeof reason === "string") {
-        unavailable = reason;
-      } else if (
-        type === "fileChooser" &&
-        typeof id === "string" &&
-        typeof multiple === "boolean" &&
-        typeof accept === "string"
-      ) {
-        fileChooser = id;
-        events.onFileChooser?.({
-          multiple,
-          accept,
-          uploadUrl: previewStreamUploadUrl(target, id),
-          credentials: target.access.credentials,
-        });
-      } else if (
-        type === "selectMenu" &&
-        typeof id === "string" &&
-        isSelectMenuOptions(options) &&
-        typeof selectedIndex === "number" &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof width === "number" &&
-        typeof height === "number"
-      ) {
-        selectMenu = id;
-        events.onSelectMenu?.({ id, options, selectedIndex, x, y, width, height });
-      } else if (type === "selectMenuClosed" && typeof id === "string") {
-        if (selectMenu === id) withdrawSelectMenu();
-      } else if (type === "fileChooserClosed" && typeof id === "string") {
-        if (fileChooser !== id) return;
-        fileChooser = null;
-        events.onFileChooser?.(null);
-      } else if (
-        type === "pointer" &&
-        (phase === "move" || phase === "click") &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof sequence === "number"
-      ) {
-        events.onPointer?.({ phase, x, y, sequence });
-      } else if (type === "popup" && typeof tabId === "string") {
-        events.onPopup?.(tabId);
-      } else if (type === "clipboard" && typeof text === "string") {
-        events.onClipboard?.(text);
-      } else if (
-        type === "download" &&
-        typeof id === "string" &&
-        typeof fileName === "string" &&
-        typeof sizeBytes === "number"
-      ) {
-        events.onDownload?.({
-          fileName,
-          sizeBytes,
-          url: previewStreamDownloadUrl(target, id),
-        });
-      } else if (type === "viewport" && typeof width === "number" && typeof height === "number") {
-        failures = 0;
-        events.onViewport({ width, height });
-      } else if (
-        type === "probe" &&
-        typeof x === "number" &&
-        typeof y === "number" &&
-        typeof editable === "boolean"
-      ) {
-        events.onProbe?.({ x, y, editable });
-      } else if (
-        type === "control" &&
-        typeof canOperate === "boolean" &&
-        (controller === "agent" ||
-          controller === "you" ||
-          controller === "another-viewer" ||
-          controller === "unclaimed") &&
-        typeof generation === "number" &&
-        isPreviewStreamDialog(dialog)
-      ) {
-        const nextControl: PreviewStreamControl = {
-          canOperate,
-          controller,
-          generation,
-          dialog,
-        };
-        control = nextControl;
-        events.onControl?.(nextControl);
+      } else if (payload.type === "hostSetup") {
+        hostSetup = decodeHostSetup(payload);
+      } else if (payload.type === "unavailable" && typeof payload.message === "string") {
+        unavailable = payload.message;
+      } else {
+        dispatchMessage(payload);
       }
     });
-    ws.addEventListener("close", (event) => {
-      if (socket !== ws) return;
+    listenToCurrentSocket(ws, "close", (event) => {
       socket = null;
       control = null;
       pausedFrame = null;
@@ -459,28 +659,7 @@ export function createPreviewStreamClient(
       withdrawSelectMenu();
       if (opened) events.onConnectedChange(false);
       if (stopped) return;
-      if (event.code === 4404) {
-        stopped = true;
-        events.onGone?.();
-        return;
-      }
-      if (event.code === PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE) {
-        stopped = true;
-        events.onHostSetup?.(hostSetup ?? decodeHostSetup(event.reason));
-        return;
-      }
-      if (event.code === PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE) {
-        stopped = true;
-        events.onUnavailable?.(unavailable ?? event.reason);
-        return;
-      }
-      // Rejected upgrades surface as 1006 before open for both cookies and tickets.
-      if (event.code === 1008 || event.code === 4401 || (!opened && event.code === 1006)) {
-        stopped = true;
-        events.onUnauthorized();
-        return;
-      }
-      retryTimer = setTimeout(connect, Math.min(500 * 2 ** failures++, 10_000));
+      finishSocketClose(event, opened, hostSetup, unavailable);
     });
     ws.addEventListener("error", () => ws.close());
   };
@@ -490,8 +669,7 @@ export function createPreviewStreamClient(
   return {
     send: (input) => {
       if (socket?.readyState !== WebSocket.OPEN) return false;
-      if (!control?.canOperate) return false;
-      if (input.type !== "takeControl" && control.controller !== "you") return false;
+      if (!canSendPreviewStreamInput(control, input)) return false;
       socket.send(JSON.stringify(input));
       return true;
     },
@@ -516,6 +694,7 @@ export function createPreviewStreamClient(
       return true;
     },
     stop: () => {
+      if (!stopped) stopReporting?.();
       stopped = true;
       if (retryTimer !== null) clearTimeout(retryTimer);
       const ws = socket;
@@ -543,22 +722,23 @@ export function createPreviewFramePainter(
   let stopped = false;
   let decoding = false;
   let waiting: ArrayBuffer | null = null;
+  const paintBitmap = (bitmap: ImageBitmap) => {
+    if (stopped || !context) {
+      bitmap.close();
+      return;
+    }
+    if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+    }
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    onPainted?.();
+  };
   const draw = (jpeg: ArrayBuffer) => {
     decoding = true;
     void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
-      .then((bitmap) => {
-        if (stopped || !context) {
-          bitmap.close();
-          return;
-        }
-        if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-          canvas.width = bitmap.width;
-          canvas.height = bitmap.height;
-        }
-        context.drawImage(bitmap, 0, 0);
-        bitmap.close();
-        onPainted?.();
-      })
+      .then(paintBitmap)
       .catch(() => undefined)
       .finally(() => {
         decoding = false;
@@ -580,18 +760,11 @@ export function createPreviewFramePainter(
   };
 }
 
-const decodeHostSetup = (reason: string): PreviewStreamHostSetup => {
-  try {
-    const value = JSON.parse(reason) as Partial<PreviewStreamHostSetup>;
-    if (
-      (value.need === "sandbox" || value.need === "libraries") &&
-      typeof value.command === "string"
-    ) {
-      return { need: value.need, command: value.command };
-    }
-  } catch {}
-  return { need: "sandbox", command: "sudo npx t3 browser setup" };
-};
+const decodeHostSetup = (message: Record<string, unknown> | null): PreviewStreamHostSetup =>
+  Option.getOrElse(decodeHostSetupPayload(message), () => ({
+    need: "sandbox",
+    command: "sudo npx t3 browser setup",
+  }));
 
 export const previewStreamHostSetupMessage = (
   setup: PreviewStreamHostSetup,

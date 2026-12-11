@@ -42,6 +42,7 @@ import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import { pendingDraftWork } from "./pendingDraftWork";
 import { countPreparingComposerImages } from "./preparingComposerImages";
+import { replyContextMatchesThread } from "~/lastcode/openDocket/OpenDocketReply";
 import {
   asKnownContextRecord,
   isResponseContextRecord,
@@ -326,8 +327,7 @@ export function useComposerStash(input: {
       stashedReply &&
       !getComposerDraft(composerDraftTarget)?.replyTo &&
       typeof composerDraftTarget !== "string" &&
-      stashedReply.citation.threadId === composerDraftTarget.threadId &&
-      stashedReply.citation.environmentId === composerDraftTarget.environmentId
+      replyContextMatchesThread(stashedReply, composerDraftTarget)
     ) {
       setComposerDraftReplyTo(composerDraftTarget, stashedReply);
     }
@@ -352,7 +352,7 @@ export function useComposerStash(input: {
     if (promptChanged) {
       promptRef.current = nextPrompt;
       setComposerDraftPrompt(composerDraftTarget, nextPrompt);
-      setComposerCursor(collapseExpandedComposerCursor(nextPrompt, nextPrompt.length));
+      setComposerCursor(nextPrompt.length);
       setComposerTrigger(null);
     }
 
@@ -480,9 +480,7 @@ export function useComposerStash(input: {
         const restoredFilePrompt = getComposerDraft(composerDraftTarget)?.prompt;
         if (restoredFilePrompt !== undefined && restoredFilePrompt !== promptRef.current) {
           promptRef.current = restoredFilePrompt;
-          setComposerCursor(
-            collapseExpandedComposerCursor(restoredFilePrompt, restoredFilePrompt.length),
-          );
+          setComposerCursor(restoredFilePrompt.length);
           setComposerTrigger(null);
           promptChanged = true;
         }

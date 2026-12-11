@@ -53,6 +53,9 @@ const startAnnotation = (): ShadowRoot => {
 
 const pickAndAttach = async (element: Element) => {
   ipcSend.calls.length = 0;
+  using _rect = vi
+    .spyOn(element, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(40, 60, 200, 120));
   document.elementsFromPoint = () => [element];
   using listeners = vi.spyOn(HTMLButtonElement.prototype, "addEventListener");
   const shadowRoot = startAnnotation();
@@ -99,6 +102,37 @@ it("restores an edited element's inline !important style when the annotation is 
   expect(element.style.getPropertyPriority("opacity")).toBe("important");
   expect(element.style.getPropertyValue("color")).toBe("red");
   element.remove();
+});
+
+it("installs and removes the annotation cursor sheet in an accessible frame", () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const frameDocument = frame.contentDocument;
+  if (!frameDocument?.defaultView) throw new Error("annotation frame did not load");
+  const pageSheet = new frameDocument.defaultView.CSSStyleSheet();
+  Object.defineProperty(frameDocument, "adoptedStyleSheets", {
+    value: [pageSheet],
+    writable: true,
+  });
+
+  const cancel = () => {
+    for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener();
+  };
+  try {
+    startAnnotation();
+    expect(frameDocument.documentElement.getAttribute("data-t3code-annotation-tool")).toBe(
+      "select",
+    );
+    expect(frameDocument.adoptedStyleSheets).toHaveLength(2);
+    expect(frameDocument.adoptedStyleSheets[1]).toBeInstanceOf(
+      frameDocument.defaultView.CSSStyleSheet,
+    );
+    cancel();
+    expect(frameDocument.adoptedStyleSheets).toEqual([pageSheet]);
+    expect(frameDocument.documentElement.hasAttribute("data-t3code-annotation-tool")).toBe(false);
+  } finally {
+    cancel();
+    frame.remove();
+  }
 });
 
 it("starts on pages that require Trusted Types", () => {

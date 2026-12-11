@@ -1,7 +1,13 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeBlocksMarkUnread } from "@t3tools/client-runtime/state/models";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import {
+  archivePreviewSelection,
+  requiresThreadArchiveConfirmation,
+  resolveThreadArchiveFamily,
+  THREAD_ARCHIVE_UPDATE_REQUIRED_MESSAGE,
+} from "@t3tools/client-runtime/state/thread-archive";
 import { getThreadListV2OrderedSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   createPendingThreadOrder,
@@ -120,7 +126,70 @@ function liveThread(thread: Thread): Thread {
   );
 }
 
-const pendingActions = new Map<string, ListAction>();
+async function prepareArchive(thread: Thread, failureTitle: string) {
+  const { environmentId } = thread;
+  if (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadArchiveFamiliesV2 !== true
+  ) {
+    alert(failureTitle, m(THREAD_ARCHIVE_UPDATE_REQUIRED_MESSAGE));
+    return null;
+  }
+  const current = liveThread(thread);
+  const failedAttempt =
+    thread.archivePending?.status === "failed"
+      ? thread.archivePending
+      : current.archivePending?.status === "failed"
+        ? current.archivePending
+        : undefined;
+  const threadId = failedAttempt?.threadId ?? current.id;
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.loadArchiveFamily,
+    { environmentId, input: { threadId } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure") {
+    alert(failureTitle, failureText(result.cause, m(ACTION_FAILURES.archive)));
+    return null;
+  }
+  const family = result.value;
+  const owner = family.threads.find((candidate) => candidate.id === threadId);
+  if (owner === undefined) {
+    alert(failureTitle, m(ACTION_FAILURES.archive));
+    return null;
+  }
+  const decision = resolveThreadArchiveFamily(family, m);
+  if (decision.blocked) {
+    alert(failureTitle, decision.message);
+    return null;
+  }
+  const needsConfirmation = requiresThreadArchiveConfirmation(family);
+  if (
+    needsConfirmation &&
+    !(await confirm({
+      title: m(msg`Archive "${{ title: owner.title || m(msg("Untitled thread")) }}"?`),
+      message: decision.message,
+      confirmText: decision.confirmLabel,
+      destructive: true,
+    }))
+  ) {
+    return null;
+  }
+  const selection = archivePreviewSelection(family);
+  return {
+    input: {
+      threadId,
+      childDisposition: needsConfirmation ? decision.disposition : ("archive_if_idle" as const),
+      expectedChildThreadIds: family.childThreadIds,
+      ...(failedAttempt === undefined ? {} : { expectedArchiveCommandId: failedAttempt.commandId }),
+      ...selection,
+    },
+    participantIds: selection.expectedArchiveThreadIds ?? [threadId, ...family.childThreadIds],
+  };
+}
+
+const pendingActions = new Map<string, { readonly action: ListAction }>();
 
 async function executeAction(
   action: ListAction,
@@ -135,10 +204,11 @@ async function executeAction(
   if (!checkPermission(thread, title, action === "settle" || action === "unsettle")) return false;
   const key = threadKey(thread);
   // Drop only a repeat of the latest pending action; Settle → Un-settle → Settle must all send.
-  if (pendingActions.get(key) === action) return false;
-  pendingActions.set(key, action);
+  if (pendingActions.get(key)?.action === action) return false;
+  const pending = { action };
+  pendingActions.set(key, pending);
   impactHaptic();
-  const succeeded = await (async () => {
+  return (async () => {
     if ((action === "settle" || action === "unsettle") && !configLoaded(thread)) {
       alert(
         title,
@@ -150,10 +220,8 @@ async function executeAction(
       );
       return false;
     }
-    if (action === "archive" && !threadRuntimeCanArchive(thread.runtime)) {
-      alert(title, m(msg("This thread is working. Interrupt it first, then try again.")));
-      return false;
-    }
+    const archive = action === "archive" ? await prepareArchive(thread, title) : null;
+    if (action === "archive" && archive === null) return false;
     if (action === "unsettle") ThreadUndo.invalidate("settle", key);
     options.onStarted?.();
     const target = { environmentId: thread.environmentId, input: { threadId: thread.id } };
@@ -170,28 +238,35 @@ async function executeAction(
                 : { restoreUnsettledAt: options.restoreUnsettledAt }),
             },
           })
-        : await runAtomCommand(
-            appAtomRegistry,
-            action === "settle"
-              ? threadEnvironment.settle
-              : action === "archive"
-                ? threadEnvironment.archive
-                : threadEnvironment.delete,
-            target,
-            { reportFailure: false },
-          );
+        : archive !== null
+          ? await runAtomCommand(
+              appAtomRegistry,
+              threadEnvironment.archive,
+              { environmentId: thread.environmentId, input: archive.input },
+              { reportFailure: false },
+            )
+          : await runAtomCommand(
+              appAtomRegistry,
+              action === "settle" ? threadEnvironment.settle : threadEnvironment.delete,
+              target,
+              { reportFailure: false },
+            );
     if (result._tag === "Failure") {
       alert(title, failureText(result.cause, m(ACTION_FAILURES[action])));
       return false;
     }
     options.onSucceeded?.(result.value);
     if (action === "archive" || action === "delete") {
-      for (const kind of ["settle", "snooze", "pin"]) ThreadUndo.invalidate(kind, key);
+      for (const id of archive?.participantIds ?? [thread.id]) {
+        for (const kind of ["settle", "snooze", "pin"]) {
+          ThreadUndo.invalidate(kind, threadKey({ environmentId: thread.environmentId, id }));
+        }
+      }
     }
     return true;
-  })();
-  if (pendingActions.get(key) === action) pendingActions.delete(key);
-  return succeeded;
+  })().finally(() => {
+    if (pendingActions.get(key) === pending) pendingActions.delete(key);
+  });
 }
 
 async function runUndoPlan(
@@ -343,7 +418,7 @@ function offerBulkUndo(
 }
 
 export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+  return executeAction("archive", thread);
 }
 
 export async function confirmDeleteThread(thread: Thread) {
@@ -1440,7 +1515,7 @@ export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Pr
       continue;
     }
     if (thread.latestRun?.completedAt == null) continue;
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    if (threadRuntimeBlocksMarkUnread(thread.runtime)) {
       failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
       continue;
     }
@@ -1493,7 +1568,7 @@ export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promi
       failures.push(m(msg("This connection cannot change threads.")));
       continue;
     }
-    if (!threadRuntimeCanArchive(thread.runtime)) {
+    if (threadRuntimeBlocksMarkUnread(thread.runtime)) {
       failures.push(m(msg("This thread is working. Interrupt it first, then try again.")));
       continue;
     }

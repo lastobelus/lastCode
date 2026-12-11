@@ -1,3 +1,5 @@
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
 
@@ -869,7 +871,11 @@ describe("VcsStatusBroadcaster", () => {
           driver: vcsDriver,
         });
       const layerWorkflow = GitWorkflowService.layer.pipe(
-        Layer.provide(driverLayerGated),
+        Layer.provide([
+          driverLayerGated,
+          WorkspaceAcquisitionTestkit.layer,
+          SuspensionRegistryTestkit.layer,
+        ]),
         Layer.provide(
           Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({ resolve, detect: resolve }),
         ),
@@ -1310,7 +1316,7 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(
         updates,
         // The first refresh adds the totals this palette-style subscription skipped.
-        ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
+        ["localUpdated", "remoteUpdated", "localUpdated", "remoteUpdated"],
       );
 
       state.localStatusCalls = 0;

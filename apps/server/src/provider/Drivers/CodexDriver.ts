@@ -44,7 +44,10 @@ import {
   watchDirectoryEntry,
   watchDirectoryReplacements,
 } from "../../watchDirectoryReplacements.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  bindUsageLimitsReporter,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
 import type { ProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -275,7 +278,7 @@ export const CodexDriver: ProviderDriver<
         config: homeConfig,
       },
       {
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        onUsageLimits: Effect.suspend(() => bindUsageLimitsReporter(snapshot)),
         models: Effect.suspend(() => snapshot.getSnapshot).pipe(
           Effect.map((value) => value.models),
         ),
@@ -298,7 +301,7 @@ export const CodexDriver: ProviderDriver<
     const checkProvider = modelCatalog.refreshInBackground.pipe(
       Effect.andThen(
         Effect.zipWith(
-          checkCodexProviderStatus(effectiveConfig, undefined, processEnv).pipe(
+          checkCodexProviderStatus(effectiveConfig, undefined, processEnv, undefined, true).pipe(
             Effect.provideService(Scope.Scope, providerScope),
           ),
           currentCatalog,
@@ -439,7 +442,10 @@ export const CodexDriver: ProviderDriver<
             ResetCreditCoordinator.refreshAfterRedemption({
               outcome,
               getSnapshot: snapshot.getSnapshot,
-              refresh: snapshot.refresh,
+              refresh: (snapshot.refreshUsage?.() ?? Effect.void).pipe(
+                Effect.ignore,
+                Effect.andThen(snapshot.getSnapshot),
+              ),
             }).pipe(
               Effect.filterOrFail(
                 (confirmed) => confirmed,

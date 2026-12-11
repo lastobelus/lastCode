@@ -1,3 +1,5 @@
+import { openAskPanelHandlesEscape } from "~/lastcode/openDocket/OpenDocketStrip.logic";
+import { composerFormattingDelimiterForShortcut } from "../../lastcodeComposerSourceShortcuts";
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { useEffect, useEffectEvent } from "react";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
@@ -42,6 +44,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 ]);
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
+const promptSnippetsOpen = () => document.querySelector("[data-prompt-snippets]") !== null;
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -144,7 +147,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen()) return;
+    if (!input.enabled || isCommandPaletteOpen() || promptSnippetsOpen()) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     const terminalFocusOwner = getTerminalFocusOwner();
     if (event.defaultPrevented && terminalFocusOwner === null) return;
@@ -169,6 +172,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       }
     }
 
+    if (
+      composerFormattingDelimiterForShortcut(event) &&
+      event.target instanceof HTMLElement &&
+      event.target.closest('[data-composer-rich-text="true"]')
+    )
+      return;
+
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
         inSideChatPane
@@ -190,7 +200,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     if (
       command === "thread.stop" &&
       event.key === "Escape" &&
-      document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+      (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+        openAskPanelHandlesEscape(document, event.target))
     )
       return;
     const run =
@@ -217,6 +228,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen() ||
+      promptSnippetsOpen() ||
       (sideChatOwnerFor(event.target) !== null || isOwnBarePage(pane, event.target)) !== embedded
     )
       return;
@@ -228,7 +240,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     input.closeThreadFind();
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
-    if (event.defaultPrevented || isCommandPaletteOpen()) return;
+    if (event.defaultPrevented || isCommandPaletteOpen() || promptSnippetsOpen()) return;
     if (
       !isOwnBarePage(pane, event.target) &&
       (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target))
@@ -250,7 +262,8 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       !(
         event.key === "Escape" &&
         (input.threadFindActive ||
-          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null)
+          pane.ownerDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null ||
+          openAskPanelHandlesEscape(pane.ownerDocument, event.target))
       );
     if (command && (SIDE_CHAT_OWN_COMMANDS.has(command) || stopsOwnThread))
       run = input.commands[command];

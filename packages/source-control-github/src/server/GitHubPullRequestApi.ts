@@ -2179,24 +2179,29 @@ export const make = Effect.gen(function* () {
           Math.min(input.limit + 1, PULL_REQUEST_SEARCH_MAX_ROWS) + seenAt.size,
           (after, rows) =>
             (stacks
-              ? client.PullRequestSearchWithStacks({ q: query, first: pageRows(rows), after, stats: false })
+              ? client.PullRequestSearchWithStacks({
+                  q: query,
+                  first: pageRows(rows),
+                  after,
+                  stats: false,
+                })
               : client.PullRequestSearch({ q: query, first: pageRows(rows), after, stats: false })
             ).pipe(
-                graphql({ ...input, operation: "searchPullRequests" }),
-                Effect.map(({ search }) => {
-                  const page = toPullRequestRows(search);
-                  // A short page that says it has more is where this read stops, not a gap to read past.
-                  const short = page.endCursor !== null && page.rawCount < pageRows(rows);
-                  if (short) endedShort = true;
-                  return {
-                    items: page.rows.flatMap(({ item, repository }) =>
-                      repository === null ? [] : [{ ...item, repository }],
-                    ),
-                    rawCount: page.rawCount,
-                    endCursor: short ? null : page.endCursor,
-                  };
-                }),
-              ),
+              graphql({ ...input, operation: "searchPullRequests" }),
+              Effect.map(({ search }) => {
+                const page = toPullRequestRows(search);
+                // A short page that says it has more is where this read stops, not a gap to read past.
+                const short = page.endCursor !== null && page.rawCount < pageRows(rows);
+                if (short) endedShort = true;
+                return {
+                  items: page.rows.flatMap(({ item, repository }) =>
+                    repository === null ? [] : [{ ...item, repository }],
+                  ),
+                  rawCount: page.rawCount,
+                  endCursor: short ? null : page.endCursor,
+                };
+              }),
+            ),
         ).pipe(
           Effect.map(({ items: rawItems, rawCount, truncated }) => {
             const items = rawItems.filter(
@@ -2207,7 +2212,9 @@ export const make = Effect.gen(function* () {
             return {
               items: items.slice(0, input.limit),
               truncated:
-                truncated || endedShort || rawCount - (rawItems.length - items.length) > input.limit,
+                truncated ||
+                endedShort ||
+                rawCount - (rawItems.length - items.length) > input.limit,
             };
           }),
         );

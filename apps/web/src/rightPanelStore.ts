@@ -8,8 +8,14 @@ import { msg } from "gt-react";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
+import { recordBrowserTabSelection } from "./browser/lastcodePreviewTabSelection";
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
+import {
+  connectedThreadSurface,
+  decodeConnectedThreadSurface,
+  type ConnectedThreadSurface,
+} from "./lastcode/connectedThreadSurface";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -33,8 +39,10 @@ const RIGHT_PANEL_KINDS = [
   "subagents",
   "issue",
   "thread",
+  "connected-thread",
   "linked-thread",
   "workflow-run",
+  "handoffs",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -115,6 +123,7 @@ export type RightPanelSurface =
    * the thread's own lineage, so the surface only names it.
    */
   | ThreadSurface
+  | ConnectedThreadSurface
   /** A linked environment's thread, read through `viaEnvironmentId`; it has no thread here. */
   | LinkedThreadSurface
   /** A run opened on the Workflows page, titled as the run is for its tab. */
@@ -124,7 +133,8 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  | { id: "handoffs"; kind: "handoffs" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -145,7 +155,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -171,6 +181,7 @@ export interface ThreadRightPanelState {
   isOpen: boolean;
   activeSurfaceId: string | null;
   surfaces: RightPanelSurface[];
+  lastcodeSelectedBrowserTabIds?: readonly string[];
   dismissedDeviceSurfaceIds?: string[];
   maximized?: true;
   proactiveDiffTurnId?: RunId;
@@ -212,17 +223,25 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "connected-thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openConnectedThread: (ref: ScopedThreadRef, target: ScopedThreadRef) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
-  openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
+  openBrowser: (ref: ScopedThreadRef, tabId: string | null, automatic?: boolean) => void;
   openFile: (
     ref: ScopedThreadRef,
     relativePath: string,
@@ -312,7 +331,14 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "workflow-run"
+      | "file"
+      | "terminal"
+      | "pull-request"
+      | "issue"
+      | "thread"
+      | "connected-thread"
+      | "linked-thread"
+      | "workflow-run"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -349,6 +375,7 @@ const singletonSurface = (
     | "pull-request"
     | "issue"
     | "thread"
+    | "connected-thread"
     | "linked-thread"
     | "workflow-run"
   >,
@@ -362,6 +389,8 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "subagents":
       return { id: "subagents", kind };
+    case "handoffs":
+      return { id: "handoffs", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -773,6 +802,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (surface.kind === "connected-thread") {
+                      const decoded = decodeConnectedThreadSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -1134,6 +1167,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
                 upsertSurface(current, threadSurface(threadId)),
               ),
         ),
+      openConnectedThread: (ref, target) =>
+        set((state) =>
+          rightPanelHostRef(ref).environmentId === target.environmentId
+            ? state
+            : userAction(state, scopedThreadKey(ref), (current) =>
+                upsertSurface(current, connectedThreadSurface(target)),
+              ),
+        ),
       openLinkedThread: (ref, target) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
@@ -1183,14 +1224,15 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             ),
           })),
         ),
-      openBrowser: (ref, tabId) =>
+      openBrowser: (ref, tabId, automatic = false) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => {
+          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {
             const surface = browserSurface(tabId);
             const withoutPlaceholder = tabId
               ? current.surfaces.filter((entry) => entry.id !== "browser:new")
               : current.surfaces;
-            return upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
+            const next = upsertSurface({ ...current, surfaces: withoutPlaceholder }, surface);
+            return automatic ? next : recordBrowserTabSelection(next, surface.id);
           }),
         ),
       openPullRequest: (ref, target) =>
@@ -1426,7 +1468,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       activateSurface: (ref, surfaceId) =>
         set((state) =>
-          userAction(state, scopedThreadKey(ref), (current) => activated(current, surfaceId)),
+          userAction(state, scopedThreadKey(ref), (current) =>
+            recordBrowserTabSelection(activated(current, surfaceId), surfaceId),
+          ),
         ),
       revealSurface: (ref, surfaceId) =>
         set((state) =>
@@ -1574,14 +1618,13 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             (activeStillExists
               ? current.activeSurfaceId
               : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null));
-          if (
+          const nextPanel =
             surfacesUnchanged &&
             isOpen === current.isOpen &&
             activeSurfaceId === current.activeSurfaceId
-          ) {
-            return current;
-          }
-          return { ...current, isOpen, surfaces, activeSurfaceId };
+              ? current
+              : { ...current, isOpen, surfaces, activeSurfaceId };
+          return recordBrowserTabSelection(nextPanel, focusedSurface?.id);
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },

@@ -20,6 +20,10 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as WorkspaceAcquisitionTestkit from "./workspace/WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "./workspace/WorktreeSuspensionRegistry.testkit.ts";
+import * as NodePath from "@effect/platform-node/NodePath";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
@@ -34,6 +38,7 @@ import * as ServiceLauncherClient from "./cloud/serviceLauncherClient.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EffectWorker from "./orchestration-v2/EffectWorker.ts";
+import * as EventSink from "./orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "./orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -41,7 +46,10 @@ import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeReco
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ThreadLaunch from "./orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as ThreadRecovery from "./orchestration-v2/ThreadRecoveryService.ts";
+import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import * as AutoPullStatus from "./project/AutoPullStatus.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { ServerActivation } from "./serverActivation.ts";
@@ -74,6 +82,9 @@ it.effect.each([
     const dependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Path.layer,
+      SqlitePersistence.layerMemory,
+      Layer.mock(EventSink.EventSinkV2)({}),
+      Layer.mock(ThreadRecovery.ThreadRecoveryService)({ reconcile: Effect.void }),
       Layer.mock(ServerConfig.ServerConfig)({
         ...(yield* ServerConfig.deriveServerPaths("/bootstrap-project", undefined).pipe(
           Effect.provide(Path.layer),
@@ -272,14 +283,15 @@ it.effect("queues commands until startup signals readiness", () =>
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
+    const dirty = new Set(["/dirty"]);
     const workingTreeReads: string[] = [];
     const facts = (cwd: string) => ({
       isRepo: true,
-      branch: cwd === "/feature" ? "feature" : "main",
       isDefaultBranch: cwd !== "/feature",
+      branch: cwd === "/feature" ? "lastcode/telemetry-copy" : "main",
       hasUpstream: true,
-      aheadCount: cwd === "/ahead" ? 1 : 0,
-      behindCount: cwd === "/current" ? 0 : 1,
+      aheadCount: cwd === "/ahead" ? 3 : 0,
+      behindCount: ["/current", "/offline", "/slow"].includes(cwd) ? 0 : 1,
     });
     const git = Layer.mock(GitVcsDriver.GitVcsDriver)({
       statusDetailsRemote: (cwd: string) =>
@@ -295,15 +307,32 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
           return {
             ...facts(cwd),
             ...(cwd === "/switched" ? { branch: "feature", isDefaultBranch: false } : {}),
-            hasWorkingTreeChanges: cwd === "/dirty",
+            hasWorkingTreeChanges: dirty.has(cwd),
           } as never;
         }),
-      pullCurrentBranch: (cwd) =>
-        Effect.sync(() => {
-          pulled.push(cwd);
-          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
-        }),
+      statusFetchState: (cwd: string) =>
+        Effect.succeed(
+          cwd === "/offline"
+            ? ("failed" as const)
+            : cwd === "/slow"
+              ? ("pending" as const)
+              : ("fetched" as const),
+        ),
+      pullCurrentBranch: (cwd: string) =>
+        cwd === "/broken"
+          ? Effect.fail({
+              message: "fatal: Not possible to fast-forward, aborting.\nmore",
+            } as never)
+          : Effect.sync(() => {
+              pulled.push(cwd);
+              return {
+                status: "pulled" as const,
+                refName: "main",
+                upstreamRef: "origin/main",
+              };
+            }),
     });
+    const statusStore = AutoPullStatus.make();
     const workflow = GitWorkflowService.layer.pipe(
       Layer.provide([
         git,
@@ -313,6 +342,9 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             Effect.succeed({ repository: { rootPath: cwd } } as VcsDriverRegistry.VcsDriverHandle),
         }),
         FileSystem.layerNoop({ realPath: Effect.succeed }),
+        NodePath.layer,
+        WorkspaceAcquisitionTestkit.layer,
+        SuspensionRegistryTestkit.layer,
       ]),
     );
     const project = (workspaceRoot: string) =>
@@ -326,8 +358,17 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         ]),
       ),
     });
+    const run = (...args: Parameters<typeof ServerRuntimeStartup.autoPullProjects>) =>
+      ServerRuntimeStartup.autoPullProjects(...args).pipe(
+        Effect.provide([git, workflow]),
+        Effect.provideService(AutoPullStatus.AutoPullStatus, statusStore),
+      );
+    const outcome = (root: string) =>
+      statusStore
+        .get(root)
+        .pipe(Effect.map((status) => status && { result: status.result, reason: status.reason }));
 
-    yield* ServerRuntimeStartup.autoPullProjects(
+    yield* run(
       [
         project("/clean"),
         project("/current"),
@@ -335,6 +376,9 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         project("/ahead"),
         project("/feature"),
         project("/switched"),
+        project("/broken"),
+        project("/offline"),
+        project("/slow"),
         project("/disabled"),
       ],
       overrides({
@@ -344,18 +388,68 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/ahead": true,
         "/feature": true,
         "/switched": true,
+        "/broken": true,
+        "/offline": true,
+        "/slow": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provide([git, workflow]));
+    );
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    assert.deepStrictEqual(workingTreeReads.toSorted(), [
+      "/broken",
+      "/clean",
+      "/dirty",
+      "/switched",
+    ]);
+    assert.deepStrictEqual(yield* outcome("/clean"), { result: "pulled", reason: null });
+    assert.deepStrictEqual(yield* outcome("/current"), { result: "up-to-date", reason: null });
+    assert.deepStrictEqual(yield* outcome("/dirty"), {
+      result: "skipped",
+      reason: "uncommitted changes",
+    });
+    assert.deepStrictEqual(yield* outcome("/switched"), {
+      result: "skipped",
+      reason: "checkout changed during automatic pull",
+    });
+    assert.deepStrictEqual(yield* outcome("/ahead"), {
+      result: "skipped",
+      reason: "3 local commits",
+    });
+    assert.deepStrictEqual(yield* outcome("/feature"), {
+      result: "skipped",
+      reason: "on branch lastcode/telemetry-copy, not the default branch",
+    });
+    assert.deepStrictEqual(yield* outcome("/broken"), {
+      result: "failed",
+      reason: "fatal: Not possible to fast-forward, aborting.",
+    });
+    assert.deepStrictEqual(yield* outcome("/offline"), {
+      result: "failed",
+      reason: AutoPullStatus.AUTO_PULL_FETCH_FAILED,
+    });
+    assert.deepStrictEqual(yield* outcome("/slow"), {
+      result: "skipped",
+      reason: "remote fetch still running",
+    });
+    assert.isNull(yield* statusStore.get("/disabled"));
+
+    // A later skip keeps the time the checkout was last current.
+    const firstPull = (yield* statusStore.get("/clean"))?.lastSuccessAt;
+    yield* TestClock.adjust("1 hour");
+    dirty.add("/clean");
+    yield* run([project("/clean")], overrides({ "/clean": true }));
+    const skipped = yield* statusStore.get("/clean");
+    assert.equal(skipped?.result, "skipped");
+    assert.equal(skipped?.lastSuccessAt, firstPull);
+    assert.notEqual(skipped?.lastAttemptAt, firstPull);
+    dirty.delete("/clean");
 
     pulled.length = 0;
-    yield* ServerRuntimeStartup.autoPullProjects(
-      [project("/inherited"), project("/opted-out"), project("/dirty")],
-      { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provide([git, workflow]));
+    yield* run([project("/inherited"), project("/opted-out"), project("/dirty")], {
+      ...overrides({ "/opted-out": false }),
+      defaultAutoPull: true,
+    });
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
 );

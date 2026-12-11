@@ -77,6 +77,25 @@ it("merges successful environments, and reports a failure only when none answere
     rows: [],
   });
   expect(threadSearchMatchKey(state.matches[0]!)).toBe('["env-a","thread-a"]');
+  const scoped = registry.get(
+    searchAtom(
+      makeThreadSearchKey([envA, envB], "needle", {
+        messageThreadIds: {
+          [envA]: [ThreadId.make("thread-a")],
+          [envB]: [ThreadId.make("thread-b")],
+        },
+      }),
+    ),
+  );
+  expect(scoped).toMatchObject({ matches: state.matches, failed: false, partialFailure: true });
+  const emptyScope = registry.get(
+    searchAtom(
+      makeThreadSearchKey([envA, envB], "needle", {
+        messageThreadIds: { [envB]: [ThreadId.make("thread-b")] },
+      }),
+    ),
+  );
+  expect(emptyScope).toMatchObject({ matches: [], failed: true });
   // With no environment answering, an empty result must not read as "no matches".
   expect(registry.get(searchAtom(makeThreadSearchKey([envB], "needle")))).toEqual({
     matches: [],
@@ -134,6 +153,42 @@ it("asks environments that omit older settled threads for their rows, with the c
   registry.get(search.results(makeThreadSearchKey([envB], "needle", scope)));
   expect(inputs).toEqual([[envB, { query: "needle", projectIds: [projectB] }]]);
 
+  registry.dispose();
+});
+
+it("runs mention metadata searches without an older-settled cutoff and reports failed sources", () => {
+  const inputs: Array<readonly [EnvironmentId, OrchestrationV2SearchThreadsInput]> = [];
+  const search = createThreadSearchResultsAtomFamily<Error>({
+    getSearchAtom: (environmentId, input) => {
+      inputs.push([environmentId, input]);
+      return environmentId === envA
+        ? Atom.make(AsyncResult.success({ matches: [], mentionsTruncated: true }))
+        : Atom.make(
+            AsyncResult.failure<OrchestrationSearchThreadsResult, Error>(
+              Cause.fail(new Error("offline")),
+            ),
+          );
+    },
+    olderSettledBefore: () => Atom.make<string | null>(null),
+    labelPrefix: "test:thread-search-mention",
+  });
+  const registry = AtomRegistry.make();
+  const state = registry.get(
+    search.results(
+      makeThreadSearchKey([envA, envB], "", {
+        mode: "thread-mention",
+        threadIds: [ThreadId.make("saved-thread")],
+      }),
+    ),
+  );
+
+  expect(inputs).toEqual([
+    [envA, { query: "", mode: "thread-mention", threadIds: ["saved-thread"] }],
+    [envB, { query: "", mode: "thread-mention", threadIds: ["saved-thread"] }],
+  ]);
+  expect(state.mentionFailures).toEqual([envB]);
+  expect(state.mentionResolvedEnvironments).toEqual([envA]);
+  expect(state.mentionsTruncated).toBe(true);
   registry.dispose();
 });
 

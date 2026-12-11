@@ -12,6 +12,7 @@ import { readPreviewStreamAccess } from "~/state/previewStream";
 import { readPreparedConnection } from "~/state/session";
 import { previewStateAtom, type ThreadPreviewState } from "~/previewStateStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { previewStreamAppearance } from "./previewStreamAppearance";
 
 interface WebKitVideo {
   webkitSetPresentationMode?: (mode: string) => void;
@@ -114,6 +115,7 @@ export async function openServerPictureInPicture(input: {
         maxWidth: 1280,
         maxHeight: 1280,
         interactive: false,
+        appearance: previewStreamAppearance,
       },
       {
         onFrame: (jpeg) => {

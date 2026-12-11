@@ -800,7 +800,7 @@ describe("Pi skill references", () => {
 
 describe("Pi T3 MCP instructions", () => {
   it("adds background browser guidance through the attached bridge's system prompt", async () => {
-    const bridge = await loadMcpBridge();
+    const bridge = await loadMcpBridge({ browserToolsAvailable: true });
     const hook = bridge.handlers.get("before_agent_start");
     assert.isDefined(hook);
     const result = await hook!(

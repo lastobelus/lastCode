@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import type { Nodes } from "mdast";
+import type { Image, Link, Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified, type Processor } from "unified";
@@ -46,13 +46,13 @@ const fencedCode = (char: "`" | "~", name: string) => {
 // setext underline, or deeper blockquote.
 const SPAN_BREAK_LINE =
   /[ \t>]*(?:\r?$|#{1,6}(?:[ \t]|\r?$)|(?:[-*+]|\d{1,9}[.)])[ \t]|`{3,}[^`\r\n]*\r?$|~{3,})/my;
-const LINE_PREFIX = /([ \t]*)(>|(?:[-*+]|\d{1,9}[.)])[ \t]+)?/y;
+const LINE_PREFIX = /([ \t]*)(>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+)?/y;
 const THEMATIC_BREAK = /^(?:(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,})\r?$/;
 const SETEXT_UNDERLINE = /^(?:-+|=+)[ \t]*\r?$/;
 // Earlier alternatives claim text so later ones cannot match inside it: an escaped character opens
 // nothing, code is literal, and a link to anywhere else keeps a thread URL in its label or href.
 const ESCAPED_CHARACTER = String.raw`\\[!-/:-@[-\`{-~]`;
-const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|[[\]\n<\`]`, "g");
+const LABEL_MARKER = new RegExp(String.raw`${ESCAPED_CHARACTER}|(\[|\]\(?)|[\n<\`]`, "g");
 // A labeled link's destination may be angle-bracketed, as CommonMark allows: [label](<href>).
 const DESTINATION_PADDING = String.raw`[ \t]*(?:(?:\r\n?|\n)[ \t]*)?`;
 const DESTINATION_END = String.raw`${DESTINATION_PADDING}\)`;
@@ -87,55 +87,81 @@ const THREAD_LINK_OUTSIDE_CODE = new RegExp(
   "gm",
 );
 
+function breaksSpanAsRuleOrUnderline(
+  content: string,
+  containerIndent: number,
+  depth: number,
+  paragraphDepth: number | undefined,
+): boolean {
+  const text = content.trimStart();
+  const indent = content.slice(0, content.length - text.length).replace(/\t/g, "    ").length;
+  const lazy = indent < containerIndent || depth < (paragraphDepth ?? 0);
+  const effectiveIndent = lazy ? indent : indent - containerIndent;
+  // A lazy continuation cannot start a setext underline.
+  const allowsSetext = paragraphDepth !== undefined && !lazy;
+  return (
+    effectiveIndent <= 3 &&
+    (THEMATIC_BREAK.test(text) || (allowsSetext && SETEXT_UNDERLINE.test(text)))
+  );
+}
+
+type CodeSpanLine = { start: number; depth: number; breaksSpan: boolean };
+
+function isOutdentedListLine(line: string, indent: number, listIndent: number): boolean {
+  return indent < listIndent && line.trim().length > 0;
+}
+
+function canStartContainerMarker(indent: number, containerIndent: number): boolean {
+  const continuedIndent = indent >= containerIndent ? containerIndent : 0;
+  return indent - continuedIndent <= 3;
+}
+
+function readCodeSpanLinePrefix(line: string, listIndents: number[], paragraphOpen: boolean) {
+  let offset = 0;
+  let depth = 0;
+  let hasList = false;
+  let listOffset = 0;
+  while (offset < line.length) {
+    LINE_PREFIX.lastIndex = offset;
+    // The sticky pattern can match an empty prefix at any valid offset.
+    const prefix = LINE_PREFIX.exec(line)!;
+    const indent = prefix[1]!.replace(/\t/g, "    ").length;
+    let containerIndent = listIndents[depth] ?? 0;
+    const canEndList = listOffset === 0 && !paragraphOpen;
+    if (canEndList && isOutdentedListLine(line, indent, containerIndent)) {
+      listIndents.length = depth;
+      containerIndent = 0;
+    }
+    const marker = prefix[2];
+    if (marker === undefined || !canStartContainerMarker(indent, containerIndent)) break;
+    offset = LINE_PREFIX.lastIndex;
+    if (marker[0] !== ">") {
+      listOffset += indent + marker.replace(/\t/g, "    ").length;
+      listIndents[depth] = listOffset;
+      hasList = true;
+      continue;
+    }
+    depth++;
+    listOffset = 0;
+  }
+  return { content: line.slice(offset), depth, hasList };
+}
+
 function codeSpanLines(markdown: string) {
-  const lines: Array<{ start: number; depth: number; breaksSpan: boolean }> = [];
+  const lines: CodeSpanLine[] = [];
   const listIndents: number[] = [];
   let paragraphDepth: number | undefined;
   let start = 0;
   for (const rawLine of markdown.split(/(?<=\n)|(?<=\r)(?!\n)/u)) {
     const line = rawLine.replace(/[\r\n]+$/u, "");
-    let offset = 0;
-    let depth = 0;
-    let hasList = false;
-    let listOffset = 0;
-    while (offset < line.length) {
-      LINE_PREFIX.lastIndex = offset;
-      const prefix = LINE_PREFIX.exec(line);
-      if (prefix === null) break;
-      const indent = prefix[1]!.replace(/\t/g, "    ").length;
-      if (
-        listOffset === 0 &&
-        paragraphDepth === undefined &&
-        indent < (listIndents[depth] ?? 0) &&
-        line.trim()
-      ) {
-        listIndents.length = depth;
-      }
-      const containerIndent = listIndents[depth] ?? 0;
-      const continuedIndent = indent >= containerIndent ? containerIndent : 0;
-      if (prefix[2] === undefined || indent - continuedIndent > 3) break;
-      offset = LINE_PREFIX.lastIndex;
-      if (prefix[2] === ">") {
-        depth++;
-        listOffset = 0;
-        if (line[offset] === " " || line[offset] === "\t") offset++;
-      } else {
-        listOffset += indent + prefix[2]!.replace(/\t/g, "    ").length;
-        listIndents[depth] = listOffset;
-        hasList = true;
-      }
-    }
-    const content = line.slice(offset);
-    const text = content.trimStart();
-    const indent = content.slice(0, content.length - text.length).replace(/\t/g, "    ").length;
-    const containerIndent = hasList ? 0 : (listIndents[depth] ?? 0);
-    const lazy = indent < containerIndent || depth < (paragraphDepth ?? 0);
-    // Rules and setext underlines end a paragraph unless indented as code; a lazy line is never an underline.
+    const { content, depth, hasList } = readCodeSpanLinePrefix(
+      line,
+      listIndents,
+      paragraphDepth !== undefined,
+    );
     const breaksSpan =
       !hasList &&
-      (lazy ? indent : indent - containerIndent) <= 3 &&
-      (THEMATIC_BREAK.test(text) ||
-        (paragraphDepth !== undefined && !lazy && SETEXT_UNDERLINE.test(text)));
+      breaksSpanAsRuleOrUnderline(content, listIndents[depth] ?? 0, depth, paragraphDepth);
     const endsParagraph =
       breaksSpan ||
       /^(?:[ \t\r]*$|[ \t]*#{1,6}(?:[ \t]|$)|[ \t]*`{3,}[^`]*$|[ \t]*~{3,})/.test(content);
@@ -147,28 +173,67 @@ function codeSpanLines(markdown: string) {
   return lines;
 }
 
-function findCodeSpanEnd(
-  markdown: string,
+function breaksCodeSpanAtLine(markdown: string, line: CodeSpanLine, openDepth: number): boolean {
+  SPAN_BREAK_LINE.lastIndex = line.start;
+  return SPAN_BREAK_LINE.test(markdown) || line.breaksSpan || line.depth > openDepth;
+}
+
+function endOfBacktickRun(text: string, start: number): number {
+  let end = start + 1;
+  while (text[end] === "`") end++;
+  return end;
+}
+
+function findCodeSpanOpenerLine(
+  lines: readonly CodeSpanLine[],
+  fromLineIndex: number,
+  openIndex: number,
+) {
+  let index = fromLineIndex;
+  let nextLine = lines[index + 1];
+  while (nextLine && nextLine.start <= openIndex) {
+    index++;
+    nextLine = lines[index + 1];
+  }
+  return index;
+}
+
+function createCodeSpanFinder(text: string) {
+  let lines: CodeSpanLine[] | undefined;
+  let openerLineIndex = 0;
+  return (openIndex: number, tickCount: number, scanText = text): number => {
+    lines ??= codeSpanLines(text);
+    openerLineIndex = findCodeSpanOpenerLine(lines, openerLineIndex, openIndex);
+    // An unmatched span can look ahead beyond the next opener.
+    let lineIndex = openerLineIndex;
+    const openDepth = lines[lineIndex]!.depth;
+    let offset = openIndex + tickCount;
+    while (offset < scanText.length) {
+      if (scanText[offset] === "`") {
+        const runEnd = endOfBacktickRun(scanText, offset);
+        if (runEnd - offset === tickCount) return runEnd;
+        offset = runEnd;
+        continue;
+      }
+
+      offset++;
+      const nextLine = lines[lineIndex + 1];
+      if (nextLine?.start !== offset) continue;
+      lineIndex++;
+      if (breaksCodeSpanAtLine(scanText, nextLine, openDepth)) return -1;
+    }
+    return -1;
+  };
+}
+
+function advancePastCodeSpan(
+  pattern: RegExp,
+  findSpanEnd: ReturnType<typeof createCodeSpanFinder>,
   openIndex: number,
   tickCount: number,
-  lines: ReturnType<typeof codeSpanLines>,
-  lineIndex: number,
-): number {
-  const openDepth = lines[lineIndex]!.depth;
-  for (let i = openIndex + tickCount; i < markdown.length; i++) {
-    if (markdown[i] === "`") {
-      let runEnd = i + 1;
-      while (markdown[runEnd] === "`") runEnd++;
-      if (runEnd - i === tickCount) return runEnd;
-      i = runEnd - 1;
-    } else if (i + 1 === lines[lineIndex + 1]?.start) {
-      lineIndex++;
-      SPAN_BREAK_LINE.lastIndex = i + 1;
-      const line = lines[lineIndex]!;
-      if (SPAN_BREAK_LINE.test(markdown) || line.breaksSpan || line.depth > openDepth) return -1;
-    }
-  }
-  return -1;
+) {
+  const spanEnd = findSpanEnd(openIndex, tickCount);
+  if (spanEnd !== -1) pattern.lastIndex = spanEnd;
 }
 
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
@@ -452,26 +517,34 @@ export function threadLinkRefs(
   return [...refs.values()];
 }
 
-const resourceStarts = new WeakMap<Nodes, number>();
-const destinationRanges = new WeakMap<Nodes, { start: number; end: number }>();
+const resourceStarts = new WeakMap<Link | Image, number>();
+const destinationRanges = new WeakMap<Link | Image, SourceRange>();
+
+function readSourceRange(position: Nodes["position"]): SourceRange | undefined {
+  if (!position) return undefined;
+  const start = position.start.offset;
+  const end = position.end.offset;
+  return start === undefined || end === undefined ? undefined : { start, end };
+}
+
+function isLinkOrImage(
+  node: Nodes | { readonly type: "fragment" } | undefined,
+): node is Link | Image {
+  return node?.type === "link" || node?.type === "image";
+}
 
 function recordLinkPositions(this: Processor) {
   (this.data().fromMarkdownExtensions ??= []).push({
     enter: {
       resourceDestination(token) {
         const node = this.stack.at(-1);
-        const { start, end } = token;
-        if (
-          (node?.type === "link" || node?.type === "image") &&
-          start.offset !== undefined &&
-          end.offset !== undefined
-        ) {
-          destinationRanges.set(node, { start: start.offset, end: end.offset });
-        }
+        if (!isLinkOrImage(node)) return;
+        const range = readSourceRange(token);
+        if (range) destinationRanges.set(node, range);
       },
       resource(token) {
         const node = this.stack.at(-1);
-        if ((node?.type === "link" || node?.type === "image") && token.start.offset !== undefined) {
+        if (isLinkOrImage(node) && token.start.offset !== undefined) {
           resourceStarts.set(node, token.start.offset);
         }
       },
@@ -486,26 +559,26 @@ const INDENTED_CODE_LINE = /^[ \t>*+\-\d.)]*(?: {4}|\t)/m;
 const FENCE_LIKE_LINE = /^[ \t>*+\-\d.)]*(?:`{3}|~{3})/m;
 const LIST_ITEM_LINE = /^[ \t>]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/m;
 
-function mayHaveComplexLabel(markdown: string) {
-  if (!markdown.includes("](")) return false;
+function hasComplexLabelMarkers(markdown: string) {
   const markers = new RegExp(LABEL_MARKER);
   let previousBracket: string | undefined;
   let complex = false;
   for (let match = markers.exec(markdown); match !== null; match = markers.exec(markdown)) {
-    const marker = match[0];
-    if (marker.length !== 1) continue;
-    if (marker === "[" || marker === "]") {
-      if (marker === previousBracket) return true;
-      if (marker === "]" && markdown[markers.lastIndex] === "(") {
-        if (complex) return true;
-        previousBracket = undefined;
-        continue;
-      }
-      previousBracket = marker;
-    } else if (previousBracket !== undefined) {
+    if (match[0].startsWith("\\")) continue;
+    const bracketMarker = match[1];
+    if (bracketMarker === undefined) {
       // Line breaks and inline HTML or code can make bracket order alone misleading.
-      complex = true;
+      complex ||= previousBracket !== undefined;
+      continue;
     }
+    const bracket = bracketMarker[0]!;
+    if (bracket === previousBracket) return true;
+    if (bracketMarker !== "](") {
+      previousBracket = bracket;
+      continue;
+    }
+    if (complex) return true;
+    previousBracket = undefined;
   }
   return false;
 }
@@ -530,108 +603,157 @@ const HTML_TAG_SCAN = new RegExp(
   "gm",
 );
 
+function shouldMaskHtmlTag(token: string): boolean {
+  return token.startsWith("<") && (token.includes("`") || hasThreadLinks(token));
+}
+
 // Masks whole tags, keeping offsets and line breaks. `;` is not a URL character to `bare`, so a
 // bare URL touching a masked tag still matches.
 function maskHtmlTags(markdown: string) {
   if (!/<[A-Za-z][A-Za-z0-9-]*\s/.test(markdown)) return markdown;
   const pattern = new RegExp(HTML_TAG_SCAN);
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
   let masked = "";
   let cursor = 0;
   for (let match = pattern.exec(markdown); match !== null; match = pattern.exec(markdown)) {
     const ticks = match.groups?.ticks;
+    const token = match[0];
     if (ticks !== undefined) {
-      lines ??= codeSpanLines(markdown);
-      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-        lineIndex++;
-      const spanEnd = findCodeSpanEnd(markdown, match.index, ticks.length, lines, lineIndex);
-      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
-    } else if (match[0].startsWith("<") && (match[0].includes("`") || hasThreadLinks(match[0]))) {
-      masked += markdown.slice(cursor, match.index) + match[0].replace(/[^\r\n]/g, ";");
+      findSpanEnd ??= createCodeSpanFinder(markdown);
+      advancePastCodeSpan(pattern, findSpanEnd, match.index, ticks.length);
+    } else if (shouldMaskHtmlTag(token)) {
+      masked += markdown.slice(cursor, match.index) + token.replace(/[^\r\n]/g, ";");
       cursor = pattern.lastIndex;
     }
   }
   return masked + markdown.slice(cursor);
 }
 
-function parsedLinkSource(markdown: string) {
-  const text = maskHtmlTags(markdown);
-  // Parse only when an indented line could be code, when a list could end an unclosed fence,
-  // when a footnote or link reference definition may appear, or when a label may exceed the flat scanner.
-  const scanCode =
+type SourceRange = { start: number; end: number };
+type ComplexLabelLink = SourceRange & { href: string | undefined; label: string };
+
+function readComplexLabelLink(markdown: string, node: Nodes): ComplexLabelLink | undefined {
+  if (!isLinkOrImage(node)) return undefined;
+  const position = readSourceRange(node.position);
+  const resource = resourceStarts.get(node);
+  if (!position || resource === undefined) return undefined;
+
+  // Keep the image's leading !, matching the existing flat-label behavior.
+  const opening = node.type === "image" ? position.start + 1 : position.start;
+  const label = markdown.slice(opening + 1, resource - 1);
+  if (FLAT_LABEL.test(label)) return undefined;
+
+  const range = destinationRanges.get(node);
+  const href =
+    node.title == null && range
+      ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
+      : undefined;
+  return { start: opening, end: position.end, href, label };
+}
+
+function appendHtmlCodeSpanRanges(
+  block: string,
+  start: number,
+  findSpanEnd: ReturnType<typeof createCodeSpanFinder>,
+  ranges: SourceRange[],
+) {
+  const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
+  ticks.lastIndex = start;
+  for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
+    if (match[0][0] !== "`") continue;
+    const spanEnd = findSpanEnd(match.index, match[0].length, block);
+    if (spanEnd === -1) continue;
+    ranges.push({ start: match.index, end: spanEnd });
+    ticks.lastIndex = spanEnd;
+  }
+}
+
+const SKIPPED_MARKDOWN_NODE_TYPES = new Set<Nodes["type"]>([
+  "code",
+  "inlineCode",
+  "definition",
+  "linkReference",
+  "imageReference",
+]);
+
+function needsParsedSkipRanges(markdown: string, hasMaskedHtml: boolean): boolean {
+  return (
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
-    (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
-    (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
-  const scanLabels = mayHaveComplexLabel(markdown);
+    ((hasMaskedHtml || LIST_ITEM_LINE.test(markdown)) && FENCE_LIKE_LINE.test(markdown))
+  );
+}
+
+function parsedLinkSource(markdown: string) {
+  const text = maskHtmlTags(markdown);
+  const scanCode = needsParsedSkipRanges(markdown, text !== markdown);
+  const scanLabels = markdown.includes("](") && hasComplexLabelMarkers(markdown);
   const source = threadLinkSource(text);
-  const links = new Map<number, { end: number; href: string | undefined; label: string }>();
-  if (!scanCode && !scanLabels) return { text, source, links, skippedRanges: undefined };
+  const root = scanCode || scanLabels ? parseMarkdown(markdown) : undefined;
+  if (!root) {
+    return { text, source, links: new Map<number, ComplexLabelLink>(), skippedRanges: undefined };
+  }
 
-  const root = parseMarkdown(markdown);
-  if (!root) return { text, source, links, skippedRanges: undefined };
+  const { links, skippedRanges } = collectParsedLinkRanges(root, {
+    markdown,
+    text,
+    scanCode,
+    scanLabels,
+  });
+  return { text, source: scanCode ? text : source, links, skippedRanges };
+}
 
-  const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
+function collectParsedLinkRanges(
+  root: Nodes,
+  {
+    markdown,
+    text,
+    scanCode,
+    scanLabels,
+  }: {
+    markdown: string;
+    text: string;
+    scanCode: boolean;
+    scanLabels: boolean;
+  },
+) {
+  const links = new Map<number, ComplexLabelLink>();
+  const skippedRanges = scanCode ? new Array<SourceRange>() : undefined;
+  const collectSkippedNode = createParsedSkipRangeCollector(text, skippedRanges);
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
-    const start = node.position?.start.offset;
-    const end = node.position?.end.offset;
-    if (
-      node.type === "code" ||
-      node.type === "inlineCode" ||
-      node.type === "definition" ||
-      node.type === "linkReference" ||
-      node.type === "imageReference"
-    ) {
-      if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
+    if (collectSkippedNode(node)) continue;
+    const link = scanLabels ? readComplexLabelLink(markdown, node) : undefined;
+    if (link) {
+      links.set(link.start, link);
       continue;
     }
-    if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
-      // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
-      lines ??= codeSpanLines(text);
-      // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
-      const block = text.slice(0, end);
-      const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
-      ticks.lastIndex = start;
-      for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
-        if (match[0][0] !== "`") continue;
-        while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-          lineIndex++;
-        const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
-        if (spanEnd === -1) continue;
-        skippedRanges.push({ start: match.index, end: spanEnd });
-        ticks.lastIndex = spanEnd;
-      }
-      continue;
-    }
-    if (scanLabels && (node.type === "link" || node.type === "image")) {
-      const resource = resourceStarts.get(node);
-      if (start !== undefined && end !== undefined && resource !== undefined) {
-        const opening = node.type === "image" ? start + 1 : start;
-        const label = markdown.slice(opening + 1, resource - 1);
-        if (!FLAT_LABEL.test(label)) {
-          // Keep the image's leading !, matching the existing flat-label behavior.
-          const range = destinationRanges.get(node);
-          const href =
-            node.title == null && range
-              ? readParsedThreadDestination(markdown.slice(range.start, range.end), node.url)
-              : undefined;
-          links.set(opening, { end, href, label });
-          continue;
-        }
-      }
-    }
-    if ("children" in node) {
-      for (let index = node.children.length - 1; index >= 0; index--) {
-        pending.push(node.children[index]!);
-      }
+    if (!("children" in node)) continue;
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      pending.push(node.children[index]!);
     }
   }
-  return { text, source: scanCode ? text : source, links, skippedRanges };
+  return { links, skippedRanges };
+}
+
+function createParsedSkipRangeCollector(text: string, skippedRanges: SourceRange[] | undefined) {
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
+  return (node: Nodes): boolean => {
+    if (SKIPPED_MARKDOWN_NODE_TYPES.has(node.type)) {
+      const range = readSourceRange(node.position);
+      if (range) skippedRanges?.push(range);
+      return true;
+    }
+    if (node.type !== "html" || !skippedRanges) return false;
+    const range = readSourceRange(node.position);
+    if (!range) return false;
+
+    // Raw HTML has no inlineCode nodes. Keep document offsets and stop at the end of the block.
+    findSpanEnd ??= createCodeSpanFinder(text);
+    appendHtmlCodeSpanRanges(text.slice(0, range.end), range.start, findSpanEnd, skippedRanges);
+    return true;
+  };
 }
 
 function readDestination(markdown: string, match: RegExpExecArray) {
@@ -665,15 +787,89 @@ function readParsedThreadDestination(destination: string, decoded: string) {
   return match?.groups?.customHref ? readDestination(source, match).href : match?.groups?.angleHref;
 }
 
-/** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
-export function replaceThreadLinks(
+function consumeThreadLinkHref(
   markdown: string,
-  replace: (link: ThreadLink, label: string | undefined) => string | undefined,
-): string {
+  pattern: RegExp,
+  match: RegExpExecArray,
+  parsed: ComplexLabelLink | undefined,
+) {
+  if (parsed) {
+    pattern.lastIndex = parsed.end;
+    return parsed.href;
+  }
+  const groups = match.groups;
+  if (!groups) return undefined;
+  if (groups.customHref) {
+    const destination = readDestination(markdown, match);
+    pattern.lastIndex = destination.end;
+    return destination.href;
+  }
+  if (groups.siteHref !== undefined) {
+    pattern.lastIndex = readDestination(markdown, match).end;
+  }
+  return groups.angleHref ?? groups.href ?? groups.autolink ?? groups.bare;
+}
+
+function createSkippedRangeCursor(ranges: readonly SourceRange[]) {
+  let index = 0;
+  let range = ranges[index];
+  return (offset: number) => {
+    while (range && range.end <= offset) {
+      index++;
+      range = ranges[index];
+    }
+    return range && range.start <= offset ? range.end : undefined;
+  };
+}
+
+function createThreadLinkMatchSkipper(
+  pattern: RegExp,
+  text: string,
+  skippedRanges: readonly SourceRange[] | undefined,
+) {
+  // With parsed ranges, the match pattern has no inline backtick alternative.
+  if (skippedRanges) {
+    const findSkippedRangeEnd = createSkippedRangeCursor(skippedRanges);
+    return (match: RegExpExecArray) => {
+      const end = findSkippedRangeEnd(match.index);
+      if (end === undefined) return false;
+      pattern.lastIndex = end;
+      return true;
+    };
+  }
+
+  let findSpanEnd: ReturnType<typeof createCodeSpanFinder> | undefined;
+  return (match: RegExpExecArray) => {
+    const spanTicks = match.groups?.spanTicks;
+    if (spanTicks === undefined) return false;
+    findSpanEnd ??= createCodeSpanFinder(text);
+    advancePastCodeSpan(pattern, findSpanEnd, match.index, spanTicks.length);
+    return true;
+  };
+}
+
+function readThreadLinkLabel(
+  markdown: string,
+  match: RegExpExecArray,
+  parsed: ComplexLabelLink | undefined,
+) {
+  if (parsed) return parsed.label;
+  const label = match.groups?.label;
+  return label && markdown.slice(match.index + 1, match.index + 1 + label.length);
+}
+
+type ThreadLinkReplacer = (link: ThreadLink, label: string | undefined) => string | undefined;
+
+/** Rewrites each link outside code `replace` answers for. `label` is a Markdown link's own text. */
+export function replaceThreadLinks(markdown: string, replace: ThreadLinkReplacer): string {
   if (!hasThreadLinks(markdown)) return markdown;
   // A leading BOM is not content: Markdown blocks such as fences start after it.
   if (markdown.startsWith("\uFEFF"))
     return `\uFEFF${replaceThreadLinks(markdown.slice(1), replace)}`;
+  return replaceThreadLinksInMarkdown(markdown, replace);
+}
+
+function replaceThreadLinksInMarkdown(markdown: string, replace: ThreadLinkReplacer): string {
   // Hermes' matchAll yields matches without `groups`; exec keeps them.
   const { text, source, links, skippedRanges } = parsedLinkSource(markdown);
   const basePattern = skippedRanges ? THREAD_LINK : THREAD_LINK_OUTSIDE_CODE;
@@ -683,44 +879,46 @@ export function replaceThreadLinks(
   );
   let result = "";
   let cursor = 0;
-  let lines: ReturnType<typeof codeSpanLines> | undefined;
-  let lineIndex = 0;
-  let rangeIndex = 0;
+  const skipMatch = createThreadLinkMatchSkipper(pattern, text, skippedRanges);
   for (let match = pattern.exec(source); match !== null; match = pattern.exec(source)) {
-    while (skippedRanges?.[rangeIndex] && skippedRanges[rangeIndex]!.end <= match.index) {
-      rangeIndex++;
-    }
-    const range = skippedRanges?.[rangeIndex];
-    if (range && range.start <= match.index) {
-      pattern.lastIndex = range.end;
-      continue;
-    }
-    const spanTicks = match.groups?.spanTicks;
-    if (spanTicks !== undefined) {
-      lines ??= codeSpanLines(text);
-      while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
-        lineIndex++;
-      const spanEnd = findCodeSpanEnd(text, match.index, spanTicks.length, lines, lineIndex);
-      if (spanEnd !== -1) pattern.lastIndex = spanEnd;
-      continue;
-    }
+    if (skipMatch(match)) continue;
     const parsed = links.get(match.index);
-    let href =
-      match.groups?.angleHref ?? match.groups?.href ?? match.groups?.autolink ?? match.groups?.bare;
-    if (parsed) ({ href, end: pattern.lastIndex } = parsed);
-    else if (match.groups?.customHref)
-      ({ href, end: pattern.lastIndex } = readDestination(markdown, match));
-    else if (match.groups?.siteHref !== undefined)
-      pattern.lastIndex = readDestination(markdown, match).end;
+    const href = consumeThreadLinkHref(markdown, pattern, match, parsed);
     const link = href === undefined ? null : parseThreadLinkHref(href);
-    const flatLabel = match.groups?.label;
-    const label =
-      parsed?.label ??
-      (flatLabel && markdown.slice(match.index + 1, match.index + 1 + flatLabel.length));
-    const rewritten = link === null ? undefined : replace(link, label);
+    if (link === null) continue;
+    const rewritten = replace(link, readThreadLinkLabel(markdown, match, parsed));
     if (rewritten === undefined) continue;
     result += markdown.slice(cursor, match.index) + rewritten;
     cursor = pattern.lastIndex;
   }
-  return cursor === 0 ? markdown : result + markdown.slice(cursor);
+  return result + markdown.slice(cursor);
+}
+
+/** Browser links keep explicit destinations so the app can show unavailable or missing threads. */
+export function browserThreadLinkTarget(
+  href: string,
+  sourceEnvironmentId: EnvironmentId,
+  refs: ReadonlyArray<ScopedThreadRef>,
+): ScopedThreadRef | null {
+  const reference = parseThreadLinkReference(href);
+  if (reference === null) return null;
+  const resolved = resolveThreadLinkReference(reference, (threadId, environmentId) =>
+    refs.find(
+      (ref) =>
+        ref.threadId === threadId && ref.environmentId === (environmentId ?? sourceEnvironmentId),
+    ),
+  );
+  if (resolved.value) return resolved.value;
+  const link = {
+    environmentId: reference.environmentId ?? null,
+    threadId: reference.threadId,
+    version: reference.version,
+    legacyThreadId: reference.legacyThreadId,
+  };
+  return (
+    guessThreadLinkRef(link, refs) ?? {
+      environmentId: resolved.environmentId ?? sourceEnvironmentId,
+      threadId: resolved.threadId,
+    }
+  );
 }

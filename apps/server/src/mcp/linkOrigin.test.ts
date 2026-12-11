@@ -1,3 +1,8 @@
+import { requireRemoteDelegationPeer } from "./linkOrigin.ts";
+import * as ActionResume from "../actionResume/ActionResume.ts";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
+import * as ThreadRecoveryService from "../orchestration-v2/ThreadRecoveryService.ts";
+import * as ThreadRecoveryRepairService from "../orchestration-v2/ThreadRecoveryRepairService.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -48,6 +53,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as SourceControlRepositoryService from "../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { layerUnusedForkPreparation } from "./toolkits/thread/LastCodeForkWorkspace.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as SpawnGroup from "./spawnGroup.ts";
@@ -106,6 +112,13 @@ const layerLaunches = Layer.effect(
             worktreePath: null,
             ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
             ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+            ...(input.creatorOrigin === undefined ? {} : { creatorOrigin: input.creatorOrigin }),
+            ...(input.creatorThreadId === undefined
+              ? {}
+              : { creatorThreadId: input.creatorThreadId }),
+            ...(input.groupedUnderThreadId === undefined
+              ? {}
+              : { groupedUnderThreadId: input.groupedUnderThreadId }),
             createdBy: input.createdBy,
             creationSource: input.creationSource,
           })
@@ -126,97 +139,121 @@ const layerTools = Layer.mergeAll(
   McpHttpServer.layerOrchestratorToolkit,
   McpHttpServer.layerThreadToolkit,
   McpHttpServer.layerProjectRegistration,
-).pipe(
-  Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-  Layer.provide(layerLaunches),
-  Layer.provide(NodeCrypto.layer),
-  Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
-  Layer.provide(
-    Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-      list: () => Effect.succeed([]),
-    }),
-  ),
-  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-  Layer.provide(
-    Layer.mock(ProjectService.ProjectService)({
-      getById: (id) =>
-        Effect.succeed(
-          id === projectId
-            ? Option.some({
-                id,
-                title: "t3code",
-                workspaceRoot: "/p/t3code",
-                defaultModelSelection: null,
-                scripts: [],
-                createdAt: "2026-10-18T00:00:00.000Z",
-                updatedAt: "2026-10-18T00:00:00.000Z",
-                deletedAt: null,
-              })
-            : Option.none(),
-        ),
-      create: (input) =>
-        Effect.succeed({
-          id: input.projectId,
-          title: input.title,
-          workspaceRoot: input.workspaceRoot,
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-10-18T00:00:00.000Z",
-          updatedAt: "2026-10-18T00:00:00.000Z",
-          deletedAt: null,
-        }),
-      update: (input) =>
-        Effect.succeed({
-          id: input.projectId,
-          title: input.title ?? "Untitled",
-          workspaceRoot: "/p/t3code",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: "2026-10-18T00:00:00.000Z",
-          updatedAt: "2026-10-18T00:00:00.000Z",
-          deletedAt: null,
-        }),
-    }),
-  ),
-  Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
-  Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-  Layer.provide(
-    Layer.merge(
-      Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
-      Layer.merge(
-        Layer.mock(ThreadImportService.ThreadImportService)({}),
-        HandoffTestkit.layerUnused,
+)
+  .pipe(
+    Layer.provide(layerUnusedForkPreparation),
+    Layer.provide(ThreadReadBroker.layer),
+    Layer.provide(
+      Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
+    ),
+    Layer.provide(Layer.mock(ThreadRecoveryService.ThreadRecoveryService)({})),
+    Layer.provide(Layer.mock(ThreadRecoveryRepairService.ThreadRecoveryRepairService)({})),
+    Layer.provide(
+      DocumentText.layer.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
-  ),
-  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
-  Layer.provide(
-    Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
-  ),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provide(
-    Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
-      cloneRepository: (input) =>
-        Effect.succeed({
-          cwd: input.destinationPath,
-          remoteUrl: "https://github.com/pingdotgg/t3code.git",
-          repository: null,
-        }),
-    }),
-  ),
-  Layer.provide(
-    ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
-      Layer.provide(NodeServices.layer),
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(layerLaunches),
+    Layer.provide(NodeCrypto.layer),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-10-01T00:00:00.000Z",
+            models: [{ slug: "gpt-5", name: "Test model", isCustom: false, capabilities: null }],
+            slashCommands: [],
+            skills: [],
+          },
+        ]),
+      }),
     ),
-  ),
-  Layer.provide(NodeServices.layer),
-);
+    Layer.provide(
+      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        list: () => Effect.succeed([instanceId]),
+      }),
+    ),
+    Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  )
+  .pipe(
+    Layer.provide(
+      Layer.mock(ProjectService.ProjectService)({
+        getById: (id) =>
+          Effect.succeed(
+            id === projectId
+              ? Option.some({
+                  id,
+                  title: "t3code",
+                  workspaceRoot: "/p/t3code",
+                  defaultModelSelection: null,
+                  scripts: [],
+                  createdAt: "2026-10-18T00:00:00.000Z",
+                  updatedAt: "2026-10-18T00:00:00.000Z",
+                  deletedAt: null,
+                })
+              : Option.none(),
+          ),
+        create: (input) =>
+          Effect.succeed({
+            id: input.projectId,
+            title: input.title,
+            workspaceRoot: input.workspaceRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-10-18T00:00:00.000Z",
+            updatedAt: "2026-10-18T00:00:00.000Z",
+            deletedAt: null,
+          }),
+        update: (input) =>
+          Effect.succeed({
+            id: input.projectId,
+            title: input.title ?? "Untitled",
+            workspaceRoot: "/p/t3code",
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-10-18T00:00:00.000Z",
+            updatedAt: "2026-10-18T00:00:00.000Z",
+            deletedAt: null,
+          }),
+      }),
+    ),
+    Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
+    Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+    Layer.provide(Layer.mock(ThreadImportService.ThreadImportService)({})),
+    Layer.provide(HandoffTestkit.layerUnused),
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+    Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+    Layer.provide(Layer.mock(RemoteDelegation.RemoteDelegation)({})),
+    Layer.provide(
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/p" }),
+    ),
+    Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+    Layer.provide(
+      Layer.mock(SourceControlRepositoryService.SourceControlRepositoryService)({
+        cloneRepository: (input) =>
+          Effect.succeed({
+            cwd: input.destinationPath,
+            remoteUrl: "https://github.com/pingdotgg/t3code.git",
+            repository: null,
+          }),
+      }),
+    ),
+    Layer.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-link-origin-" }).pipe(
+        Layer.provide(NodeServices.layer),
+      ),
+    ),
+    Layer.provide(NodeServices.layer),
+  );
 
 const mcpClient = McpSchema.McpServerClient.of({
   clientId: 1,
@@ -355,12 +392,45 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       const plain = yield* launch(claudeCode, "Started by Claude Code");
       assert.equal((yield* projections.getThreadShell(plain))?.linkOrigin, undefined);
 
+      const sender = {
+        environmentId: EnvironmentId.make("environment:laptop"),
+        threadId: ThreadId.make("laptop-thread"),
+        title: "Launcher",
+      };
+      const forwarded = { ...laptop, client: { ...laptop.client!, senderThread: sender } };
+      for (const topLevel of [undefined, true]) {
+        const interactive = yield* launch(
+          forwarded,
+          "Interactive remote launch",
+          topLevel === undefined ? {} : { topLevel },
+        );
+        const shell = yield* projections.getThreadShell(interactive);
+        assert.deepEqual(shell?.creatorOrigin, {
+          kind: "thread_launch",
+          environmentId: sender.environmentId,
+          threadId: sender.threadId,
+          owned: topLevel !== true,
+        });
+        assert.isUndefined(shell?.delegatedFrom);
+        assert.isNull(shell?.groupedUnderThreadId);
+      }
+
       // A link's delegated task names its parent there; only a link's launch may.
       const delegatedFrom = {
         environmentId: "environment-laptop",
         threadId: "thread:laptop-parent",
         title: "Laptop parent",
       };
+      assert.equal(
+        failureCode(
+          yield* call(forwarded, "t3_thread_launch", {
+            projectId,
+            title: "Conflicting delegated parent",
+            delegatedFrom,
+          }),
+        ),
+        "invalid_request",
+      );
       const task = yield* launch(laptop, "Delegated from the laptop", { delegatedFrom });
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
@@ -413,10 +483,115 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+
+      // Choosing a parent changes that parent's family just like moving a thread.
+      // Exercise both an outside linked client and a thread that link started.
+      const otherLaunch = yield* launch(desk, "Another link's parent");
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const createFrom = Effect.fn("test.createFrom")(function* (
+        source: McpInvocationContext.McpInvocationScope,
+        parent: ThreadId | null | undefined,
+        key: string,
+        tool: "t3_thread_launch" | "create_threads",
+      ) {
+        const placement = parent === undefined ? {} : { groupedUnderThreadId: parent };
+        return yield* call(source, tool, {
+          clientRequestId: key,
+          ...(tool === "t3_thread_launch"
+            ? {
+                projectId,
+                title: key,
+                modelSelection: { instanceId, model: "gpt-5" },
+                ...placement,
+              }
+            : { threads: [{ title: key, ...placement }] }),
+        });
+      });
+      const startCaller = Effect.fn("test.startCaller")(function* (threadId: ThreadId) {
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`start:${threadId}`),
+          threadId,
+          messageId: MessageId.make(`message:${threadId}`),
+          text: "Organize work",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        return {
+          ...laptop,
+          requestNamespace: `provider:${threadId}`,
+          client: undefined,
+          thread: {
+            threadId,
+            providerSessionId: `provider:${threadId}`,
+            providerInstanceId: instanceId,
+          },
+        } satisfies McpInvocationContext.McpInvocationScope;
+      });
+      const threadScope = yield* startCaller(ownLaunch);
+      const root = yield* launch(threadScope, "Explicit top-level thread", { topLevel: true });
+      const rootShell = yield* projections.getThreadShell(root);
+      assert.isNull(rootShell?.groupedUnderThreadId);
+      assert.deepEqual(rootShell?.creatorOrigin, {
+        kind: "thread_launch",
+        environmentId: threadScope.environmentId,
+        threadId: ownLaunch,
+        owned: false,
+      });
+
+      for (const [tool, source] of [
+        ["t3_thread_launch", laptop],
+        ["t3_thread_launch", threadScope],
+        ["create_threads", threadScope],
+      ] as const) {
+        const prefix = `${tool}:${source.requestNamespace}`;
+        for (const parent of [users, otherLaunch]) {
+          const count = yield* projections.countThreads();
+          assert.equal(
+            failureCode(yield* createFrom(source, parent, `${prefix}:${parent}`, tool)),
+            "capability_denied",
+          );
+          assert.equal(yield* projections.countThreads(), count);
+        }
+        for (const parent of [ownLaunch, null, undefined]) {
+          const result = yield* createFrom(source, parent, `${prefix}:${parent}`, tool);
+          assert.equal(result.isError, false, JSON.stringify(result.content));
+          const id = result.structuredContent as {
+            threadId: ThreadId;
+            threads: [{ threadId: ThreadId }];
+          };
+          assert.equal(
+            (yield* projections.getThreadShell(
+              tool === "t3_thread_launch" ? id.threadId : id.threads[0].threadId,
+            ))?.groupedUnderThreadId,
+            parent === undefined ? (source.thread?.threadId ?? null) : parent,
+          );
+        }
+      }
+      for (const source of [trusted, claudeCode]) {
+        const id = yield* launch(source, "Authorized explicit parent", {
+          groupedUnderThreadId: users,
+        });
+        assert.equal((yield* projections.getThreadShell(id))?.groupedUnderThreadId, users);
+        const result = yield* createFrom(
+          yield* startCaller(id),
+          users,
+          `authorized:${id}`,
+          "create_threads",
+        );
+        assert.equal(result.isError, false, JSON.stringify(result.content));
+        const created = result.structuredContent as { threads: [{ threadId: ThreadId }] };
+        assert.equal(
+          (yield* projections.getThreadShell(created.threads[0].threadId))?.groupedUnderThreadId,
+          users,
+        );
+      }
     }),
   );
 
-  it.effect("thread groups reach agents only while the Labs setting is on", () =>
+  it.effect("related thread groups require Labs and placement stays available", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -484,26 +659,58 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, a direct call finds no tool, and a launch groups nothing.
       const whileOff = yield* offered(agent(false));
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
-      assert.deepEqual(
-        whileOff
-          .filter((tool) =>
-            /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
-          )
-          .map((tool) => tool.name),
-        [],
+      assert.lengthOf(
+        whileOff.filter((tool) => tool.name === "t3_thread_group"),
+        1,
       );
-      const direct = yield* call(agent(false), "t3_thread_group", {
-        action: "group",
-        group: { id: "sneaky", name: "Sneaky" },
-      }).pipe(Effect.flip);
-      assert.include(String(direct), "not found");
       const offRetry = { clientRequestId: "launched-while-off" };
       const ungrouped = yield* launch(agent(false), "Launched while off", offRetry);
       assert.equal(yield* groupOf(ungrouped), null);
       assert.equal(yield* groupOf(parent), null);
+
+      const placement = {
+        clientRequestId: "place-while-off",
+        items: [{ threadId: ungrouped, groupedUnderThreadId: null }],
+      };
+      assert.equal((yield* projections.getThreadShell(ungrouped))?.groupedUnderThreadId, parent);
+      const placed = yield* call(agent(false), "t3_thread_group", placement);
+      assert.isFalse(placed.isError);
+      assert.deepInclude(placed.structuredContent as object, { atomic: false });
+      assert.isNull((yield* projections.getThreadShell(ungrouped))?.groupedUnderThreadId);
+
+      const peerOff = { ...laptop, threadGroups: false };
+      const peerThread = yield* launch(peerOff, "Peer worker", { runtimeMode: "auto" });
+      const groupAction = { action: "group", group: { id: "peer-group", name: "Peer group" } };
+      for (const [scope, args] of [
+        [agent(false), groupAction],
+        [peerOff, { ...groupAction, threadId: peerThread }],
+        [agent(false), { ...groupAction, environmentId: EnvironmentId.make("environment:laptop") }],
+      ] as const) {
+        assert.equal(failureCode(yield* call(scope, "t3_thread_group", args)), "capability_denied");
+      }
+      assert.isNull(yield* groupOf(parent));
+      assert.isNull(yield* groupOf(peerThread));
+
+      const peerAction = yield* call({ ...peerOff, threadGroups: true }, "t3_thread_group", {
+        ...groupAction,
+        threadId: peerThread,
+      });
+      assert.isFalse(peerAction.isError);
+      assert.deepEqual(yield* groupOf(peerThread), groupAction.group);
+      const mixed = yield* call(agent(true), "t3_thread_group", {
+        ...placement,
+        ...groupAction,
+      }).pipe(Effect.flip);
+      assert.include(String(mixed), "Group actions cannot include placement fields.");
+      const ambiguous = yield* call(agent(true), "t3_thread_group", {
+        ...placement,
+        group: groupAction.group,
+      }).pipe(Effect.flip);
+      assert.include(String(ambiguous), "Placement cannot include group action fields.");
+      assert.isNull(yield* groupOf(parent));
+      assert.isNull(yield* groupOf(ungrouped));
       let commands = 0;
       const setGroup = (
         threadId: ThreadId,
@@ -681,3 +888,50 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
     }),
   );
 });
+
+it.effect(
+  "refuses remote ownership from provider callers and a different peer even with full access",
+  () =>
+    Effect.gen(function* () {
+      const scope: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("destination"),
+        requestNamespace: "peer",
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        thread: undefined,
+        client: { sessionId: "peer-a", label: "Peer", access: "full-access", linked: true },
+      };
+      const target = {
+        linkOrigin: { sessionId: "peer-a", label: "Peer", access: "full-access" as const },
+      };
+      assert.equal((yield* requireRemoteDelegationPeer(scope, target)).sessionId, "peer-a");
+      assert.equal(
+        (yield* requireRemoteDelegationPeer(
+          { ...scope, client: { ...scope.client!, sessionId: "peer-b" } },
+          target,
+        ).pipe(Effect.flip)).code,
+        "capability_denied",
+      );
+      assert.equal(
+        (yield* requireRemoteDelegationPeer(
+          {
+            ...scope,
+            thread: {
+              threadId: ThreadId.make("local-agent"),
+              providerSessionId: "provider",
+              providerInstanceId: instanceId,
+            },
+          },
+          target,
+        ).pipe(Effect.flip)).code,
+        "capability_denied",
+      );
+      assert.equal(
+        (yield* requireRemoteDelegationPeer(
+          { ...scope, client: { ...scope.client!, linked: false } },
+          target,
+        ).pipe(Effect.flip)).code,
+        "capability_denied",
+      );
+    }),
+);

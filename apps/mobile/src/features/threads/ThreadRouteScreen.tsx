@@ -1,6 +1,7 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { lastUserMessageHistoryRange } from "@t3tools/client-runtime/state/last-user-message";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -37,6 +38,7 @@ import {
   EnvironmentId,
   isProviderNativeSubagentThread,
   MessageId,
+  type OrchestrationV2LastUserMessageTarget,
   type RunId,
   ThreadId,
   type ProjectScript,
@@ -802,12 +804,28 @@ function ThreadRouteContent(
     ) {
       return undefined;
     }
+    const loadThrough = (
+      throughEntryId: string,
+      range: ReturnType<typeof lastUserMessageHistoryRange> = { detach: true },
+    ) =>
+      loadEarlierHistory({
+        environmentId: selectedThread.environmentId,
+        input: { threadId: selectedThread.id, throughEntryId, ...range },
+      });
     return {
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
       gaps,
       hasDeferredTurnWork,
+      lastUserMessageHistory: history,
+      onLoadLastUserMessage: async (target: OrchestrationV2LastUserMessageTarget) => {
+        const result = await loadThrough(
+          target.messageId,
+          lastUserMessageHistoryRange(target, history),
+        );
+        return result._tag === "Success" && result.value._tag === "loaded";
+      },
       onLoadGap: (gapSeamItemId: string) =>
         loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -820,11 +838,7 @@ function ThreadRouteContent(
         });
       },
       onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true },
-        });
+        void loadThrough(throughEntryId);
       },
     };
   })();
@@ -1183,7 +1197,8 @@ function ThreadRouteContent(
 
     const targetTerminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
-      ...(knownTerminalSessions === null ||
+      ...(script.terminalLinkProfileName !== undefined ||
+      knownTerminalSessions === null ||
       !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
         ? { uniqueSuffix: uuidv4() }
         : {}),
@@ -1215,6 +1230,9 @@ function ThreadRouteContent(
         env,
         initialInput: projectScriptTerminalInput(script.command),
         stopOnSettle: script.stopOnSettle ?? false,
+        ...(script.terminalLinkProfileName === undefined
+          ? {}
+          : { terminalLinkProfileName: script.terminalLinkProfileName }),
       },
     });
 
@@ -1404,7 +1422,9 @@ function ThreadRouteContent(
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
-        reason: selectedThreadCreation.outcome.reason,
+        reason:
+          selectedThreadCreation.outcome.resolveReason?.(m) ??
+          selectedThreadCreation.outcome.reason,
         onEditTask: handleEditFailedCreation,
       };
     }
@@ -1589,6 +1609,7 @@ function ThreadRouteContent(
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
+        forceQueue={composer.forceQueue}
         isSavingQueuedEdit={composer.isSavingQueuedEdit}
         onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}

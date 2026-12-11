@@ -1,3 +1,4 @@
+import { physicalCleanupFileSystem } from "../workspace/physicalCleanupFileSystem.ts";
 import { GitCommandError } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
@@ -111,7 +112,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
-  const fileSystem = yield* FileSystem.FileSystem;
+  const fileSystem = physicalCleanupFileSystem(yield* FileSystem.FileSystem);
   const path = yield* Path.Path;
   // Deleting through a symlink would only unlink the alias and leave the checkout.
   const worktreePath = yield* fileSystem

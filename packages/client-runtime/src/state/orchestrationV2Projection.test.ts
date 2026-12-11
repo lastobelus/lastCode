@@ -145,6 +145,38 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     expect(next?.updatedAt).toEqual(projection.updatedAt);
   });
 
+  it.each([
+    "thread.persistence-changed",
+    "thread.annotation-upserted",
+    "thread.annotation-resolved",
+    "thread.annotation-reopened",
+    "thread.attention-set",
+    "thread.attention-cleared",
+  ] as const)("keeps LastCode metadata updates live through %s", (type) => {
+    const thread = {
+      ...emptyProjection.thread,
+      persistent: true,
+      annotation: {
+        body: "Keep this review open",
+        anchorMessageId: MessageId.make("annotation-anchor"),
+        createdAt: "2026-06-20T00:00:00.000Z",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+        resolvedAt: null,
+      },
+    };
+    const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: EventId.make(`metadata-${type}`),
+      type,
+      threadId,
+      driver: ProviderDriverKind.make("codex"),
+      occurredAt: now,
+      payload: thread,
+    });
+    expect(next?.thread).toBe(thread);
+    expect(next?.visibleTurnItems).toBe(emptyProjection.visibleTurnItems);
+    expect(next?.runs).toBe(emptyProjection.runs);
+  });
+
   it.each(["thread.pull-request-synced"] as const)(
     "keeps the thread's activity time on %s",
     (type) => {

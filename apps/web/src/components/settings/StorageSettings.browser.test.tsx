@@ -106,6 +106,7 @@ function setup() {
     ...DEFAULT_SERVER_SETTINGS,
     storageCleanup: {
       worktreeKeepWhen: "uncommitted-changes",
+      worktreeDependenciesAfterDays: null,
       worktreeAfterDays: null,
       worktreeSettledAfterDays: null,
       worktreeOnMerge: false,
@@ -260,4 +261,20 @@ it("saves a stepped first age only once it is committed", async () => {
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
+});
+
+it("enables cleanup when only dependency and build retention is configured", async () => {
+  setup();
+  state.settings = {
+    ...state.settings,
+    storageCleanup: { ...state.settings.storageCleanup, worktreeDependenciesAfterDays: 8 },
+  };
+  state.targets = [{ environmentId: "env", settings: state.settings }];
+  state.run.mockResolvedValue({ _tag: "Success", value: { entries: [] } });
+  await using screen = await render(panel());
+  const button = screen.getByRole("button", { name: "Delete now" });
+
+  await expect.element(button).toBeEnabled();
+  await userEvent.click(button);
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({ environmentId: "env", input: {} });
 });
