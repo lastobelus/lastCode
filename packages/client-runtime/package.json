@@ -416,6 +416,10 @@
       "types": "./src/state/usage.ts",
       "default": "./src/state/usage.ts"
     },
+    "./state/lastcode-subscription-widget-quota": {
+      "types": "./src/state/lastcode-subscription-widget-quota.ts",
+      "default": "./src/state/lastcode-subscription-widget-quota.ts"
+    },
     "./state/usage-progress": {
       "types": "./src/state/usageProgress.ts",
       "default": "./src/state/usageProgress.ts"
