@@ -63,6 +63,7 @@ import * as Detector from "./OpenDocketDetector.ts";
 import { OpenDocketRequests, makeReadRequestStatus, requestStatus } from "./OpenDocketRequests.ts";
 import * as ModelContext from "./OpenDocketModelContext.ts";
 import { closingItems } from "./OpenDocketReportText.ts";
+import { makeStore } from "./OpenDocketStore.ts";
 import * as Rpc from "./OpenDocketRpc.ts";
 
 const threadId = ThreadId.make("thread:asks");
@@ -872,6 +873,74 @@ it("carries the ask version into provider context without a transcript message",
   expect(prompt).toContain('"askId":"launch-date","askVersion":2');
   expect(prompt).toContain("Is Friday an option?");
 });
+
+it.effect("keeps replies pending by ask version after the chat history moves on", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const docket = yield* OpenDocket.OpenDocket;
+    const store = makeStore(sql);
+    const id = yield* openAsk({ requestThreadId: childId });
+    const replyRunId = RunId.make("run:ask-reply");
+    const time = DateTime.formatIso(createdAt);
+    yield* sql`
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES (${replyRunId}, ${threadId}, 2, 'codex', 'queued', ${time}, '{"startedAt":null}')
+    `;
+    const writeReply = (environmentId: EnvironmentId) =>
+      writeMessage(
+        message({
+          id: MessageId.make(`reply:${environmentId}`),
+          runId: replyRunId,
+          context: decodeMessageContext({
+            version: 1,
+            records: [
+              {
+                kind: "response",
+                version: 1,
+                contextId: ComposerContextId.make("reply-to-ask"),
+                label: baseInput.title,
+                ask: { askId: id, askVersion: 1, environmentId, threadId },
+              },
+            ],
+          }),
+        }),
+      );
+    const expectPending = (replyPending: boolean, version = 1) =>
+      Effect.gen(function* () {
+        expect((yield* docket.listOpen(threadId)).asks).toMatchObject([
+          { id, version, replyPending },
+        ]);
+      });
+
+    yield* writeReply(peerEnvironmentId);
+    yield* expectPending(false);
+    yield* writeReply(invocation.environmentId);
+    yield* expectPending(true);
+
+    const ask = yield* store.get(id);
+    if (ask?.requestLink == null) return yield* Effect.die("Expected a linked ask");
+    yield* store.updateLink(
+      ask,
+      { ...ask.requestLink, threadTitle: "Approval review" },
+      DateTime.formatIso(DateTime.add(createdAt, { seconds: 1 })),
+    );
+    yield* expectPending(true);
+
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ${replyRunId}`;
+    yield* expectPending(false);
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET payload_json = json_object('startedAt', ${time}) WHERE run_id = ${replyRunId}`;
+    yield* expectPending(true);
+
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'rolled_back' WHERE run_id = ${replyRunId}`;
+    yield* expectPending(false);
+
+    yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE run_id = ${replyRunId}`;
+    yield* docket.update(caller, { action: "update", askId: id, note: "The reply was read." });
+    yield* expectPending(false, 2);
+  }).pipe(Effect.provide(layerFixture())),
+);
 
 it.effect.each(["commentaryOnly", "rolledBack"] as const)(
   "does not show a response for %s",

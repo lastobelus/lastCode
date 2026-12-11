@@ -4439,6 +4439,9 @@ export default function ChatView(props: ChatViewProps) {
                       listRef={legendListRef}
                       replyToAsk={replyToResponseStable}
                       threadFindActive={isThreadFindActive}
+                      optimisticMessages={optimisticUserMessages}
+                      projectedMessages={serverProjection?.messages}
+                      projectedRuns={serverProjection?.runs}
                     />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

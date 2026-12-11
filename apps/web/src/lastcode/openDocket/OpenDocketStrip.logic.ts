@@ -1,4 +1,45 @@
+import type { OrchestrationV2ThreadProjection, ScopedThreadRef } from "@t3tools/contracts";
+import type { ChatMessage } from "~/types";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
+
+// The chat can acknowledge a send before the ask subscription sees it.
+export function pendingAskReplyKeys(
+  thread: ScopedThreadRef,
+  optimisticMessages: ReadonlyArray<ChatMessage>,
+  projectedMessages: OrchestrationV2ThreadProjection["messages"] = [],
+  projectedRuns: OrchestrationV2ThreadProjection["runs"] = [],
+) {
+  const replyRuns = new Set(
+    projectedRuns
+      .filter(
+        (run) =>
+          run.status !== "rolled_back" &&
+          (run.status !== "cancelled" ||
+            run.startedAt !== null ||
+            run.restartContinuationOfRunId !== undefined),
+      )
+      .map((run) => run.id),
+  );
+  const keys = new Set<string>();
+  for (const messages of [optimisticMessages, projectedMessages]) {
+    for (const message of messages) {
+      if (
+        message.role !== "user" ||
+        (message.createdBy !== undefined && message.createdBy !== "user")
+      )
+        continue;
+      if (message.runId !== null && !replyRuns.has(message.runId)) continue;
+      for (const record of message.context?.records ?? []) {
+        if (record.kind !== "response" || !("ask" in record)) continue;
+        const reply = record.ask;
+        if (reply.threadId === thread.threadId && reply.environmentId === thread.environmentId) {
+          keys.add(`${reply.askId}:${reply.askVersion}`);
+        }
+      }
+    }
+  }
+  return keys;
+}
 
 export function undoRowVisible(revision: number, before: number) {
   return revision === before || revision === before + 1;

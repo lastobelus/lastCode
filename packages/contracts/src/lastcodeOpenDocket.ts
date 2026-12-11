@@ -128,6 +128,7 @@ export type LastCodeOpenDocketSummary = typeof LastCodeOpenDocketSummary.Type;
 export const LastCodeOpenDocketListedAsk = Schema.Struct({
   ...LastCodeOpenDocketSummary.fields,
   notificationFailed: Schema.Boolean,
+  replyPending: Schema.optionalKey(Schema.Boolean),
   requestLink: Schema.optionalKey(LastCodeOpenDocketRequestLink),
   linkReason: Schema.optionalKey(
     Schema.Struct({
