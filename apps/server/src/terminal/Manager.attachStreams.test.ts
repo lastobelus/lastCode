@@ -327,6 +327,30 @@ const expectRunningSnapshot = (
   });
 };
 
+const closeAndReopenOnStream = Effect.fnUntraced(function* <Error, Requirements>(
+  manager: TerminalManager.TerminalManager["Service"],
+  ptyAdapter: GatedPtyAdapter,
+  input: TerminalOpenInput,
+  pull: AttachEventPull<Error, Requirements>,
+) {
+  yield* manager.close(input);
+  expect(yield* pull).toEqual([
+    {
+      type: "closed",
+      threadId: input.threadId,
+      terminalId: input.terminalId,
+      deleteHistory: false,
+    },
+  ]);
+  expect(ptyAdapter.spawnInputs).toHaveLength(1);
+
+  yield* manager.open(input);
+  const reopenedEvents = yield* pull;
+  const reopenedProcess = ptyAdapter.processes[1]!;
+  expectRunningSnapshot(reopenedEvents, reopenedProcess);
+  return reopenedProcess;
+});
+
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
@@ -349,20 +373,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
       yield* publishPastOutputBudget(manager, process);
-      yield* manager.close(input);
-      expect(yield* pull).toEqual([
-        {
-          type: "closed",
-          threadId: input.threadId,
-          terminalId: input.terminalId,
-          deleteHistory: false,
-        },
-      ]);
-      expect(ptyAdapter.spawnInputs).toHaveLength(1);
-      yield* manager.open(input);
-      const reopenedEvents = yield* pull;
-      const reopenedProcess = ptyAdapter.processes[1]!;
-      expectRunningSnapshot(reopenedEvents, reopenedProcess);
+      const reopenedProcess = yield* closeAndReopenOnStream(manager, ptyAdapter, input, pull);
       yield* emitAndExpectOutput(reopenedProcess, pull, "after reopen\n");
 
       yield* publishPastOutputBudget(manager, reopenedProcess);
