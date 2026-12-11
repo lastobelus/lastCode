@@ -6,6 +6,8 @@ export const openDocketCopy = {
   jumpToResponse: msg("Go to agent’s message"),
   jumpToTrigger: msg("Go to start of turn"),
   reply: msg("Reply"),
+  yes: msg("Yes"),
+  no: msg("No"),
   handled: msg("I’ve handled this"),
   dismiss: msg("Dismiss ask"),
   replyToAsk: msg("Reply to ask"),

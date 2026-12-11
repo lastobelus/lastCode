@@ -27,6 +27,12 @@ import { sendComposerSideChat } from "./composerSendSideChat";
 import { submitComposerDraft } from "./composerSendDraft";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { askSendTarget } from "~/lastcode/openDocket/OpenDocketStrip.logic";
+import {
+  quickReplySendContext,
+  type OpenDocketQuickReply,
+} from "~/lastcode/openDocket/OpenDocketQuickReply";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -173,6 +179,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
     chatAnnotation,
     environmentId,
     activeThread,
+    isServerThread,
     composerRef,
     composerDraftTarget,
     promptRef,
@@ -195,17 +202,36 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       readonly prompt: string;
       readonly sendContext: ReturnType<NonNullable<ComposerHandleRef["current"]>["getSendContext"]>;
     },
+    quickReply?: OpenDocketQuickReply,
   ) => {
     e?.preventDefault();
+    if (quickReply) {
+      if (
+        !activeThread ||
+        !isServerThread ||
+        !isCurrentRouteThread() ||
+        activePendingUserInput !== null ||
+        queuedRunEdit.isEditing ||
+        readDraft()?.replyTo !== quickReply.selection
+      )
+        return;
+      const thread = scopeThreadRef(environmentId, activeThread.id);
+      const pending = appAtomRegistry.get(environmentThreadDetails.pendingRequestsAtom(thread));
+      if (pending && pending.userInputs.length > 0) return;
+    }
     const dispatchMode = applyComposerQueueConstraint(rawDispatchMode, forceQueueFollowUps);
     // What the user pressed send on; uploads below can take a while, and a redirect must not
     // decline approvals for a draft that changed meanwhile.
-    let promptAtSend = detachedOverride ? detachedOverride.prompt : promptRef.current;
+    let promptAtSend = quickReply?.answer ?? detachedOverride?.prompt ?? promptRef.current;
     if (handleUsageLimits(runtime, promptAtSend, directAnnotation)) return;
     // Read before any wait; the composer on screen may belong to another thread after it.
     let sendCtx = detachedOverride
       ? detachedOverride.sendContext
       : composerRef.current?.getSendContext();
+    if (quickReply) {
+      if (!sendCtx || sendCtx.answeringPendingUserInput) return;
+      sendCtx = quickReplySendContext(sendCtx, quickReply.answer);
+    }
     // `/side` beats an open question and a plan follow-up, which would send the text to main.
     const sideChatCommand =
       sendCtx && !directAnnotation && !queuedRunEdit.isEditing
@@ -235,7 +261,8 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       );
       return;
     }
-    const heldForImages = directAnnotation ? null : holdComposerSend(composerDraftTarget);
+    const heldForImages =
+      directAnnotation || quickReply ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
       const draftAfterHold = readDraft();
@@ -258,7 +285,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
     }
     const askTarget = askSendTarget(
       scopeThreadRef(environmentId, activeThread.id),
-      readDraft()?.replyTo ?? null,
+      quickReply?.displayedReply ?? readDraft()?.replyTo ?? null,
       startsSideChat
         ? "side-chat"
         : answeringQuestion
@@ -291,16 +318,18 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       return;
     }
     const submittedAnnotationPrompt = promptRef.current;
-    const annotationSubmission = chatAnnotation.interceptSubmission({
-      target: composerDraftTarget,
-      prompt: submittedAnnotationPrompt,
-      directAnnotation: directAnnotation !== undefined,
-      onDraftConsumed: () => {
-        if (!isCurrentRouteThread() || promptRef.current !== submittedAnnotationPrompt) return;
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
-      },
-    });
+    const annotationSubmission = quickReply
+      ? null
+      : chatAnnotation.interceptSubmission({
+          target: composerDraftTarget,
+          prompt: submittedAnnotationPrompt,
+          directAnnotation: directAnnotation !== undefined,
+          onDraftConsumed: () => {
+            if (!isCurrentRouteThread() || promptRef.current !== submittedAnnotationPrompt) return;
+            promptRef.current = "";
+            composerRef.current?.resetCursorState();
+          },
+        });
     if (annotationSubmission) {
       await annotationSubmission;
       return;
@@ -318,6 +347,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
         directAnnotation,
         dispatchMode,
         submissionIntent,
+        ...(quickReply ? { quickReply } : {}),
       },
       askTarget.replyTo,
     );

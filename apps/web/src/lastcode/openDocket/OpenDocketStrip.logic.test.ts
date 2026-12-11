@@ -1,15 +1,24 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { orderOpenAsks } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
+  ChatAttachmentId,
   EnvironmentId,
   LastCodeOpenDocketAskId,
   MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
+import type { SendContext } from "~/components/chat/composerSendTypes";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
+import {
+  quickReplySendContext,
+  registerOpenDocketQuickReply,
+  submitOpenDocketQuickReply,
+} from "./OpenDocketQuickReply";
 import {
   askSendTarget,
   draftOpenAsk,
@@ -38,6 +47,72 @@ const sample = (
 const thread = scopeThreadRef(EnvironmentId.make("home"), ThreadId.make("parent"));
 const ask = sample("launch", "ready");
 const reply = openDocketReply(thread, ask);
+
+it("sends only the quick answer with the composer's effective model and leaves draft content out", () => {
+  const model = {
+    instanceId: ProviderInstanceId.make("available-provider"),
+    model: "chosen-model",
+  };
+  const file = {
+    type: "file",
+    id: ChatAttachmentId.make("draft-file"),
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+    file: null,
+  } as const;
+  const context: SendContext = {
+    answeringPendingUserInput: false,
+    prompt: "Keep the text and notes",
+    images: [],
+    files: [file],
+    terminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+    selectedPromptEffort: null,
+    selectedModelSelection: model,
+    multipleModelSelections: null,
+    providerAvailable: true,
+    selectedProvider: ProviderDriverKind.make("acpRegistry"),
+    selectedModel: model.model,
+    selectedProviderModels: [],
+    shownPendingApprovalIds: [RuntimeRequestId.make("approval")],
+  };
+
+  expect(quickReplySendContext(context, "Yes")).toMatchObject({
+    prompt: "Yes",
+    files: [],
+    shownPendingApprovalIds: [],
+    selectedModelSelection: model,
+  });
+  expect(context).toMatchObject({ prompt: "Keep the text and notes", files: [file] });
+});
+
+it("routes the displayed ask version only to its mounted composer", async () => {
+  const target = scopeThreadRef(thread.environmentId, ThreadId.make("quick-reply"));
+  const selection = openDocketReply(target, ask);
+  const displayedReply = openDocketReply(target, { ...ask, version: 2 });
+  const send = vi.fn(async () => {});
+  const duplicate = vi.fn(async () => {});
+  const request = { answer: "No", selection, displayedReply } as const;
+  const unregister = registerOpenDocketQuickReply(scopedThreadKey(target), send);
+  const unregisterDuplicate = registerOpenDocketQuickReply(scopedThreadKey(target), duplicate);
+
+  expect(submitOpenDocketQuickReply(thread, request)).toBeUndefined();
+  expect(submitOpenDocketQuickReply(target, request)).toBeUndefined();
+  unregisterDuplicate();
+  await submitOpenDocketQuickReply(target, request);
+  unregister();
+  expect(submitOpenDocketQuickReply(target, request)).toBeUndefined();
+  expect(duplicate).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    answer: "No",
+    selection: expect.objectContaining({ ask: expect.objectContaining({ askVersion: 1 }) }),
+    displayedReply: expect.objectContaining({ ask: expect.objectContaining({ askVersion: 2 }) }),
+  });
+});
 
 it("follows the live ask only while the draft is empty", () => {
   const changed = { ...ask, version: 2, title: "New launch date" };

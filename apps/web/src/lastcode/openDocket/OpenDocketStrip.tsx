@@ -13,6 +13,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthOrchestrationOperateScope,
   type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketAction,
   type LastCodeOpenDocketActResult,
@@ -52,6 +53,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
+import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { ChatMessage } from "~/types";
@@ -65,6 +67,7 @@ import {
   undoRowVisible,
 } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
+import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 
 const stateNames = {
@@ -135,6 +138,7 @@ function AskDetails(props: {
   onAct: Act;
   onReply?: (() => void) | undefined;
   replyDisabled?: boolean;
+  onQuickReply?: (answer: QuickReplyAnswer) => void;
   listRef: ListRef;
 }) {
   const m = useMessages();
@@ -219,6 +223,7 @@ function AskDetails(props: {
   const closedByOwner = props.ask.state === "done" || props.ask.state === "dismissed";
   const open =
     props.ask.state === "draft" || props.ask.state === "waiting" || props.ask.state === "ready";
+  const onQuickReply = props.onQuickReply;
   return (
     <div className="space-y-3 px-3 pt-3 [&>*:first-child]:pe-8">
       {props.ask.state === "waiting" ? (
@@ -328,6 +333,23 @@ function AskDetails(props: {
                 {m(copy.reply)}
               </Button>
             ) : null}
+            {onQuickReply && origin.askVersion !== undefined
+              ? (["Yes", "No"] as const).map((answer) => (
+                  <Button
+                    key={answer}
+                    type="button"
+                    variant="outline"
+                    size="compact"
+                    onMouseDown={preserveComposerFocus}
+                    disabled={
+                      props.busy || props.replyDisabled || origin.askVersion !== props.ask.version
+                    }
+                    onClick={() => onQuickReply(answer)}
+                  >
+                    {m(answer === "Yes" ? copy.yes : copy.no)}
+                  </Button>
+                ))
+              : null}
             {props.ask.requestLink === undefined ? (
               <Button
                 type="button"
@@ -552,6 +574,7 @@ function OpenDocketContent({
 }: OpenDocketThreadProps & { listing: LastCodeOpenDocketListing }) {
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
+  const canSend = useEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope);
   const act = useAtomCommand(atoms.act, { reportFailure: false });
   const [historySelection, setHistorySelection] = useState<LastCodeOpenDocketAskId | null>(null);
   const [viewOnlySelection, setViewOnlySelection] = useState<LastCodeOpenDocketAskId | null>(null);
@@ -668,6 +691,19 @@ function OpenDocketContent({
       setError(message);
     }
   };
+  const onQuickReply = async (ask: LastCodeOpenDocketListedAsk, answer: QuickReplyAnswer) => {
+    if (!selected || busy || answeringProviderQuestion) return;
+    const sending = submitOpenDocketQuickReply(thread, {
+      answer,
+      selection: selected,
+      displayedReply: openDocketReply(thread, ask),
+    });
+    if (sending === undefined) return;
+    setError(null);
+    setBusy(true);
+    await sending.catch(() => setError(m(msg("Message not sent"))));
+    setBusy(false);
+  };
   return (
     <section
       aria-label={m(msg("Open asks"))}
@@ -705,6 +741,12 @@ function OpenDocketContent({
                 busy={busy}
                 onAct={onAct}
                 replyDisabled={answeringProviderQuestion}
+                {...(supportsReplies && canSend && selected && liveAsk.requestLink === undefined
+                  ? {
+                      onQuickReply: (answer: QuickReplyAnswer) =>
+                        void onQuickReply(liveAsk, answer),
+                    }
+                  : {})}
                 onReply={
                   supportsReplies
                     ? () => {

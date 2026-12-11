@@ -259,6 +259,7 @@ export function recoverFailedTurn(
   optimisticBlobPreviews.release(optimisticMessage);
   const draft = readDraft();
   if (
+    turn.quickReply ||
     composerDraftHasUserContent(draft) ||
     (draft?.replyTo && draft.replyTo !== turn.retainedAskReply)
   ) {
