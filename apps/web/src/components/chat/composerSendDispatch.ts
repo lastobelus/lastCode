@@ -11,7 +11,8 @@ import {
   withMessageContext,
 } from "../ChatView.logic";
 import { isSkillReloadCommand } from "@t3tools/client-runtime/providerSkills";
-import { DEFAULT_MODEL, type ModelSelection, type ScopedThreadRef } from "@t3tools/contracts";
+import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
+import { DEFAULT_MODEL, type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -19,7 +20,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
-import { type ChatMessage, DEFAULT_INTERACTION_MODE } from "../../types";
+import { type ChatMessage, DEFAULT_INTERACTION_MODE, type SessionPhase } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { newMessageId } from "~/lib/utils";
@@ -41,6 +42,35 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { liveAttachmentCapabilities } from "./composerSendAttachments";
 import { recoverFailedTurn } from "./composerSendRecovery";
 
+function buildOptimisticTurnMessage(turn: PreparedComposerTurn, phase: SessionPhase): ChatMessage {
+  const {
+    dispatchMode,
+    sendSnapshot,
+    plan,
+    messageCreatedAt,
+    messageIdForSend,
+    outgoingMessageText,
+    outgoingMessageContext,
+  } = turn;
+  const optimisticAttachments = optimisticMessageAttachments(sendSnapshot.attachments);
+  return {
+    id: messageIdForSend,
+    role: "user",
+    text: outgoingMessageText,
+    ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
+    ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
+    runId: null,
+    createdAt: messageCreatedAt,
+    updatedAt: messageCreatedAt,
+    streaming: false,
+    ...(plan.shouldQueueBehindActiveRun
+      ? { inputIntent: "queued_turn" as const }
+      : phase === "running" && dispatchMode === "steer"
+        ? { inputIntent: "steer" as const }
+        : {}),
+  };
+}
+
 function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
   const {
     environmentId,
@@ -53,43 +83,15 @@ function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposer
     anchorNewTurn,
   } = runtime.input;
   const { clearComposerDraftContent, isCurrentRouteThread, clearVisiblePrompt } = runtime;
-  const {
-    activeThread,
-    dispatchMode,
-    sendSnapshot,
-    expiredTerminalContextCount,
-    plan,
-    messageCreatedAt,
-    messageIdForSend,
-    outgoingMessageText,
-    outgoingMessageContext,
-  } = turn;
+  const { activeThread, expiredTerminalContextCount, plan } = turn;
   const threadIdForSend = activeThread.id;
-  const { shouldQueueBehindActiveRun } = plan;
-  const { attachments: composerAttachmentsSnapshot } = sendSnapshot;
-  const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
-  if (!shouldQueueBehindActiveRun) {
+  const optimisticMessage = buildOptimisticTurnMessage(turn, phase);
+  if (!plan.shouldQueueBehindActiveRun) {
     anchorNewTurn(
       scopedThreadKey(scopeThreadRef(activeThread.environmentId, threadIdForSend)),
-      messageIdForSend,
+      optimisticMessage.id,
     );
   }
-  const optimisticMessage: ChatMessage = {
-    id: messageIdForSend,
-    role: "user",
-    text: outgoingMessageText,
-    ...(optimisticAttachments.length > 0 ? { attachments: optimisticAttachments } : {}),
-    ...(outgoingMessageContext !== undefined ? { context: outgoingMessageContext } : {}),
-    runId: null,
-    createdAt: messageCreatedAt,
-    updatedAt: messageCreatedAt,
-    streaming: false,
-    ...(shouldQueueBehindActiveRun
-      ? { inputIntent: "queued_turn" as const }
-      : phase === "running" && dispatchMode === "steer"
-        ? { inputIntent: "steer" as const }
-        : {}),
-  };
   // After leaving the thread during an upload, its previews were already released and the
   // message is never shown, so tracking them would keep them alive past the thread.
   if (isCurrentRouteThread()) {
@@ -120,56 +122,128 @@ function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposer
   return { optimisticMessage, sentDraftThreadRef };
 }
 
+function buildWorktreeBootstrap(
+  projectCwd: string,
+  baseBranch: string,
+  { startFromOrigin, worktreeRepositories }: ComposerSendRuntime["input"],
+) {
+  return {
+    prepareWorktree: {
+      projectCwd,
+      baseBranch,
+      ...(startFromOrigin ? { startFromOrigin: true } : {}),
+      ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
+    },
+    runSetupScript: true,
+  };
+}
+
 function buildTurnBootstrap(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
   title: string,
-  threadCreateModelSelection: ModelSelection,
-) {
+): StartThreadTurnInput["bootstrap"] {
   const {
     activeThreadBranch,
+    activeProjectDefaultModelSelection,
     draftThread,
     environmentId,
     isLocalDraftThread,
     runtimeMode,
-    worktreeRepositories,
-    startFromOrigin,
   } = runtime.input;
-  const { activeThread, activeProject, plan } = turn;
+  const { activeThread, activeProject, plan, sendCtx } = turn;
   const { baseBranchForWorktree } = plan;
   const sendGroup = draftSendGroup(draftThread?.group, environmentId);
-  return isLocalDraftThread || baseBranchForWorktree
+  if (!isLocalDraftThread && !baseBranchForWorktree) return undefined;
+  const { selectedModelSelection, selectedModel } = sendCtx;
+  const thread = isLocalDraftThread
     ? {
-        ...(isLocalDraftThread
-          ? {
-              createThread: {
-                projectId: activeProject.id,
-                title,
-                modelSelection: threadCreateModelSelection,
-                runtimeMode,
-                interactionMode: DEFAULT_INTERACTION_MODE,
-                branch: activeThreadBranch,
-                worktreePath: activeThread.worktreePath,
-                createdAt: activeThread.createdAt,
-                ...(sendGroup ? { group: sendGroup } : {}),
-              },
-            }
-          : {
-              existingThread: { projectId: activeProject.id, title: activeThread.title },
-            }),
-        ...(baseBranchForWorktree
-          ? {
-              prepareWorktree: {
-                projectCwd: activeProject.workspaceRoot,
-                baseBranch: baseBranchForWorktree,
-                ...(startFromOrigin ? { startFromOrigin: true } : {}),
-                ...(worktreeRepositories ? { repositories: worktreeRepositories } : {}),
-              },
-              runSetupScript: true,
-            }
-          : {}),
+        createThread: {
+          projectId: activeProject.id,
+          title,
+          modelSelection: createModelSelection(
+            selectedModelSelection.instanceId,
+            selectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
+            selectedModelSelection.options,
+          ),
+          runtimeMode,
+          interactionMode: DEFAULT_INTERACTION_MODE,
+          branch: activeThreadBranch,
+          worktreePath: activeThread.worktreePath,
+          createdAt: activeThread.createdAt,
+          ...(sendGroup ? { group: sendGroup } : {}),
+        },
       }
-    : undefined;
+    : { existingThread: { projectId: activeProject.id, title: activeThread.title } };
+  return {
+    ...thread,
+    ...(baseBranchForWorktree
+      ? buildWorktreeBootstrap(activeProject.workspaceRoot, baseBranchForWorktree, runtime.input)
+      : {}),
+  };
+}
+
+interface ComposerTurnRequest {
+  title: string;
+  attachments: StartThreadTurnInput["message"]["attachments"];
+}
+
+function buildComposerTurnInput(
+  turn: PreparedComposerTurn,
+  runtimeMode: StartThreadTurnInput["runtimeMode"],
+  { title, attachments }: ComposerTurnRequest,
+  bootstrap: StartThreadTurnInput["bootstrap"],
+): StartThreadTurnInput {
+  const { buildOutgoingMessageContext } = turn;
+  return {
+    threadId: turn.activeThread.id,
+    message: {
+      messageId: turn.messageIdForSend,
+      role: "user",
+      attachments,
+      ...withMessageContext({
+        text: turn.outgoingMessageText,
+        context: buildOutgoingMessageContext(
+          boundAttachmentIds(attachments, turn.sendSnapshot.attachments),
+        ),
+      }),
+    },
+    modelSelection: turn.sendCtx.selectedModelSelection,
+    titleSeed: title,
+    runtimeMode,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+    dispatchMode: turn.plan.turnDispatchMode,
+    ...(turn.freshArm === undefined ? {} : { freshContext: true }),
+    ...(bootstrap ? { bootstrap } : {}),
+    createdAt: turn.messageCreatedAt,
+  };
+}
+
+function startPreparedComposerTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  request: ComposerTurnRequest,
+) {
+  const { draftId, environmentId, isLocalDraftThread, runtimeMode } = runtime.input;
+  const { startThreadTurn } = runtime;
+  const bootstrap = buildTurnBootstrap(runtime, turn, request.title);
+  const backgroundThreadRef =
+    turn.submissionIntent === "background" && isLocalDraftThread
+      ? scopeThreadRef(environmentId, turn.activeThread.id)
+      : null;
+  // Read the live session, not the render snapshot: the draft is finalized away once the
+  // thread exists.
+  const checkoutPullRequestUrl = isLocalDraftThread
+    ? checkoutPullRequestUrlToLink(
+        draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
+      )
+    : null;
+  if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+  const startPromise = startThreadTurn({
+    environmentId,
+    input: buildComposerTurnInput(turn, runtimeMode, request, bootstrap),
+  });
+  return { startPromise, backgroundThreadRef, checkoutPullRequestUrl };
 }
 
 async function openBackgroundDraft(
@@ -207,14 +281,18 @@ async function openBackgroundDraft(
   return false;
 }
 
-function finishStartedTurn(
+interface StartedComposerTurn {
+  sentDraftThreadRef: ScopedThreadRef | null;
+  backgroundThreadRef: ScopedThreadRef | null;
+  backgroundDraftOpened: boolean;
+  checkoutPullRequestUrl: string | null;
+  advanceToNextThread: (() => void) | null;
+}
+
+function applyStartedTurnEffects(
   runtime: ComposerSendRuntime,
   turn: PreparedComposerTurn,
-  sentDraftThreadRef: ScopedThreadRef | null,
-  backgroundThreadRef: ScopedThreadRef | null,
-  backgroundDraftOpened: boolean,
   checkoutPullRequestUrl: string | null,
-  advanceToNextThread: (() => void) | null,
 ) {
   const {
     environmentId,
@@ -222,73 +300,224 @@ function finishStartedTurn(
     clearUsageLimitsFor,
     setKeepFullHistory,
     acknowledgeActiveThreadWoke,
-    handleNewThreadInActiveProject,
     linkCheckoutPullRequest,
   } = runtime.input;
-  const { navigate, refreshProviders, isCurrentRouteThread } = runtime;
-  const {
-    activeThread,
-    activeProject,
-    sendCtx,
-    submissionIntent,
-    sendSnapshot,
-    freshArm,
-    trimmed,
-    turnUsesAttachmentUploads,
-  } = turn;
-  const threadIdForSend = activeThread.id;
-  const { attachments: composerAttachmentsSnapshot } = sendSnapshot;
-  const { selectedModelSelection: ctxSelectedModelSelection } = sendCtx;
+  const { activeThread, activeProject, sendCtx, sendSnapshot, freshArm, trimmed } = turn;
   if (isSkillReloadCommand(trimmed)) {
-    void refreshProviders({
+    void runtime.refreshProviders({
       environmentId,
       input: {
-        instanceId: ctxSelectedModelSelection.instanceId,
+        instanceId: sendCtx.selectedModelSelection.instanceId,
         cwd: activeThread.worktreePath ?? activeProject.workspaceRoot,
         fresh: true,
       },
     });
   }
   if (checkoutPullRequestUrl) {
-    linkCheckoutPullRequest(scopeThreadRef(environmentId, threadIdForSend), checkoutPullRequestUrl);
+    linkCheckoutPullRequest(scopeThreadRef(environmentId, activeThread.id), checkoutPullRequestUrl);
   }
   setKeepFullHistory(routeThreadKey, false);
   if (freshArm !== undefined) disarmFreshSession(routeThreadKey, freshArm);
   clearUsageLimitsFor(routeThreadKey);
-  if (turnUsesAttachmentUploads) {
-    releaseDraftAttachments(composerAttachmentsSnapshot);
+  if (turn.turnUsesAttachmentUploads) {
+    releaseDraftAttachments(sendSnapshot.attachments);
   }
   acknowledgeActiveThreadWoke();
+}
+
+function settleSentDraftThread(
+  runtime: ComposerSendRuntime,
+  sentDraftThreadRef: ScopedThreadRef,
+  backgroundDraftOpened: boolean,
+) {
   // A draft still on screen finalizes once its thread route takes over.
-  if (sentDraftThreadRef) {
-    if (backgroundDraftOpened || !isCurrentRouteThread()) {
-      finalizePromotedDraftThreadByRef(sentDraftThreadRef);
-    } else {
-      clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
-    }
+  if (backgroundDraftOpened || !runtime.isCurrentRouteThread()) {
+    finalizePromotedDraftThreadByRef(sentDraftThreadRef);
+  } else {
+    clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
   }
+}
+
+function showStartedInBackgroundToast(
+  runtime: ComposerSendRuntime,
+  backgroundThreadRef: ScopedThreadRef,
+) {
+  toastManager.add({
+    type: "success",
+    title: m(msg("Started in background")),
+    timeout: 5_000,
+    actionProps: {
+      children: m(msg({ context: "verb, opens the background thread" })`Open`),
+      onClick: () => {
+        void runtime.navigate({
+          to: "/$environmentId/$threadId",
+          params: buildThreadRouteParams(backgroundThreadRef),
+        });
+      },
+    },
+  });
+}
+
+function followStartedTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  { backgroundThreadRef, backgroundDraftOpened, advanceToNextThread }: StartedComposerTurn,
+) {
   if (backgroundThreadRef) {
-    if (backgroundDraftOpened) {
-      toastManager.add({
-        type: "success",
-        title: m(msg("Started in background")),
-        timeout: 5_000,
-        actionProps: {
-          children: m(msg({ context: "verb, opens the background thread" })`Open`),
-          onClick: () => {
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(backgroundThreadRef),
-            });
-          },
-        },
-      });
-    }
-  } else if (isCurrentRouteThread()) {
-    if (submissionIntent === "background") handleNewThreadInActiveProject();
-    else advanceToNextThread?.();
+    if (backgroundDraftOpened) showStartedInBackgroundToast(runtime, backgroundThreadRef);
+    return;
   }
-  void recordPromptSent(environmentId);
+  if (!runtime.isCurrentRouteThread()) return;
+  if (turn.submissionIntent === "background") runtime.input.handleNewThreadInActiveProject();
+  else advanceToNextThread?.();
+}
+
+function finishStartedTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  started: StartedComposerTurn,
+) {
+  applyStartedTurnEffects(runtime, turn, started.checkoutPullRequestUrl);
+  if (started.sentDraftThreadRef) {
+    settleSentDraftThread(runtime, started.sentDraftThreadRef, started.backgroundDraftOpened);
+  }
+  followStartedTurn(runtime, turn, started);
+  void recordPromptSent(runtime.input.environmentId);
+}
+
+function settleComposerTurnAttachments(
+  environmentId: EnvironmentId,
+  files: PreparedComposerTurn["sendSnapshot"]["files"],
+  attachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
+) {
+  return settlePromise(async () => {
+    const attachments = await attachmentsPromise;
+    const { fileBlockReason } = liveAttachmentCapabilities(environmentId, files);
+    if (fileBlockReason !== null) {
+      throw new Error(fileBlockReason);
+    }
+    return attachments;
+  });
+}
+
+type DispatchFailure = Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>;
+
+interface DispatchOutcome {
+  failure: DispatchFailure | null;
+  backgroundDraftOpened: boolean;
+}
+
+function persistServerThreadSettings(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
+  const {
+    isServerThread,
+    runtimeMode,
+    localCheckoutBranchMismatch,
+    persistThreadSettingsForNextTurn,
+  } = runtime.input;
+  if (!isServerThread) return null;
+  return persistThreadSettingsForNextTurn({
+    threadId: turn.activeThread.id,
+    createdAt: turn.messageCreatedAt,
+    ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
+    runtimeMode,
+    interactionMode: DEFAULT_INTERACTION_MODE,
+  });
+}
+
+async function settleDispatchAttachments(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  turnAttachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
+) {
+  const settingsResult = await persistServerThreadSettings(runtime, turn);
+  const turnAttachmentsResult = await settleComposerTurnAttachments(
+    runtime.input.environmentId,
+    turn.sendSnapshot.files,
+    turnAttachmentsPromise,
+  );
+  return settingsResult?._tag === "Failure" ? settingsResult : turnAttachmentsResult;
+}
+
+function planAdvanceAfterSend(runtime: ComposerSendRuntime, turn: PreparedComposerTurn) {
+  const { environmentId, isLocalDraftThread, handleNewThreadInActiveProject } = runtime.input;
+  if (turn.submissionIntent !== "next" || isLocalDraftThread) return null;
+  return (
+    planAdvanceToNextThread(scopeThreadRef(environmentId, turn.activeThread.id)) ??
+    handleNewThreadInActiveProject
+  );
+}
+
+async function compactBeforeSend(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+): Promise<DispatchFailure | null> {
+  if (!turn.plan.compactBeforeSend) return null;
+  const { environmentId, runtimeMode } = runtime.input;
+  const compactResult = await runtime.startThreadTurn({
+    environmentId,
+    input: {
+      threadId: turn.activeThread.id,
+      message: {
+        messageId: newMessageId(),
+        role: "user",
+        text: "/compact",
+        attachments: [],
+        idleCompaction: "onReturn",
+      },
+      modelSelection: turn.sendCtx.selectedModelSelection,
+      runtimeMode,
+      interactionMode: DEFAULT_INTERACTION_MODE,
+    },
+  });
+  return compactResult._tag === "Failure" ? compactResult : null;
+}
+
+interface ComposerTurnLaunch extends ComposerTurnRequest {
+  sentDraftThreadRef: ScopedThreadRef | null;
+  advanceToNextThread: (() => void) | null;
+}
+
+async function launchComposerTurn(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  launch: ComposerTurnLaunch,
+): Promise<DispatchOutcome> {
+  const compactFailure = await compactBeforeSend(runtime, turn);
+  if (compactFailure) return { failure: compactFailure, backgroundDraftOpened: false };
+  const { startPromise, backgroundThreadRef, checkoutPullRequestUrl } = startPreparedComposerTurn(
+    runtime,
+    turn,
+    launch,
+  );
+  const backgroundDraftOpened = backgroundThreadRef
+    ? await openBackgroundDraft(runtime, turn, backgroundThreadRef)
+    : false;
+  const startResult = await startPromise;
+  if (startResult._tag === "Failure") return { failure: startResult, backgroundDraftOpened };
+  finishStartedTurn(runtime, turn, {
+    sentDraftThreadRef: launch.sentDraftThreadRef,
+    backgroundThreadRef,
+    backgroundDraftOpened,
+    checkoutPullRequestUrl,
+    advanceToNextThread: launch.advanceToNextThread,
+  });
+  return { failure: null, backgroundDraftOpened };
+}
+
+function settleComposerDispatch(
+  runtime: ComposerSendRuntime,
+  turn: PreparedComposerTurn,
+  optimisticMessage: ChatMessage,
+  { failure, backgroundDraftOpened }: DispatchOutcome,
+) {
+  const { activeThreadKey, sendQueuesBehindSetup, resetLocalDispatch, setSetupQueueSendThreadKey } =
+    runtime.input;
+  if (failure) recoverFailedTurn(runtime, turn, failure, optimisticMessage, backgroundDraftOpened);
+  runtime.sendInFlightRef.current = false;
+  setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
+  if (!failure) return;
+  runtime.releaseSendDock();
+  if (!sendQueuesBehindSetup && runtime.isCurrentRouteThread()) resetLocalDispatch();
 }
 
 export async function dispatchComposerTurn(
@@ -296,173 +525,19 @@ export async function dispatchComposerTurn(
   turn: PreparedComposerTurn,
   turnAttachmentsPromise: ReturnType<typeof prepareTurnAttachments>,
 ) {
-  const {
-    environmentId,
-    draftId,
-    activeThreadKey,
-    activeProjectDefaultModelSelection,
-    isServerThread,
-    isLocalDraftThread,
-    runtimeMode,
-    localCheckoutBranchMismatch,
-    sendQueuesBehindSetup,
-    resetLocalDispatch,
-    setSetupQueueSendThreadKey,
-    persistThreadSettingsForNextTurn,
-  } = runtime.input;
-  const { startThreadTurn, sendInFlightRef, isCurrentRouteThread, releaseSendDock } = runtime;
-  const {
-    activeThread,
-    sendCtx,
-    submissionIntent,
-    sendSnapshot,
-    freshArm,
-    plan,
-    messageCreatedAt,
-    messageIdForSend,
-    outgoingMessageText,
-    buildOutgoingMessageContext,
-  } = turn;
-  const threadIdForSend = activeThread.id;
-  const { compactBeforeSend, turnDispatchMode } = plan;
-  const { files: composerFilesSnapshot, attachments: composerAttachmentsSnapshot } = sendSnapshot;
-  const { selectedModelSelection: ctxSelectedModelSelection, selectedModel: ctxSelectedModel } =
-    sendCtx;
   const { optimisticMessage, sentDraftThreadRef } = showOptimisticTurn(runtime, turn);
-  const title = deriveComposerSendTitle(sendSnapshot);
-  const threadCreateModelSelection = createModelSelection(
-    ctxSelectedModelSelection.instanceId,
-    ctxSelectedModel || activeProjectDefaultModelSelection?.model || DEFAULT_MODEL,
-    ctxSelectedModelSelection.options,
-  );
-
-  let failure: AtomCommandResult<unknown, unknown> | null = null;
-
-  if (isServerThread) {
-    const settingsResult = await persistThreadSettingsForNextTurn({
-      threadId: threadIdForSend,
-      createdAt: messageCreatedAt,
-      ...(localCheckoutBranchMismatch ? { branch: localCheckoutBranchMismatch.currentBranch } : {}),
-      runtimeMode,
-      interactionMode: DEFAULT_INTERACTION_MODE,
-    });
-    if (settingsResult._tag === "Failure") {
-      failure = settingsResult;
-    }
-  }
-
-  const turnAttachmentsResult = await settlePromise(async () => {
-    const turnAttachments = await turnAttachmentsPromise;
-    const liveFileBlockReason = liveAttachmentCapabilities(
-      environmentId,
-      composerFilesSnapshot,
-    ).fileBlockReason;
-    if (liveFileBlockReason !== null) {
-      throw new Error(liveFileBlockReason);
-    }
-    return turnAttachments;
-  });
-  if (failure === null && turnAttachmentsResult._tag === "Failure") {
-    failure = turnAttachmentsResult;
-  }
-
+  const title = deriveComposerSendTitle(turn.sendSnapshot);
+  const attachmentsResult = await settleDispatchAttachments(runtime, turn, turnAttachmentsPromise);
   // Starting the turn can move this thread in the list.
-  const advanceToNextThread =
-    submissionIntent === "next" && !isLocalDraftThread
-      ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
-        runtime.input.handleNewThreadInActiveProject)
-      : null;
-
-  if (failure === null && compactBeforeSend) {
-    const compactResult = await startThreadTurn({
-      environmentId,
-      input: {
-        threadId: threadIdForSend,
-        message: {
-          messageId: newMessageId(),
-          role: "user",
-          text: "/compact",
-          attachments: [],
-          idleCompaction: "onReturn",
-        },
-        modelSelection: ctxSelectedModelSelection,
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-      },
-    });
-    if (compactResult._tag === "Failure") {
-      failure = compactResult;
-    }
-  }
-
-  let backgroundDraftOpened = false;
-  let turnStartSucceeded = false;
-  if (failure === null && turnAttachmentsResult._tag === "Success") {
-    const bootstrap = buildTurnBootstrap(runtime, turn, title, threadCreateModelSelection);
-    const backgroundThreadRef =
-      submissionIntent === "background" && isLocalDraftThread
-        ? scopeThreadRef(environmentId, threadIdForSend)
-        : null;
-    // Read the live session, not the render snapshot: the draft is finalized away once the
-    // thread exists.
-    const checkoutPullRequestUrl = isLocalDraftThread
-      ? checkoutPullRequestUrlToLink(
-          draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId),
-        )
-      : null;
-    if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
-    const startPromise = startThreadTurn({
-      environmentId,
-      input: {
-        threadId: threadIdForSend,
-        message: {
-          messageId: messageIdForSend,
-          role: "user",
-          attachments: turnAttachmentsResult.value,
-          ...withMessageContext({
-            text: outgoingMessageText,
-            context: buildOutgoingMessageContext(
-              boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
-            ),
-          }),
-        },
-        modelSelection: ctxSelectedModelSelection,
-        titleSeed: title,
-        runtimeMode,
-        interactionMode: DEFAULT_INTERACTION_MODE,
-        dispatchMode: turnDispatchMode,
-        ...(freshArm === undefined ? {} : { freshContext: true }),
-        ...(bootstrap ? { bootstrap } : {}),
-        createdAt: messageCreatedAt,
-      },
-    });
-    if (backgroundThreadRef) {
-      backgroundDraftOpened = await openBackgroundDraft(runtime, turn, backgroundThreadRef);
-    }
-    const startResult = await startPromise;
-    if (startResult._tag === "Failure") {
-      failure = startResult;
-    } else {
-      turnStartSucceeded = true;
-      finishStartedTurn(
-        runtime,
-        turn,
-        sentDraftThreadRef,
-        backgroundThreadRef,
-        backgroundDraftOpened,
-        checkoutPullRequestUrl,
-        advanceToNextThread,
-      );
-    }
-  }
-
-  if (failure !== null) {
-    recoverFailedTurn(runtime, turn, failure, optimisticMessage, backgroundDraftOpened);
-  }
-  sendInFlightRef.current = false;
-  setSetupQueueSendThreadKey((current) => (current === activeThreadKey ? null : current));
-  if (!turnStartSucceeded) {
-    releaseSendDock();
-    if (!sendQueuesBehindSetup && isCurrentRouteThread()) resetLocalDispatch();
-  }
+  const advanceToNextThread = planAdvanceAfterSend(runtime, turn);
+  const outcome: DispatchOutcome =
+    attachmentsResult._tag === "Failure"
+      ? { failure: attachmentsResult, backgroundDraftOpened: false }
+      : await launchComposerTurn(runtime, turn, {
+          title,
+          attachments: attachmentsResult.value,
+          sentDraftThreadRef,
+          advanceToNextThread,
+        });
+  settleComposerDispatch(runtime, turn, optimisticMessage, outcome);
 }
