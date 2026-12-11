@@ -128,17 +128,41 @@ const browserTestProject = {
   optimizeDeps: {
     include: [
       "vite-plus/test/browser",
+      "@base-ui/react/preview-card",
+      "hast-util-to-html",
+      "hast-util-to-jsx-runtime",
+      "html-url-attributes",
+      "katex",
+      "@t3tools/shared > mdast-util-directive",
+      "@t3tools/shared > micromark-extension-directive",
+      "@t3tools/shared > micromark-util-character",
+      "micromark-util-combine-extensions",
+      "pele/lazy",
+      "@t3tools/shared > property-information",
+      "react-markdown",
+      "@t3tools/shared > rehype-raw",
+      "@t3tools/shared > rehype-sanitize",
+      "@t3tools/shared > remark-breaks",
+      "remark-gfm",
+      "remark-math",
+      "remark-parse",
+      "remark-rehype",
+      "unified",
+      "vfile",
       "@effect/vitest",
       "@base-ui/react/autocomplete",
-      "@effect/vitest",
-      "@pierre/diffs/ssr",
+      "@base-ui/react/field",
       "effect/testing",
       "@base-ui/react/radio",
       "@base-ui/react/radio-group",
+      "@base-ui/react/separator",
       "@base-ui/react/toolbar",
+      "@pierre/diffs/ssr",
+      "@pierre/diffs/worker",
+      "canvas-confetti",
       "effect/reactivity/Atom",
       "jsonc-parser",
-      "unbash",
+      "@t3tools/client-runtime > unbash",
       "saxes",
       "@noble/ciphers/aes.js",
       "@noble/hashes/hmac.js",
@@ -285,69 +309,101 @@ function dropUnreferencedAssetsPlugin(): Plugin {
     enforce: "post",
     generateBundle(_options, bundle) {
       const files = Object.values(bundle);
-      const candidates = files
-        .filter(
-          (file) =>
-            file.type === "asset" &&
-            /\.(?:wasm|m?js)$/.test(file.fileName) &&
-            !file.names.some((name) => file.fileName.endsWith(`/${name}`)),
-        )
-        .map(({ fileName }) => ({
-          fileName,
-          name: fileName.slice(fileName.lastIndexOf("/") + 1),
-          referencedBy: new Set<string>(),
-        }));
+      const candidates = files.filter(isDroppableAsset).map(({ fileName }) => ({
+        fileName,
+        name: fileName.slice(fileName.lastIndexOf("/") + 1),
+        referencedBy: new Set<string>(),
+      }));
       if (candidates.length === 0) return;
 
-      // A suffix lookup lets us check each extension occurrence without rescanning the bundle per asset.
-      const suffixLength = candidates.reduce(
-        (length, { name }) => Math.min(length, name.length),
-        12,
-      );
-      const candidatesBySuffix = new Map<string, typeof candidates>();
-      for (const candidate of candidates) {
-        const suffix = candidate.name.slice(-suffixLength);
-        const matches = candidatesBySuffix.get(suffix);
-        if (matches) matches.push(candidate);
-        else candidatesBySuffix.set(suffix, [candidate]);
-      }
-
+      const index = indexCandidatesBySuffix(candidates);
       const decoder = new TextDecoder();
       for (const file of files) {
-        const content = file.type === "chunk" ? file.code : file.source;
-        if (
-          typeof content !== "string" &&
-          !/\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
-        )
-          continue;
-
-        const source = typeof content === "string" ? content : decoder.decode(content);
-        for (const match of source.matchAll(/\.(?:wasm|m?js)/g)) {
-          const end = match.index + match[0].length;
-          const matches = candidatesBySuffix.get(source.substring(end - suffixLength, end));
-          for (const candidate of matches ?? []) {
-            if (candidate.fileName !== file.fileName && source.endsWith(candidate.name, end)) {
-              candidate.referencedBy.add(file.fileName);
-            }
-          }
-        }
+        const source = readReferencingSource(file, decoder);
+        if (source !== undefined) recordAssetReferences(file.fileName, source, index);
       }
-
-      let removed = true;
-      while (removed) {
-        removed = false;
-        for (const candidate of candidates) {
-          const referenced = Array.from(candidate.referencedBy).some(
-            (fileName) => fileName in bundle,
-          );
-          if (referenced || !(candidate.fileName in bundle)) continue;
-          delete bundle[candidate.fileName];
-          delete bundle[`${candidate.fileName}.map`];
-          removed = true;
-        }
-      }
+      removeUnreferencedAssets(bundle, candidates);
     },
   };
+}
+
+type BundleFile =
+  | { type: "chunk"; fileName: string; code: string }
+  | { type: "asset"; fileName: string; names: readonly string[]; source: string | Uint8Array };
+
+interface AssetCandidate {
+  fileName: string;
+  name: string;
+  referencedBy: Set<string>;
+}
+
+interface AssetCandidateIndex {
+  suffixLength: number;
+  bySuffix: Map<string, AssetCandidate[]>;
+}
+
+function isDroppableAsset(file: BundleFile): boolean {
+  return (
+    file.type === "asset" &&
+    /\.(?:wasm|m?js)$/.test(file.fileName) &&
+    !file.names.some((name) => file.fileName.endsWith(`/${name}`))
+  );
+}
+
+// A suffix lookup lets us check each extension occurrence without rescanning the bundle per asset.
+function indexCandidatesBySuffix(candidates: AssetCandidate[]): AssetCandidateIndex {
+  const suffixLength = candidates.reduce((length, { name }) => Math.min(length, name.length), 12);
+  const bySuffix = new Map<string, AssetCandidate[]>();
+  for (const candidate of candidates) {
+    const suffix = candidate.name.slice(-suffixLength);
+    const matches = bySuffix.get(suffix);
+    if (matches) matches.push(candidate);
+    else bySuffix.set(suffix, [candidate]);
+  }
+  return { suffixLength, bySuffix };
+}
+
+function readReferencingSource(file: BundleFile, decoder: TextDecoder): string | undefined {
+  const content = file.type === "chunk" ? file.code : file.source;
+  if (typeof content === "string") return content;
+  return /\.(?:m?js|css|html|json|webmanifest)$/.test(file.fileName)
+    ? decoder.decode(content)
+    : undefined;
+}
+
+function recordAssetReferences(
+  fileName: string,
+  source: string,
+  { suffixLength, bySuffix }: AssetCandidateIndex,
+): void {
+  for (const match of source.matchAll(/\.(?:wasm|m?js)/g)) {
+    const end = match.index + match[0].length;
+    const matches = bySuffix.get(source.substring(end - suffixLength, end)) ?? [];
+    for (const candidate of matches) {
+      if (candidate.fileName !== fileName && source.endsWith(candidate.name, end)) {
+        candidate.referencedBy.add(fileName);
+      }
+    }
+  }
+}
+
+// Dropping one asset can orphan another it was the only reference to, so repeat until stable.
+function removeUnreferencedAssets(
+  bundle: Record<string, BundleFile>,
+  candidates: AssetCandidate[],
+): void {
+  const isReferenced = (candidate: AssetCandidate) =>
+    Array.from(candidate.referencedBy).some((fileName) => fileName in bundle);
+  let removed = true;
+  while (removed) {
+    removed = false;
+    for (const candidate of candidates) {
+      if (isReferenced(candidate) || !(candidate.fileName in bundle)) continue;
+      delete bundle[candidate.fileName];
+      delete bundle[`${candidate.fileName}.map`];
+      removed = true;
+    }
+  }
 }
 
 // @betteroffice/fonts-cjk lists each CJK face twice: whole (`<Face>.otf.zst`) and as progressive

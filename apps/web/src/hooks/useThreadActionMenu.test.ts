@@ -1,9 +1,11 @@
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
+  ProviderInstanceId,
   ThreadId,
   type ContextMenuItem,
 } from "@t3tools/contracts";
+import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/models";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -19,9 +21,16 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  serverConfigLoaded: true,
+  visitedTracking: true,
   effects: [] as string[],
   latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
+  runtime: null as ThreadRuntimeSummary | null,
+  archivePendingStatus: null as "stopping" | "failed" | null,
+  dismissalRequests: [] as unknown[][],
+  archiveRequests: [] as unknown[][],
+  persistent: false,
   show: vi.fn<
     (
       items: ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>,
@@ -44,7 +53,8 @@ vi.mock("../components/ThreadGroupDialog", () => ({
   ungrouped: vi.fn(),
   useSetThreadGroups: () => vi.fn(),
 }));
-vi.mock("react", () => ({
+vi.mock("react", async (original) => ({
+  ...(await original<typeof import("react")>()),
   useCallback: (callback: unknown) => callback,
   useMemo: (factory: () => unknown) => factory(),
 }));
@@ -56,9 +66,23 @@ vi.mock("../state/session", () => ({
     scope === AuthOrchestrationOperateScope && state.granted.has(environmentId),
   readEnvironmentScopeDenied: (environmentId: string) => !state.granted.has(environmentId),
 }));
+vi.mock("../state/server", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const config = {
+    environment: {
+      capabilities: {
+        get threadVisitedTracking() {
+          return state.visitedTracking;
+        },
+      },
+    },
+  };
+  return { environmentServerConfigsAtom: Atom.make(new Map([["secondary", config]])) };
+});
 vi.mock("../state/entities", () => ({
-  readEnvironmentServerConfigLoaded: () => true,
+  readEnvironmentServerConfigLoaded: () => state.serverConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut: () => true,
+  readEnvironmentSupportsPersistence: () => true,
   readThreadShell: () => ({
     id: "thread",
     environmentId: "secondary",
@@ -67,7 +91,16 @@ vi.mock("../state/entities", () => ({
     branch: "main",
     worktreePath: null,
     lineage: { relationshipToParent: null },
-    runtime: null,
+    runtime: state.runtime,
+    archivePending:
+      state.archivePendingStatus === null
+        ? null
+        : {
+            status: state.archivePendingStatus,
+            threadId: "original-owner",
+            commandId: "observed-failure",
+          },
+    persistent: state.persistent,
     latestRun: state.latestRun,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
@@ -82,6 +115,15 @@ vi.mock("../state/threadHandoff", () => ({
 }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironmentId: () => "primary" }));
 vi.mock("../state/threads", () => ({ threadEnvironment: { updateMetadata: "metadata" } }));
+vi.mock("../state/terminal", () => ({ terminalEnvironment: { close: "close" } }));
+vi.mock("../state/terminalSessions", () => ({ useThreadRunningTerminalIds: () => [] }));
+vi.mock("../state/previewHosting", () => ({
+  usePreviewProcessControlsSupported: () => false,
+  useThreadPreviewLeases: () => [],
+  useStopThreadProcesses: () => vi.fn(),
+}));
+vi.mock("../handoffs/handoffsStore", () => ({ useThreadHandoffs: () => [] }));
+vi.mock("../handoffs/useOpenHandoff", () => ({ useOpenHandoff: () => vi.fn() }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: () => async () => {
     recordEffect("metadata");
@@ -141,10 +183,16 @@ vi.mock("./useSettings", () => ({
 }));
 vi.mock("./useThreadActions", () => ({
   canTurnThreadIntoProject: () => false,
-  useThreadActions: () =>
-    Object.fromEntries(
+  useThreadActions: () => ({
+    unarchiveThread: async (...args: unknown[]) => {
+      state.dismissalRequests.push(args);
+      recordEffect("dismissal");
+      return AsyncResult.success(undefined);
+    },
+    ...Object.fromEntries(
       [
         "markThreadUnread",
+        "markThreadRead",
         "settleThread",
         "unsettleThread",
         "snoozeThread",
@@ -155,12 +203,20 @@ vi.mock("./useThreadActions", () => ({
         "deleteThread",
       ].map((action) => [
         action,
-        async () => {
-          recordEffect(action === "markThreadUnread" ? "mark-unread" : action);
+        async (...args: unknown[]) => {
+          if (action === "archiveThread") state.archiveRequests.push(args);
+          recordEffect(
+            action === "markThreadUnread"
+              ? "mark-unread"
+              : action === "markThreadRead"
+                ? "mark-read"
+                : action,
+          );
           return AsyncResult.success(undefined);
         },
       ]),
     ),
+  }),
 }));
 
 import { registerSettleAndAdvance, registerSnoozeAndAdvance } from "../settleAndAdvance";
@@ -181,23 +237,135 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
   });
 
 beforeEach(() => {
+  state.serverConfigLoaded = true;
+  state.visitedTracking = true;
   state.granted = new Set(["primary"]);
   state.effects = [];
   state.latestRun = null;
   state.completed = deferred<void>();
+  state.runtime = null;
+  state.archivePendingStatus = null;
+  state.dismissalRequests = [];
+  state.archiveRequests = [];
+  state.persistent = false;
   state.show.mockReset().mockResolvedValue(null);
 });
 
 describe("thread menu permissions", () => {
-  it.each(["delete"] as const)("%s rechecks after the native menu closes", async (action) => {
+  it("disables synced read markers for a denied destination environment", () => {
+    state.latestRun = { status: "completed", completedAt: "2026-01-01T00:00:00.000Z" };
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.find((item) => item.id === "mark-read")?.disabled).toBe(true);
+    expect(items.find((item) => item.id === "mark-unread")?.disabled).toBe(true);
+  });
+
+  it.each(["delete", "dismiss-archive-failure"] as const)(
+    "%s rechecks after the native menu closes",
+    async (action) => {
+      state.granted.add("secondary");
+      state.archivePendingStatus = "failed";
+      const choice = deferred<ThreadActionMenuId | null>();
+      state.show.mockReturnValue(choice.promise);
+      createMenu().openMenu(position);
+      const displayed = state.show.mock.calls[0]![0].find((item) => item.id === action);
+      expect(displayed).toBeDefined();
+      expect(displayed?.disabled).not.toBe(true);
+      state.granted.delete("secondary");
+      choice.resolve(action);
+      await state.completed.promise;
+      expect(state.effects).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["mark-unread", "mark-unread"],
+    ["mark-read", "mark-read"],
+  ] as const)("keeps %s available without task permission", async (action, effect) => {
+    state.serverConfigLoaded = false;
+    state.visitedTracking = false;
+    state.latestRun = { status: "completed", completedAt: "2026-01-01T00:00:00.000Z" };
+    state.show.mockResolvedValue(action);
+    createMenu().openMenu(position);
+    await state.completed.promise;
+    expect(state.effects).toEqual([effect]);
+  });
+});
+
+describe("thread menu archive retries", () => {
+  it("preserves the displayed retry attempt when the failure is dismissed while the native menu is open", async () => {
     state.granted.add("secondary");
+    state.archivePendingStatus = "failed";
     const choice = deferred<ThreadActionMenuId | null>();
     state.show.mockReturnValue(choice.promise);
     createMenu().openMenu(position);
-    state.granted.delete("secondary");
-    choice.resolve(action);
+    state.archivePendingStatus = null;
+    choice.resolve("archive");
     await state.completed.promise;
-    expect(state.effects).toEqual([]);
+    expect(state.archiveRequests).toEqual([
+      [
+        { environmentId: "secondary", threadId: "thread" },
+        expect.objectContaining({ expectedArchiveCommandId: "observed-failure" }),
+      ],
+    ]);
+  });
+  it("dismisses the original owner's observed failure even if state changes while the menu is open", async () => {
+    state.granted.add("secondary");
+    state.archivePendingStatus = "failed";
+    const choice = deferred<ThreadActionMenuId | null>();
+    state.show.mockReturnValue(choice.promise);
+    createMenu().openMenu(position);
+    state.archivePendingStatus = "stopping";
+    choice.resolve("dismiss-archive-failure");
+    await state.completed.promise;
+    expect(state.dismissalRequests).toEqual([
+      [
+        { environmentId: "secondary", threadId: "original-owner" },
+        { expectedArchiveCommandId: "observed-failure" },
+      ],
+    ]);
+  });
+  const nativeRuntime: ThreadRuntimeSummary = {
+    status: "running",
+    activeRunId: null,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:00.000Z",
+  };
+
+  it("routes active work and failed native shutdown through the archive family handler", async () => {
+    state.granted.add("secondary");
+    state.runtime = nativeRuntime;
+    const menu = createMenu();
+    menu.openMenu(position);
+    expect(state.show.mock.calls[0]![0].find((item) => item.id === "archive")?.disabled).not.toBe(
+      true,
+    );
+
+    state.archivePendingStatus = "stopping";
+    menu.openMenu(position);
+    expect(state.show.mock.calls[1]![0].find((item) => item.id === "archive")?.disabled).not.toBe(
+      true,
+    );
+
+    state.archivePendingStatus = "failed";
+    state.show.mockResolvedValue("archive");
+    menu.openMenu(position);
+    await state.completed.promise;
+    expect(state.show.mock.calls[2]![0].find((item) => item.id === "archive")?.disabled).not.toBe(
+      true,
+    );
+    expect(state.effects).toEqual(["archiveThread"]);
+  });
+
+  it("keeps a protected native thread's failed archive retry disabled", () => {
+    state.granted.add("secondary");
+    state.runtime = nativeRuntime;
+    state.archivePendingStatus = "failed";
+    state.persistent = true;
+    createMenu().openMenu(position);
+    expect(state.show.mock.calls[0]![0].find((item) => item.id === "archive")?.disabled).toBe(true);
   });
 });
 

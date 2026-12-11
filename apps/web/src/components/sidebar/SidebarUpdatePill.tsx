@@ -1,14 +1,19 @@
-import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedUpdatesDenial } from "@t3tools/client-runtime/contract-labels";
-import { type DesktopBridge, type DesktopUpdateState } from "@t3tools/contracts";
-import { TriangleAlertIcon } from "lucide-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type {
+  DesktopBridge,
+  DesktopLocalBuildFailure,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
+import { CheckIcon, CopyIcon, TriangleAlertIcon } from "lucide-react";
 import { type ComponentProps, type ReactNode, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { isElectron } from "../../env";
-import { m } from "../../i18n/messages";
+import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
+import { m } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
 import { ensureLocalApi } from "../../localApi";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
@@ -16,6 +21,8 @@ import { usePrimaryManagedPolicy } from "../../state/managedPolicy";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import {
   canCheckForUpdate,
+  formatLocalBuildFailureDetails,
+  formatLocalBuildFailureError,
   getArm64IntelBuildWarningDescription,
   getDesktopUpdateActionError,
   getDesktopUpdateButtonTooltip,
@@ -23,15 +30,18 @@ import {
   getDesktopUpdateDownloadedVersion,
   getDesktopUpdateIdleTooltip,
   getDesktopUpdateInstallConfirmationMessage,
+  getDesktopUpdateProgressPercent,
   installDesktopUpdate,
   isDesktopUpdateButtonDisabled,
   resolveDesktopUpdateButtonAction,
+  shouldHighlightDesktopUpdateError,
   shouldShowArm64IntelBuildWarning,
   shouldToastDesktopUpdateActionResult,
 } from "../desktopUpdate.logic";
 import { showDesktopUpdateDownloadedToast } from "../desktopUpdate.toast";
 import { useCheckProviderUpdates } from "../ProviderUpdatesAction";
 import { Alert, AlertDescription, AlertTitle } from "../ui/alert";
+import { Button } from "../ui/button";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarMenuItem } from "../ui/sidebar";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -118,6 +128,79 @@ function resolveSidebarUpdatePresentation({
   } as const;
 }
 
+export function resolveSidebarUpdateButtonToneClassName({
+  hasLocalBuildFailure,
+  isInteractionDisabled,
+  showUpdateIconState,
+}: {
+  readonly hasLocalBuildFailure: boolean;
+  readonly isInteractionDisabled: boolean;
+  readonly showUpdateIconState: boolean;
+}): string {
+  if (hasLocalBuildFailure) {
+    return cn(
+      "bg-destructive/12 text-destructive ring-destructive/40",
+      !isInteractionDisabled && "hover:bg-destructive/18",
+    );
+  }
+  if (showUpdateIconState) {
+    return cn(
+      "bg-update-surface text-update-foreground ring-update/40",
+      !isInteractionDisabled && "hover:bg-update/18",
+    );
+  }
+  return cn(
+    "text-(--sidebar-icon-color)",
+    !isInteractionDisabled && "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
+  );
+}
+
+export function SidebarLocalBuildFailurePopover({
+  failure,
+  isCopied,
+  onCopy,
+}: {
+  readonly failure: DesktopLocalBuildFailure;
+  readonly isCopied: boolean;
+  readonly onCopy: () => void;
+}) {
+  const gt = useGT();
+  return (
+    <div className="w-[min(22rem,calc(100vw-2rem))] space-y-3 p-1 text-left" role="alert">
+      <div>
+        <div className="text-sm leading-5 font-semibold text-destructive-foreground">
+          <T>Local build failed</T>
+        </div>
+        <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
+          {gt("{phase} · {percent}% est.", { phase: failure.phase, percent: failure.percent })}
+        </div>
+      </div>
+      <p className="max-h-24 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-4 text-popover-foreground/90">
+        {formatLocalBuildFailureError(failure.error)}
+      </p>
+      <div className="flex items-center justify-between gap-3 border-t border-destructive/20 pt-2">
+        <span className="min-w-0 truncate text-2xs text-muted-foreground">
+          {failure.targetVersion}
+        </span>
+        <Button
+          aria-label={
+            isCopied
+              ? gt("Local build failure details copied")
+              : gt("Copy local build failure details")
+          }
+          className="shrink-0"
+          onClick={onCopy}
+          size="compact"
+          variant="destructive-outline"
+        >
+          {isCopied ? <CheckIcon /> : <CopyIcon />}
+          {isCopied ? gt("Copied") : gt("Copy details")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function SidebarUpdateArchitectureWarning() {
   return isElectron ? <SidebarUpdateArchitectureWarningContent /> : null;
 }
@@ -150,8 +233,13 @@ export async function downloadLocalUpdate(
   bridge: DesktopBridge,
   {
     notifyDownloaded,
+    isLocalBuild,
     reportError = toastUpdateError,
-  }: { readonly notifyDownloaded: boolean; readonly reportError?: ReportLocalUpdateError },
+  }: {
+    readonly notifyDownloaded: boolean;
+    readonly isLocalBuild: boolean;
+    readonly reportError?: ReportLocalUpdateError;
+  },
 ): Promise<boolean> {
   try {
     const result = await bridge.downloadUpdate();
@@ -161,11 +249,20 @@ export async function downloadLocalUpdate(
     const actionError = shouldToastDesktopUpdateActionResult(result)
       ? getDesktopUpdateActionError(result)
       : null;
-    if (actionError) reportError(m(msg("Could not download update")), actionError);
+    if (actionError) {
+      reportError(
+        m(isLocalBuild ? msg("Could not build local nightly") : msg("Could not download update")),
+        actionError,
+      );
+    }
     return result.completed;
   } catch (error) {
     reportError(
-      m(msg("Could not start update download")),
+      m(
+        isLocalBuild
+          ? msg("Could not start local nightly build")
+          : msg("Could not start update download"),
+      ),
       thrownErrorMessage(error, m) ?? m(msg("An unexpected error occurred.")),
     );
     return false;
@@ -218,6 +315,20 @@ function SidebarUpdateControl() {
   const releaseNotesPopupRef = useRef<HTMLDivElement>(null);
   const releaseNotesTriggerId = useId();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const { copyToClipboard, isCopied } = useCopyToClipboard({
+    target: namedClipboardTarget("local build failure details"),
+    timeout: 1_500,
+    onCopy: () => {
+      toastManager.add({ type: "success", title: gt("Build failure details copied") });
+    },
+    onError: (error) => {
+      toastManager.add({
+        type: "error",
+        title: gt("Could not copy build failure details"),
+        description: error.message,
+      });
+    },
+  });
 
   const updateStatus = state?.status;
   const [isCheckAnimationLatched, setIsCheckAnimationLatched] = useState(
@@ -289,17 +400,24 @@ function SidebarUpdateControl() {
         ? isDesktopUpdateButtonDisabled(state)
         : !canCheckForUpdate(state);
   const isInteractionDisabled = disabled || isActionPending || isRunningEverything;
-  const showReleaseNotesPopover =
-    !isRunningEverything && shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state);
+  const localBuildFailure =
+    state?.source === "lastcode-local" && shouldHighlightDesktopUpdateError(state)
+      ? state.localBuildFailure
+      : null;
+  const progressPercent = state ? getDesktopUpdateProgressPercent(state) : null;
+  const showUpdatePopover =
+    !isRunningEverything &&
+    (localBuildFailure !== null ||
+      shouldUseSidebarUpdateReleaseNotesPopover(showUpdateDetails, state));
 
   const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const [releaseNotesTriggerFocusVisible, setReleaseNotesTriggerFocusVisible] = useState(false);
   // Release notes close when they stop applying, and open when they start
   // applying while the trigger already holds keyboard focus.
-  const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(showReleaseNotesPopover);
-  if (releaseNotesShownBefore !== showReleaseNotesPopover) {
-    setReleaseNotesShownBefore(showReleaseNotesPopover);
-    setReleaseNotesOpen(showReleaseNotesPopover && releaseNotesTriggerFocusVisible);
+  const [releaseNotesShownBefore, setReleaseNotesShownBefore] = useState(showUpdatePopover);
+  if (releaseNotesShownBefore !== showUpdatePopover) {
+    setReleaseNotesShownBefore(showUpdatePopover);
+    setReleaseNotesOpen(showUpdatePopover && releaseNotesTriggerFocusVisible);
   }
 
   const handleAction = async () => {
@@ -325,9 +443,10 @@ function SidebarUpdateControl() {
     setIsActionPending(true);
 
     if (action === "download") {
-      void downloadLocalUpdate(bridge, { notifyDownloaded: true }).finally(() =>
-        setIsActionPending(false),
-      );
+      void downloadLocalUpdate(bridge, {
+        notifyDownloaded: true,
+        isLocalBuild: state?.source === "lastcode-local",
+      }).finally(() => setIsActionPending(false));
       return;
     }
 
@@ -401,7 +520,11 @@ function SidebarUpdateControl() {
         ...(bridge && action === "download"
           ? {
               downloadLocal: (reportError) =>
-                downloadLocalUpdate(bridge, { notifyDownloaded: false, reportError }),
+                downloadLocalUpdate(bridge, {
+                  notifyDownloaded: false,
+                  isLocalBuild: state?.source === "lastcode-local",
+                  reportError,
+                }),
             }
           : {}),
         ...(bridge && action !== "none"
@@ -445,8 +568,10 @@ function SidebarUpdateControl() {
     />
   );
 
+  const localUpdatesDisabled = state?.source === "lastcode-local" && !state.enabled;
   const canShowIdleDesktopUpdate =
     isElectron &&
+    !localUpdatesDisabled &&
     state !== null &&
     getDesktopUpdateDisabledReason(state, updatesDenial, messages) === null;
 
@@ -455,7 +580,7 @@ function SidebarUpdateControl() {
     const statusIcon = (
       <DesktopUpdateStatusIcon
         key={showCheckIcon ? checkAnimationKey : iconStatus}
-        downloadPercent={state?.downloadPercent ?? null}
+        downloadPercent={progressPercent}
         isCheckAnimating={showCheckIcon && !prefersReducedMotion}
         onCheckAnimationIteration={handleCheckAnimationIteration}
         status={iconStatus}
@@ -506,16 +631,11 @@ function SidebarUpdateControl() {
           className={cn(
             "inline-flex size-8 items-center justify-center rounded-full outline-hidden ring-ring transition-colors focus-visible:ring-2 focus-visible:ring-inset",
             isInteractionDisabled ? "cursor-not-allowed" : "cursor-pointer",
-            showUpdateIconState
-              ? cn(
-                  "bg-sidebar-control-surface text-sidebar-foreground",
-                  !isInteractionDisabled && "hover:bg-sidebar-row-hover",
-                )
-              : cn(
-                  "text-(--sidebar-icon-color)",
-                  !isInteractionDisabled &&
-                    "hover:bg-sidebar-row-hover hover:text-sidebar-foreground",
-                ),
+            resolveSidebarUpdateButtonToneClassName({
+              hasLocalBuildFailure: localBuildFailure !== null,
+              isInteractionDisabled,
+              showUpdateIconState,
+            }),
             disabled && !showUpdateIconState && "opacity-60",
           )}
           onClick={handleAction}
@@ -526,7 +646,7 @@ function SidebarUpdateControl() {
           onFocus={(event) => {
             const focusVisible = event.currentTarget.matches(":focus-visible");
             setReleaseNotesTriggerFocusVisible(focusVisible);
-            if (!showReleaseNotesPopover || !focusVisible) return;
+            if (!showUpdatePopover || !focusVisible) return;
             if (suppressReleaseNotesFocusOpen.current) {
               suppressReleaseNotesFocusOpen.current = false;
               return;
@@ -534,7 +654,7 @@ function SidebarUpdateControl() {
             flushSync(() => releaseNotesPopoverHandle.open(releaseNotesTriggerId));
           }}
           onKeyDown={(event) => {
-            if (!showReleaseNotesPopover) return;
+            if (!showUpdatePopover) return;
             openSidebarUpdateReleaseNotesPopoverOnForwardTab(
               event,
               releaseNotesPopoverHandle,
@@ -550,10 +670,10 @@ function SidebarUpdateControl() {
         <SidebarMenuItem className="ml-auto shrink-0">
           <Popover
             handle={releaseNotesPopoverHandle}
-            open={releaseNotesOpen && showReleaseNotesPopover}
+            open={releaseNotesOpen && showUpdatePopover}
             triggerId={releaseNotesTriggerId}
             onOpenChange={(open, details) => {
-              if (open && !showReleaseNotesPopover) {
+              if (open && !showUpdatePopover) {
                 details.cancel();
                 return;
               }
@@ -561,12 +681,12 @@ function SidebarUpdateControl() {
               if (!details.isCanceled) setReleaseNotesOpen(open);
             }}
           >
-            <Tooltip disabled={showReleaseNotesPopover}>
+            <Tooltip disabled={showUpdatePopover}>
               <TooltipTrigger
                 id={releaseNotesTriggerId}
                 render={
                   <PopoverTrigger
-                    {...(!showReleaseNotesPopover
+                    {...(!showUpdatePopover
                       ? {
                           "aria-controls": undefined,
                           "aria-expanded": undefined,
@@ -576,12 +696,12 @@ function SidebarUpdateControl() {
                     closeDelay={150}
                     handle={releaseNotesPopoverHandle}
                     id={releaseNotesTriggerId}
-                    openOnHover={showReleaseNotesPopover}
+                    openOnHover={showUpdatePopover}
                     render={updateButton}
                   />
                 }
               />
-              {!showReleaseNotesPopover ? (
+              {!showUpdatePopover ? (
                 <TooltipPopup
                   align="center"
                   side="top"
@@ -598,10 +718,11 @@ function SidebarUpdateControl() {
                 </TooltipPopup>
               ) : null}
             </Tooltip>
-            {showReleaseNotesPopover && state ? (
+            {showUpdatePopover && state ? (
               <PopoverPopup
                 align="center"
-                aria-label={gt`Update release notes`}
+                aria-label={localBuildFailure ? gt`Local build failure details` : gt`Update release notes`}
+                elevated
                 initialFocus={false}
                 onKeyDownCapture={(event) => {
                   if (
@@ -615,7 +736,15 @@ function SidebarUpdateControl() {
                 side="top"
                 tooltipStyle
               >
-                <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
+                {localBuildFailure ? (
+                  <SidebarLocalBuildFailurePopover
+                    failure={localBuildFailure}
+                    isCopied={isCopied}
+                    onCopy={() => copyToClipboard(formatLocalBuildFailureDetails(localBuildFailure))}
+                  />
+                ) : (
+                  <SidebarUpdateReleaseNotes shell={window.desktopBridge} state={state} />
+                )}
               </PopoverPopup>
             ) : null}
           </Popover>
