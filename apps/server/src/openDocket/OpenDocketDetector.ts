@@ -31,14 +31,14 @@ export const make = Effect.gen(function* () {
       AND json_extract(item.payload_json, '$.streaming') = 0
   )`;
 
-  const previousReports = (threadId: ThreadId, ordinal: number, limit: number) =>
+  const latestReport = (threadId: ThreadId, ordinal: number) =>
     sql<Report>`
     SELECT run.run_id AS "runId", run.ordinal, message.message_id AS "messageId",
       json_extract(message.payload_json, '$.text') AS text, message.updated_at AS "finishedAt"
     FROM (
       SELECT run_id, ordinal FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId} AND ordinal <= ${ordinal} AND status = 'completed'
-      ORDER BY ordinal DESC LIMIT ${limit}
+      ORDER BY ordinal DESC LIMIT 1
     ) run
     LEFT JOIN orchestration_v2_projection_messages message ON message.message_id = (
       SELECT candidate.message_id FROM orchestration_v2_projection_messages candidate
@@ -84,19 +84,34 @@ export const make = Effect.gen(function* () {
   const items = (report: Report) =>
     new Map(closingItems(report.text ?? "").map((item) => [normalizeClosingItem(item), item]));
 
+  // The completed-run span covers this backward scan.
+  const previousReportWithItems = Effect.fnUntraced(function* (threadId: ThreadId, before: number) {
+    let ordinal = before - 1;
+    while (true) {
+      const [report] = yield* latestReport(threadId, ordinal);
+      if (report === undefined) return;
+      const reportItems = items(report);
+      if (report.messageId !== null && reportItems.size > 0) return { report, items: reportItems };
+      ordinal = report.ordinal - 1;
+    }
+  });
+
   return Effect.fn("OpenDocketDetector.onCompletedRun")(function* (
     threadId: ThreadId,
     runId: RunId,
     ordinal: number,
   ) {
-    const [current, previous] = yield* previousReports(threadId, ordinal, 2);
-    if (current?.runId !== runId || current.messageId === null || previous?.messageId == null)
-      return;
-    const previousItems = items(previous);
-    const matches = Array.from(items(current)).filter(
-      ([key]) => key !== "" && previousItems.has(key),
+    const [current] = yield* latestReport(threadId, ordinal);
+    if (current?.runId !== runId || current.messageId === null) return;
+    const currentItems = items(current);
+    if (currentItems.size === 0) return;
+    const previous = yield* previousReportWithItems(threadId, current.ordinal);
+    if (previous === undefined) return;
+    const matches = Array.from(currentItems).filter(
+      ([key]) => key !== "" && previous.items.has(key),
     );
-    if (matches.length === 0 || (yield* ownerSpokeBetween(threadId, previous, current))) return;
+    if (matches.length === 0 || (yield* ownerSpokeBetween(threadId, previous.report, current)))
+      return;
     const keys = yield* docket.newDraftItems(
       threadId,
       matches.map(([key]) => key),
@@ -104,17 +119,17 @@ export const make = Effect.gen(function* () {
     const repeated = matches.filter(([key]) => keys.has(key));
     if (repeated.length === 0) return;
 
-    const origins = new Map(repeated.map(([key]) => [key, previous]));
+    const origins = new Map(repeated.map(([key]) => [key, previous.report]));
     let stillRepeating = new Set(origins.keys());
-    let later = previous;
+    let later = previous.report;
     while (stillRepeating.size > 0) {
-      const [earlier] = yield* previousReports(threadId, later.ordinal - 1, 1);
-      if (earlier?.messageId == null) break;
-      const earlierItems = items(earlier);
-      stillRepeating = new Set([...stillRepeating].filter((key) => earlierItems.has(key)));
-      if (stillRepeating.size === 0 || (yield* ownerSpokeBetween(threadId, earlier, later))) break;
-      for (const key of stillRepeating) origins.set(key, earlier);
-      later = earlier;
+      const earlier = yield* previousReportWithItems(threadId, later.ordinal);
+      if (earlier === undefined) break;
+      stillRepeating = new Set([...stillRepeating].filter((key) => earlier.items.has(key)));
+      if (stillRepeating.size === 0 || (yield* ownerSpokeBetween(threadId, earlier.report, later)))
+        break;
+      for (const key of stillRepeating) origins.set(key, earlier.report);
+      later = earlier.report;
     }
 
     for (const [key, item] of repeated) {
