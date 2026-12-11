@@ -1,7 +1,7 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useComposerDraftStore } from "~/composerDraftStore";
+import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
 import { openDocketCopy } from "~/lastcode/openDocket/OpenDocketCopy";
 import { loadAskQuestionDetail } from "~/lastcode/openDocket/OpenDocketReply";
 import { askSendTarget } from "~/lastcode/openDocket/OpenDocketStrip.logic";
@@ -191,8 +191,12 @@ export async function sendComposerSideChat(
         replyTo: parentReply ?? snapshot.replyTo,
         draftText: promptAtSend,
       };
-      const currentReply = readDraft()?.replyTo;
-      if (parentReply && currentReply && currentReply !== parentReply) {
+      const currentDraft = readDraft();
+      if (
+        parentReply &&
+        (composerDraftHasUserContent(currentDraft) ||
+          (currentDraft?.replyTo ?? parentReply) !== parentReply)
+      ) {
         offerFailedMessage(
           environmentId,
           {
