@@ -430,6 +430,17 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   );
 });
 
+const openReplayTerminal = Effect.fnUntraced(function* () {
+  const { manager, ptyAdapter } = yield* createManager();
+  const input = openInput();
+  const { sessionGeneration } = yield* manager.open(input);
+  return {
+    manager,
+    process: ptyAdapter.processes[0]!,
+    replayInput: { ...input, sessionGeneration: sessionGeneration! },
+  };
+});
+
 const expectIncrementalAttach = Effect.fnUntraced(function* (
   manager: TerminalManager.TerminalManager["Service"],
   input: TerminalAttachInput,
@@ -693,11 +704,7 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
     "falls back to a full snapshot when afterSequence lands inside an unfinished escape sequence",
     () =>
       Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
-        const input = openInput();
-        const opened = yield* manager.open(input);
-        const replayInput = { ...input, sessionGeneration: opened.sessionGeneration! };
-        const process = ptyAdapter.processes[0]!;
+        const { manager, process, replayInput } = yield* openReplayTerminal();
 
         yield* emitOutputAndWait(manager, process, "before");
         const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
@@ -723,18 +730,14 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
     "replays missed output when activity bumps eventSequence and returns empty incremental delta once caught up on output",
     () =>
       Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
-        const input = openInput();
-        const opened = yield* manager.open(input);
-        const replayInput = { ...input, sessionGeneration: opened.sessionGeneration! };
-        const process = ptyAdapter.processes[0]!;
+        const { manager, process, replayInput } = yield* openReplayTerminal();
 
         const seqBefore = yield* emitOutputAndWait(manager, process, "before\n");
         const seqOutput = yield* emitOutputAndWait(manager, process, "during-race\n");
         // Resize emits an activity event that advances session.eventSequence past seqOutput.
         yield* manager.resize({
-          threadId: input.threadId,
-          terminalId: input.terminalId,
+          threadId: replayInput.threadId,
+          terminalId: replayInput.terminalId,
           cols: 120,
           rows: 40,
         });
