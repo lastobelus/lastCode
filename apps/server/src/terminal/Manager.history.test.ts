@@ -300,7 +300,9 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
       expect(snapshot?.sequence).toBe(reopened.sequence);
     }),
   );
+});
 
+terminalManagerTests("TerminalManager history writes", (it) => {
   it.effect("clears a terminal that keeps printing while its history is saved", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
