@@ -20,7 +20,6 @@ import {
   openInput,
   historyLogPath,
   createManager,
-  type FakePtyProcess,
   readFileString,
   terminalManagerTests,
 } from "./Manager.testkit.ts";
@@ -376,22 +375,6 @@ terminalManagerTests("TerminalManager history writes", (it) => {
   );
 });
 
-function makeOutputEmitter(
-  manager: TerminalManager.TerminalManager["Service"],
-  process: FakePtyProcess,
-) {
-  return Effect.fnUntraced(function* (data: string) {
-    const seen = yield* Deferred.make<void>();
-    const stop = yield* manager.subscribe((event) =>
-      event.type === "output" && event.data === data
-        ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-        : Effect.void,
-    );
-    process.emitData(data);
-    yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-  });
-}
-
 function observeProcessQueue() {
   let readState: Effect.Effect<unknown> = Effect.void;
   const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
@@ -489,16 +472,30 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
   );
 });
 
+const openQueryReplayTerminal = Effect.gen(function* () {
+  const { manager, ptyAdapter } = yield* createManager();
+  const input = openInput();
+  yield* manager.open(input);
+  const process = ptyAdapter.processes[0]!;
+  const emitAndWait = Effect.fnUntraced(function* (data: string) {
+    const seen = yield* Deferred.make<void>();
+    const stop = yield* manager.subscribe((event) =>
+      event.type === "output" && event.data === data
+        ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+        : Effect.void,
+    );
+    process.emitData(data);
+    yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+  });
+  return { manager, input, emitAndWait };
+});
+
 terminalManagerTests("TerminalManager query replay", (it) => {
   // Native mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const input = openInput();
-      yield* manager.open(input);
-      const process = ptyAdapter.processes[0]!;
+      const { manager, input, emitAndWait } = yield* openQueryReplayTerminal;
       const query = "\u001b]11;?\u001b\\";
-      const emitAndWait = makeOutputEmitter(manager, process);
       const pullUntil = Effect.fnUntraced(function* <E>(
         pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
         done: (event: TerminalAttachStreamEvent) => boolean,
@@ -543,11 +540,7 @@ terminalManagerTests("TerminalManager query replay", (it) => {
 
   it.effect("does not resend queries a viewer missed while detached", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const input = openInput();
-      yield* manager.open(input);
-      const process = ptyAdapter.processes[0]!;
-      const emitAndWait = makeOutputEmitter(manager, process);
+      const { manager, input, emitAndWait } = yield* openQueryReplayTerminal;
       const attach = Effect.fnUntraced(function* (
         extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
       ) {
