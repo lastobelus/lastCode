@@ -333,6 +333,17 @@ const pullDuringConcurrentReopen = Effect.fnUntraced(function* <Error, Requireme
   return yield* Fiber.join(recovery);
 });
 
+const expectRunningSnapshot = (
+  events: ReadonlyArray<TerminalAttachStreamEvent>,
+  process: FakePtyProcess,
+) => {
+  expect(events).toHaveLength(1);
+  expect(events[0]).toMatchObject({
+    type: "snapshot",
+    snapshot: { status: "running", pid: process.pid },
+  });
+};
+
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
@@ -366,10 +377,9 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       ]);
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
       yield* manager.open(input);
-      expect(yield* pull).toMatchObject([
-        { type: "snapshot", snapshot: { status: "running", pid: ptyAdapter.processes[1]!.pid } },
-      ]);
+      const reopenedEvents = yield* pull;
       const reopenedProcess = ptyAdapter.processes[1]!;
+      expectRunningSnapshot(reopenedEvents, reopenedProcess);
       yield* emitAndExpectOutput(reopenedProcess, pull, "after reopen\n");
 
       yield* publishPastOutputBudget(manager, reopenedProcess);
@@ -381,12 +391,9 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
         oldProcess: reopenedProcess,
         pull,
       });
-      expect(batch).toHaveLength(1);
-      expect(batch[0]).toMatchObject({
-        type: "snapshot",
-        snapshot: { status: "running", pid: ptyAdapter.processes.at(-1)!.pid },
-      });
-      yield* emitAndExpectOutput(ptyAdapter.processes.at(-1)!, pull, "new session only\n");
+      const latestProcess = ptyAdapter.processes.at(-1)!;
+      expectRunningSnapshot(batch, latestProcess);
+      yield* emitAndExpectOutput(latestProcess, pull, "new session only\n");
       expect(ptyAdapter.spawnInputs).toHaveLength(4);
     }),
   );
