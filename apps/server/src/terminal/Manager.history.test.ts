@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -51,6 +52,26 @@ function retainedHistory(text: string, maxLines: number, maxBytes = Infinity): s
   return kept.slice(terminalSequenceEnd(state, kept));
 }
 
+function checkRetainedHistory(maxLines: number, maxBytes: number, nextFragment: () => string) {
+  let full = "before\ninitial\n";
+  const initialExpected = retainedHistory(full, maxLines, maxBytes);
+  const history = new TerminalManager.BoundedTerminalHistory(maxLines, full, maxBytes);
+  expect(history.value()).toBe(initialExpected);
+
+  for (let step = 0; step < 300; step += 1) {
+    if (step % 73 === 0) {
+      history.clear();
+      full = "";
+      expect(history.value()).toBe("");
+    }
+    const chunk = nextFragment() + nextFragment();
+    history.append(chunk);
+    full += chunk;
+    const expected = retainedHistory(full, maxLines, maxBytes);
+    expect(history.value()).toBe(expected);
+  }
+}
+
 it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequences, and clear", () => {
   let randomSeed = 0x20260904;
   const fragments = [
@@ -80,27 +101,7 @@ it("preserves line and byte limits across arbitrary chunks, Unicode, ANSI sequen
 
   for (const maxBytes of [0, 3, 8, 64, Infinity]) {
     for (const maxLines of [0, 1, 3, 5, 5_000]) {
-      let full = "before\ninitial\n";
-      let expected = retainedHistory(full, maxLines, maxBytes);
-      const history = new TerminalManager.BoundedTerminalHistory(
-        maxLines,
-        "before\ninitial\n",
-        maxBytes,
-      );
-      expect(history.value()).toBe(expected);
-
-      for (let step = 0; step < 300; step += 1) {
-        if (step % 73 === 0) {
-          history.clear();
-          full = "";
-          expect(history.value()).toBe("");
-        }
-        const chunk = nextFragment() + nextFragment();
-        history.append(chunk);
-        full += chunk;
-        expected = retainedHistory(full, maxLines, maxBytes);
-        expect(history.value()).toBe(expected);
-      }
+      checkRetainedHistory(maxLines, maxBytes, nextFragment);
     }
   }
 });
@@ -185,7 +186,9 @@ it("stops holding a control sequence that outgrows its limit", () => {
       pendingControlSequence: "",
     });
   }
+});
 
+it("keeps the first four pending intermediates and preserves consecutive escape sequences", () => {
   // An escape sequence keeps its first four intermediates, the only ones libghostty reads.
   const escape = '\u001b!"#$';
   expect(TerminalManager.sanitizeTerminalHistoryChunk(escape, "%&")).toEqual({
@@ -204,6 +207,53 @@ it("stops holding a control sequence that outgrows its limit", () => {
       pendingControlSequence: "",
     });
   }
+});
+
+type HistoryRecoveryFailure = "writeFileString" | "rename";
+
+const checkHistoryRecovery = Effect.fnUntraced(function* (
+  historyByteLimit: number,
+  persisted: string,
+  expected: string,
+  failure?: HistoryRecoveryFailure,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  let failed = false;
+  const shouldFail = (method: HistoryRecoveryFailure) => failure === method && !failed;
+  const fail = (method: HistoryRecoveryFailure) => {
+    failed = true;
+    return Effect.fail(
+      PlatformError.systemError({
+        _tag: "Unknown",
+        module: "FileSystem",
+        method,
+        cause: { code: "ENOSPC" },
+      }),
+    );
+  };
+  const recovered = yield* createManager(5_000, { historyByteLimit }).pipe(
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fs,
+      writeFileString: (file, data, options) =>
+        shouldFail("writeFileString") && data === expected
+          ? fs
+              .writeFileString(file, "partial", options)
+              .pipe(Effect.andThen(() => fail("writeFileString")))
+          : fs.writeFileString(file, data, options),
+      rename: (from, to) => (shouldFail("rename") ? fail("rename") : fs.rename(from, to)),
+    }),
+  );
+  const recoveredPath = yield* historyLogPath(recovered.logsDir);
+  yield* fs.makeDirectory(recovered.logsDir, { recursive: true });
+  yield* fs.writeFileString(recoveredPath, persisted);
+  const snapshot = yield* recovered.manager.open(openInput());
+  expect(snapshot.status).toBe("running");
+  expect(snapshot.history).toBe(expected);
+  expect(failed).toBe(failure !== undefined);
+  expect(yield* fs.readFileString(recoveredPath)).toBe(
+    failure === undefined ? expected : persisted,
+  );
+  expect(yield* fs.readDirectory(recovered.logsDir)).toHaveLength(1);
 });
 
 terminalManagerTests("TerminalManager bounded history persistence", (it) => {
@@ -250,7 +300,9 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
       expect(snapshot?.sequence).toBe(reopened.sequence);
     }),
   );
+});
 
+terminalManagerTests("TerminalManager history writes", (it) => {
   it.effect("clears a terminal that keeps printing while its history is saved", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -314,40 +366,8 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
       const expected = "a".repeat(maxBytes - 16 * 1024) + "b".repeat(16 * 1024);
       const persisted = yield* fs.readFileString(yield* historyLogPath(logsDir));
       expect(Buffer.byteLength(persisted)).toBe(maxBytes + 16 * 1024);
-      for (const failure of [undefined, "write", "rename"] as const) {
-        let failed = false;
-        const fail = () => {
-          failed = true;
-          return Effect.fail(
-            PlatformError.systemError({
-              _tag: "Unknown",
-              module: "FileSystem",
-              method: failure === "write" ? "writeFileString" : "rename",
-              cause: { code: "ENOSPC" },
-            }),
-          );
-        };
-        const recovered = yield* createManager(5_000, { historyByteLimit: maxBytes }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fs,
-            writeFileString: (file, data, options) =>
-              failure === "write" && !failed && data === expected
-                ? fs.writeFileString(file, "partial", options).pipe(Effect.andThen(fail))
-                : fs.writeFileString(file, data, options),
-            rename: (from, to) => (failure === "rename" && !failed ? fail() : fs.rename(from, to)),
-          }),
-        );
-        const recoveredPath = yield* historyLogPath(recovered.logsDir);
-        yield* fs.makeDirectory(recovered.logsDir, { recursive: true });
-        yield* fs.writeFileString(recoveredPath, persisted);
-        const snapshot = yield* recovered.manager.open(openInput());
-        expect(snapshot.status).toBe("running");
-        expect(snapshot.history).toBe(expected);
-        expect(failed).toBe(failure !== undefined);
-        expect(yield* fs.readFileString(recoveredPath)).toBe(
-          failure === undefined ? expected : persisted,
-        );
-        expect(yield* fs.readDirectory(recovered.logsDir)).toHaveLength(1);
+      for (const failure of [undefined, "writeFileString", "rename"] as const) {
+        yield* checkHistoryRecovery(maxBytes, persisted, expected, failure);
       }
       yield* manager.close({ threadId: "thread-1" });
       expect((yield* manager.open(openInput())).history).toBe(expected);
@@ -356,23 +376,44 @@ terminalManagerTests("TerminalManager bounded history persistence", (it) => {
   );
 });
 
+function observeProcessQueue() {
+  let readState: Effect.Effect<unknown> = Effect.void;
+  const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
+  const capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
+    makeRef(value).pipe(
+      Effect.tap((ref) =>
+        Effect.sync(() => {
+          if (Predicate.isObjectOrArray(value) && "sessions" in value) {
+            readState = SynchronizedRef.get(ref);
+          }
+        }),
+      ),
+    ),
+  );
+  const pendingEvents = Effect.suspend(() => readState).pipe(
+    Effect.map((value) => {
+      const state = value as {
+        sessions: ReadonlyMap<
+          string,
+          { pendingProcessEvents: ReadonlyArray<{ data?: string } | undefined> }
+        >;
+      };
+      return [...state.sessions.values()].flatMap((session) => session.pendingProcessEvents);
+    }),
+  );
+  return {
+    pendingEvents,
+    [Symbol.dispose]() {
+      capture.mockRestore();
+    },
+  };
+}
+
 terminalManagerTests("TerminalManager output queue retention", (it) => {
   it.effect("releases delivered output while the process queue stays busy", () =>
     Effect.gen(function* () {
       // Observe retained payloads, since delivery and bounded history alone cannot detect a leak.
-      let readState: Effect.Effect<unknown> = Effect.void;
-      const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
-      using _capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
-        makeRef(value).pipe(
-          Effect.tap((ref) =>
-            Effect.sync(() => {
-              if (typeof value === "object" && value !== null && "sessions" in value) {
-                readState = SynchronizedRef.get(ref);
-              }
-            }),
-          ),
-        ),
-      );
+      using processQueue = observeProcessQueue();
       const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
       yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
@@ -385,52 +426,44 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
       const chunkBytes = 64 * 1024;
       const chunkCount = 256;
+      const firstChunk = "start";
+      const queuedChunks = ["queued-a", "queued-b"].map((chunk) => chunk.padEnd(chunkBytes, "x"));
+      const initialChunks = [firstChunk, ...queuedChunks];
+      const deliveryMilestones = new Map([
+        [1, Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))],
+        [
+          chunkCount,
+          Deferred.succeed(measured, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+        ],
+        [
+          chunkCount + queuedChunks.length,
+          Deferred.succeed(drained, undefined).pipe(Effect.asVoid),
+        ],
+      ]);
       let delivered = 0;
       const unsubscribe = yield* manager.subscribe((event) =>
         Effect.gen(function* () {
           if (event.type !== "output") return;
           delivered += 1;
           expect(event.data).toBe(
-            delivered === 1
-              ? "start"
-              : (delivered === 2
-                  ? "queued-a"
-                  : delivered === 3
-                    ? "queued-b"
-                    : `${delivered - 3}`
-                ).padEnd(chunkBytes, "x"),
+            initialChunks[delivered - 1] ??
+              `${delivered - initialChunks.length}`.padEnd(chunkBytes, "x"),
           );
-          if (delivered === 1) {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-          }
-          if (delivered === chunkCount) {
-            yield* Deferred.succeed(measured, undefined);
-            yield* Deferred.await(finish);
-          } else if (delivered < chunkCount) {
+          const milestone = deliveryMilestones.get(delivered);
+          if (milestone) yield* milestone;
+          if (delivered < chunkCount) {
             process.emitData(`${delivered}`.padEnd(chunkBytes, "x"));
-          } else if (delivered === chunkCount + 2) {
-            yield* Deferred.succeed(drained, undefined);
           }
         }),
       );
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      process.emitData("start");
+      process.emitData(firstChunk);
       yield* Deferred.await(entered);
-      process.emitData("queued-a".padEnd(chunkBytes, "x"));
-      process.emitData("queued-b".padEnd(chunkBytes, "x"));
+      for (const chunk of queuedChunks) process.emitData(chunk);
       yield* Deferred.succeed(release, undefined);
       yield* Deferred.await(measured);
 
-      const state = (yield* readState) as {
-        sessions: ReadonlyMap<
-          string,
-          { pendingProcessEvents: ReadonlyArray<{ data?: string } | undefined> }
-        >;
-      };
-      const retained = [...state.sessions.values()].flatMap(
-        (session) => session.pendingProcessEvents,
-      );
+      const retained = yield* processQueue.pendingEvents;
       const retainedBytes = retained.reduce(
         (bytes, event) => bytes + (event?.data?.length ?? 0),
         0,
@@ -442,32 +475,41 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* Deferred.await(drained);
     }),
   );
+});
+
+const openQueryReplayTerminal = Effect.gen(function* () {
+  const { manager, ptyAdapter } = yield* createManager();
+  const input = openInput();
+  yield* manager.open(input);
+  const process = ptyAdapter.processes[0]!;
+  const emitAndWait = Effect.fnUntraced(function* (data: string) {
+    const seen = yield* Deferred.make<void>();
+    const stop = yield* manager.subscribe((event) =>
+      event.type === "output" && event.data === data
+        ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+        : Effect.void,
+    );
+    process.emitData(data);
+    yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+  });
+  return { manager, input, emitAndWait };
+});
+
+const pullAttachEventsUntil = Effect.fnUntraced(function* <E>(
+  pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+  matches: (event: TerminalAttachStreamEvent) => boolean,
+) {
+  const events: TerminalAttachStreamEvent[] = [];
+  while (!events.some(matches)) events.push(...(yield* pull));
+  return events;
+});
+
+terminalManagerTests("TerminalManager query replay", (it) => {
   // Native mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const input = openInput();
-      yield* manager.open(input);
-      const process = ptyAdapter.processes[0]!;
+      const { manager, input, emitAndWait } = yield* openQueryReplayTerminal;
       const query = "\u001b]11;?\u001b\\";
-      const emitAndWait = Effect.fnUntraced(function* (data: string) {
-        const seen = yield* Deferred.make<void>();
-        const stop = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === data
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        process.emitData(data);
-        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-      });
-      const pullUntil = Effect.fnUntraced(function* <E>(
-        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
-        done: (event: TerminalAttachStreamEvent) => boolean,
-      ) {
-        const events: TerminalAttachStreamEvent[] = [];
-        while (!events.some(done)) events.push(...(yield* pull));
-        return events;
-      });
       const output = (text: string) => (event: TerminalAttachStreamEvent) =>
         event.type === "output" && event.data.includes(text);
 
@@ -476,14 +518,14 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
         manager.attachOutputStream({ ...input, maxHistoryBytes: 1024 }, "web"),
       );
       const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
-      yield* pullUntil(mobile, snapshot);
-      yield* pullUntil(web, snapshot);
+      yield* pullAttachEventsUntil(mobile, snapshot);
+      yield* pullAttachEventsUntil(web, snapshot);
       yield* emitAndWait("hello\n");
-      yield* pullUntil(mobile, output("hello"));
-      yield* pullUntil(web, output("hello"));
+      yield* pullAttachEventsUntil(mobile, output("hello"));
+      yield* pullAttachEventsUntil(web, output("hello"));
 
       yield* emitAndWait(query);
-      yield* pullUntil(mobile, output(query));
+      yield* pullAttachEventsUntil(mobile, output(query));
       yield* manager.write(
         {
           threadId: input.threadId,
@@ -495,29 +537,16 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       const flood = "x".repeat(1024 * 1024);
       for (let chunk = 0; chunk < 9; chunk += 1) yield* emitAndWait(`${chunk}${flood}`);
 
-      const recovered = yield* pullUntil(web, snapshot);
+      const recovered = yield* pullAttachEventsUntil(web, snapshot);
       yield* emitAndWait("done");
-      recovered.push(...(yield* pullUntil(web, output("done"))));
+      recovered.push(...(yield* pullAttachEventsUntil(web, output("done"))));
       expect(recovered.some(output(query))).toBe(false);
     }),
   );
 
   it.effect("does not resend queries a viewer missed while detached", () =>
     Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const input = openInput();
-      yield* manager.open(input);
-      const process = ptyAdapter.processes[0]!;
-      const emitAndWait = Effect.fnUntraced(function* (data: string) {
-        const seen = yield* Deferred.make<void>();
-        const stop = yield* manager.subscribe((event) =>
-          event.type === "output" && event.data === data
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        );
-        process.emitData(data);
-        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
-      });
+      const { manager, input, emitAndWait } = yield* openQueryReplayTerminal;
       const attach = Effect.fnUntraced(function* (
         extra: { readonly afterSequence?: number; readonly sessionGeneration?: string } = {},
       ) {
