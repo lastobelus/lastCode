@@ -195,6 +195,8 @@ interface RightPanelStoreState {
   terminalObservationsByThreadKey: Record<string, PanelTerminalObservation>;
   getUserActionRevision: (ref: ScopedThreadRef) => number;
   markUserAction: (ref: ScopedThreadRef) => number;
+  /** Order an asynchronous selection before its resource exists, without changing the view. */
+  recordSelectionIntent: (ref: ScopedThreadRef) => number;
   /** Refused if the user chose a panel after expectedUserActionRevision was read. */
   openProactive: (
     ref: ScopedThreadRef,
@@ -292,6 +294,8 @@ interface RightPanelStoreState {
     hiddenTabIds?: ReadonlySet<string>,
     /** For tabs that closed: the tab that opened each one, to return to when it was active. */
     openerTabIds?: ReadonlyMap<string, string>,
+    /** One consumed foreground creation intent, not the current preview selection. */
+    focusTabId?: string,
   ) => void;
   reconcileFileSurfaces: (ref: ScopedThreadRef, workspaceAvailable: boolean) => void;
   /** Drops panel terminals the server listed before, in the same snapshot, and no longer does. */
@@ -1021,6 +1025,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         }));
         return revision;
       },
+      recordSelectionIntent: (ref) => {
+        const hostRef = rightPanelHostRef(ref);
+        set((state) => userAction(state, scopedThreadKey(ref), (current) => current));
+        return get().getUserActionRevision(hostRef);
+      },
       openProactive: (ref, request, expectedUserActionRevision, activateExisting = false) => {
         let opened = false;
         set((state) => {
@@ -1519,7 +1528,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return { ...current, surfaces };
           }),
         ),
-      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, openerTabIds) => {
+      reconcileBrowserSurfaces: (ref, tabIds, hiddenTabIds, openerTabIds, focusTabId) => {
         const state = get();
         const next = automaticUpdate(state, scopedThreadKey(ref), (current) => {
           const validIds = new Set(tabIds.map((tabId) => `browser:${tabId}`));
@@ -1532,22 +1541,21 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const added = tabIds
             .filter((tabId) => !knownIds.has(`browser:${tabId}`) && !hiddenTabIds?.has(tabId))
             .map((tabId) => browserSurface(tabId));
-          if (
-            kept.length === current.surfaces.length &&
-            added.length === 0 &&
-            (current.surfaces.length === 0
-              ? current.activeSurfaceId === null
-              : current.surfaces.some((surface) => surface.id === current.activeSurfaceId))
-          ) {
-            return current;
-          }
-          const surfaces = [...kept, ...added];
+          const surfacesUnchanged = kept.length === current.surfaces.length && added.length === 0;
+          const surfaces = surfacesUnchanged ? current.surfaces : [...kept, ...added];
+          const focusedSurface =
+            focusTabId === undefined || hiddenTabIds?.has(focusTabId)
+              ? undefined
+              : surfaces.find(
+                  (surface) => surface.kind === "preview" && surface.resourceId === focusTabId,
+                );
           const activeStillExists = surfaces.some(
             (surface) => surface.id === current.activeSurfaceId,
           );
-          const closedActive = current.surfaces.find(
-            (surface) => surface.id === current.activeSurfaceId,
-          );
+          const closedActive =
+            openerTabIds && !activeStillExists
+              ? current.surfaces.find((surface) => surface.id === current.activeSurfaceId)
+              : undefined;
           const openerTabId =
             closedActive?.kind === "preview" && closedActive.resourceId
               ? openerTabIds?.get(closedActive.resourceId)
@@ -1556,19 +1564,24 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             surfaces.find(
               (surface) => surface.kind === "preview" && surface.resourceId === openerTabId,
             ) ?? surfaces.find((surface) => surface.kind === "preview");
-          // A closed session tab was the last surface: hide the panel rather than leave it on
-          // the empty picker, as a user close would. A dropped `browser:new` placeholder does not count.
+          // Hide the panel when its last session closes. A dropped placeholder does not count.
           const closedLastSessionTab =
             surfaces.length === 0 &&
             current.surfaces.some((surface) => surface.kind === "preview" && surface.resourceId);
-          return {
-            ...current,
-            isOpen: closedLastSessionTab ? false : current.isOpen,
-            surfaces,
-            activeSurfaceId: activeStillExists
+          const isOpen = focusedSurface !== undefined || (!closedLastSessionTab && current.isOpen);
+          const activeSurfaceId =
+            focusedSurface?.id ??
+            (activeStillExists
               ? current.activeSurfaceId
-              : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null),
-          };
+              : (fallbackBrowser?.id ?? surfaces[0]?.id ?? null));
+          if (
+            surfacesUnchanged &&
+            isOpen === current.isOpen &&
+            activeSurfaceId === current.activeSurfaceId
+          ) {
+            return current;
+          }
+          return { ...current, isOpen, surfaces, activeSurfaceId };
         });
         if (next.byThreadKey !== state.byThreadKey) set(next);
       },

@@ -1705,7 +1705,7 @@ describe("subagent worktree ownership", () => {
           worktreeOnMerge: true,
           worktreeOnDelete: true,
           worktreeAfterDays: 30,
-        });
+        }).pipe(Effect.provideService(WorktreeConsumers.ProcessPaths, Effect.succeed([])));
         const { repo, worktree, command, fs } = fixture;
         const remote = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-remote-" });
         yield* command(remote, ["init", "--bare", "-b", "main"]);

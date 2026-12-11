@@ -201,3 +201,14 @@ it("searches skill chip labels inside table cells as the chat renders them", () 
     ]),
   ).toEqual(["Design", "Use Design"]);
 });
+
+it("indexes visible file-link prose and line breaks without image alt text", () => {
+  expect(assistantSegments("[![diagram](https://example.com/a.png)](/tmp/file.ts)")).toEqual([
+    "file.ts",
+  ]);
+  expect(
+    assistantSegments("[See ![hidden alt](https://example.com/a.png) now](/tmp/file.ts)"),
+  ).toEqual(["See  now file.ts"]);
+  expect(assistantSegments("[first\nsecond](/tmp/file.ts)")).toEqual(["first second file.ts"]);
+  expect(assistantSegments("[first<br>second](/tmp/file.ts)")).toEqual(["first", "second file.ts"]);
+});

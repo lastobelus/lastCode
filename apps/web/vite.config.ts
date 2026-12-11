@@ -12,7 +12,7 @@ import * as Hash from "effect/Hash";
 import pkg from "./package.json" with { type: "json" };
 import pdfjsPkg from "pdfjs-dist/package.json" with { type: "json" };
 
-import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
+import { DEV_PROXIED_PATH_PREFIXES, resolveWebDevServerHost } from "@t3tools/shared/devProxy";
 
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
@@ -36,8 +36,12 @@ const runnerHost = process.env.T3CODE_DEV_WEB_HOST?.trim();
 const inheritedHost = process.env.HOST?.trim();
 // Desktop dev pins HMR with HOST equal to the runner's host; any other HOST is ignored then.
 const explicitHost = runnerHost && inheritedHost !== runnerHost ? undefined : inheritedHost;
-// Numeric, so the dev server and the URL the runner announces name the same socket.
-const host = runnerHost || explicitHost || "127.0.0.1";
+const sharedBindHost = process.env.T3CODE_WEB_BIND_HOST?.trim();
+const host = resolveWebDevServerHost({
+  explicitHost: explicitHost || "127.0.0.1",
+  sharedBindHost: runnerHost || sharedBindHost,
+});
+const explicitHmrHost = sharedBindHost ? undefined : explicitHost;
 const configuredWsUrl = isSingleOriginDev ? undefined : process.env.VITE_WS_URL?.trim();
 const configuredHttpUrl = isSingleOriginDev ? undefined : process.env.VITE_HTTP_URL?.trim();
 const configuredRelayUrl = repoEnv.VITE_T3CODE_RELAY_URL?.trim() || "";
@@ -124,6 +128,12 @@ const browserTestProject = {
       "@effect/vitest",
       "@pierre/diffs/ssr",
       "effect/testing",
+      "@base-ui/react/radio",
+      "@base-ui/react/radio-group",
+      "@base-ui/react/toolbar",
+      "effect/reactivity/Atom",
+      "jsonc-parser",
+      "unbash",
       "saxes",
       "@noble/ciphers/aes.js",
       "@noble/hashes/hmac.js",
@@ -519,11 +529,11 @@ export default defineConfig(({ command, mode }) => {
           }
         : {}),
       // Electron needs an explicit HMR host; elsewhere derive it from page origin for Tailscale/LAN.
-      ...(explicitHost
+      ...(explicitHmrHost
         ? {
             hmr: {
               protocol: "ws",
-              host: explicitHost,
+              host: explicitHmrHost,
               clientPort: port,
             },
           }

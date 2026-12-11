@@ -104,7 +104,9 @@ export function followPreviewSessions(
     openerTabIds,
   );
   const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
-  if (panelOpenerTabId) setActivePreviewTab(threadRef, panelOpenerTabId);
+  if (panelOpenerTabId) {
+    setActivePreviewTab(threadRef, panelOpenerTabId, { consumeOpenFocus: false });
+  }
   const miniPlayer = usePreviewMiniPlayerStore.getState();
   const source = miniPlayer.byThreadKey[scopedThreadKey(threadRef)]?.source;
   const moving = source?.kind === "browser" && !state.sessions[source.tabId];
