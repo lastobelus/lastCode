@@ -460,6 +460,96 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   );
 });
 
+const expectPtyUntouched = (process: FakePtyProcess) => {
+  expect(process.resizeCalls).toEqual([]);
+  expect(process.writes).toEqual([]);
+  expect(process.killSignals).toEqual([]);
+};
+
+const expectMissingTerminalObservation = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  input: TerminalObserveInput,
+) {
+  const events: TerminalAttachStreamEvent[] = [];
+  const failure = yield* manager
+    .observeStream(input, (event) =>
+      Effect.sync(() => {
+        events.push(event);
+      }),
+    )
+    .pipe(Effect.flip);
+  expect(failure._tag).toBe("TerminalSessionLookupError");
+  return events;
+});
+
+terminalManagerTests("TerminalManager observer snapshots", (it) => {
+  it.effect("observes terminal history and live output without changing the process", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const opened = yield* manager.open(openInput({ env: { OBSERVER_TEST: "original" } }));
+      const process = ptyAdapter.processes[0]!;
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "output",
+        () => process.emitData("existing history\n"),
+      );
+
+      const liveReceived = yield* Deferred.make<void>();
+      const observed = yield* recordStreamEvents(
+        manager.observeStream,
+        { threadId: opened.threadId, terminalId: opened.terminalId },
+        (event) =>
+          event.type === "output"
+            ? Deferred.succeed(liveReceived, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      );
+      process.emitData("live output\n");
+      yield* Deferred.await(liveReceived);
+
+      expect(observed).toMatchObject([
+        {
+          type: "snapshot",
+          snapshot: {
+            cwd: opened.cwd,
+            worktreePath: opened.worktreePath,
+            pid: opened.pid,
+            history: "existing history\n",
+          },
+        },
+        { type: "output", data: "live output\n" },
+      ]);
+      expect(ptyAdapter.spawnInputs).toHaveLength(1);
+      expect(ptyAdapter.spawnInputs[0]?.env.OBSERVER_TEST).toBe("original");
+      expectPtyUntouched(process);
+    }),
+  );
+
+  it.effect("observes exited terminals without restarting and rejects missing sessions", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const terminal = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const missingEvents = yield* expectMissingTerminalObservation(manager, terminal);
+      expect(ptyAdapter.spawnInputs).toEqual([]);
+
+      yield* manager.open(openInput(terminal));
+      const process = ptyAdapter.processes[0]!;
+      yield* emitAndWaitForEvent(
+        manager,
+        (event) => event.type === "exited",
+        () => process.emitExit({ exitCode: 7, signal: 0 }),
+      );
+
+      const events = yield* collectInitialEvents(manager.observeStream, terminal);
+      expect(events).toMatchObject([
+        { type: "snapshot", snapshot: { status: "exited", exitCode: 7, pid: null } },
+      ]);
+      expect(ptyAdapter.spawnInputs).toHaveLength(1);
+      expectPtyUntouched(process);
+      expect(missingEvents).toEqual([]);
+    }),
+  );
+});
+
 const openReplayTerminal = Effect.fnUntraced(function* () {
   const { manager, ptyAdapter } = yield* createManager();
   const input = openInput();
@@ -562,95 +652,7 @@ const expectReplayAfterEvictionAndClear = Effect.fnUntraced(function* (
   expect(afterClear.sessionGeneration).not.toBe(sessionGeneration);
 });
 
-const expectPtyUntouched = (process: FakePtyProcess) => {
-  expect(process.resizeCalls).toEqual([]);
-  expect(process.writes).toEqual([]);
-  expect(process.killSignals).toEqual([]);
-};
-
-const expectMissingTerminalObservation = Effect.fnUntraced(function* (
-  manager: TerminalManager.TerminalManager["Service"],
-  input: TerminalObserveInput,
-) {
-  const events: TerminalAttachStreamEvent[] = [];
-  const failure = yield* manager
-    .observeStream(input, (event) =>
-      Effect.sync(() => {
-        events.push(event);
-      }),
-    )
-    .pipe(Effect.flip);
-  expect(failure._tag).toBe("TerminalSessionLookupError");
-  return events;
-});
-
-terminalManagerTests("TerminalManager observer snapshots", (it) => {
-  it.effect("observes terminal history and live output without changing the process", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const opened = yield* manager.open(openInput({ env: { OBSERVER_TEST: "original" } }));
-      const process = ptyAdapter.processes[0]!;
-      yield* emitAndWaitForEvent(
-        manager,
-        (event) => event.type === "output",
-        () => process.emitData("existing history\n"),
-      );
-
-      const liveReceived = yield* Deferred.make<void>();
-      const observed = yield* recordStreamEvents(
-        manager.observeStream,
-        { threadId: opened.threadId, terminalId: opened.terminalId },
-        (event) =>
-          event.type === "output"
-            ? Deferred.succeed(liveReceived, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-      );
-      process.emitData("live output\n");
-      yield* Deferred.await(liveReceived);
-
-      expect(observed).toMatchObject([
-        {
-          type: "snapshot",
-          snapshot: {
-            cwd: opened.cwd,
-            worktreePath: opened.worktreePath,
-            pid: opened.pid,
-            history: "existing history\n",
-          },
-        },
-        { type: "output", data: "live output\n" },
-      ]);
-      expect(ptyAdapter.spawnInputs).toHaveLength(1);
-      expect(ptyAdapter.spawnInputs[0]?.env.OBSERVER_TEST).toBe("original");
-      expectPtyUntouched(process);
-    }),
-  );
-
-  it.effect("observes exited terminals without restarting and rejects missing sessions", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const terminal = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
-      const missingEvents = yield* expectMissingTerminalObservation(manager, terminal);
-      expect(ptyAdapter.spawnInputs).toEqual([]);
-
-      yield* manager.open(openInput(terminal));
-      const process = ptyAdapter.processes[0]!;
-      yield* emitAndWaitForEvent(
-        manager,
-        (event) => event.type === "exited",
-        () => process.emitExit({ exitCode: 7, signal: 0 }),
-      );
-
-      const events = yield* collectInitialEvents(manager.observeStream, terminal);
-      expect(events).toMatchObject([
-        { type: "snapshot", snapshot: { status: "exited", exitCode: 7, pid: null } },
-      ]);
-      expect(ptyAdapter.spawnInputs).toHaveLength(1);
-      expectPtyUntouched(process);
-      expect(missingEvents).toEqual([]);
-    }),
-  );
-
+terminalManagerTests("TerminalManager incremental replay", (it) => {
   it.effect(
     "replays only missed output for incremental attach and observe, falling back on reset or eviction",
     () =>
