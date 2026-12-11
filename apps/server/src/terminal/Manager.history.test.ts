@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
+import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Queue from "effect/Queue";
 import * as SynchronizedRef from "effect/SynchronizedRef";
@@ -382,7 +383,7 @@ function observeProcessQueue() {
     makeRef(value).pipe(
       Effect.tap((ref) =>
         Effect.sync(() => {
-          if (typeof value === "object" && value !== null && "sessions" in value) {
+          if (Predicate.isObjectOrArray(value) && "sessions" in value) {
             readState = SynchronizedRef.get(ref);
           }
         }),
