@@ -390,23 +390,44 @@ function makeOutputEmitter(
   });
 }
 
+function observeProcessQueue() {
+  let readState: Effect.Effect<unknown> = Effect.void;
+  const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
+  const capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
+    makeRef(value).pipe(
+      Effect.tap((ref) =>
+        Effect.sync(() => {
+          if (typeof value === "object" && value !== null && "sessions" in value) {
+            readState = SynchronizedRef.get(ref);
+          }
+        }),
+      ),
+    ),
+  );
+  const pendingEvents = Effect.suspend(() => readState).pipe(
+    Effect.map((value) => {
+      const state = value as {
+        sessions: ReadonlyMap<
+          string,
+          { pendingProcessEvents: ReadonlyArray<{ data?: string } | undefined> }
+        >;
+      };
+      return [...state.sessions.values()].flatMap((session) => session.pendingProcessEvents);
+    }),
+  );
+  return {
+    pendingEvents,
+    [Symbol.dispose]() {
+      capture.mockRestore();
+    },
+  };
+}
+
 terminalManagerTests("TerminalManager output queue retention", (it) => {
   it.effect("releases delivered output while the process queue stays busy", () =>
     Effect.gen(function* () {
       // Observe retained payloads, since delivery and bounded history alone cannot detect a leak.
-      let readState: Effect.Effect<unknown> = Effect.void;
-      const makeRef = vi.mocked(SynchronizedRef.make).getMockImplementation()!;
-      using _capture = vi.spyOn(SynchronizedRef, "make").mockImplementation(<A>(value: A) =>
-        makeRef(value).pipe(
-          Effect.tap((ref) =>
-            Effect.sync(() => {
-              if (typeof value === "object" && value !== null && "sessions" in value) {
-                readState = SynchronizedRef.get(ref);
-              }
-            }),
-          ),
-        ),
-      );
+      using processQueue = observeProcessQueue();
       const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
       yield* manager.open(openInput());
       const process = ptyAdapter.processes[0]!;
@@ -452,15 +473,7 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* Deferred.succeed(release, undefined);
       yield* Deferred.await(measured);
 
-      const state = (yield* readState) as {
-        sessions: ReadonlyMap<
-          string,
-          { pendingProcessEvents: ReadonlyArray<{ data?: string } | undefined> }
-        >;
-      };
-      const retained = [...state.sessions.values()].flatMap(
-        (session) => session.pendingProcessEvents,
-      );
+      const retained = yield* processQueue.pendingEvents;
       const retainedBytes = retained.reduce(
         (bytes, event) => bytes + (event?.data?.length ?? 0),
         0,
