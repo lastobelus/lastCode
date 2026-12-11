@@ -24,11 +24,21 @@ export const LastCodeOpenDocketAskId = TrimmedNonEmptyString.check(Schema.isMaxL
 );
 export type LastCodeOpenDocketAskId = typeof LastCodeOpenDocketAskId.Type;
 
+const OPEN_DOCKET_DETAIL_MAX_CHARS = 4_000;
+
 export const LastCodeOpenDocketReply = Schema.Struct({
   askId: LastCodeOpenDocketAskId,
   askVersion: PositiveInt,
   environmentId: EnvironmentId,
   threadId: ThreadId,
+  question: Schema.optionalKey(
+    Schema.Struct({
+      detail: Schema.optionalKey(
+        Schema.String.check(Schema.isMaxLength(OPEN_DOCKET_DETAIL_MAX_CHARS)),
+      ),
+      detailVersion: Schema.optionalKey(PositiveInt),
+    }),
+  ),
 });
 
 export const OPEN_DOCKET_NOTICE_ID_PREFIX = "open-docket:";
@@ -39,7 +49,9 @@ export const LastCodeOpenDocketTitle = TrimmedNonEmptyString.check(
     /[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) ? "An ask title must be one line." : true,
   ),
 );
-export const LastCodeOpenDocketDetail = TrimmedNonEmptyString.check(Schema.isMaxLength(4_000));
+export const LastCodeOpenDocketDetail = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(OPEN_DOCKET_DETAIL_MAX_CHARS),
+);
 export const LastCodeOpenDocketNote = TrimmedNonEmptyString.check(Schema.isMaxLength(1_000));
 
 export const LastCodeOpenDocketAgentState = Schema.Literals(["ready", "waiting"]);
@@ -141,6 +153,7 @@ export type LastCodeOpenDocketListedAsk = typeof LastCodeOpenDocketListedAsk.Typ
 
 export const LastCodeOpenDocketListing = Schema.Struct({
   supportsAskReplies: Schema.optionalKey(Schema.Boolean),
+  supportsAskQuestions: Schema.optionalKey(Schema.Boolean),
   asks: Schema.Array(LastCodeOpenDocketListedAsk),
   closedCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),

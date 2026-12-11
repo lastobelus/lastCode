@@ -4437,7 +4437,10 @@ export default function ChatView(props: ChatViewProps) {
                     <OpenDocketStrip
                       threadRef={activeThreadRef}
                       listRef={legendListRef}
-                      replyToAsk={replyToResponseStable}
+                      draftTarget={baseComposerDraftTarget}
+                      editingQueuedRun={queuedRunEdit.isEditing}
+                      answeringProviderQuestion={activePendingUserInput !== null}
+                      focusComposer={focusComposerStable}
                       threadFindActive={isThreadFindActive}
                       optimisticMessages={optimisticUserMessages}
                       projectedMessages={serverProjection?.messages}

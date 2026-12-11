@@ -1,14 +1,10 @@
 import type {
   ComposerContextRecord,
-  LastCodeOpenDocketSummary,
   ResponseContextRecord,
   ScopedThreadRef,
 } from "@t3tools/contracts";
-import {
-  sanitizeComposerContextLabel,
-  toKindScopedComposerContextId,
-} from "@t3tools/shared/composerContextReferences";
-import { AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import { msg, useMessages } from "gt-react";
 import { ReplyIcon } from "lucide-react";
 import type { ComposerBannerStackItem } from "~/components/chat/ComposerBannerStack";
@@ -18,42 +14,60 @@ import { isSameComposerContextPayload } from "~/lib/composerContextRecords";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openDocketAtoms } from "./openDocketAtoms";
 import { openDocketCopy } from "./OpenDocketCopy";
+import { draftOpenAsk, type AskQuestionDetail, type AskResponse } from "./OpenDocketStrip.logic";
 
-export function openDocketReply(
+export async function loadAskQuestionDetail(
   thread: ScopedThreadRef,
-  ask: LastCodeOpenDocketSummary,
-): ResponseContextRecord {
-  return {
-    kind: "response",
-    version: 1,
-    contextId: toKindScopedComposerContextId(
-      "response",
-      `ask:${thread.environmentId}:${thread.threadId}:${ask.id}:${ask.version}`,
+  { ask, label }: AskResponse,
+): Promise<AskQuestionDetail> {
+  const listing = openDocketAtoms.open({
+    environmentId: thread.environmentId,
+    input: { threadId: thread.threadId },
+  });
+  return Effect.runPromise(
+    Effect.gen(function* () {
+      const current = yield* AtomRegistry.getResult(appAtomRegistry, listing);
+      if (!current.supportsAskQuestions) return { kind: "older-server" } as const;
+      const liveAsk = current.asks.find(({ id }) => id === ask.askId);
+      const origin = yield* AtomRegistry.getResult(
+        appAtomRegistry,
+        openDocketAtoms.origin({
+          environmentId: thread.environmentId,
+          input: { askId: ask.askId, historyRevision: current.historyRevision },
+        }),
+      );
+      if (liveAsk && origin.askVersion !== liveAsk.version) return { kind: "unavailable" } as const;
+      return {
+        kind: "ready",
+        version: liveAsk?.version ?? ask.askVersion,
+        title: liveAsk?.title ?? label,
+        detail: origin.detail,
+        ...(origin.askVersion === undefined ? {} : { detailVersion: origin.askVersion }),
+      } as const;
+    }).pipe(
+      Effect.timeout("5 seconds"),
+      Effect.orElseSucceed(() => ({ kind: "unavailable" }) as const),
     ),
-    label: sanitizeComposerContextLabel(ask.title, "response"),
-    ask: {
-      askId: ask.id,
-      askVersion: ask.version,
-      environmentId: thread.environmentId,
-      threadId: thread.threadId,
-    },
-  };
+  );
 }
 
 export function replyContextMatchesThread(record: ResponseContextRecord, thread: ScopedThreadRef) {
-  const source = "ask" in record ? record.ask : record.citation;
-  return source.threadId === thread.threadId && source.environmentId === thread.environmentId;
+  if ("ask" in record) return draftOpenAsk(thread, record) !== null;
+  return (
+    record.citation.threadId === thread.threadId &&
+    record.citation.environmentId === thread.environmentId
+  );
 }
 
 const warnedAtVersion = new WeakMap<ResponseContextRecord, number | "closed" | "unknown">();
 
 export function warnBeforeSendingAskReply(
   thread: ScopedThreadRef,
-  reply: ResponseContextRecord | null,
+  record: ResponseContextRecord | null,
   original: ComposerContextRecord | undefined,
 ): boolean {
-  if (reply === null || !("ask" in reply) || !replyContextMatchesThread(reply, thread))
-    return false;
+  const reply = draftOpenAsk(thread, record);
+  if (!reply) return false;
   const listing = appAtomRegistry.get(
     openDocketAtoms.open({
       environmentId: thread.environmentId,
@@ -118,10 +132,10 @@ export function openDocketReplyBanner(
 }
 
 export function OpenDocketReplyCard({
-  label,
+  record,
   copyMarkdown,
 }: {
-  label: string;
+  record: AskResponse;
   copyMarkdown: string;
 }) {
   const m = useMessages();
@@ -130,7 +144,12 @@ export function OpenDocketReplyCard({
       className="block rounded-lg bg-muted px-2.5 py-1.5 text-sm text-muted-foreground"
       data-markdown-copy={copyMarkdown}
     >
-      {m(openDocketCopy.replyToAsk)} · {label}
+      {m(
+        record.ask.question === undefined
+          ? openDocketCopy.replyToAsk
+          : openDocketCopy.questionAboutAsk,
+      )}{" "}
+      · {record.label}
     </span>
   );
 }

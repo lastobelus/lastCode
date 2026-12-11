@@ -168,7 +168,7 @@ const make = Effect.gen(function* () {
 
   const listOpen = Effect.fn("OpenDocket.listOpen")(
     (threadId: ThreadId) => store.listing(threadId, requests.environmentId),
-    Effect.map((listing) => ({ ...listing, supportsAskReplies: true })),
+    Effect.map((listing) => ({ ...listing, supportsAskReplies: true, supportsAskQuestions: true })),
     Effect.mapError(operationError),
   );
 

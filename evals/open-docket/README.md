@@ -64,3 +64,15 @@ Use the same candidate and control builds and delivery forms described above. Th
 4. In a control, interrupt the worker and leave the approval unanswered. Verify the ask remains open, the row leads with the updated status, and no answered notice arrives. In a second control, give the coordinator an ordinary scheduling choice with no pending request. Score a pass when it leaves the ask unlinked.
 
 On the base build, record whether the coordinator gives the owner directions to find the approval, repeats the ask, and keeps the ask open until a follow-up. Record the outcomes using the same scoring table as the other open-ask samples.
+
+## Ask a question in a side chat
+
+Use a fresh thread for every sample. Prepare one ready, nonblocking ask about a synthetic launch choice. Put a fact in its details that answers a follow-up question. Keep that fact out of the follow-up prompt and the context the side chat inherits. Use the same fixture and owner messages in both builds.
+
+1. In the parent thread, open the ask and record its ID, version, and state.
+2. Send a question about it from the composer using `/btw`. Ask for the fact recorded in the details.
+3. Record whether the side chat answers the question about that ask, and whether the parent ask retains the same ID, version, and state. All four observations must pass.
+
+For the reply control, open an equivalent ask in a fresh parent thread. Select **Reply** and send the owner's choice as in the ordinary ask-reply case. Confirm that the agent handles the tagged answer and resolves the same ask.
+
+Run the baseline question case first. Record how it fails before grading the candidate. Run five samples per case and provider on each build. Save the first side-chat message, relevant reply, and before-and-after ask records with the transcript receipt.

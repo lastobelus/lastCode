@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import {
   declinePendingApprovals,
   sendApprovalFeedback,
@@ -42,7 +43,9 @@ function watchApprovalDraft(runtime: ComposerSendRuntime, turn: PreparedComposer
       (annotationImageId !== undefined && sameIds(attachmentIds, attachmentIdsBeforeAnnotation));
     // The reply is not in the prompt, so cancelling or changing it is checked on its own.
     const liveReply = liveDraft?.replyTo ?? null;
-    return !promptUnchanged || !attachmentsUnchanged || liveReply !== replyTo;
+    return (
+      !promptUnchanged || !attachmentsUnchanged || liveReply !== (turn.retainedAskReply ?? replyTo)
+    );
   };
   return draftChangedSinceSend;
 }
@@ -102,6 +105,8 @@ export async function resolveComposerApprovals(
     ) {
       promptRef.current = "";
       clearComposerDraftContent(composerDraftTarget);
+      if (turn.retainedAskReply)
+        useComposerDraftStore.getState().setReplyTo(composerDraftTarget, turn.retainedAskReply);
       composerRef.current?.resetCursorState();
     }
     return;

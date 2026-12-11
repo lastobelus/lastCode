@@ -21,7 +21,6 @@ import {
   type LastCodeOpenDocketSummary,
   type MessageId,
   type OrchestrationV2ThreadProjection,
-  type ResponseContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -41,15 +40,27 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { ComposerBanner } from "~/components/chat/ComposerBanner";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
 import type { MessagesTimelineRow } from "~/components/chat/MessagesTimeline.logic";
+import {
+  countPreparingComposerImages,
+  usePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
 import { Button } from "~/components/ui/button";
+import {
+  composerDraftHasUserContent,
+  composerTargetKey,
+  type ComposerThreadTarget,
+  useComposerDraftStore,
+} from "~/composerDraftStore";
 import { cn } from "~/lib/utils";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { ChatMessage } from "~/types";
 import { openDocketCopy as copy } from "./OpenDocketCopy";
-import { openDocketReply } from "./OpenDocketReply";
 import {
+  draftOpenAsk,
+  followOpenAsk,
   isOpenAskEscapeTarget,
+  openDocketReply,
   pendingAskReplyKeys,
   undoRowVisible,
 } from "./OpenDocketStrip.logic";
@@ -101,7 +112,6 @@ function messageRow(list: LegendListRef, id: MessageId) {
 }
 
 type Act = (ask: LastCodeOpenDocketSummary, action: LastCodeOpenDocketAction) => Promise<void>;
-type Reply = (response: ResponseContextRecord) => boolean;
 
 function CloseAskDetails({ onClose }: { onClose: () => void }) {
   const m = useMessages();
@@ -123,7 +133,8 @@ function AskDetails(props: {
   canAct: boolean;
   busy: boolean;
   onAct: Act;
-  onReply?: () => void;
+  onReply?: (() => void) | undefined;
+  replyDisabled?: boolean;
   listRef: ListRef;
 }) {
   const m = useMessages();
@@ -306,12 +317,12 @@ function AskDetails(props: {
       <div className="sticky bottom-0 -mx-3 flex flex-wrap items-center gap-2 border-t border-border bg-popover px-3 py-2">
         {props.canAct && open ? (
           <>
-            {props.onReply && origin.askVersion !== undefined ? (
+            {props.onReply ? (
               <Button
                 type="button"
                 size="compact"
                 onMouseDown={preserveComposerFocus}
-                disabled={props.busy || origin.askVersion !== props.ask.version}
+                disabled={props.replyDisabled}
                 onClick={props.onReply}
               >
                 {m(copy.reply)}
@@ -379,6 +390,7 @@ function AskRow(props: {
   ask: LastCodeOpenDocketSummary;
   selected: boolean;
   pending?: boolean;
+  disabled?: boolean;
   notificationFailed?: boolean;
   onSelect: () => void;
 }) {
@@ -388,8 +400,9 @@ function AskRow(props: {
       type="button"
       data-open-ask-row=""
       aria-expanded={props.selected}
+      disabled={props.disabled}
       className={cn(
-        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent focus-visible:outline focus-visible:outline-ring",
+        "flex w-full min-w-0 items-center gap-2 rounded px-2 py-1 text-left enabled:hover:bg-accent focus-visible:outline focus-visible:outline-ring disabled:opacity-60",
         props.selected && "bg-accent text-foreground",
       )}
       onMouseDown={preserveComposerFocus}
@@ -485,6 +498,40 @@ function History(props: {
   );
 }
 
+function ClosedAskDetails({
+  askId,
+  ...props
+}: Omit<Parameters<typeof AskDetails>[0], "ask" | "canAct" | "onReply"> & {
+  askId: LastCodeOpenDocketAskId;
+}) {
+  const m = useMessages();
+  const result = useAtomValue(
+    atoms.history({
+      environmentId: props.thread.environmentId,
+      input: { threadId: props.thread.threadId },
+    }),
+  );
+  const ask = AsyncResult.isSuccess(result)
+    ? result.value.find(({ id }) => id === askId)
+    : undefined;
+  return (
+    <>
+      <p className="px-3 pt-3 pe-10 font-medium">{m(copy.closed)}</p>
+      {ask ? (
+        <AskDetails {...props} ask={ask} canAct={false} />
+      ) : (
+        <p className="px-3 pb-3 pt-1 text-muted-foreground">
+          {m(
+            AsyncResult.isInitial(result)
+              ? msg("Loading history…")
+              : msg("Could not load the exchange."),
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 type Undo = {
   result: LastCodeOpenDocketActResult;
   before: number;
@@ -494,7 +541,10 @@ function OpenDocketContent({
   thread,
   listing,
   listRef,
-  replyToAsk,
+  draftTarget,
+  editingQueuedRun,
+  answeringProviderQuestion,
+  focusComposer,
   threadFindActive,
   optimisticMessages,
   projectedMessages,
@@ -503,33 +553,65 @@ function OpenDocketContent({
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
   const act = useAtomCommand(atoms.act, { reportFailure: false });
-  const [selection, setSelection] = useState<LastCodeOpenDocketAskId | null>(null);
+  const [historySelection, setHistorySelection] = useState<LastCodeOpenDocketAskId | null>(null);
+  const [viewOnlySelection, setViewOnlySelection] = useState<LastCodeOpenDocketAskId | null>(null);
   const [history, setHistory] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [undo, setUndo] = useState<Undo | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
+  const draftReply = useComposerDraftStore((store) => store.getComposerDraft(draftTarget)?.replyTo);
+  const hasDraftContent = useComposerDraftStore((store) =>
+    composerDraftHasUserContent(store.getComposerDraft(draftTarget)),
+  );
+  const targetKey = composerTargetKey(draftTarget);
+  const hasPreparingImages = usePreparingComposerImages(targetKey).length > 0;
+  const supportsReplies = listing.supportsAskReplies === true;
+  const selected = editingQueuedRun ? null : draftOpenAsk(thread, draftReply);
+  const selectedId =
+    selected?.ask.askId ?? (supportsReplies || editingQueuedRun ? null : viewOnlySelection);
   const asks = orderOpenAsks(listing.asks);
   const pendingReplies =
     asks.length === 0
       ? null
       : pendingAskReplyKeys(thread, optimisticMessages, projectedMessages, projectedRuns);
-  const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
-  const panelOpen = openAsk !== undefined || history;
+  const liveAsk = listing.asks.find(({ id }) => id === selectedId);
+  const showingHistory = history && !liveAsk && selected === null;
+  const panelOpen = liveAsk !== undefined || selected !== null || showingHistory;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An empty draft follows the existing persisted selection as its ask changes.
+  useEffect(() => {
+    if (!selected) return;
+    const next = followOpenAsk(thread, selected, liveAsk, hasDraftContent || hasPreparingImages);
+    if (selected === next) return;
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(draftTarget);
+    if (
+      draft?.replyTo !== selected ||
+      composerDraftHasUserContent(draft) ||
+      countPreparingComposerImages(targetKey) > 0
+    )
+      return;
+    store.setReplyTo(draftTarget, next);
+  }, [draftTarget, hasDraftContent, hasPreparingImages, liveAsk, selected, targetKey, thread]);
+  const clearSelection = (askId: LastCodeOpenDocketAskId) => {
+    setViewOnlySelection((current) => (current === askId ? null : current));
+    const store = useComposerDraftStore.getState();
+    const reply = draftOpenAsk(thread, store.getComposerDraft(draftTarget)?.replyTo);
+    if (reply?.ask.askId === askId) store.setReplyTo(draftTarget, null);
+  };
   const closePanel = () => {
     const panel = panelRef.current;
     if (panel?.contains(panel.ownerDocument.activeElement)) {
       panel.parentElement
         ?.querySelector<HTMLElement>(
-          selection === null
-            ? "[data-open-ask-history]"
-            : "[data-open-ask-row][aria-expanded=true]",
+          showingHistory ? "[data-open-ask-history]" : "[data-open-ask-row][aria-expanded=true]",
         )
         ?.focus({ preventScroll: true });
     }
-    if (selection === null) setHistory(false);
-    else setSelection(null);
+    setHistory(false);
+    setHistorySelection(null);
+    if (selectedId !== null) clearSelection(selectedId);
     setError(null);
   };
   const onPanelEscape = useEffectEvent((event: KeyboardEvent) => {
@@ -565,12 +647,7 @@ function OpenDocketContent({
   const count = asks.length;
   const ready = asks.filter(({ state }) => state === "ready").length;
   const waiting = asks.filter(({ state }) => state === "waiting").length;
-  if (count === 0 && listing.closedCount === 0 && !visibleUndo && !history) return null;
-
-  const chooseAsk = (id: LastCodeOpenDocketAskId) => {
-    setSelection(selection === id ? null : id);
-    setError(null);
-  };
+  if (count === 0 && listing.closedCount === 0 && !visibleUndo && !panelOpen) return null;
   const onAct: Act = async (ask, action) => {
     if (!canAct || busy) return;
     setBusy(true);
@@ -581,7 +658,8 @@ function OpenDocketContent({
     });
     setBusy(false);
     if (result._tag === "Success") {
-      setSelection(null);
+      if (action !== "undo") clearSelection(ask.id);
+      setHistorySelection(null);
       setUndo(action === "undo" ? null : { result: result.value, before: listing.revision });
     } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
@@ -603,29 +681,55 @@ function OpenDocketContent({
         >
           <CloseAskDetails onClose={closePanel} />
           <div className="min-h-0 overflow-auto overscroll-contain">
-            {history ? (
+            {showingHistory ? (
               <History
                 thread={thread}
                 historyRevision={listing.historyRevision}
-                selection={selection}
-                onSelect={chooseAsk}
+                selection={historySelection}
+                onSelect={(id) => {
+                  setHistorySelection((current) => (current === id ? null : id));
+                  setError(null);
+                }}
                 canAct={canAct}
                 busy={busy}
                 onAct={onAct}
                 listRef={listRef}
               />
-            ) : openAsk ? (
+            ) : liveAsk ? (
               <AskDetails
-                key={openAsk.id}
+                key={liveAsk.id}
                 thread={thread}
-                ask={openAsk}
+                ask={liveAsk}
                 historyRevision={listing.historyRevision}
                 canAct={canAct}
                 busy={busy}
                 onAct={onAct}
-                onReply={() => {
-                  if (replyToAsk(openDocketReply(thread, openAsk))) setSelection(null);
-                }}
+                replyDisabled={answeringProviderQuestion}
+                onReply={
+                  supportsReplies
+                    ? () => {
+                        const panel = panelRef.current;
+                        const focused = panel?.ownerDocument.activeElement;
+                        if (
+                          focused?.matches("[data-lastcode-source-composer]") &&
+                          focused.closest("[data-chat-column]") ===
+                            panel?.closest("[data-chat-column]")
+                        )
+                          return;
+                        focusComposer();
+                      }
+                    : undefined
+                }
+                listRef={listRef}
+              />
+            ) : selected ? (
+              <ClosedAskDetails
+                key={selected.ask.askId}
+                thread={thread}
+                askId={selected.ask.askId}
+                historyRevision={listing.historyRevision}
+                busy={busy}
+                onAct={onAct}
                 listRef={listRef}
               />
             ) : null}
@@ -644,11 +748,12 @@ function OpenDocketContent({
             variant="ghost-muted"
             type="button"
             data-open-ask-history=""
-            aria-expanded={history}
+            aria-expanded={showingHistory}
             onMouseDown={preserveComposerFocus}
             onClick={() => {
-              setHistory(!history);
-              setSelection(null);
+              setHistory(!showingHistory);
+              setHistorySelection(null);
+              if (selectedId !== null) clearSelection(selectedId);
               setError(null);
             }}
           >
@@ -664,14 +769,27 @@ function OpenDocketContent({
             <AskRow
               ask={ask}
               notificationFailed={ask.notificationFailed}
-              selected={openAsk?.id === ask.id}
+              selected={selectedId === ask.id}
               pending={
                 ask.replyPending === true ||
                 pendingReplies?.has(`${ask.id}:${ask.version}`) === true
               }
+              disabled={editingQueuedRun}
               onSelect={() => {
                 setHistory(false);
-                chooseAsk(ask.id);
+                setHistorySelection(null);
+                setError(null);
+                if (!supportsReplies) {
+                  setViewOnlySelection((current) => (current === ask.id ? null : ask.id));
+                  if (selected) clearSelection(selected.ask.askId);
+                  return;
+                }
+                const store = useComposerDraftStore.getState();
+                const current = draftOpenAsk(thread, store.getComposerDraft(draftTarget)?.replyTo);
+                store.setReplyTo(
+                  draftTarget,
+                  current?.ask.askId === ask.id ? null : openDocketReply(thread, ask),
+                );
               }}
             />
             {ask.requestLink === undefined ? null : (
@@ -721,7 +839,10 @@ function OpenDocketContent({
 type OpenDocketThreadProps = {
   thread: ScopedThreadRef;
   listRef: ListRef;
-  replyToAsk: Reply;
+  draftTarget: ComposerThreadTarget;
+  editingQueuedRun: boolean;
+  answeringProviderQuestion: boolean;
+  focusComposer: () => void;
   threadFindActive: boolean;
   optimisticMessages: ReadonlyArray<ChatMessage>;
   projectedMessages: OrchestrationV2ThreadProjection["messages"] | undefined;

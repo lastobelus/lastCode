@@ -3,13 +3,22 @@ import { orderOpenAsks } from "@t3tools/client-runtime/state/lastcode-open-docke
 import {
   EnvironmentId,
   LastCodeOpenDocketAskId,
+  MessageId,
   RuntimeRequestId,
   ThreadId,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
-import { undoRowVisible } from "./OpenDocketStrip.logic";
+import {
+  askSendTarget,
+  draftOpenAsk,
+  followOpenAsk,
+  openDocketReply,
+  pendingAskReplyKeys,
+  undoRowVisible,
+  type AskQuestionDetail,
+} from "./OpenDocketStrip.logic";
 
 const createdAt = "2026-01-01T12:00:00.000Z";
 const sample = (
@@ -24,6 +33,103 @@ const sample = (
   source: state === "draft" ? "detector" : "agent",
   createdAt,
   updatedAt: createdAt,
+});
+
+const thread = scopeThreadRef(EnvironmentId.make("home"), ThreadId.make("parent"));
+const ask = sample("launch", "ready");
+const reply = openDocketReply(thread, ask);
+
+it("follows the live ask only while the draft is empty", () => {
+  const changed = { ...ask, version: 2, title: "New launch date" };
+  expect(followOpenAsk(thread, reply, changed, false)).toEqual(openDocketReply(thread, changed));
+  expect(followOpenAsk(thread, reply, undefined, false)).toBeNull();
+  expect(followOpenAsk(thread, reply, changed, true)).toBe(reply);
+  expect(followOpenAsk(thread, reply, undefined, true)).toBe(reply);
+});
+
+it.each([
+  { name: "normal send", mode: "reply", expected: { kind: "send", replyTo: reply } },
+  { name: "queued edit", mode: "queued-edit", expected: { kind: "send", replyTo: reply } },
+  { name: "provider answer", mode: "provider-answer", expected: { kind: "provider-answer" } },
+  { name: "unloaded details", mode: "side-chat", expected: { kind: "loading", ask: reply } },
+  {
+    name: "older server",
+    mode: "side-chat",
+    detail: { kind: "older-server" },
+    expected: { kind: "older-server" },
+  },
+  {
+    name: "failed detail load",
+    mode: "side-chat",
+    detail: { kind: "unavailable" },
+    expected: { kind: "unavailable" },
+  },
+  {
+    name: "loaded details",
+    mode: "side-chat",
+    detail: { kind: "ready", version: 3, title: "Updated launch date", detail: "Which day works?" },
+    expected: {
+      kind: "send",
+      replyTo: {
+        label: "Updated launch date",
+        ask: { ...reply.ask, askVersion: 3, question: { detail: "Which day works?" } },
+      },
+    },
+  },
+  {
+    name: "newer detail shown for a closed ask",
+    mode: "side-chat",
+    detail: {
+      kind: "ready",
+      version: 1,
+      title: "launch",
+      detail: "Friday is available.",
+      detailVersion: 3,
+    },
+    expected: {
+      kind: "send",
+      replyTo: {
+        ask: { ...reply.ask, question: { detail: "Friday is available.", detailVersion: 3 } },
+      },
+    },
+  },
+] satisfies ReadonlyArray<{
+  name: string;
+  mode: Parameters<typeof askSendTarget>[2];
+  detail?: AskQuestionDetail;
+  expected: object;
+}>)("chooses the ask reference for $name", ({ mode, detail, expected }) => {
+  const target = askSendTarget(thread, reply, mode, detail);
+  expect(target).toMatchObject(expected);
+  if (mode === "side-chat" && target.kind === "send" && target.replyTo) {
+    expect(target.replyTo.contextId).not.toBe(reply.contextId);
+    expect(draftOpenAsk(thread, target.replyTo)).toBeNull();
+    const message = {
+      id: MessageId.make("sent-ask-message"),
+      role: "user" as const,
+      text: "Friday?",
+      runId: null,
+      createdAt,
+      updatedAt: createdAt,
+      streaming: false,
+    };
+    expect(
+      pendingAskReplyKeys(thread, [
+        {
+          ...message,
+          context: { version: 1, records: [target.replyTo] },
+        },
+      ]),
+    ).toEqual(new Set());
+    expect(
+      pendingAskReplyKeys(thread, [
+        {
+          ...message,
+          context: { version: 1, records: [reply] },
+        },
+      ]),
+    ).toEqual(new Set([`${reply.ask.askId}:${reply.ask.askVersion}`]));
+  }
 });
 
 it("orders ready, waiting, and detector drafts with stable ties", () => {
