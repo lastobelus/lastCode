@@ -50,5 +50,6 @@ An agent can check its own work in a real browser or simulator without taking ov
 
 ### Simulator and emulator devices
 
-- Agents use simulators and emulators only when the project allows it, and revoking access stops running agents on their next request.
-- A device an agent started is powered off when its thread settles, archives or is deleted, after a period without device commands, or when the server stops. Devices the user started stay on.
+- Agents use simulators and emulators only where upstream's agent device access setting allows it, for that project. When access is turned off, running agents lose it on their next device request, and the credentials they were given stop working.
+- A device an agent started is powered off when its thread settles, archives or is deleted, after a period without device commands, or when the server stops. Devices the user started, and devices another thread still holds, stay on.
+- Everything else about devices follows upstream: hosts, discovery, booting, which thread holds a device and when an idle thread's claim is released. Our code adds the two behaviours above to upstream's, through fork-owned modules, rather than replacing upstream's.
