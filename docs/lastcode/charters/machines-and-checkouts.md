@@ -8,13 +8,8 @@ paths:
   - apps/server/src/environment/
   - apps/server/src/capacity/
   - apps/server/src/workspace/
-  - apps/server/src/storageCleanup.ts
-  - apps/server/src/storageCleanupSchedule.ts
-  - apps/server/src/orchestration-v2/ResourceCleanupService.ts
-  - apps/server/src/orchestration-v2/WorktreeCleanupService.ts
   - apps/server/src/mcp/toolkits/worktreeSuspension/
   - apps/web/src/components/EnvironmentPauseControl.tsx
-  - apps/web/src/components/settings/LastCodeStorageSettings.tsx
   - apps/mobile/src/features/threads/EnvironmentPauseControl.tsx
 ---
 
@@ -45,8 +40,7 @@ The owner runs agents on several machines and in many checkouts at once. Work st
 
 ### Storage cleanup
 
-- Cleanup reclaims dependencies, build output and old worktrees only after checking each worktree's own owners and activity, and it can run on a schedule.
-- A failed cleanup or save leaves the original usable and says what blocked it.
+- Storage cleanup has its own charter, [Storage cleanup](storage-cleanup.md), at tier yield.
 
 ### Machine capacity
 
