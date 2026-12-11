@@ -316,6 +316,17 @@ const pullDuringConcurrentReopen = Effect.fnUntraced(function* <Error, Requireme
   return yield* Fiber.join(recovery);
 });
 
+const expectBoundedRecoverySnapshot = (
+  events: ReadonlyArray<TerminalAttachStreamEvent>,
+  historyByteLimit: number,
+) => {
+  expect(events).toHaveLength(1);
+  expect(events[0]?.type).toBe("snapshot");
+  const { history } = requireSnapshot(events[0], "Expected a recovery snapshot").snapshot;
+  expect(Buffer.byteLength(history)).toBeLessThanOrEqual(historyByteLimit);
+  expect(history.endsWith("last\n")).toBe(true);
+};
+
 const expectRunningSnapshot = (
   events: ReadonlyArray<TerminalAttachStreamEvent>,
   process: FakePtyProcess,
@@ -363,12 +374,7 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       const process = ptyAdapter.processes[0]!;
       yield* publishPastOutputBudget(manager, process);
 
-      const resumed = yield* pull;
-      expect(resumed).toHaveLength(1);
-      expect(resumed[0]?.type).toBe("snapshot");
-      const { history } = requireSnapshot(resumed[0], "Expected a recovery snapshot").snapshot;
-      expect(Buffer.byteLength(history)).toBeLessThanOrEqual(historyByteLimit);
-      expect(history.endsWith("last\n")).toBe(true);
+      expectBoundedRecoverySnapshot(yield* pull, historyByteLimit);
       yield* emitAndExpectOutput(process, pull, "after recovery\n");
       expect(ptyAdapter.spawnInputs).toHaveLength(1);
 
