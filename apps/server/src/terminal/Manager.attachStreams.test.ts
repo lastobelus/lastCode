@@ -362,6 +362,24 @@ const closeAndReopenOnStream = Effect.fnUntraced(function* <Error, Requirements>
   return reopenedProcess;
 });
 
+const expectRetainedAttachHistory = Effect.fnUntraced(function* <Error, Requirements>(
+  full: AttachEventPull<Error, Requirements>,
+  bounded: AttachEventPull<Error, Requirements>,
+  maxHistoryBytes: number,
+) {
+  const [fullEvents, boundedEvents] = [yield* full, yield* bounded];
+  const fullSnapshot = requireSnapshot(fullEvents.at(-1), "Expected a full snapshot");
+  const { history } = fullSnapshot.snapshot;
+  expect(boundedEvents.at(-1)).toEqual({
+    ...fullSnapshot,
+    snapshot: {
+      ...fullSnapshot.snapshot,
+      history: retainedTerminalHistory(history, maxHistoryBytes),
+    },
+  });
+  return history;
+});
+
 terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
@@ -417,32 +435,22 @@ terminalManagerTests("TerminalManager attach stream backpressure", (it) => {
       const bounded = yield* Stream.toPull(
         manager.attachOutputStream({ ...openInput(), maxHistoryBytes }, "bounded"),
       );
-      const expectRetained = Effect.fnUntraced(function* () {
-        const [fullEvents, boundedEvents] = [yield* full, yield* bounded];
-        const fullSnapshot = requireSnapshot(fullEvents.at(-1), "Expected a full snapshot");
-        expect(boundedEvents.at(-1)).toEqual({
-          ...fullSnapshot,
-          snapshot: {
-            ...fullSnapshot.snapshot,
-            history: retainedTerminalHistory(fullSnapshot.snapshot.history, maxHistoryBytes),
-          },
-        });
-        return fullSnapshot.snapshot.history;
-      });
 
-      expect(yield* expectRetained()).toBe("aaaa\nx名😀yz\n");
+      const initialHistory = yield* expectRetainedAttachHistory(full, bounded, maxHistoryBytes);
+      expect(initialHistory).toBe("aaaa\nx名😀yz\n");
       // The cap starts inside 名, so the tail begins at the next code point.
       expect(retainedTerminalHistory("aaaa\nx名😀yz\n", maxHistoryBytes)).toBe("😀yz\n");
       process.emitData("after\n");
       expect(yield* full).toEqual(yield* bounded);
 
       yield* publishPastOutputBudget(manager, process);
-      expect(yield* expectRetained()).toMatch(/last\n$/);
+      const recoveredHistory = yield* expectRetainedAttachHistory(full, bounded, maxHistoryBytes);
+      expect(recoveredHistory).toMatch(/last\n$/);
 
       process.emitExit({ exitCode: 0, signal: 0 });
       expect(yield* full).toEqual(yield* bounded);
       yield* manager.attachStream({ ...openInput(), restartIfNotRunning: true }, () => Effect.void);
-      yield* expectRetained();
+      yield* expectRetainedAttachHistory(full, bounded, maxHistoryBytes);
     }),
   );
 });
