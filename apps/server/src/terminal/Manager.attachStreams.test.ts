@@ -585,41 +585,6 @@ const expectMissingTerminalObservation = Effect.fnUntraced(function* (
 });
 
 terminalManagerTests("TerminalManager observer snapshots", (it) => {
-  it.effect(
-    "keeps a title update hidden when the history limit cuts through the previous title",
-    () =>
-      Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager();
-        const input = openInput();
-        const live = yield* Stream.toPull(manager.attachOutputStream(input, "live"));
-        yield* live;
-        const process = ptyAdapter.processes[0]!;
-        // UTF-8 exceeds the wire history budget while the string fits the parser's held text limit.
-        const titleChunks = Array<string>(24).fill("界".repeat(8_192));
-        // The second OSC's escape ends the first title without a separate terminator.
-        for (const chunk of ["\u001b]0;", ...titleChunks, "\u001b]0;Build "]) {
-          process.emitData(chunk);
-          yield* live;
-        }
-
-        const joining = yield* Stream.toPull(
-          manager.attachOutputStream(
-            { ...input, maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES },
-            "joining",
-          ),
-        );
-        const [event] = yield* joining;
-        const { snapshot } = requireSnapshot(event, "Expected a terminal snapshot");
-        process.emitData("progress\u0007ready\r\n");
-        const [output] = yield* joining;
-        if (output?.type !== "output") throw new Error("Expected live terminal output");
-
-        const state = terminalSequenceStateAfter(0, snapshot.history);
-        const firstVisible = terminalSequenceEnd(state, output.data);
-        expect(output.data.slice(firstVisible)).toBe("ready\r\n");
-      }),
-  );
-
   it.effect("observes terminal history and live output without changing the process", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -737,32 +702,6 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
   );
 
   it.effect(
-    "falls back to a full snapshot when afterSequence lands inside an unfinished escape sequence",
-    () =>
-      Effect.gen(function* () {
-        const { manager, process, replayInput } = yield* openReplayTerminal();
-
-        yield* emitOutputAndWait(manager, process, "before");
-        const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
-        const seqDone = yield* emitOutputAndWait(manager, process, "1mred\n");
-
-        const pending = yield* readAttachSnapshot(manager, {
-          ...replayInput,
-          afterSequence: seqPending,
-        });
-        expect(pending.history).toBe("before\u001b[31mred\n");
-        expect(pending.incremental).toBeUndefined();
-
-        const done = yield* expectIncrementalAttach(
-          manager,
-          { ...replayInput, afterSequence: seqDone },
-          "",
-        );
-        expect(done.sequence).toBe(seqDone);
-      }),
-  );
-
-  it.effect(
     "replays missed output when activity bumps eventSequence and returns empty incremental delta once caught up on output",
     () =>
       Effect.gen(function* () {
@@ -793,6 +732,69 @@ terminalManagerTests("TerminalManager observer snapshots", (it) => {
           "",
         );
         expect(caughtUp.sequence).toBe(missed.sequence);
+      }),
+  );
+});
+
+terminalManagerTests("TerminalManager snapshots across escape sequences", (it) => {
+  it.effect(
+    "keeps a title update hidden when the history limit cuts through the previous title",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const live = yield* Stream.toPull(manager.attachOutputStream(input, "live"));
+        yield* live;
+        const process = ptyAdapter.processes[0]!;
+        // UTF-8 exceeds the wire history budget while the string fits the parser's held text limit.
+        const titleChunks = Array<string>(24).fill("界".repeat(8_192));
+        // The second OSC's escape ends the first title without a separate terminator.
+        for (const chunk of ["\u001b]0;", ...titleChunks, "\u001b]0;Build "]) {
+          process.emitData(chunk);
+          yield* live;
+        }
+
+        const joining = yield* Stream.toPull(
+          manager.attachOutputStream(
+            { ...input, maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES },
+            "joining",
+          ),
+        );
+        const [event] = yield* joining;
+        const { snapshot } = requireSnapshot(event, "Expected a terminal snapshot");
+        process.emitData("progress\u0007ready\r\n");
+        const [output] = yield* joining;
+        if (output?.type !== "output") throw new Error("Expected live terminal output");
+
+        const state = terminalSequenceStateAfter(0, snapshot.history);
+        const firstVisible = terminalSequenceEnd(state, output.data);
+        expect(output.data.slice(firstVisible)).toBe("ready\r\n");
+      }),
+  );
+
+  it.effect(
+    "falls back to a full snapshot when afterSequence lands inside an unfinished escape sequence",
+    () =>
+      Effect.gen(function* () {
+        const { manager, process, replayInput } = yield* openReplayTerminal();
+
+        yield* emitOutputAndWait(manager, process, "before");
+        const seqPending = yield* emitOutputAndWait(manager, process, "\u001b[3");
+        const seqDone = yield* emitOutputAndWait(manager, process, "1mred\n");
+
+        const pending = yield* readAttachSnapshot(manager, {
+          ...replayInput,
+          afterSequence: seqPending,
+        });
+        expect(pending.history).toBe("before\u001b[31mred\n");
+        expect(pending.incremental).toBeUndefined();
+
+        const done = yield* expectIncrementalAttach(
+          manager,
+          { ...replayInput, afterSequence: seqDone },
+          "",
+        );
+        expect(done.sequence).toBe(seqDone);
       }),
   );
 });
