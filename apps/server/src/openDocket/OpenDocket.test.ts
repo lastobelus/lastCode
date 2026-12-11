@@ -1067,6 +1067,55 @@ it.effect.each([
   }).pipe(Effect.provide(layerFixture())),
 );
 
+it.effect.each([
+  { scenario: "no owner input", ownerRun: null, originRun: 1 },
+  { scenario: "owner input before the previous list", ownerRun: 2, originRun: 4 },
+  { scenario: "owner input after the previous list", ownerRun: 5, originRun: null },
+])(
+  "skips callback replies when detecting repeats and finding their origin ($scenario)",
+  ({ ownerRun, originRun }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const docket = yield* OpenDocket.OpenDocket;
+      const detect = yield* Detector.make;
+      const ask = "Choose a backup window.";
+      const finalRun = RunId.make("run:report:7");
+      for (let ordinal = 1; ordinal <= 7; ordinal++) {
+        const id = RunId.make(`run:report:${ordinal}`);
+        const time = DateTime.add(createdAt, { minutes: ordinal });
+        const at = DateTime.formatIso(time);
+        yield* sql`INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
+          VALUES (${id}, ${threadId}, ${ordinal}, 'codex', 'completed', ${at}, ${at}, '{}')`;
+        if (ordinal === ownerRun) {
+          const inputTime = DateTime.subtract(time, { seconds: 10 });
+          yield* writeMessage(message({ runId: id, createdAt: inputTime, updatedAt: inputTime }));
+        }
+        yield* writeMessage(
+          message({
+            id: MessageId.make(`message:report:${ordinal}`),
+            role: "assistant",
+            createdBy: "agent",
+            creationSource: "provider",
+            runId: id,
+            createdAt: time,
+            updatedAt: time,
+            text: [1, 4, 7].includes(ordinal)
+              ? `## Decisions\n- ${ask}`
+              : "The backup check passed.",
+          }),
+        );
+      }
+      // The detector can start after earlier reports have already been recorded.
+      yield* detect(threadId, finalRun, 7);
+      const drafts = (yield* docket.listOpen(threadId)).asks;
+      expect(drafts.map(({ title }) => title)).toEqual(originRun === null ? [] : [ask]);
+      if (originRun !== null) {
+        expect((yield* docket.origin(drafts[0]!.id)).runId).toBe(`run:report:${originRun}`);
+      }
+    }).pipe(Effect.provide(layerFixture())),
+);
+
 it.effect(
   "provides stable, bounded snapshot text and clears the model copy on the last close",
   () =>
