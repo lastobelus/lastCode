@@ -256,23 +256,21 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
       const [shared, other] = ptyAdapter.processes;
       const modeReply = "\x1b[?12;2$y";
-      const write = (terminalId: string, viewerId: string, data: string, reply?: boolean) =>
-        manager.write(
-          { threadId: "thread-1", terminalId, data, ...(reply ? { reply } : {}) },
-          viewerId,
-        );
+      const sharedSession = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const replyToQuery = (viewerId: string, terminalId = sharedSession.terminalId) =>
+        manager.write({ ...sharedSession, terminalId, data: modeReply, reply: true }, viewerId);
 
-      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
-      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
-      yield* write(DEFAULT_TERMINAL_ID, "second", "iHELLO");
-      yield* write("other", "second", modeReply, true);
+      yield* replyToQuery("first");
+      yield* replyToQuery("second");
+      yield* manager.write({ ...sharedSession, data: "iHELLO" }, "second");
+      yield* replyToQuery("second", "other");
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
       stopFirst();
-      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
-      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
-      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
+      yield* replyToQuery("first");
+      yield* replyToQuery("second");
+      yield* replyToQuery("first");
       expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
     }),
   );
