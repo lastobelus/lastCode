@@ -114,6 +114,9 @@ const lastReportedPtySize = (events: ReadonlyArray<TerminalAttachStreamEvent>) =
   return report ? { cols: report.cols, rows: report.rows } : null;
 };
 
+const wideViewerSize = { cols: 130, rows: 15 } as const;
+const narrowViewerSize = { ...wideViewerSize, cols: 54 } as const;
+
 terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
     Effect.gen(function* () {
@@ -166,13 +169,10 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("tells every attached stream the shared PTY size when attaches disagree", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const wideEvents = yield* recordStreamEvents(
-        manager.attachStream,
-        openInput({ cols: 130, rows: 15 }),
-      );
+      const wideEvents = yield* recordStreamEvents(manager.attachStream, openInput(wideViewerSize));
       const narrowEvents = yield* recordStreamEvents(
         manager.attachStream,
-        openInput({ cols: 54, rows: 15 }),
+        openInput(narrowViewerSize),
       );
 
       const spawned = ptyAdapter.spawnInputs[0]!;
@@ -192,9 +192,11 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       const { manager, ptyAdapter } = yield* createManager();
       const restored = yield* Deferred.make<void>();
       const stopWide = yield* manager.attachStream(
-        openInput({ cols: 130, rows: 15 }),
+        openInput(wideViewerSize),
         (event) =>
-          event.type === "activity" && event.cols === 130 && event.rows === 15
+          event.type === "activity" &&
+          event.cols === wideViewerSize.cols &&
+          event.rows === wideViewerSize.rows
             ? Deferred.succeed(restored, undefined).pipe(Effect.asVoid)
             : Effect.void,
         undefined,
@@ -202,7 +204,7 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       );
       yield* Effect.addFinalizer(() => Effect.sync(stopWide));
       const stopNarrow = yield* manager.attachStream(
-        openInput({ cols: 54, rows: 15 }),
+        openInput(narrowViewerSize),
         () => Effect.void,
         undefined,
         "narrow",
@@ -224,7 +226,7 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
 
       stopNarrow();
       yield* Deferred.await(restored);
-      expect(process.resizeCalls.at(-1)).toEqual({ cols: 130, rows: 15 });
+      expect(process.resizeCalls.at(-1)).toEqual(wideViewerSize);
     }),
   );
 
