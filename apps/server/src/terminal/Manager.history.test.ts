@@ -485,6 +485,9 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* Deferred.await(drained);
     }),
   );
+});
+
+terminalManagerTests("TerminalManager query replay", (it) => {
   // Native mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
