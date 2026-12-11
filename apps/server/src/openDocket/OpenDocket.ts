@@ -35,6 +35,7 @@ import { loadMcpCaller } from "../mcp/McpCallerAttribution.ts";
 import type { McpThreadCaller } from "../mcp/McpInvocationContext.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { cancelledBeforeStart } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { forkParked } from "../serverActivation.ts";
 import { observeLink, OpenDocketRequests } from "./OpenDocketRequests.ts";
@@ -166,7 +167,7 @@ const make = Effect.gen(function* () {
   });
 
   const listOpen = Effect.fn("OpenDocket.listOpen")(
-    (threadId: ThreadId) => store.listing(threadId),
+    (threadId: ThreadId) => store.listing(threadId, requests.environmentId),
     Effect.map((listing) => ({ ...listing, supportsAskReplies: true })),
     Effect.mapError(operationError),
   );
@@ -180,12 +181,28 @@ const make = Effect.gen(function* () {
     Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(changes);
+        const afterSequence = yield* sink
+          .latestSequence({ threadId })
+          .pipe(Effect.mapError(operationError));
+        const replyChanges = sink.stream({ threadId, afterSequence, bounded: true }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              (event.type === "message.updated" &&
+                event.payload.role === "user" &&
+                event.payload.createdBy === "user") ||
+              (event.type === "run.updated" && cancelledBeforeStart(event.payload)),
+          ),
+          Stream.as(threadId),
+          Stream.mapError(operationError),
+        );
         return Stream.concat(
           Stream.fromEffect(listOpen(threadId)),
-          Stream.fromSubscription(subscription).pipe(
-            Stream.filter((changedThread) => changedThread === threadId),
-            Stream.mapEffect(() => listOpen(threadId)),
-          ),
+          Stream.merge(
+            Stream.fromSubscription(subscription).pipe(
+              Stream.filter((changedThread) => changedThread === threadId),
+            ),
+            replyChanges,
+          ).pipe(Stream.mapEffect(() => listOpen(threadId))),
         );
       }),
     ).pipe(
@@ -198,6 +215,7 @@ const make = Effect.gen(function* () {
             return (
               ask.id === other?.id &&
               ask.version === other.version &&
+              ask.replyPending === other.replyPending &&
               ask.notificationFailed === other.notificationFailed &&
               sameRequestLink(ask.requestLink ?? null, other.requestLink ?? null)
             );

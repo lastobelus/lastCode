@@ -20,6 +20,7 @@ import {
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketSummary,
   type MessageId,
+  type OrchestrationV2ThreadProjection,
   type ResponseContextRecord,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -44,9 +45,14 @@ import { Button } from "~/components/ui/button";
 import { cn } from "~/lib/utils";
 import { environmentThreadDetails, threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import type { ChatMessage } from "~/types";
 import { openDocketCopy as copy } from "./OpenDocketCopy";
 import { openDocketReply } from "./OpenDocketReply";
-import { isOpenAskEscapeTarget, undoRowVisible } from "./OpenDocketStrip.logic";
+import {
+  isOpenAskEscapeTarget,
+  pendingAskReplyKeys,
+  undoRowVisible,
+} from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 
@@ -372,6 +378,7 @@ function AskDetails(props: {
 function AskRow(props: {
   ask: LastCodeOpenDocketSummary;
   selected: boolean;
+  pending?: boolean;
   notificationFailed?: boolean;
   onSelect: () => void;
 }) {
@@ -397,7 +404,14 @@ function AskRow(props: {
       />
       <span aria-hidden className={`size-2 shrink-0 rounded-full ${dotClass[props.ask.state]}`} />
       <span className="sr-only">{m(stateNames[props.ask.state])}</span>
-      <span className="min-w-0 grow truncate">{props.ask.title}</span>
+      <span className="flex min-w-0 grow items-center gap-2">
+        <span className={cn("min-w-0 truncate", props.pending && "italic")}>{props.ask.title}</span>
+        {props.pending ? (
+          <span className="shrink-0 rounded-full bg-accent px-1.5 text-3xs/[15px] font-bold text-white">
+            {m(msg("pending"))}
+          </span>
+        ) : null}
+      </span>
       {props.ask.state === "draft" || (props.selected && props.ask.state === "ready") ? (
         <span aria-hidden className="shrink-0 text-muted-foreground">
           {m(stateNames[props.ask.state])}
@@ -482,6 +496,8 @@ function OpenDocketContent({
   listRef,
   replyToAsk,
   threadFindActive,
+  optimisticMessages,
+  projection,
 }: OpenDocketThreadProps & { listing: LastCodeOpenDocketListing }) {
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
@@ -494,6 +510,8 @@ function OpenDocketContent({
   const panelRef = useRef<HTMLDivElement>(null);
 
   const asks = orderOpenAsks(listing.asks);
+  const pendingReplies =
+    asks.length === 0 ? null : pendingAskReplyKeys(thread, optimisticMessages, projection);
   const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
   const panelOpen = openAsk !== undefined || history;
   const closePanel = () => {
@@ -644,6 +662,10 @@ function OpenDocketContent({
               ask={ask}
               notificationFailed={ask.notificationFailed}
               selected={openAsk?.id === ask.id}
+              pending={
+                ask.replyPending === true ||
+                pendingReplies?.has(`${ask.id}:${ask.version}`) === true
+              }
               onSelect={() => {
                 setHistory(false);
                 chooseAsk(ask.id);
@@ -698,6 +720,8 @@ type OpenDocketThreadProps = {
   listRef: ListRef;
   replyToAsk: Reply;
   threadFindActive: boolean;
+  optimisticMessages: ReadonlyArray<ChatMessage>;
+  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null;
 };
 
 function OpenDocketSubscription(props: OpenDocketThreadProps) {
