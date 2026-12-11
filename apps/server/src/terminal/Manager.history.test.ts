@@ -490,20 +490,21 @@ const openQueryReplayTerminal = Effect.gen(function* () {
   return { manager, input, emitAndWait };
 });
 
+const pullAttachEventsUntil = Effect.fnUntraced(function* <E>(
+  pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+  matches: (event: TerminalAttachStreamEvent) => boolean,
+) {
+  const events: TerminalAttachStreamEvent[] = [];
+  while (!events.some(matches)) events.push(...(yield* pull));
+  return events;
+});
+
 terminalManagerTests("TerminalManager query replay", (it) => {
   // Native mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
       const { manager, input, emitAndWait } = yield* openQueryReplayTerminal;
       const query = "\u001b]11;?\u001b\\";
-      const pullUntil = Effect.fnUntraced(function* <E>(
-        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
-        done: (event: TerminalAttachStreamEvent) => boolean,
-      ) {
-        const events: TerminalAttachStreamEvent[] = [];
-        while (!events.some(done)) events.push(...(yield* pull));
-        return events;
-      });
       const output = (text: string) => (event: TerminalAttachStreamEvent) =>
         event.type === "output" && event.data.includes(text);
 
@@ -512,14 +513,14 @@ terminalManagerTests("TerminalManager query replay", (it) => {
         manager.attachOutputStream({ ...input, maxHistoryBytes: 1024 }, "web"),
       );
       const snapshot = (event: TerminalAttachStreamEvent) => event.type === "snapshot";
-      yield* pullUntil(mobile, snapshot);
-      yield* pullUntil(web, snapshot);
+      yield* pullAttachEventsUntil(mobile, snapshot);
+      yield* pullAttachEventsUntil(web, snapshot);
       yield* emitAndWait("hello\n");
-      yield* pullUntil(mobile, output("hello"));
-      yield* pullUntil(web, output("hello"));
+      yield* pullAttachEventsUntil(mobile, output("hello"));
+      yield* pullAttachEventsUntil(web, output("hello"));
 
       yield* emitAndWait(query);
-      yield* pullUntil(mobile, output(query));
+      yield* pullAttachEventsUntil(mobile, output(query));
       yield* manager.write(
         {
           threadId: input.threadId,
@@ -531,9 +532,9 @@ terminalManagerTests("TerminalManager query replay", (it) => {
       const flood = "x".repeat(1024 * 1024);
       for (let chunk = 0; chunk < 9; chunk += 1) yield* emitAndWait(`${chunk}${flood}`);
 
-      const recovered = yield* pullUntil(web, snapshot);
+      const recovered = yield* pullAttachEventsUntil(web, snapshot);
       yield* emitAndWait("done");
-      recovered.push(...(yield* pullUntil(web, output("done"))));
+      recovered.push(...(yield* pullAttachEventsUntil(web, output("done"))));
       expect(recovered.some(output(query))).toBe(false);
     }),
   );
