@@ -428,6 +428,17 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       const firstChunk = "start";
       const queuedChunks = ["queued-a", "queued-b"].map((chunk) => chunk.padEnd(chunkBytes, "x"));
       const initialChunks = [firstChunk, ...queuedChunks];
+      const deliveryMilestones = new Map([
+        [1, Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release)))],
+        [
+          chunkCount,
+          Deferred.succeed(measured, undefined).pipe(Effect.andThen(Deferred.await(finish))),
+        ],
+        [
+          chunkCount + queuedChunks.length,
+          Deferred.succeed(drained, undefined).pipe(Effect.asVoid),
+        ],
+      ]);
       let delivered = 0;
       const unsubscribe = yield* manager.subscribe((event) =>
         Effect.gen(function* () {
@@ -437,17 +448,10 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
             initialChunks[delivered - 1] ??
               `${delivered - initialChunks.length}`.padEnd(chunkBytes, "x"),
           );
-          if (delivered === 1) {
-            yield* Deferred.succeed(entered, undefined);
-            yield* Deferred.await(release);
-          }
-          if (delivered === chunkCount) {
-            yield* Deferred.succeed(measured, undefined);
-            yield* Deferred.await(finish);
-          } else if (delivered < chunkCount) {
+          const milestone = deliveryMilestones.get(delivered);
+          if (milestone) yield* milestone;
+          if (delivered < chunkCount) {
             process.emitData(`${delivered}`.padEnd(chunkBytes, "x"));
-          } else if (delivered === chunkCount + queuedChunks.length) {
-            yield* Deferred.succeed(drained, undefined);
           }
         }),
       );
