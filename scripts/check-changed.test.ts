@@ -191,6 +191,7 @@ function launcherFixture(nativeLauncher = false) {
   };
   for (const file of [
     "scripts/check-changed.ts",
+    "scripts/check-changed-checkpoint-recovery.ts",
     "scripts/check-changed-command.ts",
     "scripts/check-changed-output.ts",
     ".github/scripts/ci-changes.cjs",

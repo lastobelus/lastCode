@@ -41,6 +41,7 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
+import { checkpointReplayTestScope } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { collectCheckOutput, preserveStepOutput } from "./check-changed-output.ts";
 
@@ -752,14 +753,25 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // (foo.ts -> foo.test.ts, foo.browser.test.tsx). Vitest's import-graph
   // `related` reaches most of a package: one leaf server file pulled in 252 of
   // 406 server test files and took 7 minutes. CI runs the rest.
-  const tests = new Set(code.filter((file) => TEST.test(file)));
-  for (const file of files.filter((file) => CODE.test(file))) {
+  const replayTestScope = recoveryOnto
+    ? yield* checkpointReplayTestScope((args) => git(root, args), base, recoveryOnto, files)
+    : undefined;
+  const testPaths = replayTestScope?.paths ?? files;
+  const directTests = replayTestScope
+    ? yield* Effect.filter(
+        testPaths.filter((file) => TEST.test(file)),
+        (file) => fs.exists(inRoot(file)),
+      )
+    : code.filter((file) => TEST.test(file));
+  const tests = new Set(directTests);
+  for (const file of testPaths.filter((file) => CODE.test(file))) {
     const dir = path.dirname(file);
     if (!(yield* fs.exists(inRoot(dir)))) continue;
     const prefix = `${path.basename(file).replace(CODE, "")}.`;
     for (const entry of yield* fs.readDirectory(inRoot(dir))) {
       if (entry.startsWith(prefix) && TEST.test(entry)) {
-        tests.add(path.join(dir, entry).replaceAll("\\", "/"));
+        const test = path.join(dir, entry).replaceAll("\\", "/");
+        if (replayTestScope?.includesNeighbor(file, test) ?? true) tests.add(test);
       }
     }
   }
