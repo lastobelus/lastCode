@@ -417,20 +417,17 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
       yield* Effect.addFinalizer(() => Deferred.succeed(release, undefined));
       const chunkBytes = 64 * 1024;
       const chunkCount = 256;
+      const firstChunk = "start";
+      const queuedChunks = ["queued-a", "queued-b"].map((chunk) => chunk.padEnd(chunkBytes, "x"));
+      const initialChunks = [firstChunk, ...queuedChunks];
       let delivered = 0;
       const unsubscribe = yield* manager.subscribe((event) =>
         Effect.gen(function* () {
           if (event.type !== "output") return;
           delivered += 1;
           expect(event.data).toBe(
-            delivered === 1
-              ? "start"
-              : (delivered === 2
-                  ? "queued-a"
-                  : delivered === 3
-                    ? "queued-b"
-                    : `${delivered - 3}`
-                ).padEnd(chunkBytes, "x"),
+            initialChunks[delivered - 1] ??
+              `${delivered - initialChunks.length}`.padEnd(chunkBytes, "x"),
           );
           if (delivered === 1) {
             yield* Deferred.succeed(entered, undefined);
@@ -441,16 +438,15 @@ terminalManagerTests("TerminalManager output queue retention", (it) => {
             yield* Deferred.await(finish);
           } else if (delivered < chunkCount) {
             process.emitData(`${delivered}`.padEnd(chunkBytes, "x"));
-          } else if (delivered === chunkCount + 2) {
+          } else if (delivered === chunkCount + queuedChunks.length) {
             yield* Deferred.succeed(drained, undefined);
           }
         }),
       );
       yield* Effect.addFinalizer(() => Effect.sync(unsubscribe));
-      process.emitData("start");
+      process.emitData(firstChunk);
       yield* Deferred.await(entered);
-      process.emitData("queued-a".padEnd(chunkBytes, "x"));
-      process.emitData("queued-b".padEnd(chunkBytes, "x"));
+      for (const chunk of queuedChunks) process.emitData(chunk);
       yield* Deferred.succeed(release, undefined);
       yield* Deferred.await(measured);
 
