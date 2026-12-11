@@ -104,19 +104,6 @@ const publishPastOutputBudget = (
     },
   ).pipe(Effect.asVoid);
 
-const lastReportedPtySize = (events: ReadonlyArray<TerminalAttachStreamEvent>) => {
-  const report = events
-    .map<Record<string, unknown>>((event) => (event.type === "snapshot" ? event.snapshot : event))
-    .findLast(
-      (event): event is { cols: number; rows: number } =>
-        typeof event.cols === "number" && typeof event.rows === "number",
-    );
-  return report ? { cols: report.cols, rows: report.rows } : null;
-};
-
-const wideViewerSize = { cols: 130, rows: 15 } as const;
-const narrowViewerSize = { ...wideViewerSize, cols: 54 } as const;
-
 terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
     Effect.gen(function* () {
@@ -164,6 +151,53 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
     }),
   );
 
+  // Client retries resend the first attach's size, which a later resize may have replaced.
+  // Every attached renderer answers the same query; a second DECRQM answer breaks Vim's input.
+  it.effect("lets one attached viewer answer terminal queries on a shared PTY", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const attach = (terminalId: string, viewerId: string) =>
+        manager.attachStream(openInput({ terminalId }), () => Effect.void, undefined, viewerId);
+      const stopFirst = yield* attach(DEFAULT_TERMINAL_ID, "first");
+      const stopSecond = yield* attach(DEFAULT_TERMINAL_ID, "second");
+      const stopOther = yield* attach("other", "second");
+      yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
+      const [shared, other] = ptyAdapter.processes;
+      const modeReply = "\x1b[?12;2$y";
+      const sharedSession = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const replyToQuery = (viewerId: string, terminalId = sharedSession.terminalId) =>
+        manager.write({ ...sharedSession, terminalId, data: modeReply, reply: true }, viewerId);
+
+      yield* replyToQuery("first");
+      yield* replyToQuery("second");
+      yield* manager.write({ ...sharedSession, data: "iHELLO" }, "second");
+      yield* replyToQuery("second", "other");
+      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
+      expect(other!.writes).toEqual([modeReply]);
+
+      stopFirst();
+      yield* replyToQuery("first");
+      yield* replyToQuery("second");
+      yield* replyToQuery("first");
+      expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
+    }),
+  );
+});
+
+const lastReportedPtySize = (events: ReadonlyArray<TerminalAttachStreamEvent>) => {
+  const report = events
+    .map<Record<string, unknown>>((event) => (event.type === "snapshot" ? event.snapshot : event))
+    .findLast(
+      (event): event is { cols: number; rows: number } =>
+        typeof event.cols === "number" && typeof event.rows === "number",
+    );
+  return report ? { cols: report.cols, rows: report.rows } : null;
+};
+
+const wideViewerSize = { cols: 130, rows: 15 } as const;
+const narrowViewerSize = { ...wideViewerSize, cols: 54 } as const;
+
+terminalManagerTests("TerminalManager shared PTY sizing", (it) => {
   // Which client owns the shared PTY size is left open by the issue, so this only asserts
   // that every attached renderer is told the grid the PTY actually has.
   it.effect("tells every attached stream the shared PTY size when attaches disagree", () =>
@@ -227,38 +261,6 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
       stopNarrow();
       yield* Deferred.await(restored);
       expect(process.resizeCalls.at(-1)).toEqual(wideViewerSize);
-    }),
-  );
-
-  // Client retries resend the first attach's size, which a later resize may have replaced.
-  // Every attached renderer answers the same query; a second DECRQM answer breaks Vim's input.
-  it.effect("lets one attached viewer answer terminal queries on a shared PTY", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const attach = (terminalId: string, viewerId: string) =>
-        manager.attachStream(openInput({ terminalId }), () => Effect.void, undefined, viewerId);
-      const stopFirst = yield* attach(DEFAULT_TERMINAL_ID, "first");
-      const stopSecond = yield* attach(DEFAULT_TERMINAL_ID, "second");
-      const stopOther = yield* attach("other", "second");
-      yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
-      const [shared, other] = ptyAdapter.processes;
-      const modeReply = "\x1b[?12;2$y";
-      const sharedSession = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
-      const replyToQuery = (viewerId: string, terminalId = sharedSession.terminalId) =>
-        manager.write({ ...sharedSession, terminalId, data: modeReply, reply: true }, viewerId);
-
-      yield* replyToQuery("first");
-      yield* replyToQuery("second");
-      yield* manager.write({ ...sharedSession, data: "iHELLO" }, "second");
-      yield* replyToQuery("second", "other");
-      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
-      expect(other!.writes).toEqual([modeReply]);
-
-      stopFirst();
-      yield* replyToQuery("first");
-      yield* replyToQuery("second");
-      yield* replyToQuery("first");
-      expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
     }),
   );
 });
