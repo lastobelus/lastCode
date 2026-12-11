@@ -118,41 +118,26 @@ terminalManagerTests("TerminalManager shared attachments", (it) => {
   it.effect("clips read-only observe snapshots to maxHistoryBytes while keeping full history", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
-      const opened = yield* manager.open(openInput());
+      const { threadId, terminalId } = yield* manager.open(openInput());
+      const terminal = { threadId, terminalId };
       const process = ptyAdapter.processes[0]!;
+      const history = `${"a".repeat(200)}END`;
       yield* emitAndWaitForEvent(
         manager,
         (event) => event.type === "output" && event.data.includes("END"),
-        () => process.emitData(`${"a".repeat(200)}END`),
+        () => process.emitData(history),
       );
 
-      const observed = yield* collectInitialEvents(manager.observeStream, {
-        threadId: opened.threadId,
-        terminalId: opened.terminalId,
+      const clipped = yield* collectInitialEvents(manager.observeStream, {
+        ...terminal,
         maxHistoryBytes: 16,
         supportsSnapshotSequenceState: true,
       });
+      const clippedHistory = `${"a".repeat(13)}END`;
+      expect(clipped).toMatchObject([{ type: "snapshot", snapshot: { history: clippedHistory } }]);
 
-      expect(observed).toMatchObject([
-        {
-          type: "snapshot",
-          snapshot: {
-            history: `${"a".repeat(13)}END`,
-          },
-        },
-      ]);
-      const full = yield* collectInitialEvents(manager.observeStream, {
-        threadId: opened.threadId,
-        terminalId: opened.terminalId,
-      });
-      expect(full).toMatchObject([
-        {
-          type: "snapshot",
-          snapshot: {
-            history: `${"a".repeat(200)}END`,
-          },
-        },
-      ]);
+      const full = yield* collectInitialEvents(manager.observeStream, terminal);
+      expect(full).toMatchObject([{ type: "snapshot", snapshot: { history } }]);
     }),
   );
 
