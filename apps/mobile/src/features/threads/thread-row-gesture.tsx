@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { cn } from "../../lib/cn";
 import { ThreadRowCardFrame } from "./thread-row-card-frame";
@@ -21,48 +22,56 @@ import { TRIAGE_MENU_ACTION_IDS } from "./thread-row-menu-lanes";
 
 const noop = () => {};
 
-export function ThreadRowGesture({
-  row: props,
-  state,
-  swipe,
-  snooze,
-  menuActions,
-  onMenuAction: handleMenuAction,
-  handleDelete,
-  archiveFamiliesSupported,
-  metrics,
-  accessibility,
-}: {
+interface ThreadRowContentProps {
   readonly row: ThreadRowProps;
   readonly state: ThreadRowState;
+  readonly metrics: ThreadRowMetrics;
+  readonly accessibility: ThreadRowAccessibility;
+}
+
+type ThreadRowGestureProps = ThreadRowContentProps & {
   readonly swipe: ThreadRowSwipe;
   readonly snooze: ThreadRowSnooze;
   readonly menuActions: MenuAction[];
   readonly onMenuAction: ReturnType<typeof useThreadRowMenuPress>;
   readonly handleDelete: () => void;
   readonly archiveFamiliesSupported: boolean;
-  readonly metrics: ThreadRowMetrics;
-  readonly accessibility: ThreadRowAccessibility;
+};
+
+export function ThreadRowGesture(props: ThreadRowGestureProps) {
+  const { row, state, metrics, accessibility } = props;
+  // Menu clones its direct child to install the platform's press handlers.
+  const pressable = (close: () => void) =>
+    renderThreadRowPressable({ row, state, metrics, accessibility, close });
+  if (isStaticThreadRow(row, state, props.swipe.canSwipe))
+    return <View style={state.rowAppearance.swipeContainerStyle}>{pressable(noop)}</View>;
+  return <ThreadRowSwipeMenu {...props} pressable={pressable} />;
+}
+
+function isStaticThreadRow(row: ThreadRowProps, state: ThreadRowState, canSwipe: boolean) {
+  return row.preview || state.selectionMode || !canSwipe;
+}
+
+function ThreadRowSwipeMenu({
+  row: props,
+  state,
+  swipe,
+  snooze,
+  menuActions,
+  onMenuAction,
+  handleDelete,
+  archiveFamiliesSupported,
+  accessibility,
+  pressable,
+}: ThreadRowGestureProps & {
+  readonly pressable: (close: () => void) => ReactNode;
 }) {
-  const { thread, variant, triageOnly } = props;
-  const { rowAppearance, cleanupPending, cleanupFailed, snoozedRow } = state;
-  const { canSwipe, primaryAction, secondaryAction } = swipe;
+  const { thread, variant } = props;
+  const { rowAppearance } = state;
   const { swipeActions, customSnoozeOpen, setCustomSnoozeOpen, handleSnooze } = snooze;
   const { width: windowWidth } = useWindowDimensions();
   const dormant = useSwipeRowDormant(props.activationKey);
-  const archiveAvailable = archiveFamiliesSupported && thread.archivePending?.status !== "stopping";
-  const canArchive = archiveAvailable && thread.persistent !== true;
-  const archiveSwipeDisabled = swipeActions.primary === "archive" && !canArchive;
-
-  // Menu clones its direct child to install the platform's press handlers.
-  const pressable = (close: () => void) =>
-    renderThreadRowPressable({ row: props, state, metrics, accessibility, close });
-  if (props.preview || state.selectionMode || !canSwipe)
-    return <View style={rowAppearance.swipeContainerStyle}>{pressable(noop)}</View>;
-
-  const visibleMenuActions = triageOnly
-    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
-    : menuActions;
+  const visibleMenuActions = visibleThreadRowMenuActions(menuActions, props.triageOnly);
 
   return (
     <View collapsable={false}>
@@ -71,10 +80,15 @@ export function ThreadRowGesture({
       )}
       <ThreadSwipeable
         dormant={dormant}
-        threadKey={`${thread.environmentId}:${thread.id}`}
+        threadKey={threadRowKey(thread)}
         backgroundColor={rowAppearance.swipeBackgroundColor}
         compactActions={variant !== "card"}
-        enabled={!cleanupPending && !cleanupFailed && !archiveSwipeDisabled}
+        enabled={isThreadRowSwipeEnabled(
+          thread,
+          state,
+          swipeActions.primary,
+          archiveFamiliesSupported,
+        )}
         containerStyle={rowAppearance.swipeContainerStyle}
         enableTrackpadSwipe
         fullSwipeAction="primary"
@@ -83,9 +97,9 @@ export function ThreadRowGesture({
         onDelete={handleDelete}
         onSwipeableClose={props.onSwipeableClose}
         onSwipeableWillOpen={props.onSwipeableWillOpen}
-        primaryAction={primaryAction}
-        secondaryAction={secondaryAction}
-        resetKey={`${thread.environmentId}:${thread.id}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`}
+        primaryAction={swipe.primaryAction}
+        secondaryAction={swipe.secondaryAction}
+        resetKey={threadRowSwipeResetKey(props, state.snoozedRow)}
         simultaneousWith={props.simultaneousSwipeGesture}
         threadTitle={thread.title}
       >
@@ -93,7 +107,7 @@ export function ThreadRowGesture({
           <Menu
             accessibilityLabel={accessibility.threadAccessibilityLabel}
             actions={visibleMenuActions}
-            onPressAction={handleMenuAction}
+            onPressAction={onMenuAction}
             shouldOpenOnLongPress={visibleMenuActions.length > 0}
           >
             {pressable(close)}
@@ -104,30 +118,43 @@ export function ThreadRowGesture({
   );
 }
 
+function threadRowKey(thread: ThreadRowProps["thread"]) {
+  return `${thread.environmentId}:${thread.id}`;
+}
+
+function threadRowSwipeResetKey({ thread, variant }: ThreadRowProps, snoozedRow: boolean) {
+  return `${threadRowKey(thread)}:${variant}:${snoozedRow}:${thread.settledAt}:${thread.unsettledAt}:${thread.snoozedUntil}:${thread.pinnedAt}`;
+}
+
+function visibleThreadRowMenuActions(menuActions: MenuAction[], triageOnly: boolean) {
+  return triageOnly
+    ? menuActions.filter((action) => TRIAGE_MENU_ACTION_IDS.has(action.id ?? ""))
+    : menuActions;
+}
+
+function isThreadRowSwipeEnabled(
+  thread: ThreadRowProps["thread"],
+  { cleanupPending, cleanupFailed }: ThreadRowState,
+  primary: ThreadRowSnooze["swipeActions"]["primary"],
+  archiveFamiliesSupported: boolean,
+) {
+  if (cleanupPending || cleanupFailed) return false;
+  if (primary !== "archive") return true;
+  if (!archiveFamiliesSupported) return false;
+  return thread.archivePending?.status !== "stopping" && thread.persistent !== true;
+}
+
 function renderThreadRowPressable({
   row: props,
   state,
   metrics,
   accessibility,
   close,
-}: {
-  readonly row: ThreadRowProps;
-  readonly state: ThreadRowState;
-  readonly metrics: ThreadRowMetrics;
-  readonly accessibility: ThreadRowAccessibility;
+}: ThreadRowContentProps & {
   readonly close: () => void;
 }) {
   const { thread, variant, onSelectThread, onToggleMultiSelect } = props;
-  const {
-    cleanupFailed,
-    cleanupPending,
-    selected,
-    selectionMode,
-    multiSelected,
-    multiSelectedBackgroundColor,
-    rowAppearance,
-    sidebarPane,
-  } = state;
+  const { cleanupFailed, cleanupPending, selectionMode, rowAppearance } = state;
   const card = variant === "card" || props.outline !== undefined;
   const handlePress = () => {
     if (cleanupFailed) return;
@@ -135,21 +162,125 @@ function renderThreadRowPressable({
     if (selectionMode) onToggleMultiSelect?.(thread);
     else onSelectThread(thread);
   };
+  return (
+    <RowPressable
+      key={threadRowKey(thread)}
+      interactionClassName={rowAppearance.interactionClassName}
+      interactionOpacity={rowAppearance.interactionOpacity}
+      className={rowAppearance.className}
+      accessibilityHint={accessibility.rowAccessibilityHint}
+      accessibilityLabel={threadRowAccessibilityLabel(props, accessibility)}
+      {...threadRowAccessibilityModeProps(state, accessibility)}
+      disabled={cleanupPending}
+      onPress={handlePress}
+      style={resolveThreadRowPressableStyle(state, card)}
+    >
+      {renderThreadRowContent({ row: props, state, metrics, accessibility }, card)}
+    </RowPressable>
+  );
+}
+
+function threadRowAccessibilityLabel(
+  { outline }: ThreadRowProps,
+  { threadAccessibilityLabel }: ThreadRowAccessibility,
+) {
+  return outline?.heading
+    ? `${outline.heading}, ${threadAccessibilityLabel}`
+    : threadAccessibilityLabel;
+}
+
+function threadRowAccessibilityModeProps(
+  { selectionMode, cleanupPending, multiSelected, selected }: ThreadRowState,
+  accessibility: ThreadRowAccessibility,
+) {
+  if (selectionMode)
+    return {
+      accessibilityRole: "checkbox" as const,
+      accessibilityActions: undefined,
+      onAccessibilityAction: undefined,
+      accessibilityState: { disabled: cleanupPending, checked: multiSelected },
+    };
+  return {
+    accessibilityRole: "button" as const,
+    accessibilityActions: accessibility.rowAccessibilityActions,
+    onAccessibilityAction: accessibility.onAccessibilityAction,
+    accessibilityState: { disabled: cleanupPending, selected },
+  };
+}
+
+function resolveThreadRowPressableStyle(state: ThreadRowState, card: boolean) {
+  const { rowAppearance, syncDimmed, multiSelected, selected, multiSelectedBackgroundColor } =
+    state;
+  const baseStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
+  const dimmedStyle = syncDimmed ? { ...baseStyle, opacity: 0.76 } : baseStyle;
+  return multiSelected && !selected
+    ? { ...dimmedStyle, backgroundColor: multiSelectedBackgroundColor }
+    : dimmedStyle;
+}
+
+function renderThreadRowContent(
+  { row, state, metrics, accessibility }: ThreadRowContentProps,
+  card: boolean,
+) {
+  const { selectionMode, multiSelected, sidebarPane } = state;
   const selectionCheckbox = selectionMode ? (
+    <ThreadRowSelectionCheckbox
+      checked={multiSelected}
+      height={row.variant === "card" ? metrics.titleLineHeight : undefined}
+    />
+  ) : null;
+
+  if (!card) {
+    return (
+      <ThreadSlimRowContent
+        row={row}
+        state={state}
+        metrics={metrics}
+        accessibility={accessibility}
+        selectionCheckbox={selectionCheckbox}
+      />
+    );
+  }
+
+  const cardContent = (
+    <ThreadCardRowContent row={row} state={state} metrics={metrics} accessibility={accessibility} />
+  );
+  return (
+    <ThreadRowCardFrame sidebar={sidebarPane} showDivider={row.showTrailingDivider}>
+      {selectionMode ? (
+        <View className="flex-row items-start gap-3">
+          {selectionCheckbox}
+          <View className="min-w-0 flex-1">{cardContent}</View>
+        </View>
+      ) : (
+        cardContent
+      )}
+    </ThreadRowCardFrame>
+  );
+}
+
+function ThreadRowSelectionCheckbox({
+  checked,
+  height,
+}: {
+  readonly checked: boolean;
+  readonly height: number | undefined;
+}) {
+  return (
     <View
       pointerEvents="none"
       importantForAccessibility="no-hide-descendants"
       className="justify-center"
-      style={variant === "card" ? { height: metrics.titleLineHeight } : undefined}
+      style={height === undefined ? undefined : { height }}
     >
       <View
         className={cn(
           "items-center justify-center",
-          multiSelected ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
+          checked ? "border-primary bg-primary" : "border-secondary-border bg-transparent",
         )}
         style={{ width: 22, height: 22, borderRadius: 11, borderWidth: 1.75 }}
       >
-        {multiSelected ? (
+        {checked ? (
           <SymbolView
             name="checkmark"
             size={12}
@@ -160,66 +291,5 @@ function renderThreadRowPressable({
         ) : null}
       </View>
     </View>
-  ) : null;
-  const cardContent = card ? (
-    <ThreadCardRowContent
-      row={props}
-      state={state}
-      metrics={metrics}
-      accessibility={accessibility}
-    />
-  ) : null;
-  const baseRowStyle = card ? rowAppearance.cardStyle : rowAppearance.style;
-  const rowStyle = state.syncDimmed ? { ...baseRowStyle, opacity: 0.76 } : baseRowStyle;
-
-  return (
-    <RowPressable
-      key={`${thread.environmentId}:${thread.id}`}
-      interactionClassName={rowAppearance.interactionClassName}
-      interactionOpacity={rowAppearance.interactionOpacity}
-      className={rowAppearance.className}
-      accessibilityHint={accessibility.rowAccessibilityHint}
-      accessibilityLabel={
-        props.outline?.heading
-          ? `${props.outline.heading}, ${accessibility.threadAccessibilityLabel}`
-          : accessibility.threadAccessibilityLabel
-      }
-      accessibilityRole={selectionMode ? "checkbox" : "button"}
-      accessibilityActions={selectionMode ? undefined : accessibility.rowAccessibilityActions}
-      onAccessibilityAction={selectionMode ? undefined : accessibility.onAccessibilityAction}
-      accessibilityState={
-        selectionMode
-          ? { disabled: cleanupPending, checked: multiSelected }
-          : { disabled: cleanupPending, selected }
-      }
-      disabled={cleanupPending}
-      onPress={handlePress}
-      style={
-        multiSelected && !selected
-          ? { ...rowStyle, backgroundColor: multiSelectedBackgroundColor }
-          : rowStyle
-      }
-    >
-      {card ? (
-        <ThreadRowCardFrame sidebar={sidebarPane} showDivider={props.showTrailingDivider}>
-          {selectionMode ? (
-            <View className="flex-row items-start gap-3">
-              {selectionCheckbox}
-              <View className="min-w-0 flex-1">{cardContent}</View>
-            </View>
-          ) : (
-            cardContent
-          )}
-        </ThreadRowCardFrame>
-      ) : (
-        <ThreadSlimRowContent
-          row={props}
-          state={state}
-          metrics={metrics}
-          accessibility={accessibility}
-          selectionCheckbox={selectionCheckbox}
-        />
-      )}
-    </RowPressable>
   );
 }
