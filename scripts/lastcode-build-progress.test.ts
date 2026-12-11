@@ -3,11 +3,13 @@ import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";
 
+import { resolveLocalCiSteps } from "./lastcode-local-ci.ts";
 import {
   BUILD_PHASES,
   estimateBuildProgress,
   resolveBuildPhaseIndex,
-} from "./lastcode-build-progress.ts";
+} from "./lib/lastcode-build-progress.ts";
+import { PUBLICATION_CHECKS } from "./lib/lastcode-publication-checks.ts";
 
 const expectedLabels = [
   "Preparing",
@@ -38,16 +40,11 @@ const expectedLabels = [
 ];
 
 describe("LastCode local build progress model", () => {
-  it("covers every concrete CI phase without drifting from the CI runner", () => {
-    const ciSource = NodeFS.readFileSync(
-      new URL("../lastcode-local-ci.ts", import.meta.url),
-      "utf8",
-    );
-    const fullSteps = ciSource.slice(
-      ciSource.indexOf("const FULL_STEPS"),
-      ciSource.indexOf("const PRELOAD_PATH"),
-    );
-    const ciLabels = [...fullSteps.matchAll(/label: "([^"]+)"/g)].map((match) => match[1]);
+  it("covers the built-in CI phases in runner order", () => {
+    const publicationLabels = new Set<string>(PUBLICATION_CHECKS.map(({ label }) => label));
+    const ciLabels = resolveLocalCiSteps("full")
+      .filter(({ label }) => !publicationLabels.has(label))
+      .map(({ label }) => label);
     const ciMarkers = BUILD_PHASES.filter(({ marker }) => marker.startsWith("[lastcode:ci] "))
       .filter(({ marker }) => !marker.includes("Full local CI passed"))
       .map(({ marker }) => marker);
@@ -67,11 +64,11 @@ describe("LastCode local build progress model", () => {
 
   it("keeps owned non-CI markers coupled to their emitters", () => {
     const markersByEmitter = new Map([
-      ["../lastcode-local-update.mjs", ["Reusing full local CI stamp"]],
-      ["../lastcode-local-ci.ts", ["[lastcode:ci] Full local CI passed"]],
-      ["../lastcode-build-mac.ts", ["[lastcode:build] Building", "[lastcode:build] Created"]],
+      ["./lastcode-local-update.mjs", ["Reusing full local CI stamp"]],
+      ["./lastcode-local-ci.ts", ["[lastcode:ci] Full local CI passed"]],
+      ["./lastcode-build-mac.ts", ["[lastcode:build] Building", "[lastcode:build] Created"]],
       [
-        "../build-desktop-artifact.ts",
+        "./build-desktop-artifact.ts",
         [
           "[desktop-artifact] Building desktop/server/web artifacts",
           "web client branding",
@@ -91,7 +88,7 @@ describe("LastCode local build progress model", () => {
     }
 
     const localUpdateSource = NodeFS.readFileSync(
-      new URL("../lastcode-local-update.mjs", import.meta.url),
+      new URL("./lastcode-local-update.mjs", import.meta.url),
       "utf8",
     );
     expect(localUpdateSource).toContain('const CHECKPOINT_PREFIX = "lastcode/checkpoint/"');
