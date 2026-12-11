@@ -186,7 +186,9 @@ it("stops holding a control sequence that outgrows its limit", () => {
       pendingControlSequence: "",
     });
   }
+});
 
+it("keeps the first four pending intermediates and preserves consecutive escape sequences", () => {
   // An escape sequence keeps its first four intermediates, the only ones libghostty reads.
   const escape = '\u001b!"#$';
   expect(TerminalManager.sanitizeTerminalHistoryChunk(escape, "%&")).toEqual({
