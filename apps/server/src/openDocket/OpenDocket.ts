@@ -190,7 +190,8 @@ const make = Effect.gen(function* () {
               (event.type === "message.updated" &&
                 event.payload.role === "user" &&
                 event.payload.createdBy === "user") ||
-              (event.type === "run.updated" && cancelledBeforeStart(event.payload)),
+              (event.type === "run.updated" &&
+                (event.payload.status === "rolled_back" || cancelledBeforeStart(event.payload))),
           ),
           Stream.as(threadId),
           Stream.mapError(operationError),

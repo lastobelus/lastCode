@@ -408,7 +408,7 @@ function AskRow(props: {
         <span className={cn("min-w-0 truncate", props.pending && "italic")}>{props.ask.title}</span>
         {props.pending ? (
           <span className="shrink-0 rounded-full bg-accent px-1.5 text-3xs/[15px] font-bold text-white">
-            {m(msg("pending"))}
+            {m(msg({ context: "open ask awaiting the agent after a reply" })`pending`)}
           </span>
         ) : null}
       </span>
@@ -497,7 +497,8 @@ function OpenDocketContent({
   replyToAsk,
   threadFindActive,
   optimisticMessages,
-  projection,
+  projectedMessages,
+  projectedRuns,
 }: OpenDocketThreadProps & { listing: LastCodeOpenDocketListing }) {
   const m = useMessages();
   const canAct = useAtomValue(atoms.act.permissionAtom(thread.environmentId));
@@ -511,7 +512,9 @@ function OpenDocketContent({
 
   const asks = orderOpenAsks(listing.asks);
   const pendingReplies =
-    asks.length === 0 ? null : pendingAskReplyKeys(thread, optimisticMessages, projection);
+    asks.length === 0
+      ? null
+      : pendingAskReplyKeys(thread, optimisticMessages, projectedMessages, projectedRuns);
   const openAsk = history ? undefined : asks.find(({ id }) => id === selection);
   const panelOpen = openAsk !== undefined || history;
   const closePanel = () => {
@@ -721,7 +724,8 @@ type OpenDocketThreadProps = {
   replyToAsk: Reply;
   threadFindActive: boolean;
   optimisticMessages: ReadonlyArray<ChatMessage>;
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null;
+  projectedMessages: OrchestrationV2ThreadProjection["messages"] | undefined;
+  projectedRuns: OrchestrationV2ThreadProjection["runs"] | undefined;
 };
 
 function OpenDocketSubscription(props: OpenDocketThreadProps) {

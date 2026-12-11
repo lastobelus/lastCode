@@ -6,27 +6,29 @@ import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 export function pendingAskReplyKeys(
   thread: ScopedThreadRef,
   optimisticMessages: ReadonlyArray<ChatMessage>,
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "runs"> | null,
+  projectedMessages: OrchestrationV2ThreadProjection["messages"] = [],
+  projectedRuns: OrchestrationV2ThreadProjection["runs"] = [],
 ) {
-  const cancelledRuns = new Set(
-    projection?.runs
+  const replyRuns = new Set(
+    projectedRuns
       .filter(
         (run) =>
-          run.status === "cancelled" &&
-          run.startedAt === null &&
-          run.restartContinuationOfRunId === undefined,
+          run.status !== "rolled_back" &&
+          (run.status !== "cancelled" ||
+            run.startedAt !== null ||
+            run.restartContinuationOfRunId !== undefined),
       )
       .map((run) => run.id),
   );
   const keys = new Set<string>();
-  for (const messages of [optimisticMessages, projection?.messages ?? []]) {
+  for (const messages of [optimisticMessages, projectedMessages]) {
     for (const message of messages) {
       if (
         message.role !== "user" ||
         (message.createdBy !== undefined && message.createdBy !== "user")
       )
         continue;
-      if (message.runId !== null && cancelledRuns.has(message.runId)) continue;
+      if (message.runId !== null && !replyRuns.has(message.runId)) continue;
       for (const record of message.context?.records ?? []) {
         if (record.kind !== "response" || !("ask" in record)) continue;
         const reply = record.ask;

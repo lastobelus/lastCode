@@ -193,7 +193,9 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
             SELECT 1
             FROM orchestration_v2_projection_messages m
             CROSS JOIN json_each(m.payload_json, '$.context.records') record
-            WHERE m.thread_id = a.thread_id AND m.role = 'user' AND m.updated_at >= a.updated_at
+            WHERE m.thread_id = a.thread_id AND m.role = 'user'
+              -- A linked request can refresh the ask's updated_at without changing its version.
+              AND m.updated_at >= COALESCE(current_version.created_at, a.created_at)
               AND m.payload_json ->> '$.createdBy' = 'user'
               AND record.value ->> '$.kind' = 'response'
               AND record.value ->> '$.ask.askId' = a.id
@@ -202,14 +204,20 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
               AND record.value ->> '$.ask.threadId' = a.thread_id
               AND NOT EXISTS (
                 SELECT 1 FROM orchestration_v2_projection_runs r
-                WHERE r.run_id = m.run_id AND r.status = 'cancelled'
-                  AND r.payload_json ->> '$.startedAt' IS NULL
-                  AND r.payload_json ->> '$.restartContinuationOfRunId' IS NULL
+                WHERE r.run_id = m.run_id AND (
+                  r.status = 'rolled_back' OR (
+                    r.status = 'cancelled'
+                    AND r.payload_json ->> '$.startedAt' IS NULL
+                    AND r.payload_json ->> '$.restartContinuationOfRunId' IS NULL
+                  )
+                )
               )
           ) AS "replyPending"
         FROM counts CROSS JOIN failures CROSS JOIN settlements
         LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
+        LEFT JOIN ${changes} current_version
+          ON current_version.ask_id = a.id AND current_version.version = a.version
         ORDER BY a.created_at, a.id
       `.pipe(
         NodeSqliteClient.readOnly,
