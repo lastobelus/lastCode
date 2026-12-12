@@ -45,6 +45,7 @@ import {
   countPreparingComposerImages,
   usePreparingComposerImages,
 } from "~/components/chat/preparingComposerImages";
+import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { Button } from "~/components/ui/button";
 import {
   composerDraftHasUserContent,
@@ -68,7 +69,7 @@ import {
 } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
-import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
+import { subscribeDraftWorkCompletion } from "./draftWorkCompletion";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 
 const stateNames = {
@@ -608,16 +609,20 @@ function OpenDocketContent({
     if (!selected) return;
     const next = followOpenAsk(thread, selected, liveAsk, hasDraftContent || hasPreparingImages);
     if (selected === next) return;
-    const store = useComposerDraftStore.getState();
-    const draft = store.getComposerDraft(draftTarget);
-    if (
-      draft?.replyTo !== selected ||
-      composerDraftHasUserContent(draft) ||
-      countPreparingComposerImages(targetKey) > 0 ||
-      pendingDraftWork.has(targetKey)
-    )
-      return;
-    store.setReplyTo(draftTarget, next);
+    const followIfEmpty = () => {
+      const store = useComposerDraftStore.getState();
+      const draft = store.getComposerDraft(draftTarget);
+      if (
+        draft?.replyTo === selected &&
+        !composerDraftHasUserContent(draft) &&
+        countPreparingComposerImages(targetKey) === 0 &&
+        !pendingDraftWork.has(targetKey)
+      )
+        store.setReplyTo(draftTarget, next);
+    };
+    if (pendingDraftWork.has(targetKey))
+      return subscribeDraftWorkCompletion(targetKey, followIfEmpty);
+    followIfEmpty();
   }, [draftTarget, hasDraftContent, hasPreparingImages, liveAsk, selected, targetKey, thread]);
   const clearSelection = (askId: LastCodeOpenDocketAskId) => {
     setViewOnlySelection((current) => (current === askId ? null : current));
