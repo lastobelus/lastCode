@@ -698,7 +698,10 @@ function OpenDocketContent({
       selection: selected,
       displayedReply: openDocketReply(thread, ask),
     });
-    if (sending === undefined) return;
+    if (typeof sending === "string") {
+      setError(sending);
+      return;
+    }
     setError(null);
     setBusy(true);
     await sending.catch(() => setError(m(msg("Message not sent"))));

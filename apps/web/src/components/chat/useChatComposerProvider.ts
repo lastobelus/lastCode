@@ -1,3 +1,7 @@
+import { useLayoutEffect } from "react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { registerOpenDocketQuickReplyGuard } from "~/lastcode/openDocket/OpenDocketQuickReply";
 import type { ChatComposerProps } from "./ChatComposer.types";
 import {
   draftRuntimeModeLimitsInstance,
@@ -148,14 +152,30 @@ export function useChatComposerProvider(
     selectedModel,
     m,
   );
-  const sendDisabledReason =
+  const commonSendBlockReason =
     externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
+    (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null);
+  const sendDisabledReason =
+    commonSendBlockReason ??
     (answeringQuestion
       ? attachmentBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
+  const quickReplyThreadKey =
+    typeof composerDraftTarget === "string" ? null : scopedThreadKey(composerDraftTarget);
+  const readQuickReplyBlockReason = useStableCallback(
+    () =>
+      commonSendBlockReason ??
+      runtimeModeCeilingDenial ??
+      providerSendBlockReason ??
+      (selectedProviderEntry === undefined ? gt`No provider available` : null),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Let the ask use the mounted composer's submission restrictions.
+  useLayoutEffect(() => {
+    if (quickReplyThreadKey !== null)
+      return registerOpenDocketQuickReplyGuard(quickReplyThreadKey, readQuickReplyBlockReason);
+  }, [quickReplyThreadKey, readQuickReplyBlockReason]);
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus

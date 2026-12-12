@@ -38,6 +38,7 @@ import {
 } from "../../composerDraftStore";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { pendingDraftWork } from "./pendingDraftWork";
 import { prepareTurnAttachments } from "./chatViewSend";
 import type { PreparedComposerTurn } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
@@ -387,12 +388,14 @@ function finishStartedTurn(
   applyStartedTurnEffects(runtime, turn, started.checkoutPullRequestUrl);
   if (turn.quickReply) {
     const target = runtime.input.composerDraftTarget;
+    const draftKey = composerTargetKey(target);
     const store = useComposerDraftStore.getState();
     const draft = store.getComposerDraft(target);
     if (
       draft?.replyTo === turn.quickReply.selection &&
       !composerDraftHasUserContent(draft) &&
-      countPreparingComposerImages(composerTargetKey(target)) === 0
+      !pendingDraftWork.has(draftKey) &&
+      countPreparingComposerImages(draftKey) === 0
     )
       store.setReplyTo(target, null);
   }

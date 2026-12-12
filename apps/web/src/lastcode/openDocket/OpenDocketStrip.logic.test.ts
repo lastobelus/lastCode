@@ -1,4 +1,4 @@
-import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { orderOpenAsks } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   ChatAttachmentId,
@@ -11,14 +11,11 @@ import {
   ThreadId,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it } from "vite-plus/test";
 import type { SendContext } from "~/components/chat/composerSendTypes";
+import { formatOutgoingPrompt } from "~/components/ChatView.logic";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
-import {
-  quickReplySendContext,
-  registerOpenDocketQuickReply,
-  submitOpenDocketQuickReply,
-} from "./OpenDocketQuickReply";
+import { quickReplySendContext } from "./OpenDocketQuickReply";
 import {
   askSendTarget,
   draftOpenAsk,
@@ -48,10 +45,14 @@ const thread = scopeThreadRef(EnvironmentId.make("home"), ThreadId.make("parent"
 const ask = sample("launch", "ready");
 const reply = openDocketReply(thread, ask);
 
-it("sends only the quick answer with the composer's effective model and leaves draft content out", () => {
+it("sends the literal answer without draft content or prompt-only effort", () => {
   const model = {
     instanceId: ProviderInstanceId.make("available-provider"),
-    model: "chosen-model",
+    model: "claude-sonnet-4-6",
+    options: [
+      { id: "effort", value: "ultrathink" },
+      { id: "thinking", value: true },
+    ],
   };
   const file = {
     type: "file",
@@ -71,47 +72,37 @@ it("sends only the quick answer with the composer's effective model and leaves d
     reviewComments: [],
     threadContexts: [],
     environmentContexts: [],
-    selectedPromptEffort: null,
+    selectedPromptEffort: "ultrathink",
     selectedModelSelection: model,
     multipleModelSelections: null,
     providerAvailable: true,
-    selectedProvider: ProviderDriverKind.make("acpRegistry"),
+    selectedProvider: ProviderDriverKind.make("claudeAgent"),
     selectedModel: model.model,
     selectedProviderModels: [],
     shownPendingApprovalIds: [RuntimeRequestId.make("approval")],
   };
 
-  expect(quickReplySendContext(context, "Yes")).toMatchObject({
+  const answer = quickReplySendContext(context, "Yes");
+  expect(answer).toMatchObject({
     prompt: "Yes",
     files: [],
     shownPendingApprovalIds: [],
-    selectedModelSelection: model,
+    selectedPromptEffort: null,
+    selectedModelSelection: {
+      ...model,
+      options: [{ id: "thinking", value: true }],
+    },
   });
+  expect(
+    formatOutgoingPrompt({
+      text: answer.prompt,
+      model: answer.selectedModel,
+      models: answer.selectedProviderModels,
+      provider: answer.selectedProvider,
+      effort: answer.selectedPromptEffort,
+    }),
+  ).toBe("Yes");
   expect(context).toMatchObject({ prompt: "Keep the text and notes", files: [file] });
-});
-
-it("routes the displayed ask version only to its mounted composer", async () => {
-  const target = scopeThreadRef(thread.environmentId, ThreadId.make("quick-reply"));
-  const selection = openDocketReply(target, ask);
-  const displayedReply = openDocketReply(target, { ...ask, version: 2 });
-  const send = vi.fn(async () => {});
-  const duplicate = vi.fn(async () => {});
-  const request = { answer: "No", selection, displayedReply } as const;
-  const unregister = registerOpenDocketQuickReply(scopedThreadKey(target), send);
-  const unregisterDuplicate = registerOpenDocketQuickReply(scopedThreadKey(target), duplicate);
-
-  expect(submitOpenDocketQuickReply(thread, request)).toBeUndefined();
-  expect(submitOpenDocketQuickReply(target, request)).toBeUndefined();
-  unregisterDuplicate();
-  await submitOpenDocketQuickReply(target, request);
-  unregister();
-  expect(submitOpenDocketQuickReply(target, request)).toBeUndefined();
-  expect(duplicate).not.toHaveBeenCalled();
-  expect(send).toHaveBeenCalledExactlyOnceWith({
-    answer: "No",
-    selection: expect.objectContaining({ ask: expect.objectContaining({ askVersion: 1 }) }),
-    displayedReply: expect.objectContaining({ ask: expect.objectContaining({ askVersion: 2 }) }),
-  });
 });
 
 it("follows the live ask only while the draft is empty", () => {

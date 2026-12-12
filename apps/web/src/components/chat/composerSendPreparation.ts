@@ -95,9 +95,13 @@ function resolveSendTargets(runtime: ComposerSendRuntime, turn: PlannedComposerT
   return multipleTargets;
 }
 
-function watchDraftDuringPreparation(runtime: ComposerSendRuntime) {
+function watchDraftDuringPreparation(
+  runtime: ComposerSendRuntime,
+  quickReply: PlannedComposerTurn["quickReply"],
+) {
   const { composerRef } = runtime.input;
   const { isCurrentRouteThread, readDraft } = runtime;
+  if (quickReply) return () => readDraft()?.replyTo !== quickReply.selection;
   const draftBeforePreparation = readDraft();
   const draftChangedDuringPreparation = () => {
     if (isCurrentRouteThread() && composerRef.current?.hasPendingAttachments() === true)
@@ -163,7 +167,7 @@ export async function prepareComposerTurn(runtime: ComposerSendRuntime, turn: Pl
     liveAttachmentCapabilities(environmentId, composerFilesSnapshot);
   const multipleTargets = resolveSendTargets(runtime, turn);
   if (!multipleTargets) return;
-  const draftChangedDuringPreparation = watchDraftDuringPreparation(runtime);
+  const draftChangedDuringPreparation = watchDraftDuringPreparation(runtime, turn.quickReply);
   sendInFlightRef.current = true;
   const sendGeneration = ++composerSendGenerationRef.current;
   const attachmentCapabilitiesBeforeUpload = readLiveAttachmentCapabilities();
