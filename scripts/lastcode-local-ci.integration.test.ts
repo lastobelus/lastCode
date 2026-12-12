@@ -350,7 +350,14 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
         .map((line) => JSON.parse(line));
       expect(calls).toEqual([
         {
-          args: ["check", "--no-error-on-unmatched-pattern", "./README.md"],
+          args: [
+            "exec",
+            "effect-tsgo",
+            "vp",
+            "check",
+            "--no-error-on-unmatched-pattern",
+            "./README.md",
+          ],
           cpu: "2",
           ...(context === "V8 coverage"
             ? {}
