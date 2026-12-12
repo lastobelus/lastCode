@@ -39,6 +39,7 @@ import {
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
 import { pendingDraftWork } from "./pendingDraftWork";
+import { hasActiveVoiceInput } from "~/speech/voiceInputSession";
 import { prepareTurnAttachments } from "./chatViewSend";
 import type { PreparedComposerTurn } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
@@ -395,6 +396,7 @@ function finishStartedTurn(
       draft?.replyTo === turn.quickReply.selection &&
       !composerDraftHasUserContent(draft) &&
       !pendingDraftWork.has(draftKey) &&
+      !hasActiveVoiceInput(draftKey) &&
       countPreparingComposerImages(draftKey) === 0
     )
       store.setReplyTo(target, null);
