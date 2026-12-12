@@ -68,6 +68,7 @@ import {
 } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
+import { pendingDraftWork } from "~/components/chat/pendingDraftWork";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
 
 const stateNames = {
@@ -612,7 +613,8 @@ function OpenDocketContent({
     if (
       draft?.replyTo !== selected ||
       composerDraftHasUserContent(draft) ||
-      countPreparingComposerImages(targetKey) > 0
+      countPreparingComposerImages(targetKey) > 0 ||
+      pendingDraftWork.has(targetKey)
     )
       return;
     store.setReplyTo(draftTarget, next);

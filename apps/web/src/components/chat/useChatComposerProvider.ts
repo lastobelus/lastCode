@@ -1,7 +1,8 @@
 import { useLayoutEffect } from "react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { composerTargetKey } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { registerOpenDocketQuickReplyGuard } from "~/lastcode/openDocket/OpenDocketQuickReply";
+import { useComposerSendHeld } from "./preparingComposerImages";
 import type { ChatComposerProps } from "./ChatComposer.types";
 import {
   draftRuntimeModeLimitsInstance,
@@ -162,13 +163,15 @@ export function useChatComposerProvider(
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
-  const quickReplyThreadKey =
-    typeof composerDraftTarget === "string" ? null : scopedThreadKey(composerDraftTarget);
+  const targetKey = composerTargetKey(composerDraftTarget);
+  const composerSendHeld = useComposerSendHeld(targetKey);
+  const quickReplyThreadKey = typeof composerDraftTarget === "string" ? null : targetKey;
   const readQuickReplyBlockReason = useStableCallback(
     () =>
       commonSendBlockReason ??
       runtimeModeCeilingDenial ??
       providerSendBlockReason ??
+      (composerSendHeld ? gt`Still sending your previous message.` : null) ??
       (selectedProviderEntry === undefined ? gt`No provider available` : null),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Let the ask use the mounted composer's submission restrictions.
