@@ -175,6 +175,9 @@ export interface ComposerTurnDraft extends ComposerSubmission {
   readonly expiredTerminalContextCount: number;
   readonly freshArm: number | undefined;
   readonly approvalFeedbackTarget: ComposerSendInput["pendingApprovals"][number] | undefined;
+  readonly retainedAskReply:
+    | import("~/lastcode/openDocket/OpenDocketStrip.logic").AskResponse
+    | null;
 }
 
 export interface PlannedComposerTurn extends ComposerTurnDraft {

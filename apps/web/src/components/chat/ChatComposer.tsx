@@ -1853,7 +1853,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
     commandText: composerSendState.trimmedPrompt,
-    holdsOnlyText: holdsNoAttachedContext && replyTo === null,
+    holdsOnlyText: holdsNoAttachedContext && (replyTo === null || "ask" in replyTo),
     sideChat: props.sideChatAvailable === true || (props.sideChatDisabledReason ?? null) !== null,
     usageLimits: props.onUsageLimitsCommand !== undefined,
     codexFeedback: codexFeedbackOffered,

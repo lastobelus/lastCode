@@ -40,8 +40,12 @@ import type { PreparedComposerTurn } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 
 type SendFailure = Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>;
+type FailedComposerMessage = Pick<
+  PreparedComposerTurn,
+  "activeThread" | "sendSnapshot" | "outgoingMessageContext"
+>;
 
-function buildRecoveryClipboard(turn: PreparedComposerTurn, environmentId: EnvironmentId) {
+function buildRecoveryClipboard(turn: FailedComposerMessage, environmentId: EnvironmentId) {
   const { activeThread, sendSnapshot, outgoingMessageContext } = turn;
   const threadIdForSend = activeThread.id;
   const { attachments: composerAttachmentsSnapshot } = sendSnapshot;
@@ -121,12 +125,11 @@ function copyFailedMessage(
   });
 }
 
-function offerFailedMessage(
-  runtime: ComposerSendRuntime,
-  turn: PreparedComposerTurn,
-  failure: SendFailure,
+export function offerFailedMessage(
+  environmentId: EnvironmentId,
+  turn: FailedComposerMessage,
+  interrupted: boolean,
 ) {
-  const { environmentId } = runtime.input;
   const { sendSnapshot } = turn;
   // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
   const hasText = sendSnapshot.draftText.trim().length > 0;
@@ -135,9 +138,7 @@ function offerFailedMessage(
   toastManager.add(
     stackedThreadToast({
       type: "error",
-      title: isAtomCommandInterrupted(failure)
-        ? m(msg("Message may not have been sent"))
-        : m(msg("Message not sent")),
+      title: interrupted ? m(msg("Message may not have been sent")) : m(msg("Message not sent")),
       description: hasText
         ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
         : m(msg("Your new draft was kept.")),
@@ -256,8 +257,12 @@ export function recoverFailedTurn(
   });
   // A restored draft clones its images, so the sent copies are no longer used.
   optimisticBlobPreviews.release(optimisticMessage);
-  if (composerDraftHasUserContent(readDraft())) {
-    offerFailedMessage(runtime, turn, failure);
+  const draft = readDraft();
+  if (
+    composerDraftHasUserContent(draft) ||
+    (draft?.replyTo && draft.replyTo !== turn.retainedAskReply)
+  ) {
+    offerFailedMessage(environmentId, turn, isAtomCommandInterrupted(failure));
   } else {
     restoreDraftForRetry(runtime, turn);
   }

@@ -171,7 +171,7 @@ export function ResponseReplyCard({
 }) {
   const gt = useGT();
   if ("ask" in record) {
-    return <OpenDocketReplyCard label={record.label} copyMarkdown={copyMarkdown} />;
+    return <OpenDocketReplyCard record={record} copyMarkdown={copyMarkdown} />;
   }
   return (
     <ResponseCard

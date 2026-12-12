@@ -9,6 +9,14 @@ export const openDocketCopy = {
   handled: msg("I’ve handled this"),
   dismiss: msg("Dismiss ask"),
   replyToAsk: msg("Reply to ask"),
+  questionAboutAsk: msg("Question about ask"),
+  closed: msg({ context: "state label for an ask that is no longer open" })`Closed`,
+  questionServerOutdated: msg(
+    "Update the server to send questions about asks, or remove the ask from your message to send without it.",
+  ),
+  questionDetailUnavailable: msg(
+    "Could not load this ask’s details. Remove the ask from your message to send without it.",
+  ),
   replyingToAsk: msg("Replying to ask"),
   replyUnverified: msg("Could not check whether this ask changed"),
   replyChanged: msg("This ask changed or closed while you were replying"),

@@ -2,11 +2,15 @@
 
 When an agent needs a decision or an action from you, it can record it as an ask. Open asks appear above the composer in the thread where they started, so the agent does not have to repeat them in every report. It mentions an ask again when the ask changes or becomes something you can act on.
 
-Open an ask to see whether it is ready or waiting, what it is waiting for when the agent has recorded that, and what your answer lets the agent do next. An ask opened by the agent shows the turn in which it opened. An automatically detected ask shows an earlier turn in which the agent mentioned it. Select its row again, use the close button, or press Escape to collapse it.
+Open an ask to read its details and reply with the composer. The details stay open while you type. Select **Reply** to focus the composer. To send an unrelated message, close the ask with its row, either close button, or Escape.
+
+The details show what the ask is waiting for and what your reply lets the agent do next, when the agent has recorded that information. An ask opened by the agent shows its opening turn. An automatically detected ask shows an earlier turn that mentions it.
 
 If an agent repeats the same request in two reports in a row without you replying in between, T3 Code adds it as a draft ask, and the agent keeps, rewrites or drops it. T3 Code looks for repeats in the list under the last heading or bold lead-in of each report, so this works in threads whose reports end with a labelled list of what the agent needs from you.
 
-Select **Reply** to ask a question or answer, even while the ask is waiting. The composer identifies the ask you are replying to. The composer warns you before sending when its open-ask list shows a newer version or the ask has closed. Send again to reply to the version you opened. If the ask is still open, you can also open it again to reply to the latest version.
+An open ask follows the latest version until the draft has content. If the ask changes or closes after that, the composer warns you before sending. Send again to reply to the version you opened, or reopen a current ask to reply to the latest version.
+
+Start your message with `/btw` or `/side` to ask about the open ask in a side chat. The side chat gets the ask’s details and the parent ask stays open for your reply.
 
 **I’ve handled this** marks an unlinked ask complete. If the agent marked it as blocking, this also sends the agent a short message. **Dismiss ask** closes it without messaging the agent. **Undo** reopens it from the strip or from **History**.
 

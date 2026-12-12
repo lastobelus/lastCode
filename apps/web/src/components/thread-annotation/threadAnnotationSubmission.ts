@@ -25,7 +25,7 @@ export async function saveThreadAnnotationSubmission(input: {
   if (!saved) return false;
   const store = useComposerDraftStore.getState();
   if (input.draft !== null && store.getComposerDraft(input.target) === input.draft) {
-    store.clearComposerContent(input.target);
+    store.setPrompt(input.target, "");
     input.onDraftConsumed();
   }
   return true;

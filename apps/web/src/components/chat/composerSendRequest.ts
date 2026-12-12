@@ -26,7 +26,7 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { sendComposerSideChat } from "./composerSendSideChat";
 import { submitComposerDraft } from "./composerSendDraft";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { warnBeforeSendingAskReply } from "~/lastcode/openDocket/OpenDocketReply";
+import { askSendTarget } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 
 const ENVIRONMENT_UNAVAILABLE_SEND_TOAST_TRAIL_SIZE = 3;
 
@@ -256,14 +256,17 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
         };
       }
     }
-    if (
-      warnBeforeSendingAskReply(
-        scopeThreadRef(environmentId, activeThread.id),
-        readDraft()?.replyTo ?? null,
-        queuedRunEdit.originalReply,
-      )
-    )
-      return;
+    const askTarget = askSendTarget(
+      scopeThreadRef(environmentId, activeThread.id),
+      readDraft()?.replyTo ?? null,
+      startsSideChat
+        ? "side-chat"
+        : answeringQuestion
+          ? "provider-answer"
+          : queuedRunEdit.isEditing
+            ? "queued-edit"
+            : "reply",
+    );
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
       return sendComposerSideChat(
         runtime,
@@ -272,9 +275,10 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
         promptAtSend,
         sideChatCommand.prompt,
         onSideChat,
+        askTarget,
       );
     }
-    if (answeringQuestion) {
+    if (askTarget.kind === "provider-answer") {
       if (directAnnotation) {
         notifyDirectAnnotationAttached(directAnnotation);
         return;
@@ -282,7 +286,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       onAdvanceActivePendingUserInput();
       return;
     }
-    if (!sendCtx) {
+    if (!sendCtx || askTarget.kind !== "send") {
       notifyDirectAnnotationAttached(directAnnotation);
       return;
     }
@@ -305,13 +309,17 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       notifyDirectAnnotationAttached(directAnnotation);
       return;
     }
-    return submitComposerDraft(runtime, {
-      activeThread,
-      sendCtx,
-      promptAtSend,
-      directAnnotation,
-      dispatchMode,
-      submissionIntent,
-    });
+    return submitComposerDraft(
+      runtime,
+      {
+        activeThread,
+        sendCtx,
+        promptAtSend,
+        directAnnotation,
+        dispatchMode,
+        submissionIntent,
+      },
+      askTarget.replyTo,
+    );
   };
 }

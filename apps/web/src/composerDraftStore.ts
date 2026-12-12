@@ -502,7 +502,8 @@ export function composerDraftHasUserContent(
     draft.reviewComments.length > 0 ||
     draft.threadContexts.length > 0 ||
     draft.environmentContexts.length > 0 ||
-    draft.replyTo !== null
+    (draft.replyTo !== null &&
+      ("citation" in draft.replyTo || draft.replyTo.ask.question !== undefined))
   );
 }
 
@@ -952,7 +953,7 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
   };
 }
 
-/** Keep these content fields aligned with composerDraftHasUserContent. */
+/** Clear or move the draft content with its reply target. */
 function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,

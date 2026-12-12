@@ -1,6 +1,13 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
-import { isClearComposerCommand, parseSideChatCommand } from "@t3tools/shared/composerTrigger";
+import {
+  isClearComposerCommand,
+  isSlashCommand,
+  parseSideChatCommand,
+} from "@t3tools/shared/composerTrigger";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { warnBeforeSendingAskReply } from "~/lastcode/openDocket/OpenDocketReply";
+import { draftOpenAsk } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import { armFreshSession, readFreshSessionArm } from "./freshSessionArms";
 import {
   mergeDirectPreviewAnnotation,
@@ -28,8 +35,7 @@ import {
 } from "./composerSendAttachments";
 import { planDraftTurn } from "./composerSendWorktree";
 
-function readSubmissionContents(runtime: ComposerSendRuntime, submission: ComposerSubmission) {
-  const { readDraft } = runtime;
+function readSubmissionContents(submission: ComposerSubmission) {
   const { sendCtx, promptAtSend, directAnnotation } = submission;
 
   const { files, terminalContexts, reviewComments, threadContexts, environmentContexts } = sendCtx;
@@ -46,9 +52,8 @@ function readSubmissionContents(runtime: ComposerSendRuntime, submission: Compos
         previewAnnotationContextReference(directAnnotation.annotation),
       ])
     : promptAtSend;
-  const replyTo = readDraft()?.replyTo ?? null;
   return {
-    prompt: withReplyReference(draftPrompt, replyTo),
+    prompt: draftPrompt,
     images,
     files,
     terminalContexts,
@@ -56,14 +61,13 @@ function readSubmissionContents(runtime: ComposerSendRuntime, submission: Compos
     reviewComments,
     threadContexts,
     environmentContexts,
-    replyTo,
   };
 }
 
 async function saveQueuedEdit(
   runtime: ComposerSendRuntime,
   submission: ComposerSubmission,
-  contents: ReturnType<typeof readSubmissionContents>,
+  contents: ReturnType<typeof readSubmissionContents> & { replyTo: ResponseContextRecord | null },
 ) {
   const { queuedRunEdit, setThreadError } = runtime.input;
   const { sendCtx, dispatchMode, submissionIntent, promptAtSend, directAnnotation } = submission;
@@ -191,6 +195,7 @@ function multipleModelsBlocked(runtime: ComposerSendRuntime, submission: Compose
 export async function submitComposerDraft(
   runtime: ComposerSendRuntime,
   submission: ComposerSubmission,
+  replyTo: ResponseContextRecord | null,
 ) {
   const {
     environmentId,
@@ -208,13 +213,21 @@ export async function submitComposerDraft(
       approval.supportsFeedback && approval.requestId === sendCtx.shownPendingApprovalIds[0],
   );
   if (multipleModelsBlocked(runtime, submission)) return;
-  const contents = readSubmissionContents(runtime, submission);
+  const contents = readSubmissionContents(submission);
+  const thread = scopeThreadRef(environmentId, submission.activeThread.id);
   if (
     !queuedRunEdit.isEditing &&
     warnUnavailableThreadReference(environmentId, contents.prompt, contents.threadContexts)
   )
     return;
-  if (queuedRunEdit.isEditing) return saveQueuedEdit(runtime, submission, contents);
+  if (queuedRunEdit.isEditing) {
+    if (warnBeforeSendingAskReply(thread, replyTo, queuedRunEdit.originalReply)) return;
+    return saveQueuedEdit(runtime, submission, {
+      ...contents,
+      prompt: withReplyReference(contents.prompt, replyTo),
+      replyTo,
+    });
+  }
   const elementContextCount =
     contents.previewAnnotations.length +
     contents.reviewComments.length +
@@ -237,15 +250,16 @@ export async function submitComposerDraft(
   const feedbackCommand =
     sendCtx.selectedProvider === "codex" && onlyText ? parseCodexFeedbackCommand(trimmed) : null;
   if (feedbackCommand && multipleModelSelections === null)
-    return submitFeedback(runtime, submission, trimmed, feedbackCommand, contents.replyTo);
+    return submitFeedback(runtime, submission, trimmed, feedbackCommand, replyTo);
   if (
     freshSessionAvailable &&
     onlyText &&
-    contents.replyTo === null &&
+    (replyTo === null || "ask" in replyTo) &&
     isClearComposerCommand(trimmed)
   ) {
     armFreshSession(routeThreadKey);
     clearComposerDraftContent(composerDraftTarget);
+    if (replyTo) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, replyTo);
     clearVisiblePrompt();
     return;
   }
@@ -274,15 +288,29 @@ export async function submitComposerDraft(
     );
     return;
   }
-  const sendSnapshot = snapshotComposerSend({ ...contents, sendableTerminalContexts });
+  const retainedAskReply =
+    approvalFeedbackTarget !== undefined ||
+    (onlyText && isSlashCommand({ text: trimmed, attachments: [] }))
+      ? draftOpenAsk(thread, replyTo)
+      : null;
+  const sendReply = retainedAskReply === null ? replyTo : null;
+  if (warnBeforeSendingAskReply(thread, sendReply, undefined)) return;
+  const promptForSend = withReplyReference(contents.prompt, sendReply);
+  const sendSnapshot = snapshotComposerSend({
+    ...contents,
+    prompt: promptForSend,
+    replyTo: sendReply,
+    sendableTerminalContexts,
+  });
   return planDraftTurn(runtime, {
     ...submission,
     activeProject,
-    promptForSend: contents.prompt,
+    promptForSend,
     sendSnapshot,
     trimmed,
     expiredTerminalContextCount,
     approvalFeedbackTarget,
+    retainedAskReply,
     freshArm,
   });
 }

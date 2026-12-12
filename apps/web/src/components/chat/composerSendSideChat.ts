@@ -1,5 +1,10 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
+import { openDocketCopy } from "~/lastcode/openDocket/OpenDocketCopy";
+import { loadAskQuestionDetail } from "~/lastcode/openDocket/OpenDocketReply";
+import { askSendTarget } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import {
   deriveComposerSendState,
   boundAttachmentIds,
@@ -7,7 +12,11 @@ import {
   snapshotComposerSend,
   withMessageContext,
 } from "../ChatView.logic";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  settlePromise,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { buildMessageContext } from "../../lib/composerContextRecords";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
@@ -16,6 +25,7 @@ import { prepareTurnAttachments, restoreComposerDraft } from "./chatViewSend";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ComposerSendInput, SendContext } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
+import { offerFailedMessage } from "./composerSendRecovery";
 import {
   liveAttachmentCapabilities,
   withReplyReference,
@@ -30,6 +40,7 @@ export async function sendComposerSideChat(
   promptAtSend: string,
   commandPrompt: string,
   onSideChat: NonNullable<ComposerSendInput["onSideChat"]>,
+  target: ReturnType<typeof askSendTarget>,
 ) {
   const { environmentId, composerRef, composerDraftTarget, promptRef, setThreadError } =
     runtime.input;
@@ -41,17 +52,15 @@ export async function sendComposerSideChat(
     readDraft,
     clearVisiblePrompt,
   } = runtime;
-  const replyTo = readDraft()?.replyTo ?? null;
-  const prompt = withReplyReference(commandPrompt, replyTo);
   const imageCount = sendCtx.images.length + sendCtx.files.length;
   const elementContextCount =
-    (replyTo === null ? 0 : 1) +
+    (target.kind === "send" && target.replyTo !== null ? 1 : 0) +
     sendCtx.previewAnnotations.length +
     sendCtx.reviewComments.length +
     sendCtx.threadContexts.length +
     sendCtx.environmentContexts.length;
   const { sendableTerminalContexts, hasSendableContent } = deriveComposerSendState({
-    prompt,
+    prompt: commandPrompt,
     imageCount,
     terminalContexts: sendCtx.terminalContexts,
     elementContextCount,
@@ -70,6 +79,47 @@ export async function sendComposerSideChat(
     );
     return;
   }
+  if (target.kind === "loading" && !hasSendableContent) target = { kind: "send", replyTo: null };
+  const parentReply = target.kind === "loading" ? target.ask : null;
+  if (target.kind === "loading") {
+    const draft = readDraft();
+    const visiblePrompt = promptRef.current;
+    sendInFlightRef.current = true;
+    try {
+      const thread = scopeThreadRef(environmentId, activeThread.id);
+      const detail = await loadAskQuestionDetail(thread, target.ask);
+      if (!isCurrentRouteThread() || readDraft() !== draft || promptRef.current !== visiblePrompt)
+        return;
+      target = askSendTarget(thread, target.ask, "side-chat", detail);
+    } finally {
+      sendInFlightRef.current = false;
+    }
+  }
+  if (target.kind === "older-server" || target.kind === "unavailable") {
+    toastManager.add(
+      stackedThreadToast({
+        type: "warning",
+        title: m(msg("Side chat not started")),
+        description: m(
+          target.kind === "older-server"
+            ? openDocketCopy.questionServerOutdated
+            : openDocketCopy.questionDetailUnavailable,
+        ),
+        actionProps: {
+          children: m(msg("Cancel reply")),
+          onClick: () => {
+            const store = useComposerDraftStore.getState();
+            if (store.getComposerDraft(composerDraftTarget)?.replyTo === parentReply)
+              store.setReplyTo(composerDraftTarget, null);
+          },
+        },
+      }),
+    );
+    return;
+  }
+  if (target.kind !== "send") return;
+  const replyTo = target.replyTo;
+  const prompt = withReplyReference(commandPrompt, replyTo);
   if (warnUnavailableThreadReference(environmentId, prompt, sendCtx.threadContexts)) return;
   const snapshot = snapshotComposerSend({
     ...sendCtx,
@@ -89,6 +139,7 @@ export async function sendComposerSideChat(
   // Cleared at send, like a regular message, so nothing in it can change or vanish mid-start.
   if (sendsDraft) {
     clearComposerDraftContent(composerDraftTarget);
+    if (parentReply) useComposerDraftStore.getState().setReplyTo(composerDraftTarget, parentReply);
     clearVisiblePrompt();
   }
   const started = await settlePromise(async () => {
@@ -133,12 +184,36 @@ export async function sendComposerSideChat(
       releaseDraftAttachments(snapshot.attachments);
     }
     // A restore clones the images first, so the sent previews can go either way.
-    if (!startedOk)
-      restoreComposerDraft(composerDraftTarget, { ...snapshot, draftText: promptAtSend });
+    let restored = false;
+    if (!startedOk) {
+      const failedSnapshot = {
+        ...snapshot,
+        replyTo: parentReply ?? snapshot.replyTo,
+        draftText: promptAtSend,
+      };
+      const currentDraft = readDraft();
+      if (
+        parentReply &&
+        (composerDraftHasUserContent(currentDraft) || currentDraft?.replyTo !== parentReply)
+      ) {
+        offerFailedMessage(
+          environmentId,
+          {
+            activeThread,
+            sendSnapshot: failedSnapshot,
+            outgoingMessageContext: buildMessageContext({ ...snapshot, attachments: [] }),
+          },
+          started._tag === "Failure" && isAtomCommandInterrupted(started),
+        );
+      } else {
+        restoreComposerDraft(composerDraftTarget, failedSnapshot);
+        restored = true;
+      }
+    }
     for (const image of snapshot.images) {
       if (image.previewUrl.startsWith("blob:")) URL.revokeObjectURL(image.previewUrl);
     }
-    if (!startedOk && isCurrentRouteThread()) {
+    if (restored && isCurrentRouteThread()) {
       const prompt = readDraft()?.prompt ?? promptAtSend;
       promptRef.current = prompt;
       composerRef.current?.resetCursorState({ prompt });

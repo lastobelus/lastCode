@@ -493,7 +493,7 @@ it.effect("caller-only MCP open and resolve reach the subscribed RPC client and 
       true,
     );
     expect(yield* Fiber.join(updates)).toMatchObject([
-      { asks: [], closedCount: 0, supportsAskReplies: true },
+      { asks: [], closedCount: 0, supportsAskReplies: true, supportsAskQuestions: true },
       { asks: [{ title: baseInput.title, state: "waiting", version: 1 }], closedCount: 0 },
       { asks: [], closedCount: 1 },
     ]);
@@ -848,31 +848,67 @@ it.effect.each(["owned", "promoted"] as const)(
     }).pipe(Effect.provide(layerFixture(undefined, { ordinaryChild }))),
 );
 
-it("carries the ask version into provider context without a transcript message", () => {
-  const context = decodeMessageContext({
-    version: 1,
-    records: [
-      {
-        kind: "response",
-        version: 1,
-        contextId: ComposerContextId.make("reply-to-ask"),
-        label: "Choose a launch date?",
-        ask: {
-          askId: "launch-date",
-          askVersion: 2,
-          environmentId: invocation.environmentId,
-          threadId,
+it.each([
+  {
+    name: "a reply from an older payload",
+    question: undefined,
+    introduction: "The owner is replying to this ask as they saw it",
+    instruction: "Then update or resolve the ask as their reply requires.",
+  },
+  {
+    name: "a question with the full 4,000-character detail",
+    question: { detail: "Choose between Thursday and Friday.\n".padEnd(3_999, "x") + " " },
+    introduction: "The owner has a question about an ask from the parent thread",
+    instruction:
+      "Answer the question here. Don't update or resolve the ask. The owner will reply to it in the parent thread.",
+  },
+  {
+    name: "a title-only question",
+    question: {},
+    introduction: "The owner has a question about an ask from the parent thread",
+    instruction:
+      "Answer the question here. Don't update or resolve the ask. The owner will reply to it in the parent thread.",
+  },
+  {
+    name: "a question about a closed ask with newer displayed details",
+    question: { detail: "Friday is available.", detailVersion: 4 },
+    introduction: "The owner has a question about an ask from the parent thread",
+    instruction:
+      "Answer the question here. Don't update or resolve the ask. The owner will reply to it in the parent thread.",
+  },
+])(
+  "projects $name with the ask version and the matching instruction",
+  ({ question, introduction, instruction }) => {
+    const label = "Choose a launch date?";
+    const ask = {
+      askId: "launch-date",
+      askVersion: 2,
+      environmentId: invocation.environmentId,
+      threadId,
+    };
+    const context = decodeMessageContext({
+      version: 1,
+      records: [
+        {
+          kind: "response",
+          version: 1,
+          contextId: ComposerContextId.make("reply-to-ask"),
+          label,
+          ask: question === undefined ? ask : { ...ask, question },
         },
-      },
-    ],
-  });
-  const prompt = projectComposerContextForProvider({
-    text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
-    records: context.records,
-  });
-  expect(prompt).toContain('"askId":"launch-date","askVersion":2');
-  expect(prompt).toContain("Is Friday an option?");
-});
+      ],
+    });
+    const prompt = projectComposerContextForProvider({
+      text: "[Choose a launch date?](t3-context://v1/response/reply-to-ask) Is Friday an option?",
+      records: context.records,
+    });
+    expect(prompt).toContain(
+      `${introduction}: ${JSON.stringify({ ...ask, title: label, detail: question?.detail, detailVersion: question?.detailVersion })}.`,
+    );
+    expect(prompt).toContain(instruction);
+    expect(prompt).toContain("Is Friday an option?");
+  },
+);
 
 it.effect("keeps replies pending by ask version after the chat history moves on", () =>
   Effect.gen(function* () {
@@ -887,10 +923,10 @@ it.effect("keeps replies pending by ask version after the chat history moves on"
         (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
       VALUES (${replyRunId}, ${threadId}, 2, 'codex', 'queued', ${time}, '{"startedAt":null}')
     `;
-    const writeReply = (environmentId: EnvironmentId) =>
+    const writeReply = (environmentId: EnvironmentId, question = false) =>
       writeMessage(
         message({
-          id: MessageId.make(`reply:${environmentId}`),
+          id: MessageId.make(`${question ? "question" : "reply"}:${environmentId}`),
           runId: replyRunId,
           context: decodeMessageContext({
             version: 1,
@@ -900,7 +936,13 @@ it.effect("keeps replies pending by ask version after the chat history moves on"
                 version: 1,
                 contextId: ComposerContextId.make("reply-to-ask"),
                 label: baseInput.title,
-                ask: { askId: id, askVersion: 1, environmentId, threadId },
+                ask: {
+                  askId: id,
+                  askVersion: 1,
+                  environmentId,
+                  threadId,
+                  ...(question ? { question: {} } : {}),
+                },
               },
             ],
           }),
@@ -914,6 +956,7 @@ it.effect("keeps replies pending by ask version after the chat history moves on"
       });
 
     yield* writeReply(peerEnvironmentId);
+    yield* writeReply(invocation.environmentId, true);
     yield* expectPending(false);
     yield* writeReply(invocation.environmentId);
     yield* expectPending(true);

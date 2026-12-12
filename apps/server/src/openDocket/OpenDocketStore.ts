@@ -198,6 +198,7 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
               AND m.updated_at >= COALESCE(current_version.created_at, a.created_at)
               AND m.payload_json ->> '$.createdBy' = 'user'
               AND record.value ->> '$.kind' = 'response'
+              AND record.value -> '$.ask.question' IS NULL
               AND record.value ->> '$.ask.askId' = a.id
               AND record.value ->> '$.ask.askVersion' = a.version
               AND record.value ->> '$.ask.environmentId' = ${environmentId}
