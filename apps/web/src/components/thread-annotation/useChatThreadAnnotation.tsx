@@ -295,7 +295,7 @@ export function useChatThreadAnnotation(input: {
       return true;
     }
     if (command.kind === "open-editor") {
-      useComposerDraftStore.getState().clearComposerContent(submission.target);
+      useComposerDraftStore.getState().setPrompt(submission.target, "");
       submission.onDraftConsumed();
       openEditor();
       return true;

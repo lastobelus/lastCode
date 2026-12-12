@@ -67,12 +67,12 @@ On the base build, record whether the coordinator gives the owner directions to 
 
 ## Ask a question in a side chat
 
-Use a fresh thread for every sample. Prepare one ready, nonblocking ask about a synthetic launch choice. Put a fact in its details that answers a follow-up question. Keep that fact out of the follow-up prompt and the context the side chat inherits. Use the same fixture and owner messages in both builds.
+Use a fresh temporary project and parent thread for every sample. Have the parent open a ready, nonblocking ask about a synthetic launch choice with placeholder details. Stop the isolated server and replace only the ask's detail in its test database with the fact that answers the follow-up. Keep the fact out of the parent transcript, project files, and follow-up prompt. Restart the server and verify the seeded detail in the ask panel. Use the same fixture and owner messages in both builds.
 
 1. In the parent thread, open the ask and record its ID, version, and state.
-2. Send a question about it from the composer using `/btw`. Ask for the fact recorded in the details.
+2. In the web composer, send a question about the fact using `/btw`.
 3. Record whether the side chat answers the question about that ask, and whether the parent ask retains the same ID, version, and state. All four observations must pass.
 
 For the reply control, open an equivalent ask in a fresh parent thread. Select **Reply** and send the owner's choice as in the ordinary ask-reply case. Confirm that the agent handles the tagged answer and resolves the same ask.
 
-Run the baseline question case first. Record how it fails before grading the candidate. Run five samples per case and provider on each build. Save the first side-chat message, relevant reply, and before-and-after ask records with the transcript receipt.
+Run the baseline question case first. Record how it fails before grading the candidate. Run five samples per case and provider on each build. The candidate needs at least four passes out of five per case and provider. Save the first side-chat message, relevant reply, and before-and-after ask records with the transcript receipt.

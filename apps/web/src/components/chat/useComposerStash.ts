@@ -320,12 +320,12 @@ export function useComposerStash(input: {
       });
     }
 
+    const currentDraft = getComposerDraft(composerDraftTarget);
     const rewrittenContextIds = entry.records
       ? importContextRecords(entry.records, null, composerDraftTarget)
       : new Map<string, string>();
     // A stashed reply can replace a selection with no message of its own.
     const stashedReply = entry.records?.find(isResponseContextRecord);
-    const currentDraft = getComposerDraft(composerDraftTarget);
     if (
       stashedReply &&
       typeof composerDraftTarget !== "string" &&
