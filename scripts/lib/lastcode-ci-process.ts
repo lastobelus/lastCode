@@ -47,7 +47,7 @@ export function readOwnedGroupCpu(group: number) {
   } as const;
   const result = NodeChildProcess.spawnSync(
     "/bin/ps",
-    ["-A", ...(macos ? [] : ["-S"]), "-o", "pid=,pgid=,time=,stat=,comm="],
+    ["-A", ...(macos ? [] : ["--cumulative"]), "-o", "pid=,pgid=,time=,stat=,comm="],
     { ...probeOptions, env: { LC_ALL: "C" } },
   );
   if (result.error || result.status !== 0) return undefined;
