@@ -1,3 +1,9 @@
+import { useLayoutEffect } from "react";
+import { composerTargetKey } from "../../composerDraftStore";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { registerOpenDocketQuickReplyGuard } from "~/lastcode/openDocket/OpenDocketQuickReply";
+import { hasActiveVoiceInput } from "~/speech/voiceInputSession";
+import { useComposerSendHeld } from "./preparingComposerImages";
 import type { ChatComposerProps } from "./ChatComposer.types";
 import {
   draftRuntimeModeLimitsInstance,
@@ -148,14 +154,33 @@ export function useChatComposerProvider(
     selectedModel,
     m,
   );
-  const sendDisabledReason =
+  const commonSendBlockReason =
     externalSendDisabledReason ??
-    (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null) ??
+    (multipleModelSelections?.length === 0 ? gt`Select at least one model.` : null);
+  const sendDisabledReason =
+    commonSendBlockReason ??
     (answeringQuestion
       ? attachmentBlockReason
       : (attachmentBlockReason ??
         runtimeModeCeilingDenial ??
         (multipleModelSelections === null ? providerSendBlockReason : null)));
+  const targetKey = composerTargetKey(composerDraftTarget);
+  const composerSendHeld = useComposerSendHeld(targetKey);
+  const quickReplyThreadKey = typeof composerDraftTarget === "string" ? null : targetKey;
+  const readQuickReplyBlockReason = useStableCallback(
+    () =>
+      commonSendBlockReason ??
+      runtimeModeCeilingDenial ??
+      providerSendBlockReason ??
+      (composerSendHeld ? gt`Still sending your previous message.` : null) ??
+      (hasActiveVoiceInput(targetKey) ? gt`Finish voice input` : null) ??
+      (selectedProviderEntry === undefined ? gt`No provider available` : null),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Let the ask use the mounted composer's submission restrictions.
+  useLayoutEffect(() => {
+    if (quickReplyThreadKey !== null)
+      return registerOpenDocketQuickReplyGuard(quickReplyThreadKey, readQuickReplyBlockReason);
+  }, [quickReplyThreadKey, readQuickReplyBlockReason]);
   const isSendDisabled = sendDisabledReason !== null;
   const selectedProviderStatus = selectedProviderEntry?.snapshot ?? null;
   const selectedProviderSkills = selectedProviderStatus

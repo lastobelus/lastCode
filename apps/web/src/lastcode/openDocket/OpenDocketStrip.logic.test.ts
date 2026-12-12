@@ -1,15 +1,21 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { orderOpenAsks } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
+  ChatAttachmentId,
   EnvironmentId,
   LastCodeOpenDocketAskId,
   MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
   type LastCodeOpenDocketSummary,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+import type { SendContext } from "~/components/chat/composerSendTypes";
+import { formatOutgoingPrompt } from "~/components/ChatView.logic";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
+import { quickReplySendContext } from "./OpenDocketQuickReply";
 import {
   askSendTarget,
   draftOpenAsk,
@@ -38,6 +44,66 @@ const sample = (
 const thread = scopeThreadRef(EnvironmentId.make("home"), ThreadId.make("parent"));
 const ask = sample("launch", "ready");
 const reply = openDocketReply(thread, ask);
+
+it("sends the literal answer without draft content or prompt-only effort", () => {
+  const model = {
+    instanceId: ProviderInstanceId.make("available-provider"),
+    model: "claude-sonnet-4-6",
+    options: [
+      { id: "effort", value: "ultrathink" },
+      { id: "thinking", value: true },
+    ],
+  };
+  const file = {
+    type: "file",
+    id: ChatAttachmentId.make("draft-file"),
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 5,
+    file: null,
+  } as const;
+  const context: SendContext = {
+    answeringPendingUserInput: false,
+    prompt: "Keep the text and notes",
+    images: [],
+    files: [file],
+    terminalContexts: [],
+    previewAnnotations: [],
+    reviewComments: [],
+    threadContexts: [],
+    environmentContexts: [],
+    selectedPromptEffort: "ultrathink",
+    selectedModelSelection: model,
+    multipleModelSelections: null,
+    providerAvailable: true,
+    selectedProvider: ProviderDriverKind.make("claudeAgent"),
+    selectedModel: model.model,
+    selectedProviderModels: [],
+    shownPendingApprovalIds: [RuntimeRequestId.make("approval")],
+  };
+
+  const answer = quickReplySendContext(context, "Yes");
+  expect(answer).toMatchObject({
+    prompt: "Yes",
+    files: [],
+    shownPendingApprovalIds: [],
+    selectedPromptEffort: null,
+    selectedModelSelection: {
+      ...model,
+      options: [{ id: "thinking", value: true }],
+    },
+  });
+  expect(
+    formatOutgoingPrompt({
+      text: answer.prompt,
+      model: answer.selectedModel,
+      models: answer.selectedProviderModels,
+      provider: answer.selectedProvider,
+      effort: answer.selectedPromptEffort,
+    }),
+  ).toBe("Yes");
+  expect(context).toMatchObject({ prompt: "Keep the text and notes", files: [file] });
+});
 
 it("follows the live ask only while the draft is empty", () => {
   const changed = { ...ask, version: 2, title: "New launch date" };

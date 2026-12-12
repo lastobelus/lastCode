@@ -11,6 +11,12 @@ import { useMultipleModelSend } from "./useMultipleModelSend";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { draftSendState } from "./chatViewSend";
 import type { ComposerSendInput } from "./composerSendTypes";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import {
+  registerOpenDocketQuickReply,
+  type OpenDocketQuickReply,
+} from "~/lastcode/openDocket/OpenDocketQuickReply";
+import { createComposerSend } from "./composerSendRequest";
 
 export function useComposerSendRuntime(input: ComposerSendInput) {
   const {
@@ -62,7 +68,7 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
   };
   const releaseSendDock = () =>
     setDockedDraftHeroThreadKey((current) => (current === activeThreadKey ? null : current));
-  return {
+  const runtime = {
     input,
     handleNewThread,
     navigate,
@@ -84,5 +90,14 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
     clearVisiblePrompt,
     releaseSendDock,
   };
+  const quickReply = useStableCallback((reply: OpenDocketQuickReply) =>
+    createComposerSend(runtime)(undefined, "queue", "foreground", undefined, undefined, reply),
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Only mounted composers can submit a quick reply for their route.
+  useLayoutEffect(
+    () => registerOpenDocketQuickReply(routeThreadKey, quickReply),
+    [quickReply, routeThreadKey],
+  );
+  return runtime;
 }
 export type ComposerSendRuntime = ReturnType<typeof useComposerSendRuntime>;

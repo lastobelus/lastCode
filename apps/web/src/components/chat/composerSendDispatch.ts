@@ -29,6 +29,8 @@ import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import {
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
+  composerDraftHasUserContent,
+  composerTargetKey,
   finalizePromotedDraftThreadByRef,
   markPromotedDraftThreadByRef,
   checkoutPullRequestUrlToLink,
@@ -36,11 +38,14 @@ import {
 } from "../../composerDraftStore";
 import { releaseDraftAttachments } from "../../lib/attachmentUploadQueue";
 import { draftSendGroup } from "../../lib/draftThreadGroup";
+import { pendingDraftWork } from "./pendingDraftWork";
+import { hasActiveVoiceInput } from "~/speech/voiceInputSession";
 import { prepareTurnAttachments } from "./chatViewSend";
 import type { PreparedComposerTurn } from "./composerSendTypes";
 import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { liveAttachmentCapabilities } from "./composerSendAttachments";
 import { recoverFailedTurn } from "./composerSendRecovery";
+import { countPreparingComposerImages } from "./preparingComposerImages";
 
 function buildOptimisticTurnMessage(turn: PreparedComposerTurn, phase: SessionPhase): ChatMessage {
   const {
@@ -116,11 +121,13 @@ function showOptimisticTurn(runtime: ComposerSendRuntime, turn: PreparedComposer
     : null;
   // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
   if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
-  clearComposerDraftContent(composerDraftTarget);
-  if (turn.retainedAskReply)
-    useComposerDraftStore.getState().setReplyTo(composerDraftTarget, turn.retainedAskReply);
-  // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
-  clearVisiblePrompt();
+  if (!turn.quickReply) {
+    clearComposerDraftContent(composerDraftTarget);
+    if (turn.retainedAskReply)
+      useComposerDraftStore.getState().setReplyTo(composerDraftTarget, turn.retainedAskReply);
+    // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
+    clearVisiblePrompt();
+  }
   return { optimisticMessage, sentDraftThreadRef };
 }
 
@@ -380,6 +387,20 @@ function finishStartedTurn(
   started: StartedComposerTurn,
 ) {
   applyStartedTurnEffects(runtime, turn, started.checkoutPullRequestUrl);
+  if (turn.quickReply) {
+    const target = runtime.input.composerDraftTarget;
+    const draftKey = composerTargetKey(target);
+    const store = useComposerDraftStore.getState();
+    const draft = store.getComposerDraft(target);
+    if (
+      draft?.replyTo === turn.quickReply.selection &&
+      !composerDraftHasUserContent(draft) &&
+      !pendingDraftWork.has(draftKey) &&
+      !hasActiveVoiceInput(draftKey) &&
+      countPreparingComposerImages(draftKey) === 0
+    )
+      store.setReplyTo(target, null);
+  }
   if (started.sentDraftThreadRef) {
     settleSentDraftThread(runtime, started.sentDraftThreadRef, started.backgroundDraftOpened);
   }

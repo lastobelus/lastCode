@@ -165,6 +165,7 @@ export interface ComposerSubmission {
     | undefined;
   readonly dispatchMode: ComposerDispatchMode;
   readonly submissionIntent: ComposerSubmissionIntent;
+  readonly quickReply?: import("~/lastcode/openDocket/OpenDocketQuickReply").OpenDocketQuickReply;
 }
 
 export interface ComposerTurnDraft extends ComposerSubmission {

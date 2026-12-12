@@ -42,7 +42,7 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 type SendFailure = Extract<AtomCommandResult<unknown, unknown>, { _tag: "Failure" }>;
 type FailedComposerMessage = Pick<
   PreparedComposerTurn,
-  "activeThread" | "sendSnapshot" | "outgoingMessageContext"
+  "activeThread" | "sendSnapshot" | "outgoingMessageContext" | "quickReply"
 >;
 
 function buildRecoveryClipboard(turn: FailedComposerMessage, environmentId: EnvironmentId) {
@@ -130,7 +130,7 @@ export function offerFailedMessage(
   turn: FailedComposerMessage,
   interrupted: boolean,
 ) {
-  const { sendSnapshot } = turn;
+  const { sendSnapshot, quickReply } = turn;
   // A draft typed meanwhile keeps the composer, so the failed text stays reachable here.
   const hasText = sendSnapshot.draftText.trim().length > 0;
   const clipboard = buildRecoveryClipboard(turn, environmentId);
@@ -139,9 +139,13 @@ export function offerFailedMessage(
     stackedThreadToast({
       type: "error",
       title: interrupted ? m(msg("Message may not have been sent")) : m(msg("Message not sent")),
-      description: hasText
-        ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
-        : m(msg("Your new draft was kept.")),
+      ...(quickReply
+        ? {}
+        : {
+            description: hasText
+              ? m(msg("Your new draft was kept. Copy the failed message to send it again."))
+              : m(msg("Your new draft was kept.")),
+          }),
       // The toast holds the only trace of the failed message, so it stays until dismissed.
       timeout: 0,
       data: { hideCopyButton: true },
@@ -259,6 +263,7 @@ export function recoverFailedTurn(
   optimisticBlobPreviews.release(optimisticMessage);
   const draft = readDraft();
   if (
+    turn.quickReply ||
     composerDraftHasUserContent(draft) ||
     (draft?.replyTo && draft.replyTo !== turn.retainedAskReply)
   ) {
