@@ -194,8 +194,7 @@ export async function sendComposerSideChat(
       const currentDraft = readDraft();
       if (
         parentReply &&
-        (composerDraftHasUserContent(currentDraft) ||
-          (currentDraft?.replyTo ?? parentReply) !== parentReply)
+        (composerDraftHasUserContent(currentDraft) || currentDraft?.replyTo !== parentReply)
       ) {
         offerFailedMessage(
           environmentId,
