@@ -449,6 +449,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  */
 export const layerCore = Layer.mergeAll(
   BackgroundCompactionService.layer,
+  layerEventSink,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
