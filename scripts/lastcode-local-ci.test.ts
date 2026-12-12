@@ -536,6 +536,10 @@ describe("lastcode-local-ci", () => {
     expect(quickSteps.find(({ label }) => label === "Diff whitespace")).toMatchObject({
       kind: "diff-whitespace",
     });
+    expect(quickSteps.find(({ label }) => label === "Format and lint")).toMatchObject({
+      command: "vp",
+      args: ["exec", "effect-tsgo", "vp", "check"],
+    });
     expect(fullLabels.slice(0, 4)).toEqual([
       "Ensure Electron runtime",
       "Format and lint",
@@ -589,6 +593,9 @@ describe("lastcode-local-ci", () => {
           label: "Format and lint",
           command: "vp",
           args: [
+            "exec",
+            "effect-tsgo",
+            "vp",
             "check",
             "--no-error-on-unmatched-pattern",
             "./src/file.ts",

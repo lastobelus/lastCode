@@ -176,7 +176,12 @@ const WORKSPACE_TESTS_LABEL = "Workspace tests";
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
-  { kind: "command", label: FORMAT_AND_LINT_LABEL, command: "vp", args: ["check"] },
+  {
+    kind: "command",
+    label: FORMAT_AND_LINT_LABEL,
+    command: "vp",
+    args: ["exec", "effect-tsgo", "vp", "check"],
+  },
   { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
 ];
 
@@ -420,7 +425,7 @@ function resolveChangedPathsStep(
     .filter((path) => NodeFS.existsSync(NodePath.join(repoRoot, path)))
     .map((path) => `./${path}`);
   if (paths.length === 0) return [];
-  return [{ ...step, args: ["check", "--no-error-on-unmatched-pattern", ...paths] }];
+  return [{ ...step, args: [...step.args, "--no-error-on-unmatched-pattern", ...paths] }];
 }
 
 export function resolveLocalCiSteps(
