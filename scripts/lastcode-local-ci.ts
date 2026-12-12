@@ -169,12 +169,13 @@ export function formatLocalCiFailureSummary(error: unknown): string {
   return `[lastcode:ci] Summary: failed: ${message || "Unknown error."}`;
 }
 
+const FORMAT_AND_LINT_LABEL = "Format and lint";
 const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
 const WORKSPACE_TESTS_LABEL = "Workspace tests";
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
-  { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
+  { kind: "command", label: FORMAT_AND_LINT_LABEL, command: "vp", args: ["check"] },
   { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
 ];
 
@@ -185,7 +186,7 @@ const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
     command: "vp",
     args: ["run", "--filter", "@t3tools/desktop", "ensure:electron"],
   },
-  { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
+  { kind: "command", label: FORMAT_AND_LINT_LABEL, command: "vp", args: ["check"] },
   { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
   {
     kind: "command",
@@ -435,7 +436,7 @@ export function resolveLocalCiSteps(
     if (mode !== "quick") return [step];
     if (!scope) return [step];
     if (scope.kind === "full") return [step];
-    if (step.label !== "Format and lint") return [step];
+    if (step.label !== FORMAT_AND_LINT_LABEL) return [step];
     return resolveChangedPathsStep(step, scope, repoRoot);
   });
 }
@@ -461,11 +462,16 @@ const ROOT_CI_WRAPPERS = new Map([
 ]);
 const VITE_TASK_LISTING_TIMEOUT_MS = 30_000;
 
-function readWorkspaceCiTasks(
+interface FullCiTasks {
+  readonly workspaceTasks: WorkspaceCiTask[];
+  readonly usesEffectCheck: boolean;
+}
+
+function readFullCiTasks(
   repoRoot: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
   timeoutMs: number,
-): WorkspaceCiTask[] {
+): FullCiTasks {
   // Bare non-TTY `vp run` uses an undocumented format verified with Vite+ 1.9.0.
   // A cold cache can leave it running after it prints the listing.
   const result = NodeChildProcess.spawnSync("vp", ["run"], {
@@ -497,16 +503,16 @@ function readWorkspaceCiTasks(
       { cause: spawnError },
     );
   }
-  return parseViteTaskListing(result.stdout, workspaceNames);
+  return parseFullCiTaskListing(result.stdout, workspaceNames);
 }
 
 function parseTimedOutViteTaskListing(
   listing: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
   timeoutMs: number,
-): WorkspaceCiTask[] {
+): FullCiTasks {
   try {
-    return parseViteTaskListing(listing, workspaceNames);
+    return parseFullCiTaskListing(listing, workspaceNames);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
@@ -558,8 +564,22 @@ export function parseViteTaskListing(
   listing: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
 ): WorkspaceCiTask[] {
+  return parseFullCiTaskListing(listing, workspaceNames).workspaceTasks;
+}
+
+function parseFullCiTaskListing(
+  listing: string,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+): FullCiTasks {
+  const rows = readViteTaskRows(listing);
+  // Upstream moved workspace type checking into its Effect-wrapped root check.
+  const usesEffectCheck = rows.some(
+    ({ specifier, command }) =>
+      specifier === "check" &&
+      command.split("&&").some((part) => part.trim() === "effect-tsgo vp check"),
+  );
   const tasks = new Map<string, WorkspaceCiTask>();
-  for (const { specifier, command } of readViteTaskRows(listing)) {
+  for (const { specifier, command } of rows) {
     const task = parseWorkspaceCiTask(specifier, command);
     if (!task) continue;
     if (!workspaceNames.has(task.packageName) || tasks.has(specifier)) {
@@ -567,25 +587,30 @@ export function parseViteTaskListing(
     }
     tasks.set(specifier, task);
   }
-  assertWorkspaceTaskCoverage(tasks, workspaceNames);
-  return [...tasks.values()];
+  assertWorkspaceTaskCoverage(
+    tasks,
+    workspaceNames,
+    usesEffectCheck ? ["test"] : REQUIRED_WORKSPACE_TASKS,
+  );
+  return { workspaceTasks: [...tasks.values()], usesEffectCheck };
 }
 
 function assertWorkspaceTaskCoverage(
   tasks: ReadonlyMap<string, WorkspaceCiTask>,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+  requiredTasks: ReadonlyArray<WorkspaceCiTask["task"]>,
 ): void {
   if (tasks.size === 0)
     throw new Error("Full CI found no workspace typecheck or test tasks in Vite+.");
   const listedKinds = new Set(Array.from(tasks.values(), ({ task }) => task));
-  const missingKind = REQUIRED_WORKSPACE_TASKS.find((task) => !listedKinds.has(task));
+  const missingKind = requiredTasks.find((task) => !listedKinds.has(task));
   if (missingKind) {
     throw new Error(`Full CI Vite+ task listing has no workspace ${missingKind} tasks.`);
   }
   assertManifestTaskCoverage(tasks, workspaceNames);
   // Anchors also cover config-only tasks that aren't in workspace manifests.
   for (const name of FULL_CI_ANCHOR_WORKSPACES) {
-    const missingTask = REQUIRED_WORKSPACE_TASKS.find((task) => !tasks.has(`${name}#${task}`));
+    const missingTask = requiredTasks.find((task) => !tasks.has(`${name}#${task}`));
     if (missingTask) {
       throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
     }
@@ -676,7 +701,11 @@ export function resolveCollectedCiSteps(
   listingTimeoutMs = VITE_TASK_LISTING_TIMEOUT_MS,
 ): ReadonlyArray<LocalCiStep> {
   const workspaceScripts = readWorkspaceManifestScripts(repoRoot);
-  const tasks = readWorkspaceCiTasks(repoRoot, workspaceScripts, listingTimeoutMs);
+  const { workspaceTasks: tasks, usesEffectCheck } = readFullCiTasks(
+    repoRoot,
+    workspaceScripts,
+    listingTimeoutMs,
+  );
   const listed = new Set(tasks.map(({ packageName, task }) => `${packageName}#${task}`));
   const uncovered = tasks.filter(
     ({ task }) =>
@@ -691,8 +720,12 @@ export function resolveCollectedCiSteps(
   }
   const workspaceNames = [...workspaceScripts.keys()];
   return steps.flatMap((step): LocalCiStep[] => {
+    if (step.kind !== "command") return [step];
+    if (usesEffectCheck && step.label === FORMAT_AND_LINT_LABEL) {
+      return [{ ...step, args: ["run", "check"] }];
+    }
     const task = WORKSPACE_TASK_BY_STEP_LABEL.get(step.label);
-    if (!task || step.kind !== "command") return [step];
+    if (!task) return [step];
     return workspaceNames
       .filter((name) => listed.has(`${name}#${task}`))
       .map((name) => createWorkspaceCiStep(step, name, task));
