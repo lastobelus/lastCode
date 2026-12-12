@@ -103,10 +103,14 @@ describe("CI process ownership", () => {
       if (NodeProcess.platform === "darwin") {
         expect(BigInt(afterCpu.childCpu!)).toBeGreaterThan(BigInt(beforeCpu.childCpu!));
       } else {
-        const cpuSeconds = (time: string) =>
-          time.split(":").reduce((seconds, field) => seconds * 60 + Number(field), 0);
-        expect(cpuSeconds(afterCpu.cpuTime) - cpuSeconds(beforeCpu.cpuTime)).toBeGreaterThanOrEqual(
-          1,
+        const ticksPerSecond = BigInt(
+          NodeChildProcess.execFileSync("getconf", ["CLK_TCK"], {
+            encoding: "utf8",
+            timeout: 5_000,
+          }).trim(),
+        );
+        expect(BigInt(afterCpu.childCpu!) - BigInt(beforeCpu.childCpu!)).toBeGreaterThanOrEqual(
+          ticksPerSecond,
         );
       }
     } finally {
@@ -180,10 +184,11 @@ describe("CI process ownership", () => {
   it.each([
     {
       progress: "silent descendant CPU",
+      // Stay busy past the idle window even on a runner with a small CPU share.
       script: [
         "const { spawn } = require('node:child_process');",
-        "const worker = spawn(process.execPath, ['-e', 'const start = process.cpuUsage(); while (process.cpuUsage(start).user < 2_800_000) {}'], { stdio: 'inherit' });",
-        "worker.on('close', code => { if (code) process.exitCode = code; else console.log('finished'); });",
+        "const worker = spawn(process.execPath, ['-e', 'const deadline = performance.now() + 3_200; while (performance.now() < deadline) {}'], { stdio: 'inherit' });",
+        "worker.on('close', code => { if (code === 0) console.log('finished'); else process.exitCode = code ?? 1; });",
       ].join("\n"),
     },
     {

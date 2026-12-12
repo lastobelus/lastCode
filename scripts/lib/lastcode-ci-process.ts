@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Host-side CI owns these subprocesses and cancellation timers.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import type * as NodeStream from "node:stream";
@@ -38,6 +39,33 @@ for pid in sys.argv[1:]:
     print(usage[12] + usage[13])
 `;
 
+function readLinuxCpu(pid: number, group: number) {
+  try {
+    const stat = NodeFS.readFileSync(`/proc/${pid}/stat`, "utf8");
+    // Skip comm, which may contain spaces and parentheses. Starting at state
+    // (field 3), pgrp is index 2 and the CPU fields utime through cstime start at 11.
+    const fields = stat
+      .slice(stat.lastIndexOf(")") + 1)
+      .trim()
+      .split(/\s+/u);
+    const ticks = fields.slice(11, 15);
+    if (
+      fields[2] !== String(group) ||
+      ticks.length !== 4 ||
+      !ticks.every((n) => /^\d+$/u.test(n))
+    ) {
+      return undefined;
+    }
+    return {
+      cpuTime: String(BigInt(ticks[0]!) + BigInt(ticks[1]!)),
+      childCpu: String(BigInt(ticks[2]!) + BigInt(ticks[3]!)),
+    };
+  } catch {
+    // A process that exited between ps and this read makes the sample incomplete.
+    return undefined;
+  }
+}
+
 export function readOwnedGroupCpu(group: number) {
   const macos = NodeProcess.platform === "darwin";
   const probeOptions = {
@@ -47,7 +75,7 @@ export function readOwnedGroupCpu(group: number) {
   } as const;
   const result = NodeChildProcess.spawnSync(
     "/bin/ps",
-    ["-A", ...(macos ? [] : ["--cumulative"]), "-o", "pid=,pgid=,time=,stat=,comm="],
+    ["-A", "-o", "pid=,pgid=,time=,stat=,comm="],
     { ...probeOptions, env: { LC_ALL: "C" } },
   );
   if (result.error || result.status !== 0) return undefined;
@@ -68,7 +96,17 @@ export function readOwnedGroupCpu(group: number) {
   // Only use a complete, successful sample that still sees our launcher.
   const launcher = members.get(group);
   if (!launcher || launcher.state.startsWith("Z")) return undefined;
-  if (!macos) return members;
+  if (!macos) {
+    // ps rounds TIME to seconds on Linux. Keep the kernel's ticks, including
+    // CPU charged to the parent when a short-lived child is reaped.
+    for (const [pid, member] of members) {
+      const cpu = readLinuxCpu(pid, group);
+      if (!cpu) return undefined;
+      member.cpuTime = cpu.cpuTime;
+      member.childCpu = cpu.childCpu;
+    }
+    return members;
+  }
   const living = [...members].filter(([, member]) => !member.state.startsWith("Z"));
   const childCpu = NodeChildProcess.spawnSync(
     "/usr/bin/python3",
@@ -118,9 +156,10 @@ function watchCiProcessIdle(
     idleMs = unchanged ? idleMs + intervalMs : 0;
     if (current && idleMs >= timeoutMs) {
       const members = [...current];
-      const sample = members
-        .slice(0, 16)
-        .map(([pid, { cpuTime, state, command }]) => `${pid} ${state} ${cpuTime} ${command}`);
+      const sample = members.slice(0, 16).map(([pid, { cpuTime, childCpu, state, command }]) => {
+        const cpu = NodeProcess.platform === "linux" ? `${cpuTime}+${childCpu} ticks` : cpuTime;
+        return `${pid} ${state} ${cpu} ${command}`;
+      });
       onIdle(
         `No output or CPU progress for ${idleMs / 1_000}s in owned process group ${group}. ` +
           `Last sample (PID, state, cumulative CPU, executable, up to 16 of ${members.length}): ${sample.join("; ")}.`,
