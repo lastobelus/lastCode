@@ -2493,6 +2493,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
         // the checkpoint, so a second pass only writes back what is missing.
         if (ignoreCase) {
+          // The first pass can remove a nested cwd, and git cannot start in a missing directory.
+          yield* recreateWorkspace;
           const missing = yield* execute({
             operation,
             cwd: input.cwd,

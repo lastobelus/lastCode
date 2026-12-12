@@ -113,6 +113,8 @@ import { vi } from "vite-plus/test";
 import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
+import * as ThreadReadBroker from "./mcp/ThreadReadBroker.ts";
+import * as OrchestratorMcpService from "./mcp/OrchestratorMcpService.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
@@ -1707,6 +1709,18 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   FeatureFlags.layerTest(),
 );
 
+const unusedThreadReadRpcServices = Effect.all([
+  ThreadReadBroker.ThreadReadBroker,
+  OrchestratorMcpService.OrchestratorMcpService,
+]).pipe(
+  Effect.provide(
+    Layer.merge(
+      Layer.mock(ThreadReadBroker.ThreadReadBroker)({}),
+      Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+    ),
+  ),
+);
+
 const layerConfigSources = Layer.mergeAll(
   Keybindings.layer,
   AssetSigner.layer.pipe(Layer.provide(ServerSecretStore.layer)),
@@ -2178,6 +2192,7 @@ it.effect(
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("config-delta-test")),
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("config-delta-test"),
             label: "Config delta test",
@@ -2217,6 +2232,7 @@ it.effect(
               scopes: [],
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -3072,6 +3088,7 @@ it.effect(
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("check-stamp-delta-test")),
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("check-stamp-delta-test"),
             label: "Check stamp delta test",
@@ -3112,6 +3129,7 @@ it.effect(
               scopes: [],
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -5155,7 +5173,9 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
     Layer.mock(DirectEndpoints.DirectEndpoints)({}),
     Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-    Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(EnvironmentId.make("omittable-shell-test")),
+    }),
     Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     Layer.mock(ThreadManagement.ThreadManagementService)({
       readShellSnapshot: (options) =>
@@ -5205,6 +5225,7 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
           scopes,
         },
         {},
+        ...(yield* unusedThreadReadRpcServices),
         yield* ServerBrowser.ServerBrowser,
         () => Effect.void,
         { secretReferences: true },
@@ -5641,6 +5662,7 @@ it.effect(
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("compact-config-test")),
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("compact-config-test"),
             label: "Compact Config Test",
@@ -5672,6 +5694,7 @@ it.effect(
               scopes,
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -6012,6 +6035,7 @@ it.effect(
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("digest-mismatch-test")),
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("digest-mismatch-test"),
             label: "Digest Mismatch Test",
@@ -6043,6 +6067,7 @@ it.effect(
               scopes,
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -6512,7 +6537,9 @@ it.effect(
         Layer.mock(DirectEndpoints.DirectEndpoints)({}),
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-        Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+        Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("targeted-projection-test")),
+        }),
         Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
         Layer.mock(ThreadManagement.ThreadManagementService)({
           getThreadRecords: (requestedThreadId, fields, filter) =>
@@ -6551,6 +6578,7 @@ it.effect(
               scopes: [AuthOrchestrationReadScope],
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -6797,6 +6825,7 @@ it.effect(
         }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(EnvironmentId.make("search-skills-test")),
           getDescriptor: Effect.succeed({
             environmentId: EnvironmentId.make("search-skills-test"),
             label: "Search skills test",
@@ -6882,6 +6911,7 @@ it.effect(
               scopes: [AuthOrchestrationReadScope],
             },
             {},
+            ...(yield* unusedThreadReadRpcServices),
             yield* ServerBrowser.ServerBrowser,
             () => Effect.void,
             { secretReferences: true },
@@ -6989,7 +7019,9 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
       Layer.mock(DirectEndpoints.DirectEndpoints)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
-      Layer.mock(ServerEnvironment.ServerEnvironment)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("vcs-refresh-test")),
+      }),
       Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
     );
     const client = yield* RpcTest.makeClient(vcsRefreshStatusRpcs).pipe(
@@ -7002,6 +7034,7 @@ it.effect("vcs.refreshStatus omits the full status payload when omitResult is tr
             scopes,
           },
           {},
+          ...(yield* unusedThreadReadRpcServices),
           yield* ServerBrowser.ServerBrowser,
           () => Effect.void,
           { secretReferences: true },
