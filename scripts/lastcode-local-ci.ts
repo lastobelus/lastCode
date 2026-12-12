@@ -62,6 +62,7 @@ interface CommandStep {
   readonly command: string;
   readonly args: ReadonlyArray<string>;
   readonly failureHelp?: string;
+  readonly idleTimeoutMs?: number;
   readonly isolatedGitConfig?: boolean;
   readonly rustToolchainPath?: boolean;
   readonly transferBudgetOutput?: boolean;
@@ -203,6 +204,7 @@ const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
     ],
     isolatedGitConfig: true,
     transferBudgetOutput: true,
+    idleTimeoutMs: 15 * 60_000,
   },
   {
     kind: "command",
@@ -1569,6 +1571,7 @@ async function executeLocalCi(
             PATH: `${NodePath.resolve(repoRoot, "node_modules/.bin")}${NodePath.delimiter}${inheritedEnv.PATH ?? ""}`,
           },
           ...(step.failureHelp ? { failureHelp: step.failureHelp } : {}),
+          ...(step.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: step.idleTimeoutMs }),
           ...(diagnosticDirectory
             ? {
                 output: process.stdout,

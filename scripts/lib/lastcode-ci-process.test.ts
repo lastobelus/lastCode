@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 import * as NodeStream from "node:stream";
 import { describe, expect, it } from "vite-plus/test";
-import { runCiProcess } from "./lastcode-ci-process.ts";
+import { CiCommandFailure, readOwnedGroupCpu, runCiProcess } from "./lastcode-ci-process.ts";
 
 function writeControllerDeathFixture(cwd: string) {
   NodeFS.writeFileSync(
@@ -70,6 +70,145 @@ async function assertControllerDeathWithSubreaper(cwd: string) {
 }
 
 describe("CI process ownership", () => {
+  it("sees CPU progress from a descendant reaped between samples", async () => {
+    const launcher = NodeChildProcess.spawn(
+      process.execPath,
+      [
+        "-e",
+        [
+          "const { spawnSync } = require('node:child_process');",
+          "process.on('message', () => {",
+          "  const worker = spawnSync(process.execPath, ['-e', 'while (process.cpuUsage().user < 1_300_000) {}']);",
+          "  process.send(worker.status);",
+          "});",
+          "process.send('ready');",
+        ].join("\n"),
+      ],
+      { detached: true, stdio: ["ignore", "ignore", "inherit", "ipc"] },
+    );
+    const closed = new Promise<void>((resolve) => launcher.once("close", () => resolve()));
+    const nextMessage = () => new Promise<unknown>((resolve) => launcher.once("message", resolve));
+    try {
+      expect(await nextMessage()).toBe("ready");
+      const group = launcher.pid!;
+      const before = readOwnedGroupCpu(group);
+      const reaped = nextMessage();
+      launcher.send("run");
+      expect(await reaped).toBe(0);
+      const after = readOwnedGroupCpu(group);
+      expect([...before!.keys()]).toEqual([group]);
+      expect([...after!.keys()]).toEqual([group]);
+      const beforeCpu = before!.get(group)!;
+      const afterCpu = after!.get(group)!;
+      if (NodeProcess.platform === "darwin") {
+        expect(BigInt(afterCpu.childCpu!)).toBeGreaterThan(BigInt(beforeCpu.childCpu!));
+      } else {
+        const cpuSeconds = (time: string) =>
+          time.split(":").reduce((seconds, field) => seconds * 60 + Number(field), 0);
+        expect(cpuSeconds(afterCpu.cpuTime) - cpuSeconds(beforeCpu.cpuTime)).toBeGreaterThanOrEqual(
+          1,
+        );
+      }
+    } finally {
+      launcher.kill();
+      await closed;
+    }
+  });
+
+  it("fails a silent idle test and stops only its own process group", async () => {
+    const unrelated = NodeChildProcess.spawn(
+      process.execPath,
+      ["-e", "setInterval(() => {}, 1000)"],
+      { detached: true, stdio: "ignore" },
+    );
+    const unrelatedClosed = new Promise((resolve) => unrelated.once("close", resolve));
+    const launcher = [
+      "const { spawn } = require('node:child_process');",
+      "spawn(process.execPath, ['-e', process.argv[1]], { stdio: 'inherit' });",
+      "setInterval(() => {}, 1000);",
+    ].join("\n");
+    const stalledWorker = [
+      "process.on('SIGTERM', () => {});",
+      "console.log('last test output, worker PID ' + process.pid);",
+      "setInterval(() => {}, 1000);",
+    ].join("\n");
+    let group: number | undefined;
+    let output = "";
+    try {
+      const failure = await runCiProcess({
+        cwd: process.cwd(),
+        command: process.execPath,
+        args: ["-e", launcher, stalledWorker],
+        signal: AbortSignal.timeout(12_000),
+        idleTimeoutMs: 2_000,
+        terminationGraceMs: 100,
+        onSpawn: (pid) => {
+          group = pid;
+        },
+        onOutput: (chunk) => {
+          output += chunk;
+        },
+      }).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(CiCommandFailure);
+      const workerPid = /last test output, worker PID (\d+)/u.exec(output)?.[1];
+      expect(workerPid).toBeDefined();
+      expect(failure).toHaveProperty(
+        "message",
+        expect.stringContaining(`No output or CPU progress for 2s in owned process group ${group}`),
+      );
+      expect(failure).toHaveProperty(
+        "message",
+        expect.stringMatching(new RegExp(`Last sample.*\\b${workerPid} `)),
+      );
+      expect(unrelated.kill(0)).toBe(true);
+      const processes = NodeChildProcess.execFileSync("/bin/ps", ["-A", "-o", "pgid=,stat="], {
+        encoding: "utf8",
+        timeout: 5_000,
+      });
+      const members = processes
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/u))
+        .filter(([pgid]) => Number(pgid) === group)
+        .map(([, state]) => ({ state }));
+      expect(liveGroupMembers(members)).toEqual([]);
+    } finally {
+      unrelated.kill();
+      await unrelatedClosed;
+    }
+  });
+
+  it.each([
+    {
+      progress: "silent descendant CPU",
+      script: [
+        "const { spawn } = require('node:child_process');",
+        "const worker = spawn(process.execPath, ['-e', 'const start = process.cpuUsage(); while (process.cpuUsage(start).user < 2_800_000) {}'], { stdio: 'inherit' });",
+        "worker.on('close', code => { if (code) process.exitCode = code; else console.log('finished'); });",
+      ].join("\n"),
+    },
+    {
+      progress: "stderr output from a mostly sleeping command",
+      script: [
+        "const timer = setInterval(() => console.error('still working'), 250);",
+        "setTimeout(() => { clearInterval(timer); console.log('finished'); }, 3_200);",
+      ].join("\n"),
+    },
+  ])("lets a step run past the idle window with $progress", async ({ script }) => {
+    let output = "";
+    await runCiProcess({
+      cwd: process.cwd(),
+      command: process.execPath,
+      args: ["-e", script],
+      signal: AbortSignal.timeout(14_000),
+      idleTimeoutMs: 2_000,
+      terminationGraceMs: 100,
+      onOutput: (chunk) => {
+        output += chunk;
+      },
+    });
+    expect(output).toContain("finished");
+  });
+
   it("tees both channels completely through a bounded slow sink and waits for its drain", async () => {
     const bytesPerChannel = 1024 * 1024;
     const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-ci-output-"));
