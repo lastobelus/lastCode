@@ -56,8 +56,10 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
 
 vi.mock("@effect/atom-react", async (original) => ({
   ...(await original<typeof import("@effect/atom-react")>()),
-  useAtomValue: (atom: unknown) =>
-    atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [],
+  useAtomValue: (atom: unknown, select?: (value: unknown) => unknown) => {
+    const value = atom === primaryServerKeybindingsAtom ? DEFAULT_RESOLVED_KEYBINDINGS : [];
+    return select ? select(value) : value;
+  },
 }));
 vi.mock("../hooks/useTheme", () => ({
   useRenderedAppearance: () => "light",

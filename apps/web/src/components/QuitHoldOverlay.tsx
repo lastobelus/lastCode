@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { useSyncExternalStore } from "react";
 
 import { isMacPlatform } from "../lib/utils";
@@ -68,8 +68,24 @@ export function QuitHoldOverlay() {
   const shortcut = isMacPlatform(navigator.platform) ? "⌘Q" : "Ctrl+Q";
   const message =
     visibleMode === "hold"
-      ? gt`Hold ${{ shortcut }} or press twice to quit`
-      : gt`Press ${{ shortcut }} again to quit`;
+      ? runningActionCount > 0
+        ? gt`Hold ${{ shortcut }} or press twice to quit and cancel ${plural(
+            { count: runningActionCount },
+            {
+              one: part`${{ count: runningActionCount }} running Action`,
+              other: part`${{ count: runningActionCount }} running Actions`,
+            },
+          )}`
+        : gt`Hold ${{ shortcut }} or press twice to quit`
+      : runningActionCount > 0
+        ? gt`Press ${{ shortcut }} again to quit and cancel ${plural(
+            { count: runningActionCount },
+            {
+              one: part`${{ count: runningActionCount }} running Action`,
+              other: part`${{ count: runningActionCount }} running Actions`,
+            },
+          )}`
+        : gt`Press ${{ shortcut }} again to quit`;
   return (
     <div
       role="status"
@@ -77,9 +93,6 @@ export function QuitHoldOverlay() {
     >
       <div className="rounded-full bg-foreground/95 px-8 py-4 text-2xl font-bold text-background shadow-xl">
         {message}
-        {runningActionCount > 0
-          ? ` and cancel ${runningActionCount} running ${runningActionCount === 1 ? "Action" : "Actions"}`
-          : ""}
       </div>
     </div>
   );

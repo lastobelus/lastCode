@@ -11,12 +11,7 @@ import {
   threadRuntimeIsActive,
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import {
-  useProjects,
-  useQuietThreadShell,
-  useServerConfigs,
-  useThreadShells,
-} from "~/state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "~/state/entities";
 import {
   threadPullRequestKeysEqual,
   visibleThreadPullRequests,
@@ -32,7 +27,6 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
   closestCenter,
   DndContext,
@@ -58,6 +52,7 @@ import {
   ChevronRight,
   FileDiff,
   Files,
+  History,
   Globe2,
   MessagesSquare,
   Plus,
@@ -84,6 +79,8 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
+import { isThreadRouteSurface, type ThreadRouteSurface } from "~/lastcode/connectedThreadSurface";
+import { usePanelThreadSurfaceTab, usePanelThreadTab } from "~/lastcode/panelThreadIdentity";
 import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
@@ -137,6 +134,8 @@ import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { textDirection } from "~/textDirection";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
+import { HandoffsMenu } from "./handoffs/HandoffsMenu";
+import { dashboardsMenuActions } from "./lastcodeDashboardsEntry";
 
 export interface RightPanelTabsHandle {
   closeSelectedTabs: () => boolean;
@@ -170,9 +169,7 @@ export interface RightPanelTabsProps {
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   /** Moves a subagent, side chat or linked thread tab to the main screen. */
-  onOpenInMainView?: (
-    surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>,
-  ) => void;
+  onOpenInMainView?: (surface: ThreadRouteSurface) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
@@ -187,6 +184,10 @@ export interface RightPanelTabsProps {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddHandoffs?: (() => void) | undefined;
+  /** Absent in projects without a "Dashboards" Action. */
+  onAddDashboards?: (() => void) | undefined;
+  threadRef?: import("@t3tools/contracts").ScopedThreadRef | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
@@ -381,6 +382,10 @@ function RightPanelEmptyState(props: {
   onAddFiles: () => void;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
+  onAddHandoffs?: (() => void) | undefined;
+  /** Absent in projects without a "Dashboards" Action. */
+  onAddDashboards?: (() => void) | undefined;
+  threadRef?: import("@t3tools/contracts").ScopedThreadRef | undefined;
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
@@ -410,6 +415,11 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.browser),
       onClick: props.onAddBrowser,
     },
+    ...dashboardsMenuActions(
+      props.onAddDashboards,
+      props.browserAvailable,
+      messages(SURFACE_UNAVAILABLE_HINTS.browser),
+    ),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -687,9 +697,12 @@ function surfaceTitle(
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
+    case "handoffs":
+      return resolve(msg("Handoffs"));
     case "device":
       return surface.title ?? surface.target?.name ?? resolve(msg("Device"));
     case "thread":
+    case "connected-thread":
       // Until the thread's own title loads.
       return resolve(msg("Thread"));
     case "workflow-run":
@@ -805,10 +818,13 @@ function SurfaceIcon({
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
       return <SideChatTabIcon environmentId={environmentId} threadId={surface.threadId} />;
+    case "connected-thread":
     case "linked-thread":
       return <MessagesSquare className="size-3 shrink-0" />;
     case "workflow-run":
       return <WorkflowIcon className="size-3 shrink-0" />;
+    case "handoffs":
+      return <History className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />
@@ -840,11 +856,11 @@ function sideChatTabState(shell: EnvironmentThreadShell | null) {
 
 // Static dots: a side chat or subagent tab can stay open for a whole run.
 function SideChatTabIcon(props: { environmentId: EnvironmentId | null; threadId: ThreadId }) {
-  const shell = useQuietThreadShell(
+  const { shell, isSubagent } = usePanelThreadTab(
     props.environmentId === null ? null : scopeThreadRef(props.environmentId, props.threadId),
   );
   const state = sideChatTabState(shell);
-  const Icon = shell !== null && shell.lineage.sideChat !== true ? Bot : MessagesSquare;
+  const Icon = isSubagent ? Bot : MessagesSquare;
   return (
     <>
       <Icon className="size-3 shrink-0" />
@@ -1125,17 +1141,11 @@ function RightPanelTab(
       strip.style.removeProperty("--selected-tab-drag-transform");
     };
   }, [groupTranslation, tabListRef]);
-  const sideChatShell = useQuietThreadShell(
-    surface.kind === "thread" && props.environmentId !== null
-      ? scopeThreadRef(props.environmentId, surface.threadId)
-      : null,
+  const { shell: sideChatShell, title: threadTitle } = usePanelThreadSurfaceTab(
+    surface,
+    props.environmentId,
   );
-  const title =
-    sideChatShell === null
-      ? props.title
-      : sideChatShell.lineage.sideChat === true
-        ? sideChatShell.title
-        : formatSubagentDisplayTitle(sideChatShell.title);
+  const title = threadTitle ?? props.title;
   const sideChatState = sideChatTabState(sideChatShell);
   const subagentsTabState =
     surface.kind !== "subagents" ||
@@ -1379,6 +1389,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
       onClick: props.onAddBrowser,
     },
+    ...dashboardsMenuActions(
+      props.onAddDashboards,
+      props.browserAvailable,
+      messages(SURFACE_DISABLED_REASONS.browser),
+    ),
     {
       label: msg("Terminal"),
       icon: TerminalSquare,
@@ -1523,7 +1538,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     if (surfaceIndex < 0) return;
 
     const items: ContextMenuItem<TabContextMenuAction>[] = [];
-    if ((surface.kind === "thread" || surface.kind === "linked-thread") && props.onOpenInMainView) {
+    if (isThreadRouteSurface(surface) && props.onOpenInMainView) {
       items.push({ id: "open-in-main-view", label: gt`Open in main view` });
     }
     if (isPreviewFileSurface(surface) && props.onKeepFile) {
@@ -1582,7 +1597,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
     );
     switch (action) {
       case "open-in-main-view":
-        if (surface.kind === "thread" || surface.kind === "linked-thread") {
+        if (isThreadRouteSurface(surface)) {
           props.onOpenInMainView?.(surface);
         }
         break;
@@ -1862,6 +1877,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                     align="start"
                     side="bottom"
                     sideOffset={6}
+                    className="max-h-96 overflow-y-auto"
                     onKeyDownCapture={handleAddSurfaceMenuKeyDown}
                   >
                     {addSurfaceActions.map((action) => {
@@ -1915,6 +1931,15 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {props.threadRef ? (
+                      <HandoffsMenu
+                        threadRef={props.threadRef}
+                        onShowAll={() => {
+                          setAddSurfaceMenuOpen(false);
+                          props.onAddHandoffs?.();
+                        }}
+                      />
+                    ) : null}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1995,6 +2020,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
             onAddSideChat={props.onAddSideChat}
+            onAddDashboards={props.onAddDashboards}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}

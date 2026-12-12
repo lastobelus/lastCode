@@ -1,4 +1,5 @@
 // oxlint-disable t3code/no-mock-soup-in-tests -- The carried races inject reader and write failures at recovery fences the Story API cannot drive.
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -45,6 +46,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as ServerSettings from "../serverSettings.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as CheckpointService from "./CheckpointService.ts";
 import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -61,6 +64,8 @@ import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadRecoveryService from "./ThreadRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+
+const layerIdAllocator = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom));
 
 const mockEventSink = (implementation: Partial<EventSink.EventSinkV2["Service"]>) =>
   Layer.mock(EventSink.EventSinkV2)({
@@ -84,8 +89,87 @@ const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPosi
   allocate: () => Effect.succeed(1),
 });
 
+it.effect("records a provider exhaustion only when the attempt's terminal commits", () =>
+  Effect.gen(function* () {
+    const resetAt = "2026-11-17T14:00:00.000Z";
+    const records: string[] = [];
+    const usage = Layer.mock(ProviderUsageChecks)({
+      bindRun: () =>
+        Effect.succeed(({ resetsAt }) => Effect.sync(() => void records.push(resetsAt))),
+    });
+    for (const rejected of [true, false]) {
+      const result = yield* captureRootRunTermination({
+        key: `quota-terminal:${String(rejected)}`,
+        shouldFinalizeRun: () => Effect.succeed(true),
+        rejectTerminalWrite: rejected,
+        events: (ids) =>
+          Stream.make({
+            ...rootTerminalEvent(ids, "completed"),
+            status: "failed",
+            failureItemOrdinal: 1,
+            failure: makeProviderFailure({
+              class: "usage_limit",
+              message: "Quota exhausted",
+              resetAt,
+            }),
+          }),
+      }).pipe(Effect.provide(usage));
+      assert.strictEqual(result.observed.includes("run:failed"), !rejected);
+      assert.deepStrictEqual(records, rejected ? [] : [resetAt]);
+    }
+  }),
+);
+
+it.effect("refreshes pull requests only once when startup failure closes its event stream", () =>
+  Effect.gen(function* () {
+    const ingestionStarted = yield* Deferred.make<void>();
+    const deliveries = yield* Ref.make<ReadonlyArray<boolean>>([]);
+    const { observed, written } = yield* captureRootRunTermination({
+      key: "pull-request-refresh:startup-error",
+      onMessageDelivery: (delivered) =>
+        Ref.update(deliveries, (previous) => [...previous, delivered]),
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: () =>
+        Stream.unwrap(Deferred.succeed(ingestionStarted, undefined).pipe(Effect.as(Stream.never))),
+      startTurn: (input) =>
+        Deferred.await(ingestionStarted).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThread.id,
+                runId: input.runId,
+                cause: "provider rejected the turn",
+              }),
+            ),
+          ),
+        ),
+    });
+    assert.equal(observed.filter((item) => item === "pull-requests-refreshed").length, 1);
+    assert.equal(observed[0], "run:failed");
+    // Native invocation may have accepted the prompt before this error.
+    assert.deepEqual(yield* Ref.get(deliveries), []);
+    const error = written.find((item) => item.type === "error");
+    assert.include(error?.failure.message ?? "", "provider could not start this turn");
+  }),
+);
+
+it.effect("keeps completed runs completed when pull request refresh fails", () =>
+  Effect.gen(function* () {
+    const { observed } = yield* captureRootRunTermination({
+      key: "pull-request-refresh:refresh-failure",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
+      refreshAfterTurn: Effect.die("refresh failed"),
+    });
+    assert.deepEqual(observed, ["run:completed", "pull-requests-refreshed"]);
+  }),
+);
+
 function captureRootRunTermination(input: {
   readonly key: string;
+  readonly onMessageDelivery?: (delivered: boolean) => Effect.Effect<void>;
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
   readonly normalize?: ProviderEventIngestor.ProviderEventIngestorV2Shape["normalize"];
   readonly shouldFinalizeRun: () => Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
@@ -357,7 +441,7 @@ function captureRootRunTermination(input: {
               input.wrapWriteIfProviderThreadOwner?.(writeIfProviderThreadOwner) ??
               writeIfProviderThreadOwner,
           }),
-          IdAllocator.layer,
+          layerIdAllocator,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (request) =>
@@ -399,6 +483,9 @@ function captureRootRunTermination(input: {
     const previewActivityEnded = yield* Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
       const start = runExecution.startRootRun({
+        ...(input.onMessageDelivery === undefined
+          ? {}
+          : { onMessageDelivery: input.onMessageDelivery }),
         commandId: CommandId.make(`command:${input.key}`),
         appThread: rootAppThread(ids.threadId),
         providerSessionId: ProviderSessionId.make(`session:${input.key}`),
@@ -877,7 +964,7 @@ function makeRunOwnedSubagentChildNodeFixture(input: {
 function rootTerminalEvent(
   ids: BackgroundScenarioIds,
   status: "completed" | "interrupted" | "cancelled" | "failed",
-): ProviderAdapter.ProviderAdapterV2Event {
+): Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> {
   const common = {
     type: "turn.terminal" as const,
     driver,
@@ -978,7 +1065,14 @@ function runBackgroundItemScenario(
             ...(coordinator === undefined
               ? {}
               : {
-                  consumeProviderEvents: (source, process, after, canBatch, priority) =>
+                  consumeProviderEvents: (
+                    source,
+                    process,
+                    after,
+                    canBatch,
+                    priority,
+                    batchableSnapshot,
+                  ) =>
                     coordinator.consume(
                       source,
                       process,
@@ -991,6 +1085,7 @@ function runBackgroundItemScenario(
                           ),
                         ),
                       priority,
+                      batchableSnapshot,
                     ),
                 }),
             write: () => Effect.succeed([]),
@@ -1008,7 +1103,7 @@ function runBackgroundItemScenario(
               }),
             writeIfRunCurrent: () => Effect.succeed({ committed: true, storedEvents: [] }),
           }),
-          IdAllocator.layer,
+          layerIdAllocator,
           ThreadCommandExecutor.layer,
           Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
             ingestNormalized: (input) => {
@@ -1267,19 +1362,19 @@ it.effect.each([
     yield* Queue.offer(providerEvents, rootTerminalEvent(ids, "completed"));
     yield* Fiber.join(scenario);
 
-    // Snapshots share the batch commit; the idle write commits alone, before it counts as shown.
+    // Message and turn-item snapshots, including idle flushes, commit outside the shared batch.
     // The final snapshots win over the stale append that came due behind them.
     assert.deepEqual(yield* Ref.get(delivered), [
-      `message.updated:streaming:"First.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\n" in commit`,
+      `message.updated:streaming:"First.\\n\\n"`,
+      `turn_item.updated:streaming:"First.\\n\\n"`,
       'message.updated:streaming:"First.\\n\\nWaiting on the build"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build"',
-      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
-      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n" in commit`,
+      `message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"`,
+      `turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\n"`,
       'message.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
       'turn_item.updated:streaming:"First.\\n\\nWaiting on the build.\\n\\nRunning"',
-      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
-      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed." in commit`,
+      `message.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."`,
+      `turn_item.updated:final:"First.\\n\\nWaiting on the build.\\n\\nRunning tests passed."`,
     ]);
   }),
 );
@@ -1487,7 +1582,7 @@ it.effect(
         }),
       });
       assert.equal(starts, 1);
-      assert.include(result.observed, "run:waiting");
+      assert.include(result.observed, "run:completed");
     }),
 );
 
@@ -1557,7 +1652,7 @@ it.effect("retains terminal evidence until failed finalization is durably recove
     assert.equal(finalizationAttempts, 2);
     assert.deepEqual(
       result.observed.filter((event) => event.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.equal(result.events.filter((event) => event.type === "run-attempt.updated").length, 1);
   }),
@@ -1602,7 +1697,7 @@ it.effect("does not mark a finalized root suspect when its retained background r
     assert.equal(suspected, 0);
     assert.deepEqual(
       result.observed.filter((event) => event.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
   }),
 );
@@ -1755,7 +1850,7 @@ it.effect.each([
     assert.equal(result.events.filter((event) => event.id === receipt.id).length, 1);
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.equal(result.effects.length, 1);
     assert.equal(result.effects[0]?.request.type, "checkpoint.capture");
@@ -1913,7 +2008,7 @@ it.effect.each([
     assert.equal(subscriptions, 2);
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
     assert.deepEqual(
       result.written.map((item) => item.status),
@@ -2715,7 +2810,7 @@ it.effect.each(
     );
     assert.deepEqual(
       result.observed.filter((value) => value.startsWith("run:")),
-      ["run:waiting"],
+      ["run:completed"],
     );
   }),
 );
@@ -2879,7 +2974,7 @@ it.effect(
       );
       assert.deepEqual(
         result.observed.filter((value) => value.startsWith("run:")),
-        ["run:waiting"],
+        ["run:completed"],
       );
       assert.equal(result.effects.length, 1);
     }),

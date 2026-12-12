@@ -4,7 +4,7 @@ import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
-  t3CodeOrchestrationSections,
+  t3CodeMcpInstructions,
   t3OrchestrationPrompt,
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
@@ -52,7 +52,7 @@ describe("T3 device instructions", () => {
 
       const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
       assert.include(late, block);
-      assert.notInclude(late, t3CodeOrchestrationSections().join("\n\n"));
+      assert.notInclude(late, t3CodeMcpInstructions(false, false));
       assert.equal(
         prompt({ granted: true, orchestrationDelivered: true, delivered: true }),
         "Check the login screen.",
@@ -74,7 +74,7 @@ describe("T3 device instructions", () => {
         providerInstructionsDelivered,
       });
     assert.include(providerRun(false), "Mark awaited shells.");
-    assert.notInclude(providerRun(false), t3CodeOrchestrationSections().join("\n\n"));
+    assert.notInclude(providerRun(false), t3CodeMcpInstructions(false, false));
     assert.equal(providerRun(true), "Check the login screen.");
   });
 

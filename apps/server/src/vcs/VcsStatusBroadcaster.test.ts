@@ -1,3 +1,5 @@
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeV8 from "node:v8";
 import * as NodeVM from "node:vm";
 
@@ -869,7 +871,11 @@ describe("VcsStatusBroadcaster", () => {
           driver: vcsDriver,
         });
       const layerWorkflow = GitWorkflowService.layer.pipe(
-        Layer.provide(driverLayerGated),
+        Layer.provide([
+          driverLayerGated,
+          WorkspaceAcquisitionTestkit.layer,
+          SuspensionRegistryTestkit.layer,
+        ]),
         Layer.provide(
           Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({ resolve, detect: resolve }),
         ),
@@ -1310,7 +1316,7 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(
         updates,
         // The first refresh adds the totals this palette-style subscription skipped.
-        ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
+        ["localUpdated", "remoteUpdated", "localUpdated", "remoteUpdated"],
       );
 
       state.localStatusCalls = 0;
@@ -1493,14 +1499,9 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
+  it.effect("a terminal commit or soft reset refreshes local-only Changes totals", () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const gitDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-head-watch-" });
-      const headPath = path.join(gitDir, "HEAD");
-      yield* fs.writeFileString(headPath, "ref: refs/heads/main\n");
-      yield* fs.makeDirectory(path.join(gitDir, "refs", "heads"), { recursive: true });
+      const events = yield* Queue.unbounded<FileSystem.WatchEvent>();
       const dirty: VcsStatusLocalResult = {
         ...baseLocalStatus,
         refName: "main",
@@ -1511,70 +1512,47 @@ describe("VcsStatusBroadcaster", () => {
           deletions: 0,
         },
       };
-      const state = {
+      const clean = { ...baseLocalStatus, refName: "main" };
+      const state: Parameters<typeof layerTestFor>[0] = {
         currentLocalStatus: dirty,
         currentRemoteStatus: null,
         localStatusCalls: 0,
         remoteStatusCalls: 0,
         localInvalidationCalls: 0,
         remoteInvalidationCalls: 0,
-        headPath,
+        headPath: "/repo/.git/HEAD",
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          watch: (target, options) => {
+            assert.strictEqual(target, "/repo/.git");
+            return Stream.fromQueue(events).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+            );
+          },
+        }),
       };
 
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
-        const clean = yield* Deferred.make<void>();
-        const restored = yield* Deferred.make<void>();
-        const subscribed = yield* Deferred.make<void>();
-        let latest: VcsStatusResult | null = null;
-        let cleared = false;
-        // The collapsed repository row in Thread Details subscribes like this.
-        yield* Stream.runForEach(
+        // The collapsed repository row in Thread Details subscribes without remote status.
+        const status = yield* Stream.toPull(
           broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
-          (event) =>
-            Effect.gen(function* () {
-              latest = applyGitStatusStreamEvent(latest, event);
-              yield* Deferred.succeed(subscribed, undefined);
-              if (latest.workingTree.files.length === 0) {
-                cleared = true;
-                yield* Deferred.succeed(clean, undefined);
-              } else if (
-                cleared &&
-                latest.workingTree.insertions === 40 &&
-                latest.workingTree.files.length === 1
-              ) {
-                yield* Deferred.succeed(restored, undefined);
-              }
-            }),
-        ).pipe(Effect.forkScoped);
-        yield* Deferred.await(subscribed);
+        );
+        assert.deepStrictEqual(yield* status, [{ _tag: "snapshot", local: dirty, remote: null }]);
 
-        // What `git commit` in a terminal does: the index and the branch ref move, HEAD does not.
-        state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
-        const indexLock = path.join(gitDir, "index.lock");
-        yield* fs.writeFileString(indexLock, "index");
-        yield* fs.rename(indexLock, path.join(gitDir, "index"));
-        const refLock = path.join(gitDir, "refs", "heads", "main.lock");
-        yield* fs.writeFileString(refLock, "88a38bfa\n");
-        yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
+        // Git commit replaces the index without changing HEAD.
+        state.currentLocalStatus = clean;
+        yield* Queue.offer(events, { _tag: "Create", path: "index" });
+        assert.deepStrictEqual(yield* status, [{ _tag: "localUpdated", local: clean }]);
 
-        const result = yield* Deferred.await(clean).pipe(Effect.timeoutOption("3 seconds"));
-        assert.isTrue(Option.isSome(result), "the row kept the committed change counts");
-
-        // What `git reset --soft` does: HEAD and index stay put; HEAD.lock unlinks after the ref moves.
+        // Git reset --soft leaves HEAD and the index in place and removes HEAD.lock.
         state.currentLocalStatus = dirty;
-        const origHeadLock = path.join(gitDir, "ORIG_HEAD.lock");
-        yield* fs.writeFileString(origHeadLock, "88a38bfa\n");
-        yield* fs.rename(origHeadLock, path.join(gitDir, "ORIG_HEAD"));
-        const headLock = path.join(gitDir, "HEAD.lock");
-        yield* fs.writeFileString(headLock, "");
-        yield* fs.writeFileString(refLock, "4b825dc6\n");
-        yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
-        yield* fs.remove(headLock);
-
-        yield* Deferred.await(restored);
+        yield* Queue.offer(events, { _tag: "Remove", path: "HEAD.lock" });
+        assert.deepStrictEqual(yield* status, [{ _tag: "localUpdated", local: dirty }]);
+        assert.strictEqual(state.remoteStatusCalls, 0);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
-    }).pipe(Effect.provide(NodeServices.layer)),
+    }),
   );
 
   it.effect("a checkout read that fails while index.lock is held retries until it succeeds", () =>

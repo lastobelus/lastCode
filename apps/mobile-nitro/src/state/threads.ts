@@ -42,35 +42,6 @@ import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
-
-/**
- * New threads still in the outbox, by scoped key. The server has not created them, and a thread
- * subscription retries "not found" every 250 ms, so their detail waits until delivery.
- */
-const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
-export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:undelivered-thread-keys"),
-);
-
-type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
-const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
-const deliveredThreadStateAtom = Atom.family((key: string) => {
-  const ref = parseScopedThreadKey(key)!;
-  return Atom.make((get): ThreadStateResult =>
-    get(undeliveredThreadKeysAtom).has(key)
-      ? UNDELIVERED_THREAD_STATE
-      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
-  );
-});
-
-/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
-export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
-  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
-
-export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
-
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
@@ -207,6 +178,37 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   hiddenThreadTagsAtom: () => NO_HIDDEN_TAGS,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
+
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, (ref) =>
+  Atom.map(environmentThreadShells.threadShellAtom(ref), (thread) => thread !== null),
+);
+
+/**
+ * New threads still in the outbox, by scoped key. The server has not created them, and a thread
+ * subscription retries "not found" every 250 ms, so their detail waits until delivery.
+ */
+const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
+export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:undelivered-thread-keys"),
+);
+
+type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
+const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
+const deliveredThreadStateAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get): ThreadStateResult =>
+    get(undeliveredThreadKeysAtom).has(key)
+      ? UNDELIVERED_THREAD_STATE
+      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
+  );
+});
+
+/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
+export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
+
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
 
 export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,

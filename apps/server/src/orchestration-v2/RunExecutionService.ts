@@ -38,10 +38,10 @@ import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as Schedule from "effect/Schedule";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -54,7 +54,8 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
-import { ProjectionStoreV2, type ProjectionStoreV2Error } from "./ProjectionStore.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
 import {
   knownProviderFailureMessage,
   makeProviderFailure,
@@ -66,6 +67,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadRecoveryService from "./ThreadRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+import { ProviderUsageChecks } from "../usage/ProviderUsageChecks.ts";
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
@@ -436,6 +438,8 @@ export function routeProviderEvent(
   });
 
   switch (event.type) {
+    case "events.barrier":
+      return [true, state];
     case "provider_session.updated":
       return [false, state];
     case "app_thread.created": {
@@ -680,6 +684,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ReadonlyArray<OrchestrationV2ContextHandoff>,
     never
   >;
+  /** Records actual native acceptance rather than merely scheduling a start. */
+  readonly onMessageDelivery?: (delivered: boolean) => Effect.Effect<void>;
   /**
    * Stored rows of a thread's unsettled work. Work a dead runtime left is ended from these, since
    * Stop may have settled it after the snapshots this run holds.
@@ -700,6 +706,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
     ProviderAdapter.ProviderAdapterV2Error
   >;
   readonly message: ProviderAdapter.ProviderAdapterV2TurnMessage;
+  readonly appOwnedTaskPrompt?: ProviderAdapter.ProviderAdapterV2TurnInput["appOwnedTaskPrompt"];
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }
@@ -732,7 +739,7 @@ export const layer: Layer.Layer<
   | EventSink.EventSinkV2
   | IdAllocator.IdAllocatorV2
   | ProviderEventIngestor.ProviderEventIngestorV2
-  | ProjectionStoreV2
+  | ProjectionStore.ProjectionStoreV2
   | ServerSettings.ServerSettingsService
   | McpAppModelContext.McpAppModelContext
   | PreviewAgentActivity.PreviewAgentActivity
@@ -744,7 +751,7 @@ export const layer: Layer.Layer<
     const scope = yield* Effect.scope;
     const checkpointService = yield* CheckpointService.CheckpointServiceV2;
     const eventSink = yield* EventSink.EventSinkV2;
-    const projections = yield* ProjectionStoreV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
@@ -755,6 +762,7 @@ export const layer: Layer.Layer<
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const recovery = yield* Effect.serviceOption(ThreadRecoveryService.ThreadRecoveryService);
+    const usageChecks = yield* Effect.serviceOption(ProviderUsageChecks);
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -880,11 +888,16 @@ export const layer: Layer.Layer<
             : [];
         // The run settles now; turn-end checkpoint capture follows on this thread's effect lane.
         const persistedStatus = input.terminal.status;
-        // Omit delegatedCompletion; the startup snapshot must not overwrite newer acknowledgements, successors, or Stop barriers.
-        const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
-          input.run;
+        // Use the committed ownership when Actions, watches, or delegated deliveries change during the turn.
+        const {
+          delegatedCompletion: _delegatedCompletion,
+          actionObligations: _actionObligations,
+          pullRequestWatchObligations: _watchObligations,
+          pullRequestWatchContinuation: _watchContinuation,
+          ...runWithoutConcurrentObligations
+        } = input.run;
         const finalizedRun: OrchestrationV2Run = {
-          ...runWithoutDelegatedCompletion,
+          ...runWithoutConcurrentObligations,
           status: persistedStatus,
           completedAt,
         };
@@ -1231,6 +1244,7 @@ export const layer: Layer.Layer<
               input.shouldStartProviderTurn !== undefined &&
               !(yield* input.shouldStartProviderTurn())
             ) {
+              yield* input.onMessageDelivery?.(false) ?? Effect.void;
               return null;
             }
             return responseStreamingMode;
@@ -1244,6 +1258,7 @@ export const layer: Layer.Layer<
                   runId: input.run.id,
                   cause,
                 });
+                yield* input.onMessageDelivery?.(false) ?? Effect.void;
                 yield* writeFinalRunEvents({
                   run: input.run,
                   rootNode: input.rootNode,
@@ -1280,6 +1295,9 @@ export const layer: Layer.Layer<
           if (responseStreamingMode === null) {
             return;
           }
+          const recordQuotaExhaustion = Option.isSome(usageChecks)
+            ? yield* usageChecks.value.bindRun(input.run.providerInstanceId)
+            : undefined;
           const recoveryIdentity = {
             threadId: input.run.threadId,
             runId: input.run.id,
@@ -1603,63 +1621,68 @@ export const layer: Layer.Layer<
             if (probe === undefined) return "unknown" as const;
             // A failed probe is unknown. Only an authoritative thread-scoped
             // negative can settle rows while the shared runtime is still live.
-            return yield* probe(yield* Ref.get(latestProviderThread)).pipe(
+            return yield* probe(yield* Ref.get(latestProviderThread), {
+              includeSubagents: true,
+            }).pipe(
               Effect.map((pending) => (pending ? ("pending" as const) : ("drained" as const))),
               Effect.catchCause(() => Effect.succeed("unknown" as const)),
             );
           });
-          const settleRecoveredBackground = (runtimeReleased = false, drainConfirmed = false) =>
-            Effect.gen(function* () {
-              if (!runtimeReleased && !drainConfirmed) return;
-              const events = yield* makeBackgroundSettlement;
-              const providerThread = yield* Ref.get(latestProviderThread);
-              if (
-                events.length === 0 &&
-                (providerThread.pendingBackgroundTasks?.length ?? 0) === 0
-              ) {
-                yield* forgetSettledBackground;
-                return;
-              }
-              const now = yield* DateTime.now;
-              const clearedProviderThread = {
-                ...providerThread,
-                pendingBackgroundTasks: [],
-                updatedAt: now,
-              };
-              const rosterEventId = yield* idAllocator.allocate.event({
-                threadId: input.run.threadId,
-              });
-              const result = yield* eventSink.writeIfProviderThreadOwner({
-                providerThreadId: input.providerThread.id,
-                runId: input.run.id,
-                activeAttemptId: input.attempt.id,
-                expectedLastRunOrdinal: input.run.ordinal,
-                guardRecoveredBackground: {
-                  threadId: input.run.threadId,
-                  runId: input.run.id,
-                  providerThreadId: input.providerThread.id,
-                  providerSessionId: input.providerSessionId,
-                  eventIds: [...events.map((event) => event.id), rosterEventId],
-                },
-                events: [
-                  ...events,
-                  {
-                    id: rosterEventId,
-                    type: "provider-thread.updated",
-                    threadId: input.run.threadId,
-                    providerInstanceId: input.run.providerInstanceId,
-                    occurredAt: now,
-                    payload: clearedProviderThread,
-                  },
-                ],
-              });
-              if (result.committed) {
-                yield* Ref.set(latestProviderThread, clearedProviderThread);
-                yield* forgetSettledBackground;
-              } else {
-                yield* Ref.set(providerThreadOwnerLost, true);
-              }
+          const settleRecoveredBackground = Effect.fn(
+            "RunExecutionService.settleRecoveredBackground",
+          )(function* (runtimeReleased = false, drainConfirmed = false) {
+            if (!runtimeReleased && !drainConfirmed) return;
+            const events = yield* makeBackgroundSettlement;
+            const providerThread = yield* Ref.get(latestProviderThread);
+            if (
+              events.length === 0 &&
+              (providerThread.pendingBackgroundTasks?.length ?? 0) === 0 &&
+              (providerThread.owedBackgroundResults?.length ?? 0) === 0
+            ) {
+              yield* forgetSettledBackground;
+              return;
+            }
+            const now = yield* DateTime.now;
+            const clearedProviderThread = {
+              ...providerThread,
+              pendingBackgroundTasks: [],
+              owedBackgroundResults: [],
+              updatedAt: now,
+            };
+            const rosterEventId = yield* idAllocator.allocate.event({
+              threadId: input.run.threadId,
             });
+            const result = yield* eventSink.writeIfProviderThreadOwner({
+              providerThreadId: input.providerThread.id,
+              runId: input.run.id,
+              activeAttemptId: input.attempt.id,
+              expectedLastRunOrdinal: input.run.ordinal,
+              guardRecoveredBackground: {
+                threadId: input.run.threadId,
+                runId: input.run.id,
+                providerThreadId: input.providerThread.id,
+                providerSessionId: input.providerSessionId,
+                eventIds: [...events.map((event) => event.id), rosterEventId],
+              },
+              events: [
+                ...events,
+                {
+                  id: rosterEventId,
+                  type: "provider-thread.updated",
+                  threadId: input.run.threadId,
+                  providerInstanceId: input.run.providerInstanceId,
+                  occurredAt: now,
+                  payload: clearedProviderThread,
+                },
+              ],
+            });
+            if (result.committed) {
+              yield* Ref.set(latestProviderThread, clearedProviderThread);
+              yield* forgetSettledBackground;
+            } else {
+              yield* Ref.set(providerThreadOwnerLost, true);
+            }
+          });
           const workspaceHandedOff = Effect.suspend(() =>
             input.shouldFinalizeRun === undefined || input.hasWorkspaceMoved === undefined
               ? Effect.succeed(false)
@@ -1689,7 +1712,7 @@ export const layer: Layer.Layer<
                   input.loadDroppedInlineHandoffs !== undefined
                     ? yield* input.loadDroppedInlineHandoffs()
                     : undefined;
-                return yield* writeFinalRunEvents({
+                const accepted = yield* writeFinalRunEvents({
                   run: input.run,
                   rootNode: input.rootNode,
                   checkpointScope: input.checkpointScope,
@@ -1742,6 +1765,19 @@ export const layer: Layer.Layer<
                     : {}),
                   refreshAfterTurn,
                 });
+                if (
+                  accepted &&
+                  recordQuotaExhaustion !== undefined &&
+                  settledTerminal.status === "failed" &&
+                  settledTerminal.failure.class === "usage_limit" &&
+                  settledTerminal.failure.resetAt
+                ) {
+                  yield* recordQuotaExhaustion({
+                    selection: input.modelSelection,
+                    resetsAt: settledTerminal.failure.resetAt,
+                  });
+                }
+                return accepted;
               },
               (effect) =>
                 effect.pipe(
@@ -1834,6 +1870,30 @@ export const layer: Layer.Layer<
           // can settle them meanwhile, so each write holds only while its stored row is unchanged.
           const endWorkLostAfterRootRun = Effect.fn("RunExecutionService.endWorkLostAfterRootRun")(
             function* (completedAt: DateTime.Utc) {
+              if (yield* input.session.isShuttingDown ?? Effect.succeed(false)) return;
+              const terminal = yield* Ref.get(terminalEvent);
+              if (terminal !== null && input.session.inspectTurn !== undefined) {
+                const inspection = yield* input.session
+                  .inspectTurn({
+                    providerThread: yield* Ref.get(latestProviderThread),
+                    providerTurnId: terminal.providerTurnId,
+                  })
+                  .pipe(
+                    Effect.catchCauseIf(
+                      (cause) => !Cause.hasInterruptsOnly(cause),
+                      () => Effect.succeed({ status: "unknown" as const }),
+                    ),
+                  );
+                if (
+                  inspection.status === "released" ||
+                  (inspection.status === "terminal" && inspection.runtimeReleased === true)
+                ) {
+                  // Confirmed release settles recovered rows under their session and owner guards;
+                  // stream failure alone uses the stored-row process-loss cleanup below.
+                  yield* settleRecoveredBackground(true);
+                  return;
+                }
+              }
               const allocateEventId = () =>
                 idAllocator.allocate.event({ threadId: input.run.threadId });
               const open = yield* Ref.get(openRunOwnedSubagents);
@@ -1902,6 +1962,11 @@ export const layer: Layer.Layer<
                       "orchestration V2 failed to end work lost with the provider runtime",
                       { runId: input.run.id, cause },
                     ),
+                ),
+                Effect.mapError((cause) =>
+                  isRunExecutionIngestError(cause)
+                    ? cause
+                    : new RunExecutionIngestError({ runId: input.run.id, cause }),
                 ),
               ),
           );
@@ -2000,6 +2065,22 @@ export const layer: Layer.Layer<
                 event.turnItem.runId !== null &&
                 inheritedBackgroundTurnItemsById.get(event.turnItem.id) === event.turnItem.runId;
               if (
+                belongsToRootRun &&
+                event.turnItem.threadId === input.run.threadId &&
+                (event.turnItem.type === "command_execution" ||
+                  event.turnItem.type === "dynamic_tool")
+              ) {
+                yield* Ref.update(openRootBackgroundTurnItems, (current) => {
+                  const next = new Map(current);
+                  if (isSettledTurnItemStatus(event.turnItem.status)) {
+                    next.delete(event.turnItem.id);
+                  } else {
+                    next.set(event.turnItem.id, event.turnItem);
+                  }
+                  return next;
+                });
+              }
+              if (
                 backgroundCapableTurnItemTypes.has(event.turnItem.type) &&
                 (belongsToRootRun || belongsToOwnedChildThread || belongsToInheritedBackgroundItem)
               ) {
@@ -2091,6 +2172,53 @@ export const layer: Layer.Layer<
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
           });
           const shouldStopProviderEventIngestion = Effect.gen(function* () {
+            if (!(yield* Ref.get(rootTerminalSeen))) return false;
+            if (yield* Ref.get(recoveredBackgroundDrain)) {
+              const observation = yield* Ref.get(drainObserved);
+              // Empty lifecycle refs cannot establish an outcome: a row can
+              // commit before its tracker fails. Unknown keeps this reader.
+              if (observation === "pending" || observation === "unknown") return false;
+              if (observation === "unobserved") {
+                const subscription = yield* Ref.get(activeSubscription);
+                if (subscription.requestDrain !== undefined && !(yield* Ref.get(drainRequested))) {
+                  yield* Ref.set(drainRequested, true);
+                  yield* subscription.requestDrain({
+                    observe: inspectBackgroundWork,
+                    after: (captured) =>
+                      Ref.set(drainObserved, captured).pipe(
+                        Effect.andThen(Ref.set(drainRequested, false)),
+                      ),
+                  });
+                }
+                return false;
+              }
+              // The publication permit and fanout order this marker after completion and earlier ingestion.
+              // A drained provider may publish nothing else; retry in consumer order, rereading rows and ownership.
+              yield* Effect.gen(function* () {
+                // Intentional shutdown leaves remaining work to startup recovery.
+                if (yield* input.session.isShuttingDown ?? Effect.succeed(false)) return;
+                const settlement = yield* Effect.exit(settleRecoveredBackground(false, true));
+                if (Exit.isSuccess(settlement) || Cause.hasInterruptsOnly(settlement.cause))
+                  return yield* settlement;
+                yield* Effect.logWarning("Recovered background recording will be retried", {
+                  runId: input.run.id,
+                  cause: settlement.cause,
+                });
+                // SQL commit failures can be defects; retry every failure
+                // except interruption, as provider-session release recording does.
+                return yield* Effect.fail(settlement.cause);
+              }).pipe(
+                // oxlint-disable-next-line t3code/no-unbounded-retry -- Settle in provider event order until success, shutdown, or interruption.
+                Effect.retry({
+                  schedule: Schedule.exponential("1 second").pipe(
+                    Schedule.modifyDelay(({ duration }) =>
+                      Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+                    ),
+                  ),
+                }),
+              );
+              return true;
+            }
             if (!(yield* agentTurnsSettled)) {
               return false;
             }
@@ -2147,11 +2275,9 @@ export const layer: Layer.Layer<
               ),
               finalize: (terminal, receipt, { runtimeReleased }) =>
                 guardEventReaderStartup(function* (recoveredStartup) {
-                  // Subscribe before probing/finalizing so work that ends
-                  // during recovery is buffered for the retained drain. Recovery
-                  // rechecks the running run under its command lock before this
-                  // callback, so the earlier shell snapshot already blocks any
-                  // reader acquired after admission's first runtime snapshot.
+                  // Subscribe before probing/finalizing so recovery buffers completions for the retained drain.
+                  // Recovery rechecks the running run under its command lock; the earlier shell snapshot
+                  // already blocks readers acquired after admission's first runtime snapshot.
                   const resumedSubscription = !runtimeReleased
                     ? input.session.subscribeEvents === undefined
                       ? { events: input.session.events, close: Effect.void }
@@ -2185,6 +2311,7 @@ export const layer: Layer.Layer<
                     yield* Ref.set(drainRequested, false);
                     yield* Ref.set(consumerStopped, false);
                     idleFlushClosed =
+                      !(yield* Ref.get(recoveredBackgroundDrain)) &&
                       isRunOwnedSubagentTerminalStatus(terminal.status) &&
                       !childTurnsContinue(terminal);
                     yield* recoveredStartup.fork(consumeProviderEvents(resumedSubscription));
@@ -2295,6 +2422,7 @@ export const layer: Layer.Layer<
           const ingestDelivered = Effect.fnUntraced(function* (
             event: ProviderAdapter.ProviderAdapterV2Event,
             deliveredEvent: ProviderAdapter.ProviderAdapterV2Event,
+            threadCommandLockHeld = false,
           ) {
             const rootTerminalAlreadySeen = yield* Ref.get(rootTerminalSeen);
             const isRootProviderThreadUpdate =
@@ -2332,6 +2460,7 @@ export const layer: Layer.Layer<
               runId: input.run.id,
               nodeId: input.rootNode.id,
               event: deliveredEvent,
+              ...(threadCommandLockHeld ? { threadCommandLockHeld: true as const } : {}),
               ...(isRootProviderThreadUpdate
                 ? rootTerminalAlreadySeen
                   ? {
@@ -2456,7 +2585,7 @@ export const layer: Layer.Layer<
               const [stored, owned] = yield* threadCommands.withLock(
                 input.run.threadId,
                 Effect.all([
-                  ingestDelivered(event, deliveredEvent),
+                  ingestDelivered(event, deliveredEvent, true),
                   shouldStartProviderTurn().pipe(Effect.orElseSucceed(() => true)),
                 ]),
               );
@@ -2535,22 +2664,45 @@ export const layer: Layer.Layer<
           });
           const consumeProviderEvents = (
             eventSubscription: ProviderAdapter.ProviderAdapterV2EventSubscription,
-          ) =>
+          ): Effect.Effect<void, RunExecutionIngestError> =>
             eventSink
               .consumeProviderEvents(
                 eventSubscription.events.pipe(
                   Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
                 ),
                 (event) =>
-                  event.type === "idle_flush"
+                  (event.type === "idle_flush"
                     ? flushIdleAssistantText(event.at)
                     : Effect.gen(function* () {
                         yield* ingestEvent(yield* routeEvent(event));
-                      }),
+                      })
+                  ).pipe(
+                    Effect.catchCause((cause) =>
+                      Ref.get(rootRunFinalized).pipe(
+                        Effect.flatMap((finalized) =>
+                          finalized && !Cause.hasInterruptsOnly(cause)
+                            ? Effect.logWarning(
+                                "Post-terminal background event could not be recorded; retaining its reader",
+                                { runId: input.run.id, cause },
+                              ).pipe(Effect.andThen(Ref.set(recoveredBackgroundDrain, true)))
+                            : Effect.failCause(cause),
+                        ),
+                      ),
+                    ),
+                    Effect.mapError((cause) =>
+                      isRunExecutionIngestError(cause)
+                        ? cause
+                        : new RunExecutionIngestError({ runId: input.run.id, cause }),
+                    ),
+                  ),
                 Effect.gen(function* () {
                   if (yield* agentTurnsSettled) yield* endPreviewActivity;
                   return yield* shouldStopProviderEventIngestion;
-                }),
+                }).pipe(
+                  Effect.mapError(
+                    (cause) => new RunExecutionIngestError({ runId: input.run.id, cause }),
+                  ),
+                ),
                 // A streamed snapshot the filter will hold back writes nothing, so it stays out of
                 // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
                 // Untraced: it runs for every snapshot.
@@ -2571,12 +2723,17 @@ export const layer: Layer.Layer<
                   );
                 }),
                 { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
+                // Message and turn-item ingestion takes thread locks. Waiting for those inside a
+                // batch deadlocks commands that hold a thread lock while awaiting the commit barrier.
+                (event) => event.type === "node.updated" || event.type === "plan.updated",
               )
               .pipe(
-                Effect.ensuring(closeIdleFlush),
-                Effect.mapError(
-                  (cause) => new RunExecutionIngestError({ runId: input.run.id, cause }),
+                Effect.mapError((cause) =>
+                  isRunExecutionIngestError(cause)
+                    ? cause
+                    : new RunExecutionIngestError({ runId: input.run.id, cause }),
                 ),
+                Effect.ensuring(closeIdleFlush),
                 Effect.flatMap(() =>
                   Effect.gen(function* () {
                     const terminal = yield* Ref.get(terminalEvent);
@@ -2655,189 +2812,203 @@ export const layer: Layer.Layer<
                         isRunExecutionIngestError(squashed) &&
                         isProviderEventStreamError(squashed.cause) &&
                         squashed.cause.raisedByT3 !== true;
-                      return yield* recoveryService !== undefined && Cause.hasInterruptsOnly(cause)
-                        ? recoveryService.completed(recoveryIdentity)
-                        : recoveryService !== undefined
-                          ? Ref.get(rootRunFinalized).pipe(
-                              Effect.flatMap((finalized) =>
-                                finalized
-                                  ? Effect.logWarning(
-                                      "Post-terminal provider event ingestion failed",
-                                      {
-                                        runId: input.run.id,
-                                        cause,
-                                      },
-                                    ).pipe(
-                                      Effect.andThen(
-                                        runtimeLost
-                                          ? endWorkLostAfterRootRun(completedAt)
-                                          : Effect.void,
-                                      ),
-                                    )
-                                  : Effect.logWarning(
-                                      "Provider event recording stopped; retaining the attempt for recovery",
-                                      { runId: input.run.id, cause },
-                                    ).pipe(
-                                      Effect.andThen(Ref.set(consumerStopped, true)),
-                                      Effect.andThen(markSuspect),
-                                    ),
-                              ),
-                            )
-                          : Effect.gen(function* () {
-                              const completedAt = yield* DateTime.now;
-                              yield* Effect.logWarning(
-                                "orchestration V2 provider event ingestion failed",
-                                {
-                                  runId: input.run.id,
-                                  cause,
-                                },
-                              );
-                              if (yield* Ref.get(rootRunFinalized)) {
-                                if (runtimeLost) yield* endWorkLostAfterRootRun(completedAt);
-                                return;
-                              }
-                              const providerThread = yield* Ref.get(latestProviderThread);
-                              const routing = yield* Ref.get(eventRouting);
-                              const rootProviderTurn = yield* Ref.get(latestRootProviderTurn);
-                              // Stop background work too; the failed consumer cannot persist terminal events.
-                              const abandonedProviderTurn =
-                                routing.rootProviderTurnId !== null && !routing.rootTurnEnded
-                                  ? yield* input.session
-                                      .interruptTurn({
-                                        providerThread,
-                                        providerTurnId: routing.rootProviderTurnId,
-                                        requestRuntimeRestart: true,
-                                      })
-                                      .pipe(
-                                        Effect.as(true),
-                                        // An adapter whose session scope is closing exits interrupted. That is
-                                        // its fiber, not this one: Effect never hands a fiber its own interrupt.
-                                        Effect.catchCause((interruptCause) =>
-                                          Effect.logWarning(
-                                            "orchestration V2 failed to interrupt turn after ingestion failure",
-                                            { runId: input.run.id, cause: interruptCause },
-                                          ).pipe(Effect.as(false)),
-                                        ),
-                                        // A failed interrupt leaves the stored turn running so the next start
-                                        // retries it. The snapshot is cached before it is published, so it may
-                                        // not be stored: replay a terminal one as-is.
-                                        Effect.map((interrupted) =>
-                                          !interrupted || rootProviderTurn === null
-                                            ? null
-                                            : isTerminalProviderTurnStatus(rootProviderTurn.status)
-                                              ? rootProviderTurn
-                                              : {
-                                                  ...rootProviderTurn,
-                                                  status: "interrupted" as const,
-                                                  completedAt,
-                                                },
-                                        ),
-                                      )
-                                  : null;
-                              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
-                              const openSubagents = yield* Ref.get(openRunOwnedSubagents);
-                              const droppedPrompt =
-                                (yield* Ref.get(terminalEvent))?.promptDropped === true ||
-                                rootProviderTurn?.promptDropped === true;
-                              const recoveredHandoffs =
-                                droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
-                                  ? yield* input.loadDroppedInlineHandoffs()
-                                  : undefined;
-                              const lostToolCalls = runtimeLost
-                                ? yield* loadLostRootToolCalls.pipe(
-                                    Effect.catchCauseIf(
-                                      (loadCause) => !Cause.hasInterruptsOnly(loadCause),
-                                      (loadCause) =>
-                                        Effect.logWarning(
-                                          "orchestration V2 failed to read tool calls lost with the provider runtime",
-                                          { runId: input.run.id, cause: loadCause },
-                                        ).pipe(Effect.as([])),
-                                    ),
-                                  )
-                                : [];
-                              let nextRetryWarningAt = completedAt;
-                              const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
-                                writeFinalRunEvents({
-                                  run: input.run,
-                                  rootNode: input.rootNode,
-                                  checkpointScope: input.checkpointScope,
-                                  providerThread,
-                                  attempt: input.attempt,
-                                  writeIfRunCurrent: {
-                                    activeAttemptId: input.attempt.id,
-                                    expectedStatus: "running",
-                                  },
-                                  openRunOwnedSubagents: openSubagents,
-                                  ...(snapshot === null ? {} : { abandonedProviderTurn: snapshot }),
-                                  ...(recoveredHandoffs === undefined
-                                    ? {}
-                                    : { restoredHandoffs: recoveredHandoffs }),
-                                  lostToolCalls,
-                                  completedAt,
-                                  terminal: {
-                                    ...makeFailedTerminalEvent(
-                                      makeProviderFailure({
-                                        cause: squashed,
-                                        message:
-                                          knownProviderFailureMessage(squashed) ??
-                                          userFacingDatabaseErrorMessage(squashed),
-                                        class: "unknown",
-                                      }),
-                                      latestItemOrdinal + 1,
-                                    ),
-                                    ...(droppedPrompt ? { promptDropped: true as const } : {}),
-                                  },
-                                  failureItemPersisted: false,
-                                  refreshAfterTurn,
-                                });
-                              yield* writeFailedRun(abandonedProviderTurn).pipe(
-                                // A unique violation repeats on every retry, and the turn snapshot is the one
-                                // row keyed by provider data: settle without it, and stop if that still collides.
-                                Effect.catchCauseIf(
-                                  (writeCause) =>
-                                    abandonedProviderTurn !== null &&
-                                    hasUniqueViolation(writeCause),
-                                  () => writeFailedRun(null),
-                                ),
-                                // Storage failures can be defects; retry both failure channels.
-                                Effect.catchCause((writeCause) =>
-                                  Effect.gen(function* () {
-                                    if (Cause.hasInterruptsOnly(writeCause)) {
-                                      return yield* Effect.failCause(writeCause);
-                                    }
-                                    const now = yield* DateTime.now;
-                                    if (DateTime.isGreaterThanOrEqualTo(now, nextRetryWarningAt)) {
-                                      yield* Effect.logWarning(
-                                        "orchestration V2 run failure finalization retry",
+                      const recoveryEffect =
+                        recoveryService !== undefined && Cause.hasInterruptsOnly(cause)
+                          ? recoveryService.completed(recoveryIdentity)
+                          : recoveryService !== undefined
+                            ? Ref.get(rootRunFinalized).pipe(
+                                Effect.flatMap((finalized) =>
+                                  finalized
+                                    ? Effect.logWarning(
+                                        "Post-terminal provider event ingestion failed",
                                         {
                                           runId: input.run.id,
-                                          attemptId: input.attempt.id,
-                                          cause: writeCause,
+                                          cause,
                                         },
-                                      );
-                                      // Persistent storage failures must not flood the same disk.
-                                      nextRetryWarningAt = DateTime.add(now, { minutes: 10 });
-                                    }
-                                    return yield* Effect.fail(writeCause);
-                                  }),
+                                      ).pipe(
+                                        Effect.andThen(
+                                          runtimeLost
+                                            ? endWorkLostAfterRootRun(completedAt)
+                                            : Effect.void,
+                                        ),
+                                      )
+                                    : Effect.logWarning(
+                                        "Provider event recording stopped; retaining the attempt for recovery",
+                                        { runId: input.run.id, cause },
+                                      ).pipe(
+                                        Effect.andThen(Ref.set(consumerStopped, true)),
+                                        Effect.andThen(markSuspect),
+                                      ),
                                 ),
-                                // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
-                                Effect.retry({
-                                  schedule: Schedule.exponential("1 second").pipe(
-                                    Schedule.modifyDelay(({ duration }) =>
-                                      Effect.succeed(Duration.min(duration, Duration.seconds(30))),
-                                    ),
+                              )
+                            : Effect.gen(function* () {
+                                const completedAt = yield* DateTime.now;
+                                yield* Effect.logWarning(
+                                  "orchestration V2 provider event ingestion failed",
+                                  {
+                                    runId: input.run.id,
+                                    cause,
+                                  },
+                                );
+                                if (yield* Ref.get(rootRunFinalized)) {
+                                  if (runtimeLost) yield* endWorkLostAfterRootRun(completedAt);
+                                  return;
+                                }
+                                const providerThread = yield* Ref.get(latestProviderThread);
+                                const routing = yield* Ref.get(eventRouting);
+                                const rootProviderTurn = yield* Ref.get(latestRootProviderTurn);
+                                // Stop background work too; the failed consumer cannot persist terminal events.
+                                const abandonedProviderTurn =
+                                  routing.rootProviderTurnId !== null && !routing.rootTurnEnded
+                                    ? yield* input.session
+                                        .interruptTurn({
+                                          providerThread,
+                                          providerTurnId: routing.rootProviderTurnId,
+                                          requestRuntimeRestart: true,
+                                        })
+                                        .pipe(
+                                          Effect.as(true),
+                                          // A closing adapter's fiber can exit interrupted without interrupting this consumer.
+                                          Effect.catchCause((interruptCause) =>
+                                            Effect.logWarning(
+                                              "orchestration V2 failed to interrupt turn after ingestion failure",
+                                              { runId: input.run.id, cause: interruptCause },
+                                            ).pipe(Effect.as(false)),
+                                          ),
+                                          // A failed interrupt leaves the stored turn running so the next start
+                                          // retries it. The snapshot is cached before it is published, so it may
+                                          // not be stored: replay a terminal one as-is.
+                                          Effect.map((interrupted) =>
+                                            !interrupted || rootProviderTurn === null
+                                              ? null
+                                              : isTerminalProviderTurnStatus(
+                                                    rootProviderTurn.status,
+                                                  )
+                                                ? rootProviderTurn
+                                                : {
+                                                    ...rootProviderTurn,
+                                                    status: "interrupted" as const,
+                                                    completedAt,
+                                                  },
+                                          ),
+                                        )
+                                    : null;
+                                const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+                                const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+                                const droppedPrompt =
+                                  (yield* Ref.get(terminalEvent))?.promptDropped === true ||
+                                  rootProviderTurn?.promptDropped === true;
+                                const recoveredHandoffs =
+                                  droppedPrompt && input.loadDroppedInlineHandoffs !== undefined
+                                    ? yield* input.loadDroppedInlineHandoffs()
+                                    : undefined;
+                                const lostToolCalls = runtimeLost
+                                  ? yield* loadLostRootToolCalls.pipe(
+                                      Effect.catchCauseIf(
+                                        (loadCause) => !Cause.hasInterruptsOnly(loadCause),
+                                        (loadCause) =>
+                                          Effect.logWarning(
+                                            "orchestration V2 failed to read tool calls lost with the provider runtime",
+                                            { runId: input.run.id, cause: loadCause },
+                                          ).pipe(Effect.as([])),
+                                      ),
+                                    )
+                                  : [];
+                                let nextRetryWarningAt = completedAt;
+                                const writeFailedRun = (snapshot: typeof abandonedProviderTurn) =>
+                                  writeFinalRunEvents({
+                                    run: input.run,
+                                    rootNode: input.rootNode,
+                                    checkpointScope: input.checkpointScope,
+                                    providerThread,
+                                    attempt: input.attempt,
+                                    writeIfRunCurrent: {
+                                      activeAttemptId: input.attempt.id,
+                                      expectedStatus: "running",
+                                    },
+                                    openRunOwnedSubagents: openSubagents,
+                                    ...(snapshot === null
+                                      ? {}
+                                      : { abandonedProviderTurn: snapshot }),
+                                    ...(recoveredHandoffs === undefined
+                                      ? {}
+                                      : { restoredHandoffs: recoveredHandoffs }),
+                                    lostToolCalls,
+                                    completedAt,
+                                    terminal: {
+                                      ...makeFailedTerminalEvent(
+                                        makeProviderFailure({
+                                          cause: squashed,
+                                          message:
+                                            knownProviderFailureMessage(squashed) ??
+                                            userFacingDatabaseErrorMessage(squashed),
+                                          class: "unknown",
+                                        }),
+                                        latestItemOrdinal + 1,
+                                      ),
+                                      ...(droppedPrompt ? { promptDropped: true as const } : {}),
+                                    },
+                                    failureItemPersisted: false,
+                                    refreshAfterTurn,
+                                  });
+                                yield* writeFailedRun(abandonedProviderTurn).pipe(
+                                  // A unique violation repeats on every retry, and the turn snapshot is the one
+                                  // row keyed by provider data: settle without it, and stop if that still collides.
+                                  Effect.catchCauseIf(
+                                    (writeCause) =>
+                                      abandonedProviderTurn !== null &&
+                                      hasUniqueViolation(writeCause),
+                                    () => writeFailedRun(null),
                                   ),
-                                  while: (failure) =>
-                                    !(Cause.isCause(failure) && hasUniqueViolation(failure)),
-                                }),
-                                // Startup may cancel the consumer and fail its own terminal
-                                // write. Only service shutdown or the atomic gate ends recovery.
-                                Effect.forkIn(scope),
-                                Effect.flatMap(Fiber.join),
-                                Effect.asVoid,
+                                  // Storage failures can be defects; retry both failure channels.
+                                  Effect.catchCause((writeCause) =>
+                                    Effect.gen(function* () {
+                                      if (Cause.hasInterruptsOnly(writeCause)) {
+                                        return yield* Effect.failCause(writeCause);
+                                      }
+                                      const now = yield* DateTime.now;
+                                      if (
+                                        DateTime.isGreaterThanOrEqualTo(now, nextRetryWarningAt)
+                                      ) {
+                                        yield* Effect.logWarning(
+                                          "orchestration V2 run failure finalization retry",
+                                          {
+                                            runId: input.run.id,
+                                            attemptId: input.attempt.id,
+                                            cause: writeCause,
+                                          },
+                                        );
+                                        // Persistent storage failures must not flood the same disk.
+                                        nextRetryWarningAt = DateTime.add(now, { minutes: 10 });
+                                      }
+                                      return yield* Effect.fail(writeCause);
+                                    }),
+                                  ),
+                                  // oxlint-disable-next-line t3code/no-unbounded-retry -- a failed run must reach its terminal write; forked in the service scope, so only shutdown ends it
+                                  Effect.retry({
+                                    schedule: Schedule.exponential("1 second").pipe(
+                                      Schedule.modifyDelay(({ duration }) =>
+                                        Effect.succeed(
+                                          Duration.min(duration, Duration.seconds(30)),
+                                        ),
+                                      ),
+                                    ),
+                                    while: (failure) =>
+                                      !(Cause.isCause(failure) && hasUniqueViolation(failure)),
+                                  }),
+                                  // Startup may cancel the consumer and fail its own terminal
+                                  // write. Only service shutdown or the atomic gate ends recovery.
+                                  Effect.forkIn(scope),
+                                  Effect.flatMap(Fiber.join),
+                                  Effect.asVoid,
+                                );
+                              }).pipe(
+                                Effect.mapError(
+                                  (cause) =>
+                                    new RunExecutionIngestError({ runId: input.run.id, cause }),
+                                ),
                               );
-                            });
+                      return yield* recoveryEffect;
                     }),
                 ),
                 Effect.ensuring(
@@ -2871,6 +3042,11 @@ export const layer: Layer.Layer<
                 ),
                 Effect.ensuring(endPreviewActivity),
                 Effect.ensuring(eventSubscription.close),
+                Effect.mapError((cause) =>
+                  isRunExecutionIngestError(cause)
+                    ? cause
+                    : new RunExecutionIngestError({ runId: input.run.id, cause }),
+                ),
               );
           const providerEventFiber = yield* startup.fork(consumeProviderEvents(eventSubscription));
 
@@ -2910,6 +3086,9 @@ export const layer: Layer.Layer<
             message: input.message,
             modelSelection: input.modelSelection,
             runtimePolicy: input.runtimePolicy,
+            ...(input.appOwnedTaskPrompt === undefined
+              ? {}
+              : { appOwnedTaskPrompt: input.appOwnedTaskPrompt }),
             ...(appContext.length === 0 ? {} : { appContext }),
             ...(input.readLatestProviderTurnOrdinal === undefined
               ? {}
@@ -2923,6 +3102,7 @@ export const layer: Layer.Layer<
               : yield* Effect.exit(input.shouldStartProviderTurn());
           if (Exit.isSuccess(shouldStart) && !shouldStart.value) {
             yield* startup.stop;
+            yield* input.onMessageDelivery?.(false) ?? Effect.void;
             return;
           }
 
@@ -2936,31 +3116,37 @@ export const layer: Layer.Layer<
                   ...resumeInput,
                   messageId: input.message.messageId,
                 }) ??
-                Effect.fail(
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: input.session.driver,
-                    threadId: input.run.threadId,
-                    providerThreadId: input.providerThread.id,
-                    runId: input.run.id,
-                    cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                      driver: input.session.driver,
-                      providerThreadId: input.providerThread.id,
-                    }),
-                  }),
-                ))
-              : compact
-                ? (input.session.compactThread?.(turnInput) ??
+                Effect.andThen(
+                  input.onMessageDelivery?.(false) ?? Effect.void,
                   Effect.fail(
                     new ProviderAdapter.ProviderAdapterTurnStartError({
                       driver: input.session.driver,
                       threadId: input.run.threadId,
                       providerThreadId: input.providerThread.id,
                       runId: input.run.id,
-                      cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                      cause: new ProviderAdapter.ProviderResumeUnsupportedError({
                         driver: input.session.driver,
                         providerThreadId: input.providerThread.id,
                       }),
                     }),
+                  ),
+                ))
+              : compact
+                ? (input.session.compactThread?.(turnInput) ??
+                  Effect.andThen(
+                    input.onMessageDelivery?.(false) ?? Effect.void,
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterTurnStartError({
+                        driver: input.session.driver,
+                        threadId: input.run.threadId,
+                        providerThreadId: input.providerThread.id,
+                        runId: input.run.id,
+                        cause: new ProviderAdapter.ProviderCompactionUnsupportedError({
+                          driver: input.session.driver,
+                          providerThreadId: input.providerThread.id,
+                        }),
+                      }),
+                    ),
                   ))
                 : input.session
                     .startTurn(turnInput)
@@ -2979,7 +3165,12 @@ export const layer: Layer.Layer<
                               ),
                       ),
                     );
-          yield* Effect.andThen(shouldStart, startTurn).pipe(
+          yield* Effect.andThen(
+            shouldStart.pipe(
+              Effect.tapError(() => input.onMessageDelivery?.(false) ?? Effect.void),
+            ),
+            startTurn.pipe(Effect.tap(() => input.onMessageDelivery?.(true) ?? Effect.void)),
+          ).pipe(
             // Wait for acceptance so abandoned startup cannot leave a refresher
             // on the already-detached ingestion fiber.
             Effect.tap(() =>

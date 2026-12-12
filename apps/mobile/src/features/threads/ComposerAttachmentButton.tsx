@@ -17,15 +17,17 @@ export function ComposerAttachmentButton(props: {
   readonly disabled?: boolean;
   readonly size?: "regular" | "large";
   readonly supportsFiles: boolean;
+  readonly onPickPromptSnippet?: () => void;
   readonly onPickMedia: (source: ComposerMediaSource) => Promise<void>;
   readonly onPickFiles: () => Promise<void>;
 }) {
   const gt = useGT();
   const m = useMessages();
   const { scale } = useAndroidControlSizing();
+  const accessibilityLabel = props.onPickPromptSnippet ? gt`Add to message` : gt`Add attachment`;
   const button = (
     <Pressable
-      accessibilityLabel={gt`Add attachment`}
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
       className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
@@ -51,11 +53,18 @@ export function ComposerAttachmentButton(props: {
   return (
     <Menu
       accessible
-      accessibilityLabel={gt`Add attachment`}
+      accessibilityLabel={accessibilityLabel}
       accessibilityRole="button"
-      actions={actions.map((action) => ({ ...action, title: m(action.title) }))}
+      actions={[
+        ...actions.map((action) => ({ ...action, title: m(action.title) })),
+        ...(props.onPickPromptSnippet
+          ? [{ id: "prompt-snippets", title: gt`Common Prompts`, image: "text.bubble" }]
+          : []),
+      ]}
       onPressAction={({ nativeEvent }) => {
-        if (nativeEvent.event === "camera") {
+        if (nativeEvent.event === "prompt-snippets") {
+          props.onPickPromptSnippet?.();
+        } else if (nativeEvent.event === "camera") {
           void props.onPickMedia("camera");
         } else if (nativeEvent.event === "photos") {
           void props.onPickMedia("library");

@@ -1,10 +1,17 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Pure synchronous hashing keeps page matching bounded without a runtime dependency.
 import * as NodeCrypto from "node:crypto";
-import type { ProviderApprovalPushHooks, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  ProviderApprovalPushHooks,
+  ProviderInstanceId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { stableStringify } from "@t3tools/shared/relaySigning";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -20,6 +27,7 @@ const MAX_KEPT_TOOL_RESULTS = 64;
 const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
+const MAX_ENDED_ORIGINS = 4096;
 
 // Antigravity truncates long HTML arguments to a marked tail of at most 8,000 characters.
 const BOUNDED_TEXT_MARKER = "[Earlier output truncated]\n\n";
@@ -69,9 +77,81 @@ export const hashToolInput = (input: unknown): string => {
   return hashText(stableStringify(normalized));
 };
 
+export interface McpExecutionOrigin {
+  readonly runId: RunId;
+  readonly attemptId: RunAttemptId;
+}
+
+export type McpNativeOrigin =
+  | { readonly provider: "codex"; readonly nativeThreadId: string; readonly nativeTurnId: string }
+  | { readonly provider: "claude"; readonly toolUseId: string };
+
+const originKey = (origin: McpNativeOrigin): string =>
+  JSON.stringify(
+    origin.provider === "codex"
+      ? [origin.provider, origin.nativeThreadId, origin.nativeTurnId]
+      : [origin.provider, origin.toolUseId],
+  );
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+export const hasNativeMcpMetadata = (metadata: unknown): boolean => {
+  const meta = record(metadata);
+  return (
+    meta !== undefined &&
+    (Object.hasOwn(meta, "x-codex-turn-metadata") || Object.hasOwn(meta, "claudecode/toolUseId"))
+  );
+};
+
+const nativeOriginFromMetadata = (metadata: unknown): McpNativeOrigin | undefined => {
+  const meta = record(metadata);
+  const codex = record(meta?.["x-codex-turn-metadata"]);
+  const toolUseId = meta?.["claudecode/toolUseId"];
+  if (
+    meta !== undefined &&
+    Object.hasOwn(meta, "x-codex-turn-metadata") &&
+    Object.hasOwn(meta, "claudecode/toolUseId")
+  )
+    return undefined;
+  if (
+    typeof codex?.thread_id === "string" &&
+    codex.thread_id.trim().length > 0 &&
+    typeof codex.turn_id === "string" &&
+    codex.turn_id.trim().length > 0
+  ) {
+    return { provider: "codex", nativeThreadId: codex.thread_id, nativeTurnId: codex.turn_id };
+  }
+  return typeof toolUseId === "string" && toolUseId.trim().length > 0
+    ? { provider: "claude", toolUseId }
+    : undefined;
+};
+
 export class McpProviderSessions extends Context.Service<
   McpProviderSessions,
   {
+    readonly beginCodexTurn: (
+      threadId: ThreadId,
+      nativeThreadId: string,
+    ) => Effect.Effect<Effect.Effect<void>>;
+    readonly registerExecution: (
+      threadId: ThreadId,
+      origin: McpNativeOrigin,
+      execution: McpExecutionOrigin,
+      nativeOwner?: string,
+    ) => Effect.Effect<void>;
+    readonly endExecution: (
+      threadId: ThreadId,
+      execution: McpExecutionOrigin,
+      nativeOwner?: string,
+    ) => Effect.Effect<void>;
+    readonly resolveExecution: (input: {
+      readonly threadId: ThreadId;
+      readonly providerSessionId: string;
+      readonly authorizationHeader: string;
+      readonly metadata: unknown;
+    }) => Effect.Effect<McpExecutionOrigin | undefined>;
     readonly set: (config: McpProviderSessionConfig) => Effect.Effect<void>;
     readonly read: (threadId: ThreadId) => Effect.Effect<McpProviderSessionConfig | undefined>;
     readonly clear: (threadId: ThreadId) => Effect.Effect<void>;
@@ -289,33 +369,164 @@ const make = Effect.gen(function* () {
           : new Map(current.approvalRequests).set(threadId, rest);
       return [taken, { ...current, approvalRequests }];
     });
+  type PendingCodex = { readonly ready: Deferred.Deferred<void> };
+  const pendingCodex = new Map<ThreadId, Map<string, PendingCodex>>();
+  const releasePending = (threadId: ThreadId, nativeThreadId: string, pending: PendingCodex) =>
+    Effect.sync(() => {
+      const entries = pendingCodex.get(threadId);
+      if (entries?.get(nativeThreadId) === pending) entries.delete(nativeThreadId);
+      if (entries?.size === 0) pendingCodex.delete(threadId);
+    }).pipe(Effect.andThen(Deferred.succeed(pending.ready, undefined)), Effect.asVoid);
+  const endedOrigins = new Map<ThreadId, Set<string>>();
+  const origins = new Map<
+    ThreadId,
+    Map<
+      string,
+      {
+        readonly config: McpProviderSessionConfig;
+        readonly execution: McpExecutionOrigin;
+        readonly nativeOwner: string | undefined;
+      }
+    >
+  >();
+  const detachExecutionState = (threadId: ThreadId) => {
+    origins.delete(threadId);
+    endedOrigins.delete(threadId);
+    const pending = pendingCodex.get(threadId);
+    pendingCodex.delete(threadId);
+    return pending;
+  };
+  const wakePending = Effect.fnUntraced(function* (pending: Map<string, PendingCodex> | undefined) {
+    for (const { ready } of pending?.values() ?? []) yield* Deferred.succeed(ready, undefined);
+  });
   return McpProviderSessions.of({
-    set: Effect.fn("McpProviderSessions.set")(function (config) {
-      return Ref.update(store, (current) => {
-        const replaced =
-          current.sessions.get(config.threadId)?.providerSessionId !== config.providerSessionId;
-        const sessions = new Map(current.sessions).set(config.threadId, config);
-        if (!replaced) {
-          return { ...current, sessions };
+    beginCodexTurn: Effect.fn("McpProviderSessions.beginCodexTurn")(
+      function* (threadId, nativeThreadId) {
+        const entries = pendingCodex.get(threadId) ?? new Map<string, PendingCodex>();
+        const previous = entries.get(nativeThreadId);
+        if (previous !== undefined) yield* releasePending(threadId, nativeThreadId, previous);
+        const pending = { ready: yield* Deferred.make<void>() };
+        entries.set(nativeThreadId, pending);
+        pendingCodex.set(threadId, entries);
+        return releasePending(threadId, nativeThreadId, pending);
+      },
+    ),
+    registerExecution: Effect.fn("McpProviderSessions.registerExecution")(
+      function* (threadId, origin, execution, nativeOwner) {
+        const config = (yield* Ref.get(store)).sessions.get(threadId);
+        if (config === undefined) return;
+        const entries = origins.get(threadId) ?? new Map();
+        const key = originKey(origin);
+        // Keep every live call until its owner ends; a long turn must not lose attribution.
+        if (!entries.has(key) && !endedOrigins.get(threadId)?.has(key)) {
+          entries.set(key, {
+            config,
+            execution: Object.freeze({ runId: execution.runId, attemptId: execution.attemptId }),
+            nativeOwner,
+          });
+          origins.set(threadId, entries);
         }
-        return {
-          sessions,
-          htmlRenders: withoutThread(current.htmlRenders, config.threadId),
-          toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
-          approvalRequests: withoutThread(current.approvalRequests, config.threadId),
-        };
+        if (origin.provider === "codex") {
+          const pending = pendingCodex.get(threadId)?.get(origin.nativeThreadId);
+          if (pending !== undefined)
+            yield* releasePending(threadId, origin.nativeThreadId, pending);
+        }
+      },
+    ),
+    endExecution: Effect.fn("McpProviderSessions.endExecution")(
+      function (threadId, execution, nativeOwner) {
+        return Effect.sync(() => {
+          const entries = origins.get(threadId);
+          for (const [key, entry] of entries ?? []) {
+            if (
+              entry.execution.runId === execution.runId &&
+              entry.execution.attemptId === execution.attemptId &&
+              entry.nativeOwner === nativeOwner
+            ) {
+              entries?.delete(key);
+              const ended = endedOrigins.get(threadId) ?? new Set<string>();
+              ended.add(key);
+              // Expiring a tombstone does not create a binding. Only the adapter can
+              // register a native identity; stale HTTP metadata remains unattributed.
+              if (ended.size > MAX_ENDED_ORIGINS) {
+                const oldest = ended.values().next().value;
+                if (oldest !== undefined) ended.delete(oldest);
+              }
+              endedOrigins.set(threadId, ended);
+            }
+          }
+          if (entries?.size === 0) origins.delete(threadId);
+        });
+      },
+    ),
+    resolveExecution: Effect.fn("McpProviderSessions.resolveExecution")(function* (input) {
+      const origin = nativeOriginFromMetadata(input.metadata);
+      if (origin === undefined) return undefined;
+      const config = (yield* Ref.get(store)).sessions.get(input.threadId);
+      if (
+        config?.providerSessionId !== input.providerSessionId ||
+        config.authorizationHeader !== input.authorizationHeader
+      )
+        return undefined;
+      const pending =
+        origin.provider === "codex"
+          ? pendingCodex.get(input.threadId)?.get(origin.nativeThreadId)
+          : undefined;
+      // HTTP and app-server notifications use different connections. Only wait for a
+      // known in-progress start, then look up the original IDs without changing them.
+      if (
+        origin.provider === "codex" &&
+        pending !== undefined &&
+        !origins.get(input.threadId)?.has(originKey(origin)) &&
+        !endedOrigins.get(input.threadId)?.has(originKey(origin))
+      ) {
+        yield* Deferred.await(pending.ready);
+      }
+      const entry = origins.get(input.threadId)?.get(originKey(origin));
+      if (
+        entry?.config.providerSessionId !== input.providerSessionId ||
+        entry.config.authorizationHeader !== input.authorizationHeader ||
+        entry.config.providerInstanceId !== config.providerInstanceId
+      )
+        return undefined;
+      return entry.execution;
+    }),
+    set: Effect.fn("McpProviderSessions.set")(function* (config) {
+      const pending = yield* Ref.modify(store, (current) => {
+        const previous = current.sessions.get(config.threadId);
+        const replaced =
+          previous === undefined ||
+          previous.providerSessionId !== config.providerSessionId ||
+          previous.authorizationHeader !== config.authorizationHeader ||
+          previous.providerInstanceId !== config.providerInstanceId;
+        const sessions = new Map(current.sessions).set(config.threadId, config);
+        if (!replaced) return [undefined, { ...current, sessions }] as const;
+        return [
+          detachExecutionState(config.threadId),
+          {
+            sessions,
+            htmlRenders: withoutThread(current.htmlRenders, config.threadId),
+            toolResultState: clearThreadToolResults(current.toolResultState, config.threadId),
+            approvalRequests: withoutThread(current.approvalRequests, config.threadId),
+          },
+        ] as const;
       });
+      yield* wakePending(pending);
     }),
     read: Effect.fn("McpProviderSessions.read")(function (threadId) {
       return Ref.get(store).pipe(Effect.map((current) => current.sessions.get(threadId)));
     }),
-    clear: Effect.fn("McpProviderSessions.clear")(function (threadId) {
-      return Ref.update(store, (current) => ({
-        sessions: withoutThread(current.sessions, threadId),
-        htmlRenders: withoutThread(current.htmlRenders, threadId),
-        toolResultState: clearThreadToolResults(current.toolResultState, threadId),
-        approvalRequests: withoutThread(current.approvalRequests, threadId),
-      }));
+    clear: Effect.fn("McpProviderSessions.clear")(function* (threadId) {
+      const pending = yield* Ref.modify(store, (current) => [
+        detachExecutionState(threadId),
+        {
+          sessions: withoutThread(current.sessions, threadId),
+          htmlRenders: withoutThread(current.htmlRenders, threadId),
+          toolResultState: clearThreadToolResults(current.toolResultState, threadId),
+          approvalRequests: withoutThread(current.approvalRequests, threadId),
+        },
+      ]);
+      yield* wakePending(pending);
     }),
     recordHtmlRender: Effect.fn("McpProviderSessions.recordHtmlRender")(
       function (threadId, input, reference) {

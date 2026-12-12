@@ -3,7 +3,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render, stubGlobal } from "../../../test/render";
+import { act, render, stubGlobal } from "../../../test/render";
+import { APP_BASE_NAME } from "../../branding";
 import { SidebarUpdatePill } from "./SidebarUpdatePill";
 import type { UpdateEverythingRow } from "./updateEverything.logic";
 
@@ -81,6 +82,14 @@ function nightlyUpdate(releaseNotes: DesktopUpdateState["releaseNotes"]): Deskto
   };
 }
 
+function upToDate(): DesktopUpdateState {
+  return { ...nightlyUpdate([]), status: "up-to-date", availableVersion: null };
+}
+
+const RELEASE_NOTES: DesktopUpdateState["releaseNotes"] = [
+  { version: "0.0.50-nightly.2", items: ["Faster sidebar."], totalItems: 1 },
+];
+
 function setup(
   update: DesktopUpdateState | null,
   {
@@ -98,6 +107,75 @@ function setup(
   mocks.hasUpdates = hasUpdates;
   mocks.rows = rows;
 }
+
+function publish(update: DesktopUpdateState | null) {
+  return act(() => {
+    mocks.update = update;
+    mocks.notify();
+  });
+}
+
+const releaseNotes = () => document.querySelector('[aria-label="Update details"]');
+
+describe("SidebarUpdatePill release notes", () => {
+  it("closes when the update stops applying", async () => {
+    setup(nightlyUpdate(RELEASE_NOTES));
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.tab();
+    await vi.waitFor(() => expect(releaseNotes()).not.toBeNull());
+
+    await publish(upToDate());
+    await vi.waitFor(() => expect(releaseNotes()).toBeNull());
+  });
+
+  it("opens when an update arrives while the trigger has keyboard focus", async () => {
+    setup(upToDate());
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.tab();
+    expect(releaseNotes()).toBeNull();
+
+    // The target and readiness show before any release notes do.
+    await publish(nightlyUpdate([]));
+    await expect.element(page.getByText("Ready to download", { exact: true })).toBeVisible();
+
+    await publish(
+      nightlyUpdate([
+        {
+          version: "0.0.50-nightly.2",
+          items: ["**One-time tasks.** Pick a date."],
+          totalItems: 1,
+          stats: "3 changes from 2 contributors",
+          footer: "Plus 2 more bug fixes.",
+        },
+      ]),
+    );
+    await expect.element(page.getByText("One-time tasks.", { exact: true })).toBeVisible();
+    await expect.element(page.getByText("Plus 2 more bug fixes.")).toBeVisible();
+  });
+
+  it("names the app update and its age while other machines have updates", async () => {
+    using _now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T22:30:00Z"));
+    setup(
+      {
+        ...nightlyUpdate([{ ...RELEASE_NOTES[0]!, releasedAt: "2026-12-01T17:25:38.754Z" }]),
+        status: "downloaded",
+        downloadedVersion: "0.0.50-nightly.2",
+      },
+      { hasUpdates: true },
+    );
+    await using _screen = await render(<SidebarUpdatePill />);
+    await userEvent.tab();
+
+    await expect
+      .element(page.getByText(`${APP_BASE_NAME} 0.0.50-nightly.1 → 0.0.50-nightly.2`))
+      .toBeVisible();
+    await expect
+      .element(page.getByText("Downloaded and ready to install · restart required"))
+      .toBeVisible();
+    await expect.element(page.getByText("Released 5h ago")).toBeVisible();
+    expect(releaseNotes()?.textContent).not.toContain("Update everything");
+  });
+});
 
 describe("SidebarUpdatePill update everything", () => {
   it("checks this app too when it has no update on offer", async () => {

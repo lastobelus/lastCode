@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This Vite adapter test executes the emitted startup script in a sandbox.
+// oxlint-disable effecttsgo/node-builtin-import -- This Vite adapter test executes the emitted startup script in a sandbox.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -93,6 +93,7 @@ import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import * as AssetSigner from "../src/assets/AssetSigner.ts";
+import * as NativeAppIconResolver from "../src/assets/NativeAppIconResolver.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
@@ -100,6 +101,8 @@ import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
+import * as OwnerActivity from "../src/background/OwnerActivity.ts";
+import * as OwnerRestarts from "../src/background/OwnerRestarts.ts";
 import * as CheckpointDiffQuery from "../src/checkpointing/CheckpointDiffQuery.ts";
 import * as NpmRelease from "../src/cloud/npmRelease.ts";
 import * as ServerSelfUpdate from "../src/cloud/selfUpdate.ts";
@@ -109,6 +112,7 @@ import * as ProcessDiagnostics from "../src/diagnostics/ProcessDiagnostics.ts";
 import * as ProcessResourceMonitor from "../src/diagnostics/ProcessResourceMonitor.ts";
 import * as TraceDiagnostics from "../src/diagnostics/TraceDiagnostics.ts";
 import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
+import * as EnvironmentPause from "../src/environment/EnvironmentPause.ts";
 import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
@@ -121,6 +125,8 @@ import * as IssueService from "../src/issue/IssueService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
 import * as Keybindings from "../src/keybindings.ts";
 import * as AgentMcpServers from "../src/mcp/AgentMcpServers.ts";
+import * as OrchestratorMcpService from "../src/mcp/OrchestratorMcpService.ts";
+import * as ThreadReadBroker from "../src/mcp/ThreadReadBroker.ts";
 import * as McpAppRequests from "../src/mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
@@ -137,6 +143,8 @@ import * as PullRequestSyncReactor from "../src/orchestration-v2/PullRequestSync
 import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as ThreadRecoveryRepairService from "../src/orchestration-v2/ThreadRecoveryRepairService.ts";
+import * as ThreadRecoveryService from "../src/orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
 import * as PeerClientPairing from "../src/peer/PeerClientPairing.ts";
@@ -148,6 +156,8 @@ import * as DatabaseStorage from "../src/persistence/DatabaseStorage.ts";
 import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
+import * as DesktopBrowserChannel from "../src/preview/DesktopBrowserChannel.ts";
+import * as PreviewHosting from "../src/preview/Hosting.ts";
 import * as PreviewManager from "../src/preview/Manager.ts";
 import * as PortScanner from "../src/preview/PortScanner.ts";
 import * as ServerBrowser from "../src/preview/ServerBrowser.ts";
@@ -164,6 +174,7 @@ import * as ProjectSetupScriptRunner from "../src/project/ProjectSetupScriptRunn
 import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityResolver.ts";
 import * as ThreadWorkspaceService from "../src/project/ThreadWorkspaceService.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
+import * as PromptSnippets from "../src/promptSnippets/PromptSnippets.ts";
 import * as AcpRegistrySessions from "../src/provider/AcpRegistrySessions.ts";
 import * as AntigravityInstallation from "../src/provider/AntigravityInstallation.ts";
 import * as CodexInstallation from "../src/provider/CodexInstallation.ts";
@@ -198,7 +209,9 @@ import * as StorageCleanup from "../src/storageCleanup.ts";
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGenerators from "../src/textGeneration/TextGenerators.ts";
+import * as ThreadWait from "../src/threadTools/ThreadWait.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
+import * as UpdateDrainAdmission from "../src/updateDrain/UpdateDrainAdmission.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
 import * as UsageService from "../src/usage/UsageService.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
@@ -211,10 +224,14 @@ import * as Workflows from "../src/workflows/Workflows.ts";
 import * as LayoutCommandApprovalWrites from "../src/workspace/LayoutCommandApprovalWrites.ts";
 import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
+import * as ThreadLinkedFiles from "../src/workspace/ThreadLinkedFiles.ts";
+import * as WorkspaceAcquisitionTestkit from "../src/workspace/WorkspaceAcquisition.testkit.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspaceFileSystem from "../src/workspace/WorkspaceFileSystem.ts";
 import * as WorkspaceFolders from "../src/workspace/WorkspaceFolders.ts";
+import { WorkspaceLifecycle } from "../src/workspace/WorkspaceLifecycle.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import * as WorktreeSuspension from "../src/workspace/WorktreeSuspension.ts";
 import * as Ws from "../src/ws.ts";
 import {
   diffWebSocketTransferTotals,
@@ -1025,7 +1042,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         processKillGraceMs: 1,
       }).pipe(
         Effect.provideService(SpawnExecutableResolution, (command) => command),
-        Effect.provide(ProcessRunner.layer),
+        Effect.provide(Layer.merge(ProcessRunner.layer, WorkspaceAcquisitionTestkit.layer)),
       );
 
       const telemetryNowMs = DateTime.toEpochMillis(FIXED_TIME);
@@ -1308,12 +1325,35 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
 
       const layerUnusedServices = Layer.mergeAll(
         Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
+        Layer.mock(DesktopBrowserChannel.DesktopBrowserChannel)({
+          available: false,
+          isShown: () => false,
+          loadFailure: () => undefined,
+          isPresented: () => false,
+          isRendering: () => false,
+        }),
+        Layer.mock(EnvironmentPause.EnvironmentPause)({}),
+        Layer.mock(NativeAppIconResolver.NativeAppIconResolver)({}),
+        Layer.mock(OrchestratorMcpService.OrchestratorMcpService)({}),
+        Layer.mock(OwnerRestarts.OwnerRestarts)({}),
+        Layer.mock(PreviewHosting.PreviewHosting)({}),
+        Layer.mock(PromptSnippets.PromptSnippets)({}),
+        Layer.mock(ThreadLinkedFiles.ThreadLinkedFiles)({}),
+        Layer.mock(ThreadReadBroker.ThreadReadBroker)({
+          forSession: () => ({ authorize: () => Effect.undefined }),
+        }),
+        Layer.mock(ThreadRecoveryRepairService.ThreadRecoveryRepairService)({}),
+        Layer.mock(ThreadRecoveryService.ThreadRecoveryService)({}),
+        Layer.mock(ThreadWait.ThreadWait)({}),
+        WorkspaceAcquisitionTestkit.layer,
+        Layer.mock(WorkspaceLifecycle)({}),
+        Layer.mock(WorktreeSuspension.WorktreeSuspension)({}),
         Layer.mock(DocumentText.DocumentText)({}),
         Layer.mock(ServerSecretStore.ServerSecretStore)({}),
         Layer.mock(SecretCheck.SecretCheck)({}),
         Layer.mock(WorkspacePaths.WorkspacePaths)({}),
         Layer.mock(TraceDiagnostics.TraceDiagnostics)({}),
-        Layer.mock(TriageService.TriageService)({}),
+        Layer.mock(TriageService.TriageService)({ getCliCommand: () => Effect.succeedNone }),
         Layer.mock(TextGenerators.TextGenerators)({}),
         Layer.mock(ProjectFaviconResolver.ProjectFaviconResolver)({}),
         Layer.mock(AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator)({}),
@@ -1436,6 +1476,14 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         layerTelemetry,
         layerEnrichment,
         Layer.succeed(TerminalManager.TerminalManager, terminalManager),
+        Layer.mock(OwnerActivity.OwnerActivity)({
+          report: () => Effect.void,
+          disconnect: () => Effect.void,
+        }),
+        Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
+          admit: (_kind, effect) => effect,
+          admitOrElse: (_kind, effect) => effect,
+        }),
         Layer.mock(Orchestrator.OrchestratorV2)({}),
         Layer.mock(PullRequestService.PullRequestService)({
           diff: () => Effect.succeed(prDiffFixture),
@@ -1492,6 +1540,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           getEnvironmentId: Effect.succeed(BENCH_ENV_ID),
         }),
         Layer.mock(ServerEnvironment.ServerEnvironment)({
+          getEnvironmentId: Effect.succeed(BENCH_ENV_ID),
           getDescriptor: Effect.succeed({
             environmentId: BENCH_ENV_ID,
             label: "Wire Benchmark Host",

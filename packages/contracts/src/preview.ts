@@ -1,5 +1,12 @@
 import { Schema } from "effect";
-import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import {
+  CommandId,
+  MessageId,
+  NonNegativeInt,
+  PositiveInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "./baseSchemas.ts";
 import { BROWSER_PROFILE_MAX_COUNT, BrowserProfile, BrowserProfileId } from "./browserProfile.ts";
 
 export const PREVIEW_URL_MAX_LENGTH = 2_048;
@@ -136,6 +143,12 @@ export const DEFAULT_PREVIEW_ZOOM_FACTOR: PreviewZoomFactor = 1.0;
 export const PreviewAppearancePreference = Schema.Literals(["system", "light", "dark"]);
 export type PreviewAppearancePreference = typeof PreviewAppearancePreference.Type;
 
+export type PreviewViewerAppearance = Exclude<PreviewAppearancePreference, "system">;
+
+export function readPreviewViewerAppearance(value: unknown): PreviewViewerAppearance | undefined {
+  return value === "light" || value === "dark" ? value : undefined;
+}
+
 export const DEFAULT_PREVIEW_APPEARANCE: PreviewAppearancePreference = "system";
 
 const PreviewFileDownload = Schema.Struct({ id: Schema.String, fileName: Schema.String });
@@ -194,7 +207,11 @@ export const PreviewSessionSnapshot = Schema.Struct({
   /** The server runs this tab in headless Chromium, so the desktop streams it like other clients. */
   headless: Schema.optional(Schema.Boolean),
   /** Server-selected page owner, fixed before the tab is published. Only server-runtime tabs set it. */
-  backingPage: Schema.optional(Schema.Literals(["desktop", "desktop-popup", "server"])),
+  backingPage: Schema.optional(
+    Schema.Literals(["desktop", "desktop-root", "desktop-popup", "server"]),
+  ),
+  /** Permanent hidden native page identity, fixed before this tab is published. */
+  desktopRootId: Schema.optional(Schema.String),
   /** Existing native popup identity; this tab streams its window instead of creating a guest. */
   desktopPopupId: Schema.optional(Schema.String),
   /** Desktop cookie jar selected for this tab; never fall back to another browser. */
@@ -221,6 +238,10 @@ export const PreviewOpenInput = Schema.Struct({
   runtime: Schema.optional(PreviewRuntime),
   colorScheme: Schema.optional(PreviewAppearancePreference),
   zoomFactor: Schema.optional(PreviewZoomFactor),
+  /** Explicit placement; environment browsers do not use a desktop's named profiles. */
+  browserHost: Schema.optional(Schema.Literal("environment")),
+  /** Desktop cookie jar selected for this tab; never fall back to another browser. */
+  desktopHostId: Schema.optional(Schema.String),
   /** Create a visible tab without selecting it when its opened event arrives. */
   background: Schema.optional(Schema.Boolean),
   /** Originating client's selection when the open began; echoed only in its creation event. */
@@ -237,6 +258,38 @@ export const PreviewReportStatusInput = Schema.Struct({
   canGoForward: Schema.Boolean,
 });
 export type PreviewReportStatusInput = typeof PreviewReportStatusInput.Type;
+
+/** Claim a recovery dispatch identity for one exact failed URL in a thread. */
+export const PreviewClaimRecoveryInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  url: Url,
+});
+export type PreviewClaimRecoveryInput = typeof PreviewClaimRecoveryInput.Type;
+
+export const PreviewRecoveryClaim = Schema.Struct({
+  commandId: CommandId,
+  messageId: MessageId,
+});
+export type PreviewRecoveryClaim = typeof PreviewRecoveryClaim.Type;
+
+export class PreviewRecoveryStorageError extends Schema.TaggedError<PreviewRecoveryStorageError>()(
+  "PreviewRecoveryStorageError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not persist the preview recovery request identity.";
+  }
+}
+
+export class PreviewSessionStorageError extends Schema.TaggedError<PreviewSessionStorageError>()(
+  "PreviewSessionStorageError",
+  { cause: Schema.Defect() },
+) {
+  override get message() {
+    return "Could not read or save retained browser tabs. Their saved record was left intact.";
+  }
+}
 
 export const PreviewResizeInput = Schema.Struct({
   threadId: ThreadId,
@@ -316,6 +369,8 @@ const PreviewNavigatedEvent = Schema.Struct({
   ...PreviewEventBaseSchema.fields,
   type: Schema.Literal("navigated"),
   snapshot: PreviewSessionSnapshot,
+  /** This event requests presentation; later snapshot updates carry metadata only. */
+  reveal: Schema.optional(Schema.Boolean),
 });
 
 const PreviewResizedEvent = Schema.Struct({
@@ -466,11 +521,44 @@ export class PreviewNativeCloseError extends Schema.TaggedError<PreviewNativeClo
   }
 }
 
+export class PreviewNativeCreateError extends Schema.TaggedError<PreviewNativeCreateError>()(
+  "PreviewNativeCreateError",
+  { tabId: Schema.String, cause: Schema.Defect() },
+) {
+  override get message() {
+    return "The selected desktop could not create an independent browser page. Keep that desktop connected and retry; another browser was not substituted.";
+  }
+}
+
+export class PreviewProfileHostError extends Schema.TaggedError<PreviewProfileHostError>()(
+  "PreviewProfileHostError",
+  { profileId: BrowserProfileId },
+) {
+  override get message() {
+    return "The selected browser profile belongs to a desktop. Open this preview on that desktop.";
+  }
+}
+
 export const PreviewError = Schema.Union([
   PreviewSessionLookupError,
   PreviewInvalidUrlError,
   PreviewControlRequiredError,
   PreviewRecoveryStorageError,
+  PreviewSessionStorageError,
   PreviewNativeCloseError,
+  PreviewNativeCreateError,
+  PreviewProfileHostError,
 ]);
 export type PreviewError = typeof PreviewError.Type;
+
+export const PreviewThreadLink = Schema.Struct({ href: TrimmedNonEmptyString });
+export type PreviewThreadLink = typeof PreviewThreadLink.Type;
+export const PreviewThreadLinkIntent = Schema.Struct({
+  ...PreviewThreadLink.fields,
+  intent: Schema.Struct({
+    id: TrimmedNonEmptyString,
+    inputAt: Schema.Finite,
+    state: Schema.Literals(["pending", "cancelled"]),
+  }),
+});
+export type PreviewThreadLinkIntent = typeof PreviewThreadLinkIntent.Type;

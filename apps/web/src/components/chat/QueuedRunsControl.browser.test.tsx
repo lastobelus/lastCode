@@ -1,11 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { RunId } from "@t3tools/contracts";
+import { CommandId, OrchestrationV2DispatchCommandError, RunId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -77,8 +79,10 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+import { ToastProvider } from "../ui/toast";
 import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 
 function setup() {
@@ -90,6 +94,7 @@ function setup() {
 const baseProps = {
   environmentId: "environment:test" as never,
   optimisticMessages: [],
+  canOperate: true,
   threadId: "thread:test" as never,
   editingRunId: null,
   editBlockedReason: null,
@@ -108,7 +113,6 @@ it("does not re-render while assistant text streams into the thread", async () =
   setup();
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     canReorder: true,
     queuedRuns: [
       {
@@ -164,23 +168,128 @@ it("does not re-render while assistant text streams into the thread", async () =
   expect(renders).toBeGreaterThan(settled);
 });
 
+it("tells the user why steering was rejected", async () => {
+  setup();
+  const reason = "Target run run:active is stopping and cannot be steered.";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        sendAction: "steer",
+        attachments: [],
+      },
+    ],
+  };
+  state.commandResult = AsyncResult.failure(
+    Cause.fail(
+      new OrchestrationV2DispatchCommandError({
+        commandId: CommandId.make("command:promote"),
+        commandType: "queued-message.promote-to-steer",
+        message: reason,
+        detail: reason,
+      }),
+    ),
+  );
+  await using _screen = await renderUi(
+    <ToastProvider timeout={0}>
+      <QueuedRunsControl {...baseProps} />
+    </ToastProvider>,
+  );
+
+  await page.getByRole("button", { name: "Send now" }).click();
+  await vi.waitFor(() => expect(page.getByText(reason).element()).toBeVisible());
+});
+
+it.each(["editing", "read-only"] as const)("keeps a %s queue row from sending", async (mode) => {
+  setup();
+  const runId = "run:queued" as ComponentProps<typeof QueuedRunsControl>["editingRunId"];
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    queuedRuns: [
+      {
+        run: {
+          id: runId,
+          userMessageId: "message:queued",
+          requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+        },
+        text: "Follow up",
+        attachments: [],
+        waitReason: "running_turn",
+        sendAction: "steer",
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({
+    ref,
+    canOperate: mode !== "read-only",
+    editingRunId: mode === "editing" ? runId : null,
+  });
+
+  await expect.element(page.getByText("Current turn running", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Send now" })).not.toBeInTheDocument();
+  expect(ref.current?.steerNext(false)).toBe(mode === "editing");
+  expect(state.commandCalls).toBe(0);
+});
+
+it("explains that Move command to front moves the queued command ahead", async () => {
+  setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    queuedRuns: [
+      {
+        run: { id: "run:command", userMessageId: "message:command" },
+        text: "/compact",
+        attachments: [],
+        sendAction: "move-command",
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl
+        {...baseProps}
+        steerShortcut={{
+          key: "Enter",
+          ctrlKey: true,
+          metaKey: false,
+          shiftKey: false,
+          altKey: false,
+          modKey: false,
+        }}
+      />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  await userEvent.hover(screen.getByRole("button", { name: "Move command to front" }).element());
+  await act(() => vi.advanceTimersByTime(600));
+  await expect
+    .element(page.getByText("Move this command to the front of the queue (Ctrl+Enter)"))
+    .toBeVisible();
+});
+
 it("keeps the send shortcut without sending while editing the first queued message", async () => {
   setup();
   const firstRunId = RunId.make("run:first");
   const secondRunId = RunId.make("run:second");
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: true,
     queuedRuns: [
       {
         run: { id: firstRunId, userMessageId: "message:first" },
         text: "First follow up",
+        sendAction: "steer",
         attachments: [],
         stopBlocksPromotion: false,
       },
       {
         run: { id: secondRunId, userMessageId: "message:second" },
         text: "Second follow up",
+        sendAction: "steer",
         attachments: [],
         stopBlocksPromotion: false,
       },

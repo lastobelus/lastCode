@@ -43,7 +43,7 @@ function shellQuote(value) {
 }
 
 export function renderLauncher(modulePath) {
-  return `#!/bin/sh\n# ${INSTALL_MANAGED_MARKER}\nexec env MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.12.1 -- node ${shellQuote(modulePath)} "$@"\n`;
+  return `#!/bin/sh\n# ${INSTALL_MANAGED_MARKER}\nexec env MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node ${shellQuote(modulePath)} "$@"\n`;
 }
 
 function readOptionValue(argv, index, flag) {
@@ -167,7 +167,8 @@ function checkpointLabel(path) {
   return /nightly\.\d{8}\.(\d+)/.exec(NodePath.basename(path))?.[1] ?? "—";
 }
 
-export function renderDmgChoices(dmgs, locale = undefined) {
+/** @param {Intl.LocalesArgument} [locale] */
+export function renderDmgChoices(dmgs, locale) {
   const dateFormatter = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",

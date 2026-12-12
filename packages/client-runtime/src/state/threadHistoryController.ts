@@ -20,6 +20,8 @@ export type ThreadHistoryRangeRequest = {
   readonly gapSeamItemId?: string;
   /** With a target: narrow loaded deferred-turn expansion to this run when known. */
   readonly runId?: RunId | null;
+  /** Load from the top stretch even when a lower gap exists. */
+  readonly fromTop?: true;
 };
 
 export type ThreadHistoryHandler = {

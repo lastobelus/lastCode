@@ -30,7 +30,7 @@ evidence of its relationship to the intended PR.
 Check any member from the coordinator's checkout:
 
 ```sh
-pnpm lastcode:pr-gates --pr PR_NUMBER
+pnpm --config.verify-deps-before-run=false lastcode:pr-gates --pr PR_NUMBER
 ```
 
 Each run takes one confirmed GitHub snapshot, rebuilds the same-repository parent chain live down
@@ -50,18 +50,19 @@ chain, so a parent push or retarget surfaces then. A `stacked-ready` result
 covers only the parent revision it captured. Unwatch a member once it merges or
 is no longer being driven.
 
-Before taking on fixes or restacking, establish that the thread's Action
-checkout can safely become the intended clean validation checkout. Preserve
+Before taking on fixes or restacking, establish that this thread's checkout
+can safely become the intended clean validation checkout, because
+`./scripts/lc-run ci --quick` validates the checkout it runs in. Preserve
 unrelated dirty work. If it cannot, report the specific checkout blocker or
-hand the fixing step to its already-authorized owner; a second shell worktree
-does not redirect Quick CI. Remote waiting alone does not require this change.
+hand the fixing step to its already-authorized owner. Remote waiting alone does
+not require this change.
 
 ## Drive one member at a time
 
 1. Start with the oldest unmerged authorized member. Handle current findings,
    release a draft only when its existing approval boundary permits, and request
    exact-head Codex review. Call `watch_pull_request` with the PR's explicit URL,
-   then run `pnpm lastcode:pr-gates` once (add `--pr PR_NUMBER` for a stack or a PR
+   then run `pnpm --config.verify-deps-before-run=false lastcode:pr-gates` once (add `--pr PR_NUMBER` for a stack or a PR
    outside a clean matching checkout), and on `pending` end the turn.
 2. On each wake, take a fresh snapshot and rerun the check for the member.
    Handle findings or drift before ending the turn again. Passing against a topic base is
@@ -87,10 +88,10 @@ does not redirect Quick CI. Remote waiting alone does not require this change.
    Propagate changed ancestor boundaries through the remaining descendants.
    Repeat until every authorized member is verified merged.
 
-If a pending Action continuation, such as Quick CI, blocks the next launch,
-retain the next member and end the turn so delivery can occur. A successful
-process does not imply its continuation was delivered. For an interrupted continuation requiring
-Resume, report that specific blocker. Do not use manual polling as a fallback.
+If the shell backgrounds Quick CI and the wrapper tells you to end your turn,
+record the next member and end the turn as
+[AGENTS.md](../../../AGENTS.md#dev-servers-and-test-data) describes. Continue
+the stack from that member when the result arrives.
 
 In babysit-only mode, visit each requested member sequentially, then refresh all
 members before reporting completion. Any changed head or base invalidates that

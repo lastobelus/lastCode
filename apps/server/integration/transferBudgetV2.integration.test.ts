@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Measures real local HTTP/WebSocket sockets.
+import * as DocumentText from "../src/provider/DocumentText.ts";
 import * as NodeHttp from "node:http";
 import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
@@ -232,6 +233,7 @@ const layerServices = layerManagement.pipe(
     }),
   ),
   Layer.provideMerge(ProjectStore.layer),
+  Layer.provideMerge(Layer.mock(DocumentText.DocumentText)({})),
   Layer.provideMerge(Layer.mock(ProjectService.ProjectService)({})),
   Layer.provideMerge(Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({})),
   Layer.provideMerge(Layer.mock(ThreadWait.ThreadWait)({})),

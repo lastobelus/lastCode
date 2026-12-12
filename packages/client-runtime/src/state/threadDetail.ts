@@ -10,8 +10,6 @@ import { sameData } from "./sameData.ts";
 import {
   deriveThreadQueueWorkflowState,
   getUserQueuedThreadRuns,
-  resolveActiveThreadRun,
-  runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
@@ -41,6 +39,7 @@ import {
   type PendingThreadRequests,
 } from "./threadRequests.ts";
 import { arrayElementsEqual, parseThreadKey, threadKey } from "./entities.ts";
+import { threadActionResumeContext, type ActionResumeContext } from "./actionResume.ts";
 import { getProjectionArrayReplacementIndex } from "./orchestrationV2Projection.ts";
 
 const EMPTY_VISIBLE_TURN_ITEMS: OrchestrationV2ThreadProjection["visibleTurnItems"] = Object.freeze(
@@ -111,6 +110,9 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
+        queued.sendAction === right.queuedRuns[index]!.sendAction &&
+        queued.steerScheduled === right.queuedRuns[index]!.steerScheduled &&
+        queued.waitReason === right.queuedRuns[index]!.waitReason &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
         queued.message === right.queuedRuns[index]!.message,
     )
@@ -420,44 +422,42 @@ export function createEnvironmentThreadDetailAtoms<E>(
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-assistant-message-text:${key}`));
   });
 
-  const queueWorkflowAtomFamily = Atom.family((key: string) => {
+  const actionResumeContextAtomFamily = Atom.family((key: string) => {
     let previous: Pick<
       OrchestrationV2ThreadProjection,
-      "thread" | "runs" | "messages" | "providerThreads" | "providerSessions" | "providerTurns"
+      "thread" | "runs" | "runtimeRequests"
     > | null = null;
-    let previousStopRequested = false;
-    let previousStructure: EnvironmentThreadStructure | null = null;
-    let stopRequested = false;
-    let value: ThreadQueueWorkflowState | null = null;
+    let value: ActionResumeContext | null = null;
     return Atom.make((get) => {
       const projection = Option.getOrNull(get(threadStateValueAtomFamily(key)).data);
-      // The structure holds through streamed text, so Stop is checked without a scan per chunk.
-      const structure = get(quietThreadAtomFamily(key));
-      if (structure !== previousStructure) {
-        previousStructure = structure;
-        stopRequested =
-          structure !== null &&
-          runStopRequested(structure.projection, resolveActiveThreadRun(structure.projection)?.id);
-      }
       if (projection === null) {
         previous = null;
         value = null;
       } else if (
         previous === null ||
-        stopRequested !== previousStopRequested ||
-        projection.thread !== previous.thread ||
+        projection.thread.id !== previous.thread.id ||
+        projection.thread.actionResume !== previous.thread.actionResume ||
         projection.runs !== previous.runs ||
-        projection.messages !== previous.messages ||
-        projection.providerThreads !== previous.providerThreads ||
-        projection.providerSessions !== previous.providerSessions ||
-        projection.providerTurns !== previous.providerTurns
+        projection.runtimeRequests !== previous.runtimeRequests
       ) {
-        const next = deriveThreadQueueWorkflowState(projection);
-        if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
-        const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
-          projection;
-        previous = { thread, runs, messages, providerThreads, providerSessions, providerTurns };
-        previousStopRequested = stopRequested;
+        const { thread, runs, runtimeRequests } = projection;
+        previous = { thread, runs, runtimeRequests };
+        value = threadActionResumeContext(previous);
+      }
+      return value;
+    }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-action-resume:${key}`));
+  });
+
+  const queueWorkflowAtomFamily = Atom.family((key: string) => {
+    let previous: EnvironmentThreadStructure | null = null;
+    let value: ThreadQueueWorkflowState | null = null;
+    return Atom.make((get) => {
+      const structure = get(quietThreadAtomFamily(key));
+      if (structure !== previous) {
+        previous = structure;
+        const next =
+          structure === null ? null : deriveThreadQueueWorkflowState(structure.projection);
+        if (next === null || value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       }
       return value;
     }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-queue:${key}`));
@@ -657,6 +657,8 @@ export function createEnvironmentThreadDetailAtoms<E>(
   );
 
   return {
+    actionResumeContextAtom: (ref: ScopedThreadRef) =>
+      actionResumeContextAtomFamily(threadKey(ref)),
     worktreePathAtom: (ref: ScopedThreadRef) => worktreePathAtomFamily(threadKey(ref)),
     workspaceMutationIdAtom: (ref: ScopedThreadRef) =>
       workspaceMutationIdAtomFamily(threadKey(ref)),

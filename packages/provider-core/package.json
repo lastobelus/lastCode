@@ -67,6 +67,10 @@
       "types": "./src/server/maintenanceResolver.ts",
       "import": "./src/server/maintenanceResolver.ts"
     },
+    "./server/lastcodeProjectActions": {
+      "types": "./src/server/lastcodeProjectActions.ts",
+      "import": "./src/server/lastcodeProjectActions.ts"
+    },
     "./server/managedProvider": {
       "types": "./src/server/managedProvider.ts",
       "import": "./src/server/managedProvider.ts"
@@ -190,6 +194,10 @@
     "./server/usageLimits": {
       "types": "./src/server/usageLimits.ts",
       "import": "./src/server/usageLimits.ts"
+    },
+    "./server/usageLimitObservations": {
+      "types": "./src/server/usageLimitObservations.ts",
+      "import": "./src/server/usageLimitObservations.ts"
     }
   },
   "scripts": {

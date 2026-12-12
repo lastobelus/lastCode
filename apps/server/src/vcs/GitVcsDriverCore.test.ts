@@ -168,20 +168,17 @@ it.effect("runs background Git in its own lane so user commands never queue behi
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provide(layerServerConfig),
     );
-    const run = (args: ReadonlyArray<string>) =>
-      driver.execute({ operation: "test.gitLane", cwd: "/repo", args: [...args] });
-    const background = yield* Effect.forEach(
-      Array.from({ length: 12 }),
-      () => run(["background"]),
-      {
-        concurrency: "unbounded",
-      },
-    ).pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, true), Effect.forkChild);
-    const foreground = yield* Effect.forEach(Array.from({ length: 4 }), () => run(["foreground"]), {
-      concurrency: "unbounded",
-    }).pipe(Effect.forkChild);
-
-    yield* TestClock.adjust("2 seconds");
+    const start = (lane: "background" | "foreground", count: number) =>
+      Effect.forEach(Array.from({ length: count }), () =>
+        driver
+          .execute({ operation: "test.gitLane", cwd: "/repo", args: [lane] })
+          .pipe(
+            Effect.provideService(GitVcsDriver.BackgroundGitWork, lane === "background"),
+            Effect.forkChild({ startImmediately: true }),
+          ),
+      );
+    const background = yield* start("background", 12);
+    const foreground = yield* start("foreground", 4);
     const started = yield* Queue.takeAll(starts);
     assert.deepStrictEqual([...started].toSorted(), [
       "background",
@@ -192,9 +189,13 @@ it.effect("runs background Git in its own lane so user commands never queue behi
       "foreground",
     ]);
     yield* Deferred.succeed(gate, undefined);
-    assert.equal((yield* Fiber.join(background)).length, 12);
-    assert.equal((yield* Fiber.join(foreground)).length, 4);
-  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    assert.equal((yield* Effect.forEach(background, Fiber.join)).length, 12);
+    assert.equal((yield* Effect.forEach(foreground, Fiber.join)).length, 4);
+  }).pipe(
+    // The fake spawner needs no host executable lookup before it records a start.
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  ),
 );
 
 describe("Git output collection", () => {
@@ -8026,7 +8027,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             pathService.join(worktreePath, "node_modules"),
           ).toSorted();
 
-          // Storage cleanup's default: ignored files do not count as local changes.
+          // Direct VCS removal reaches the filesystem check because these files are ignored.
           const result = yield* Effect.result(driver.removeWorktree({ cwd, path: worktreePath }));
           NodeFS.chmodSync(blocked, 0o755);
 
@@ -8196,7 +8197,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           });
 
           const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const megabyteChunk = new TextEncoder().encode("?? a\n".repeat(210_000));
+          const oversizedStatus = new TextEncoder().encode("?? local-file\n".repeat(5_000));
+          assert.isAbove(oversizedStatus.byteLength, 64 * 1024);
           const spawner = ChildProcessSpawner.make((command) =>
             ChildProcess.isStandardCommand(command) &&
             command.args.includes("status") &&
@@ -8204,7 +8206,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               ? Effect.succeed(
                   ChildProcessSpawner.makeHandle({
                     ...makeSuccessfulHandle(""),
-                    stdout: Stream.fromIterable(Array.from({ length: 66 }, () => megabyteChunk)),
+                    stdout: Stream.make(oversizedStatus),
                   }),
                 )
               : delegate.spawn(command),

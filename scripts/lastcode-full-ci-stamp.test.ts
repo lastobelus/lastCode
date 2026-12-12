@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Native host filesystem fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Native host filesystem fixtures.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

@@ -5,6 +5,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   GitManagerError,
   ProjectId,
+  EnvironmentId,
   EventId,
   ProviderInstanceId,
   MessageId,
@@ -21,6 +22,7 @@ import {
   type PullRequestSummary,
   type ServerSettings as ContractServerSettings,
   type ServerSettingsPatch,
+  type TerminalSummary,
 } from "@t3tools/contracts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -49,6 +51,7 @@ import * as ServerActivation from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
+import * as PreviewHosting from "../preview/Hosting.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -482,6 +485,9 @@ interface HarnessOptions {
   readonly hasActiveSubprocess?: (input: { readonly threadId: string }) => Effect.Effect<boolean>;
   readonly currentThreads?: ReadonlyArray<OrchestrationV2AppThread>;
   readonly projections?: ProjectionStore.ProjectionStoreV2Shape;
+  readonly terminalSummaries?: ReadonlyArray<TerminalSummary>;
+  readonly ownedPreviewTerminalIds?: ReadonlyArray<string>;
+  readonly previewListFailure?: boolean;
 }
 
 const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options: HarnessOptions) {
@@ -510,7 +516,28 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   const invalidatedCwds = yield* Ref.make<ReadonlyArray<string>>([]);
   const domainEvents = yield* PubSub.unbounded<OrchestrationV2DomainEvent>();
   const observedEvents = yield* Queue.unbounded<EventId>();
-  const closedIdle = yield* Queue.unbounded<{ readonly threadId: string }>();
+  const closedIdle = yield* Queue.unbounded<{
+    readonly threadId: string;
+    readonly terminalId?: string;
+    readonly excludedTerminalIds?: ReadonlyArray<string>;
+  }>();
+  const previewListCalls = yield* Ref.make<ReadonlyArray<string | undefined>>([]);
+  const terminalSummaries =
+    options.terminalSummaries ??
+    (options.currentThreads ?? []).map((thread, index) => ({
+      threadId: thread.id,
+      terminalId: `idle-${index}`,
+      cwd: "/workspace",
+      worktreePath: null,
+      status: "running" as const,
+      pid: 100 + index,
+      exitCode: null,
+      exitSignal: null,
+      hasRunningSubprocess: false,
+      label: "shell",
+      updatedAt: NOW,
+    }));
+  const ownedPreviewTerminalIds = new Set(options.ownedPreviewTerminalIds ?? []);
   const scriptRuns =
     yield* Queue.unbounded<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput>();
 
@@ -632,6 +659,41 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
       closeOnSettle: (input) =>
         Queue.offer(closedIdle, input).pipe(Effect.andThen(options.onCloseIdle?.() ?? Effect.void)),
       hasActiveSubprocess: (input) => options.hasActiveSubprocess?.(input) ?? Effect.succeed(false),
+      metadata: Effect.succeed(terminalSummaries),
+    }),
+    Layer.mock(PreviewHosting.PreviewHosting)({
+      launch: () => Effect.die("Unexpected preview launch"),
+      recover: () => Effect.die("Unexpected preview recovery"),
+      list: (threadId) =>
+        Ref.update(previewListCalls, (calls) => [...calls, threadId]).pipe(
+          Effect.andThen(
+            options.previewListFailure
+              ? Effect.fail(
+                  new PreviewHosting.PreviewHostingError({
+                    operation: "read",
+                    statePath: "/fixture/preview-hosting.json",
+                  }),
+                )
+              : Effect.succeed(
+                  [...ownedPreviewTerminalIds].map((terminalId, index) => ({
+                    id: `preview-lease-${index}`,
+                    threadId: threadId ?? "thread-preview",
+                    terminalId,
+                    command: "pnpm dev --port 5173",
+                    cwd: "/workspace",
+                    worktreePath: null,
+                    url: `http://localhost:5173/preview-${index}`,
+                    handedOffAt: NOW,
+                    expiresAt: NOW,
+                    status: "active" as const,
+                  })),
+                ),
+          ),
+        ),
+      ownsTerminal: (_threadId, terminalId) =>
+        Effect.succeed(ownedPreviewTerminalIds.has(terminalId)),
+      removeThread: () => Effect.void,
+      protectedWorkspacePaths: () => Effect.succeed([]),
     }),
     Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
       runForThread: (input) =>
@@ -705,6 +767,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     closedIdle,
     scriptRuns,
     observedEvents,
+    previewListCalls,
     publishEvent: (event: OrchestrationV2DomainEvent) => PubSub.publish(domainEvents, event),
     updateSettings,
     publishRefresh: PubSub.publish(pullRequestRefreshes, 1),
@@ -1028,7 +1091,10 @@ describe("ThreadSettlementServiceV2 worker", () => {
           yield* fixture.publishEvent(finished);
           // Cleanup of the following event marks delivery of the run event before draining.
           yield* fixture.publishEvent(settledEvent(marker));
-          expect(yield* Queue.take(fixture.closedIdle)).toEqual({ threadId: marker.id });
+          expect(yield* Queue.take(fixture.closedIdle)).toEqual({
+            threadId: marker.id,
+            excludedTerminalIds: [],
+          });
           yield* service.drain;
           expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
             empty.id,
@@ -1119,8 +1185,14 @@ describe("ThreadSettlementServiceV2 worker", () => {
             relationshipToParent: "subagent" as const,
           },
         };
+        const promoted = {
+          ...child,
+          id: ThreadId.make("manual-promoted"),
+          branch: null,
+          lineage: { ...child.lineage, independent: true },
+        };
         const marker = appThread("marker", "settled");
-        for (const thread of [parent, child, marker]) {
+        for (const thread of [parent, child, promoted, marker]) {
           yield* store.apply({
             type: "thread.created",
             id: EventId.make(`created:${thread.id}`),
@@ -1151,6 +1223,11 @@ describe("ThreadSettlementServiceV2 worker", () => {
           const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           expect(yield* Ref.get(fixture.commands)).toEqual([]);
+          expect(yield* store.getSettlementCandidates(child.id)).toEqual([]);
+          const candidateIds = (yield* store.getSettlementCandidates(promoted.id)).map(
+            (thread) => thread.id,
+          );
+          expect(candidateIds).toEqual([promoted.id]);
           expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
           // Avoid a settings-change sweep: the parent event must trigger the child dispatch.
           yield* Ref.set(fixture.settings, {
@@ -1166,8 +1243,14 @@ describe("ThreadSettlementServiceV2 worker", () => {
           yield* store.apply(event);
           yield* fixture.publishEvent(event);
           yield* fixture.publishEvent(settledEvent(marker));
-          expect(yield* Queue.take(fixture.closedIdle)).toEqual({ threadId: parent.id });
-          expect(yield* Queue.take(fixture.closedIdle)).toEqual({ threadId: marker.id });
+          expect(yield* Queue.take(fixture.closedIdle)).toEqual({
+            threadId: parent.id,
+            excludedTerminalIds: [],
+          });
+          expect(yield* Queue.take(fixture.closedIdle)).toEqual({
+            threadId: marker.id,
+            excludedTerminalIds: [],
+          });
           yield* service.drain;
           expect(yield* Ref.get(fixture.commands)).toEqual([
             expect.objectContaining({
@@ -1180,6 +1263,295 @@ describe("ThreadSettlementServiceV2 worker", () => {
           expect(yield* Ref.get(fixture.summaryCalls)).toEqual([]);
         }).pipe(Effect.provide(fixture.layer));
       }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect(
+    "settles a finished task delegated from a linked environment, which has no parent here",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const delegated: OrchestrationV2AppThread = {
+          ...appThread("delegated-here", null),
+          branch: "feature",
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("environment-elsewhere"),
+            threadId: ThreadId.make("parent-elsewhere"),
+            title: "Parent",
+          },
+        };
+        const promoted = {
+          ...delegated,
+          id: ThreadId.make("promoted-remote"),
+          lineage: { ...delegated.lineage, independent: true as const },
+        };
+        const ordinary = { ...appThread("ordinary", null), branch: "feature" };
+        for (const thread of [delegated, promoted, ordinary]) {
+          yield* store.apply({
+            type: "thread.created",
+            id: EventId.make(`created:${thread.id}`),
+            threadId: thread.id,
+            occurredAt: thread.createdAt,
+            payload: thread,
+          });
+        }
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          projections: store,
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: false,
+          },
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* service.drain;
+          expect(yield* Ref.get(fixture.commands)).toEqual([
+            expect.objectContaining({
+              type: "thread.auto-settle",
+              threadId: delegated.id,
+              snapshotAt: delegated.updatedAt,
+            }),
+          ]);
+          expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
+        }).pipe(Effect.provide(fixture.layer));
+      }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect(
+    "coalesces bulk cleanup wakes and still drains children discovered during a sweep",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sweepStarted = yield* Deferred.make<void>();
+        const releaseSweep = yield* Deferred.make<void>();
+        const childSettled = yield* Deferred.make<void>();
+        const parent = appThread("bulk-parent", null);
+        const child = {
+          ...appThread("bulk-child", null),
+          lineage: {
+            parentThreadId: parent.id,
+            rootThreadId: parent.id,
+            relationshipToParent: "subagent" as const,
+          },
+        };
+        const marker = appThread("bulk-marker", "settled");
+        const parents = [
+          parent,
+          ...Array.from({ length: 233 }, (_, i) => appThread(`bulk-parent-${i}`, null)),
+        ];
+        for (const thread of [...parents, child, marker]) {
+          yield* store.apply({
+            type: "thread.created",
+            id: EventId.make(`created:${thread.id}`),
+            threadId: thread.id,
+            occurredAt: thread.createdAt,
+            payload: thread,
+          });
+        }
+        let blockNextSweep = false;
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          settings: {
+            ...DEFAULT_SERVER_SETTINGS,
+            sidebarAutoSettleAfterDays: null,
+            sidebarAutoSettleOnMerge: false,
+          },
+          projections: {
+            ...store,
+            getSettlementCandidates: (threadId) =>
+              Effect.gen(function* () {
+                const candidates = yield* store.getSettlementCandidates(threadId);
+                if (blockNextSweep) {
+                  blockNextSweep = false;
+                  yield* Deferred.succeed(sweepStarted, undefined);
+                  yield* Deferred.await(releaseSweep);
+                }
+                return candidates;
+              }),
+          },
+          onDispatch: (command): Effect.Effect<void> =>
+            Effect.gen(function* () {
+              const thread = yield* store.getThread(command.threadId);
+              const event = settledEvent({
+                ...thread,
+                settledOverride: "settled",
+                settledAt: DateTime.makeUnsafe(NOW),
+              });
+              yield* store.apply(event);
+              yield* fixture.publishEvent(event);
+              yield* Deferred.succeed(childSettled, undefined);
+            }).pipe(Effect.orDie),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* Ref.set(fixture.candidateReads, []);
+          blockNextSweep = true;
+          yield* fixture.publishEvent(settledEvent(marker));
+          yield* Deferred.await(sweepStarted);
+
+          for (const [i, thread] of parents.entries()) {
+            const type = (["thread.settled", "thread.archived", "thread.deleted"] as const)[i % 3]!;
+            const event: OrchestrationV2DomainEvent = {
+              type,
+              id: EventId.make(`bulk:${thread.id}`),
+              threadId: thread.id,
+              occurredAt: DateTime.makeUnsafe(NOW),
+              payload: {
+                ...thread,
+                ...(type === "thread.settled"
+                  ? { settledOverride: "settled" as const, settledAt: DateTime.makeUnsafe(NOW) }
+                  : type === "thread.archived"
+                    ? { archivedAt: DateTime.makeUnsafe(NOW) }
+                    : { deletedAt: DateTime.makeUnsafe(NOW) }),
+              },
+            };
+            yield* store.apply(event);
+            yield* fixture.publishEvent(event);
+          }
+          const markDelivery = (id: string) =>
+            fixture
+              .publishEvent({
+                type: "thread.created",
+                id: EventId.make(id),
+                threadId: marker.id,
+                occurredAt: marker.createdAt,
+                payload: marker,
+              })
+              .pipe(
+                // The next event is observed only after the previous handler has finished enqueueing.
+                Effect.andThen(
+                  Queue.take(fixture.observedEvents).pipe(
+                    Effect.repeat({ until: (seen) => seen === id }),
+                  ),
+                ),
+              );
+          yield* markDelivery("bulk-delivered");
+          yield* Deferred.succeed(releaseSweep, undefined);
+          yield* Deferred.await(childSettled);
+          yield* markDelivery("child-delivered");
+          yield* service.drain;
+
+          expect(yield* Ref.get(fixture.candidateReads)).toEqual([undefined, undefined, undefined]);
+          expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
+            child.id,
+          ]);
+          expect((yield* store.getThread(child.id)).settledOverride).toBe("settled");
+          expect(yield* Ref.get(fixture.branchCalls)).toEqual([]);
+          expect(yield* Ref.get(fixture.summaryCalls)).toEqual([]);
+        }).pipe(Effect.provide(fixture.layer));
+      }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect("looks up a branch in its worktree only while the worktree has .git", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([
+          makeThread("linked-worktree", {
+            branch: "linked",
+            worktreePath: "/worktrees/linked",
+            latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+          }),
+          // A folder that outlived its .git makes git fail with not_a_repository.
+          makeThread("emptied-worktree", {
+            branch: "emptied",
+            worktreePath: "/worktrees/emptied",
+            latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+          }),
+        ]),
+        existingWorktreePaths: [
+          "/worktrees/linked",
+          "/worktrees/linked/.git",
+          "/worktrees/emptied",
+        ],
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+        const cwdByBranch = Object.fromEntries(
+          (yield* Ref.get(fixture.branchCalls)).map((call) => [call.branch, call.cwd]),
+        );
+        expect(cwdByBranch).toEqual({
+          linked: "/worktrees/linked",
+          emptied: "/workspace/project",
+        });
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("does not settle a thread whose worktree cannot be checked", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(NOW));
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot(
+          [
+            makeThread("unreadable-worktree", {
+              branch: "unreadable",
+              worktreePath: "/worktrees/unreadable",
+              latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+            }),
+            // A merged linked pull request still needs the branch recheck before settling.
+            makeThread("unreadable-linked-worktree", {
+              branch: "feature",
+              worktreePath: "/worktrees/unreadable-linked",
+              latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+              linkedPullRequest: {
+                projectId: PROJECT_ID,
+                repository: "owner/repository",
+                number: 41,
+                url: "https://example.test/owner/repository/pull/41",
+              },
+            }),
+            makeThread("readable-worktree", {
+              branch: "readable",
+              worktreePath: "/worktrees/readable",
+              latestUserMessageAt: DateTime.makeUnsafe("2026-08-27T00:00:00.000Z"),
+            }),
+          ],
+          [
+            {
+              ...makeProject(),
+              repositoryIdentity: {
+                canonicalKey: "example.test/owner/repository",
+                locator: {
+                  source: "git-remote",
+                  remoteName: "origin",
+                  remoteUrl: "https://example.test/owner/repository.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "owner",
+                name: "repository",
+              },
+            },
+          ],
+        ),
+        existingWorktreePaths: ["/worktrees/readable", "/worktrees/readable/.git"],
+        unreadablePaths: ["/worktrees/unreadable/.git", "/worktrees/unreadable-linked/.git"],
+        pullRequestSummary: (input) =>
+          Effect.succeed({
+            ...makePullRequestSummary({ ...input, state: "merged" }),
+            mergedAt: NOW,
+          }),
+        branchPullRequest: (input) =>
+          input.cwd.startsWith("/worktrees/unreadable")
+            ? Effect.die(new Error("git: permission denied"))
+            : Effect.succeed(makeBranchPullRequest("merged")),
+      });
+
+      yield* Effect.gen(function* () {
+        const reactor = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(reactor, fixture.activation, fixture.snapshotReads);
+        expect((yield* Ref.get(fixture.commands)).map((command) => command.threadId)).toEqual([
+          ThreadId.make("readable-worktree"),
+        ]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
   );
 
   it.effect("reevaluates immediately after a pull request merge", () =>
@@ -1637,7 +2009,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
           yield* startHarness(service, fixture.activation, fixture.snapshotReads);
           yield* fixture.publishEvent(settledEvent(settled));
           yield* fixture.publishEvent(settledEvent(marker));
-          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: marker.id });
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+            threadId: marker.id,
+            excludedTerminalIds: [],
+          });
           assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, marker.id);
         }).pipe(Effect.provide(fixture.layer));
       }),
@@ -1722,8 +2097,14 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         // only if the shared-worktree child was skipped. Both still close.
         yield* fixture.publishEvent(settledEvent(shared));
         yield* fixture.publishEvent(settledEvent(own));
-        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: shared.id });
-        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: own.id });
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+          threadId: shared.id,
+          excludedTerminalIds: [],
+        });
+        assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+          threadId: own.id,
+          excludedTerminalIds: [],
+        });
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, own.id);
       }).pipe(Effect.provide(fixture.layer));
     }),
@@ -1764,7 +2145,10 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, first.id);
         // Events run in order, so the second thread's settlement was handled before the marker's.
         for (const thread of [first, second, marker]) {
-          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), { threadId: thread.id });
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+            threadId: thread.id,
+            excludedTerminalIds: [],
+          });
         }
         // A long first script keeps the slot, and storage cleanup still sees the queued thread.
         yield* TestClock.adjust("4 minutes");
@@ -1957,4 +2341,122 @@ describe("isSnoozed", () => {
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();
   });
+  it.effect("keeps a managed preview terminal when a thread settles", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = appThread("settled-preview-thread", "settled");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads: [thread],
+          terminalSummaries: [
+            {
+              threadId: thread.id,
+              terminalId: "preview-terminal",
+              cwd: "/workspace",
+              worktreePath: null,
+              status: "running",
+              pid: 101,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "preview",
+              updatedAt: NOW,
+            },
+            {
+              threadId: thread.id,
+              terminalId: "idle-shell",
+              cwd: "/workspace",
+              worktreePath: null,
+              status: "running",
+              pid: 102,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "shell",
+              updatedAt: NOW,
+            },
+            {
+              threadId: thread.id,
+              terminalId: "idle-shell-2",
+              cwd: "/workspace",
+              worktreePath: null,
+              status: "running",
+              pid: 103,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "shell",
+              updatedAt: NOW,
+            },
+          ],
+          ownedPreviewTerminalIds: ["preview-terminal"],
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* fixture.publishEvent(settledEvent(thread));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+            threadId: thread.id,
+            excludedTerminalIds: ["preview-terminal"],
+          });
+          assert.equal(yield* Queue.size(fixture.closedIdle), 0);
+          assert.deepStrictEqual(yield* Ref.get(fixture.previewListCalls), [thread.id]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
+
+  it.effect("still closes ordinary idle terminals when preview leases cannot be read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = appThread("settled-preview-read-failure", "settled");
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([]),
+          currentThreads: [thread],
+          terminalSummaries: [
+            {
+              threadId: thread.id,
+              terminalId: "preview-retained",
+              cwd: "/workspace",
+              worktreePath: null,
+              status: "running",
+              pid: 101,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "preview",
+              updatedAt: NOW,
+            },
+            {
+              threadId: thread.id,
+              terminalId: "idle-shell",
+              cwd: "/workspace",
+              worktreePath: null,
+              status: "running",
+              pid: 102,
+              exitCode: null,
+              exitSignal: null,
+              hasRunningSubprocess: false,
+              label: "shell",
+              updatedAt: NOW,
+            },
+          ],
+          previewListFailure: true,
+        });
+
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+          yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+          yield* fixture.publishEvent(settledEvent(thread));
+          assert.deepStrictEqual(yield* Queue.take(fixture.closedIdle), {
+            threadId: thread.id,
+            excludedTerminalIds: ["preview-retained"],
+          });
+          assert.equal(yield* Queue.size(fixture.closedIdle), 0);
+          assert.deepStrictEqual(yield* Ref.get(fixture.previewListCalls), [thread.id]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
 });

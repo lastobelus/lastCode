@@ -1,4 +1,7 @@
-import { describe, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
+
+import { type OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";
 
@@ -87,4 +90,52 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect("keeps a session-scoped background wait when the turn that marked it completes", () => {
+    const thread = Thread.ref("session-scoped-background-wait");
+    const task = { taskId: "dev-server", kind: "command" } as const;
+    const roster = Provider.backgroundTasks(thread, [task]);
+    let awaited: OrchestrationV2PendingBackgroundTask | undefined;
+
+    return story(
+      Story.runningTurn(thread, "Start the server"),
+      Story.emit(roster),
+      Story.projection(thread, (projection) => {
+        awaited = { ...task, awaited: true, runId: projection.runs[0]!.id };
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Wait for the server")),
+      Story.turnStarts(thread, "Wait for the server"),
+      Story.emit({
+        ...roster,
+        label: "awaited session-scoped task roster",
+        build: (turn, context) =>
+          Provider.backgroundTasks(thread, [awaited!])
+            .build(turn, context)
+            .pipe(
+              Effect.map((report) => ({
+                ...report,
+                events: report.events.map((event) =>
+                  event.type === "provider_thread.updated"
+                    ? { ...event, sessionScoped: true, backgroundRosterOnly: true }
+                    : event,
+                ),
+                ingested: (event) =>
+                  event.type === "provider-thread.updated" &&
+                  event.payload.pendingBackgroundTasks?.some(
+                    (pending) => pending.taskId === task.taskId && pending.awaited === true,
+                  ) === true,
+              })),
+            ),
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+      Story.shell(thread, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.filter((pending) => pending.awaited === true),
+          [awaited],
+        );
+      }),
+    );
+  });
 });

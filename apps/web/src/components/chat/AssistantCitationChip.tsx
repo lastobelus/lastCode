@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AssistantCitation, ResponseContextRecord } from "@t3tools/contracts";
+import { OpenDocketReplyCard } from "~/lastcode/openDocket/OpenDocketReply";
 import {
   assistantCitationLabel,
   serializeAssistantCitation,
@@ -170,6 +171,9 @@ export function ResponseReplyCard({
   trailing: boolean;
 }) {
   const gt = useGT();
+  if ("ask" in record) {
+    return <OpenDocketReplyCard record={record} copyMarkdown={copyMarkdown} />;
+  }
   return (
     <ResponseCard
       citation={record.citation}

@@ -1,5 +1,5 @@
 import "vite-plus/test/config";
-import { defaultInclude, defineConfig } from "vite-plus";
+import { defineConfig } from "vite-plus";
 import * as NodeURL from "node:url";
 import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
@@ -333,7 +333,7 @@ export default defineConfig({
                     extends: true,
                     test: {
                       name: "scripts",
-                      include: defaultInclude.map((pattern) => `scripts/${pattern}`),
+                      dir: NodeURL.fileURLToPath(new URL("./scripts", import.meta.url)),
                       // Match the subprocess fixture deadlines in scripts/package.json.
                       testTimeout: 180_000,
                       hookTimeout: 180_000,
@@ -942,7 +942,7 @@ export default defineConfig({
           "apps/mobile/src/features/threads/ThreadFeed.tsx",
           "apps/mobile/src/features/threads/ThreadQueueControl.tsx",
           "apps/mobile/src/features/review/ReviewCommentCard.tsx",
-          "apps/mobile/src/features/threads/thread-list-v2-items.tsx",
+          "apps/mobile/src/features/threads/use-thread-row-appearance.ts",
           "apps/mobile/src/components/ui/SecretTextInput.android.tsx",
           "apps/mobile/src/lib/useMobileNavigationTheme.ts",
           "apps/mobile/src/native/T3ComposerEditor.ios.tsx",

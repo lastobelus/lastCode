@@ -393,18 +393,21 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
       }
       // The turn ends before the worker delivers the steer, so the steer
       // becomes a follow-up turn.
-      const afterSequence = yield* (yield* EventSink.EventSinkV2).latestSequence();
-      const settled = yield* orchestrator.streamDomainEventsFrom(afterSequence).pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === first.runId &&
-            event.payload.status === "completed",
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
+      const eventSink = yield* EventSink.EventSinkV2;
+      const afterSequence = yield* eventSink.latestSequence();
+      const settled = yield* eventSink
+        .stream({ afterSequence, threadId, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === first.runId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
       const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
       yield* Queue.offer(events, {
         type: "provider_turn.updated",
@@ -450,6 +453,74 @@ it.effect("starts a steer that missed the turn on the saved next-turn selection"
             .filter((item) => item.runId === first.runId)
             .map((item) => item.ordinal),
         ),
+      );
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+// regression: #41455 one sender's queued message holds back another sender's automatic steer
+it.effect("an agent's automatic send steers past another sender's queued message", () =>
+  Effect.gen(function* () {
+    const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+      "agent-steer-past-other-sender",
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const threadId = yield* startFirstTurn;
+      const firstSenderId = ThreadId.make("thread:sender-a");
+      const urgentSenderId = ThreadId.make("thread:sender-c");
+      for (const senderThreadId of [firstSenderId, urgentSenderId]) {
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`create:${senderThreadId}`),
+          threadId: senderThreadId,
+          projectId: ProjectId.make("project:agent-steer-past-other-sender"),
+          title: "Sender",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+      }
+      const active = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+        (run) => run.status === "running",
+      )!;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-first"),
+        threadId,
+        messageId: MessageId.make("message:queued-first"),
+        text: "queued first",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: firstSenderId,
+      });
+      yield* worker.drain();
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-urgent"),
+        threadId,
+        messageId: MessageId.make("message:urgent"),
+        text: "urgent",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: active.id },
+        deliveryIntent: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: urgentSenderId,
+      });
+      yield* worker.drain();
+
+      assert.lengthOf(started, 1);
+      assert.deepEqual(
+        steered.map((text) => text.split("\n").at(-1)),
+        ["urgent"],
       );
     }).pipe(Effect.provide(layer));
   }),

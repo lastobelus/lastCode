@@ -2,8 +2,9 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 
-import { type LinkedThreadSurface, linkedThreadRouteParams } from "../linkedThreadSurface";
-import { type ThreadSurface, useRightPanelStore } from "../rightPanelStore";
+import type { ThreadRouteSurface } from "../lastcode/connectedThreadSurface";
+import { linkedThreadRouteParams } from "../linkedThreadSurface";
+import { useRightPanelStore } from "../rightPanelStore";
 import { buildThreadRouteParams } from "../threadRoutes";
 
 /**
@@ -12,7 +13,7 @@ import { buildThreadRouteParams } from "../threadRoutes";
  */
 export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
   const navigate = useNavigate();
-  return (surface: ThreadSurface | LinkedThreadSurface) => {
+  return (surface: ThreadRouteSurface) => {
     if (panelRef === null) return;
     useRightPanelStore.getState().closeSurface(panelRef, surface.id);
     if (surface.kind === "linked-thread") {
@@ -24,7 +25,11 @@ export function useOpenSurfaceInMainView(panelRef: ScopedThreadRef | null) {
     }
     void navigate({
       to: "/$environmentId/$threadId",
-      params: buildThreadRouteParams(scopeThreadRef(panelRef.environmentId, surface.threadId)),
+      params: buildThreadRouteParams(
+        surface.kind === "connected-thread"
+          ? surface.target
+          : scopeThreadRef(panelRef.environmentId, surface.threadId),
+      ),
     });
   };
 }

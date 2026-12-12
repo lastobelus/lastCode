@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Completed-tree recovery uses host Git and pnpm.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Completed-tree recovery uses host Git and pnpm.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

@@ -395,6 +395,7 @@ export function SettingsThreadRowsRouteScreen() {
                   triageOnly={false}
                   canShareWithGuest={false}
                   canMoveThreads={false}
+                  persistenceSupported={false}
                   onSwipeableWillOpen={noop}
                   onSwipeableClose={noop}
                 />

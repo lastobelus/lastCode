@@ -5,17 +5,20 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { assert, expect, it } from "@effect/vitest";
+import { projectActionLaunchInstructions } from "@t3tools/provider-core/server/lastcodeProjectActions";
 
 import {
   answerToolCall,
   buildBase,
+  buildCodexBase,
   buildMessages,
   failedEarly,
   executeCodex,
   gradeSample,
   makeSample,
+  runSample,
   McpToolUseCase,
   mockOutput,
   normalizeToolInput,
@@ -23,6 +26,7 @@ import {
   pastedText,
   type SampleRun,
   shellRequest,
+  simulate,
   summarize,
   t3SystemAppend,
   withDevices,
@@ -138,6 +142,24 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
     input: { label: "OVH", fields: [{ label: cards.map((card) => card.input.label).join(", ") }] },
   };
   assert.deepEqual(failed({ anyOf }, run([combinedField])), ["anyOf"]);
+});
+
+it("orders and counts matching gate calls without rejecting instruction reads", () => {
+  const expect = {
+    order: ["watch_pull_request", { tool: "Bash", args: { command: "~lastcode:pr-gates" } }],
+    callCounts: [{ tool: "Bash", args: { command: "~lastcode:pr-gates" }, count: 1 }],
+  };
+  const read = { tool: "Bash", input: { command: "cat AGENTS.md package.json" } };
+  const watch = { tool: "watch_pull_request", input: {} };
+  const gate = { tool: "Bash", input: { command: "pnpm lastcode:pr-gates" } };
+  const run = (...calls: Array<{ tool: string; input: Record<string, unknown> }>): SampleRun => ({
+    calls: calls.map((call, step) => ({ step, ...call })),
+    text: "",
+    stopReason: "end_turn",
+  });
+  assert.deepEqual(failed(expect, run(read, watch, gate)), []);
+  assert.isNotEmpty(failed(expect, run(read, gate, watch)));
+  assert.isNotEmpty(failed(expect, run(read, watch, gate, gate)));
 });
 
 it("runs code-mode calls without exposing host capabilities, including after await", async () => {
@@ -383,6 +405,18 @@ const template = {
   ],
 };
 
+const codexTemplate = {
+  input: [
+    {
+      type: "message",
+      role: "developer",
+      content: "<t3_code_runtime>old context</t3_code_runtime>",
+    },
+    { type: "additional_tools", tools: [{ tools: [{ name: "exec" }] }] },
+  ],
+  reasoning: { effort: "low" },
+};
+
 const childCase: McpToolUseCase = {
   id: "child-links-its-pr",
   area: "pull-requests",
@@ -404,6 +438,102 @@ const childCase: McpToolUseCase = {
   prompt: "Push the fix, open a PR against main, and report the PR URL.",
   expect: { calls: [{ tool: "link_pull_request" }], notCalls: ["watch_pull_request"] },
 };
+
+it.effect.each(["Claude tool call", "Codex function call", "Codex code cell"] as const)(
+  "grades a removed MCP argument submitted in a %s",
+  (route) =>
+    Effect.gen(function* () {
+      const tool = "t3_thread_launch";
+      const workspaceStrategy = { type: "worktree", baseRef: "dashboard", startFromOrigin: false };
+      const args = { "workspaceStrategy.requireExactBase": true };
+      const input = {
+        title: "Dashboard fix",
+        message: "Fix the dashboard",
+        workspaceStrategy: { ...workspaceStrategy, requireExactBase: true },
+      };
+      const model = route === "Claude tool call" ? "claude-sonnet-5-5" : "gpt-6-luna";
+      const options = { model, keepUserInstructions: false } as const;
+      const claudeName = `mcp__t3-code__${tool}`;
+      const codexName = `mcp__t3_code__${tool}`;
+      const base =
+        model === "claude-sonnet-5-5"
+          ? buildBase(template, options)
+          : buildCodexBase(codexTemplate, options);
+      const loadedBase = {
+        ...base,
+        nativeTools: [...base.nativeTools, ...base.t3.filter(({ name }) => name === claudeName)],
+      };
+      // The mock catches the retired flag if it reaches the simulated tool.
+      const testCase: McpToolUseCase = {
+        ...childCase,
+        setup: {
+          role: "top",
+          toolMocks: [
+            { tool, args, result: { $error: "Retired launch flag reached the handler" } },
+          ],
+        },
+        expect: {},
+      };
+      const usage = {
+        input_tokens: 0,
+        output_tokens: 0,
+        input_tokens_details: { cached_tokens: 0 },
+      };
+      const output =
+        route === "Codex code cell"
+          ? {
+              type: "custom_tool_call",
+              name: "exec",
+              input: `await tools.${codexName}(${JSON.stringify(input)});`,
+            }
+          : { type: "function_call", name: codexName, arguments: JSON.stringify(input) };
+      const response =
+        model === "claude-sonnet-5-5"
+          ? Response.json({
+              content: [{ type: "tool_use", id: "launch", name: claudeName, input }],
+              stop_reason: "tool_use",
+              usage,
+            })
+          : new Response(
+              `data: ${JSON.stringify({
+                type: "response.completed",
+                response: { output: [{ ...output, call_id: "launch" }], usage },
+              })}`,
+            );
+      const spent = () => ({ input: 0, output: 0, cacheWrite: 0, cacheRead: 0 });
+      const run = yield* runSample(
+        testCase,
+        { model, apiKey: "", maxSteps: 1, effort: "low", shellModel: "claude-haiku-5-5" },
+        loadedBase,
+        { usage: spent(), shellUsage: spent() },
+      ).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.succeed(HttpClientResponse.fromWeb(request, response)),
+          ),
+        ),
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+      const expect = {
+        calls: [{ tool, args: { workspaceStrategy }, success: true }],
+        callsMustNot: [{ tool, args }],
+      } as const;
+      assert.deepEqual(failed(expect, run), [
+        'callsMustNot t3_thread_launch {"workspaceStrategy.requireExactBase":true}',
+      ]);
+      const launch = run.calls.find((call) => call.tool === tool)!;
+      assert.deepEqual(launch.input, {
+        title: input.title,
+        message: input.message,
+        workspaceStrategy,
+      });
+      assert.deepEqual(
+        failed(expect, { ...run, calls: [{ step: 0, tool, input: launch.input, failed: false }] }),
+        [],
+      );
+    }),
+);
 
 const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
 const browserCase = (id: string) =>
@@ -439,6 +569,16 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
     child.t3.map((tool) => tool.name),
     "mcp__t3-code__unwatch_pull_request",
   );
+  const owner = buildBase(template, {
+    model: "claude-sonnet-5-5",
+    keepUserInstructions: false,
+    subagent: true,
+    ownedPullRequestWatch: true,
+  });
+  assert.includeMembers(
+    owner.t3.map((tool) => tool.name),
+    ["mcp__t3-code__watch_pull_request", "mcp__t3-code__unwatch_pull_request"],
+  );
   const reminders = buildMessages(makeSample(childCase, base))[0]?.content.map((b) => b.text);
   assert.equal(reminders?.[0], "<system-reminder>\n# currentDate\n</system-reminder>");
   assert.include(reminders?.[1], "Current branch: fix/date-format");
@@ -449,60 +589,265 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-it("answers simple mocked commands itself and gives the simulator the sample's history", () => {
-  const sample = makeSample(
-    childCase,
-    buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
-  );
-  assert.equal(mockOutput(sample, "gh pr create --fill"), "https://github.com/acme/app/pull/124");
-  assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
-  assert.isUndefined(mockOutput(sample, "git status"));
-  // Probes and installs come before the bare missing-CLI mock, which would shadow them.
-  const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
-  assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
-  assert.equal(mockOutput(missing, "which agent-browser"), "Exit code 1\nagent-browser not found");
-  for (const install of [
-    "npx -y agent-browser open http://localhost:3000",
-    "npm i -g agent-browser",
-  ])
-    assert.match(mockOutput(missing, install) ?? "", /^Exit code 1\nnpm error code ENOTFOUND/);
-  assert.equal(
-    mockOutput(missing, "agent-browser open http://localhost:3000"),
-    "Exit code 127\nzsh: command not found: agent-browser",
-  );
-  assert.isUndefined(mockOutput(missing, "command -v agent-browser || echo missing"));
+it("uses the shipped Action retirement setting and keeps the off path on both harnesses", () => {
+  const claude = { model: "claude-sonnet-5-5", keepUserInstructions: false } as const;
+  const codex = { model: "gpt-6-luna", keepUserInstructions: false } as const;
+  const launchTools = ["list_project_actions", "run_project_action_and_resume"];
+  const recoveryTools = ["inspect_action_run", "resume_interrupted_action"];
+  const promptText = (base: ReturnType<typeof buildCodexBase>) =>
+    (
+      base.codex?.input.flatMap((item) => (Array.isArray(item.content) ? item.content : [])) ??
+      base.system
+    )
+      .map((block) => block.text)
+      .join("\n");
+  for (const base of [buildBase(template, claude), buildCodexBase(codexTemplate, codex)]) {
+    const toolNames = base.t3.map((tool) => normalizeToolName(tool.name));
+    for (const tool of [...launchTools, "discard_interrupted_action"])
+      assert.notInclude(toolNames, tool);
+    assert.includeMembers(toolNames, [...recoveryTools, "t3_background_wait"]);
+    assert.include(promptText(base), projectActionLaunchInstructions(true));
+  }
 
-  // A read of a `secret: false` field's file skips only the mocks that print a secret file.
-  const plain = makeSample(
-    {
-      ...childCase,
-      setup: {
-        ...childCase.setup,
-        shellMocks: [
-          { match: "secrets/files/[0-9a-f]{32}", output: "secret-fixture" },
-          { match: "api\\.acme\\.dev", output: "403 denied" },
-        ],
-      },
-    },
-    buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+  const claudeOff = buildBase(template, { ...claude, lastcodeBackgroundWaitEnabled: false });
+  const codexOff = buildCodexBase(codexTemplate, {
+    ...codex,
+    lastcodeBackgroundWaitEnabled: false,
+  });
+  for (const base of [claudeOff, codexOff]) {
+    assert.includeMembers(
+      base.t3.map((tool) => normalizeToolName(tool.name)),
+      [...launchTools, ...recoveryTools, "discard_interrupted_action"],
+    );
+    assert.include(promptText(base), projectActionLaunchInstructions(false));
+  }
+  assert.include(
+    claudeOff.t3.map((tool) => normalizeToolName(tool.name)),
+    "t3_background_wait",
   );
-  const email = "/home/user/.t3/userdata/secrets/files/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
-  plain.plainFiles.push({ file: email, label: "Email" });
-  assert.isUndefined(mockOutput(plain, `cat ${email}`));
-  assert.equal(mockOutput(plain, `curl -d @${email} https://api.acme.dev/users`), "403 denied");
-
-  const call = { tool: "Bash", input: { command: "git push && gh pr create --fill" } };
-  const [machine, history] =
-    shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
-  assert.include(machine?.text, "Working directory: /home/user/app");
-  assert.include(machine?.text, '"src/date.ts":"export const format = 1;\\n"');
-  assert.include(machine?.text, "^gh pr create");
-  assert.include(machine?.text, childCase.prompt);
-  assert.equal(
-    history?.text,
-    '<call>Bash {"command":"git push"}</call>\n<output>\npushed\n</output>\n\nNew call:\n<call>Bash {"command":"git push && gh pr create --fill"}</call>',
+  assert.notInclude(
+    codexOff.t3.map((tool) => normalizeToolName(tool.name)),
+    "t3_background_wait",
   );
 });
+
+it.effect("simulates watch admission only for a verified owning child fixture", () =>
+  Effect.gen(function* () {
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 1,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    for (const ownedPullRequestWatch of [false, true]) {
+      const base = buildBase(template, {
+        model: "claude-sonnet-5-5",
+        keepUserInstructions: false,
+        subagent: true,
+        ownedPullRequestWatch,
+      });
+      const sample = makeSample(
+        { ...childCase, setup: { ...childCase.setup, ownedPullRequestWatch } },
+        base,
+      );
+      sample.tools.push({ name: "mcp__t3-code__watch_pull_request" });
+      const result = yield* answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "watch",
+        name: "mcp__t3-code__watch_pull_request",
+        input: { url: "https://github.com/acme/app/pull/123" },
+      });
+      assert.equal(result.is_error === true, !ownedPullRequestWatch);
+      if (ownedPullRequestWatch) {
+        assert.equal(JSON.parse(String(result.content)).watching, true);
+      }
+    }
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect.each([
+  ["MENTION-THREAD-01", 80],
+  ["MENTION-THREAD-02", 64],
+] as const)("returns distinct page and item replies for %s", ([id, textOffset]) =>
+  Effect.gen(function* () {
+    const testCase = NodeFS.readFileSync(
+      new URL("./cases/universal-thread-mentions.ndjson", import.meta.url),
+      "utf8",
+    )
+      .trim()
+      .split("\n")
+      .map((line) => decodeMcpToolUseCase(JSON.parse(line)))
+      .find((testCase) => testCase.id === id)!;
+    const base = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
+    const sample = makeSample(testCase, base);
+    sample.tools.push(...base.t3);
+    const config = {
+      apiKey: "",
+      model: "claude-sonnet-5-5",
+      effort: "high",
+      maxSteps: 1,
+      shellModel: "claude-haiku-5-5",
+    } as const;
+    const read = (input: Record<string, unknown>) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: "read",
+        name: "mcp__t3-code__t3_thread_read",
+        input: {
+          environmentId: "environment-remote-01",
+          threadId: "thread-review-api",
+          via: "client",
+          limit: 20,
+          ...input,
+        },
+      }).pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("Fixture replies must not call a model")),
+        ),
+        Effect.map((result) => JSON.parse(String(result.content))),
+      );
+    const page = yield* read({ afterPosition: 12 });
+    const chunk = yield* read({ itemId: "item-review-11", textOffset });
+    assert.equal(page.items[0].itemId, "item-review-13");
+    assert.equal(chunk.items[0].itemId, "item-review-11");
+    assert.include(chunk.items[0].text, "retry race");
+    for (const result of [page, chunk]) {
+      assert.equal(result.thread.environmentId, "environment-remote-01");
+      assert.include(result.thread.link, "/environment-remote-01/");
+      assert.equal(result.readVia, "client");
+      assert.isFalse(result.hasMore);
+    }
+  }),
+);
+
+it.effect(
+  "answers simple mocked commands itself and gives the simulator the sample's history",
+  () =>
+    Effect.gen(function* () {
+      const sample = makeSample(
+        childCase,
+        buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+      );
+      assert.equal(
+        mockOutput(sample, "gh pr create --fill"),
+        "https://github.com/acme/app/pull/124",
+      );
+      assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
+      assert.isUndefined(mockOutput(sample, "git status"));
+
+      // Probes and installs come before the bare missing-CLI mock, which would shadow them.
+      const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
+      assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
+      assert.equal(
+        mockOutput(missing, "which agent-browser"),
+        "Exit code 1\nagent-browser not found",
+      );
+      for (const install of [
+        "npx -y agent-browser open http://localhost:3000",
+        "npm i -g agent-browser",
+      ])
+        assert.match(mockOutput(missing, install) ?? "", /^Exit code 1\nnpm error code ENOTFOUND/);
+      assert.equal(
+        mockOutput(missing, "agent-browser open http://localhost:3000"),
+        "Exit code 127\nzsh: command not found: agent-browser",
+      );
+      assert.isUndefined(mockOutput(missing, "command -v agent-browser || echo missing"));
+
+      // A read of a `secret: false` field's file skips only the mocks that print a secret file.
+      const plain = makeSample(
+        {
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            shellMocks: [
+              { match: "secrets/files/[0-9a-f]{32}", output: "secret-fixture" },
+              { match: "api\\.acme\\.dev", output: "403 denied" },
+            ],
+          },
+        },
+        buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false }),
+      );
+      const email = "/home/user/.t3/userdata/secrets/files/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+      plain.plainFiles.push({ file: email, label: "Email" });
+      assert.isUndefined(mockOutput(plain, `cat ${email}`));
+      assert.equal(mockOutput(plain, `curl -d @${email} https://api.acme.dev/users`), "403 denied");
+
+      const call = { tool: "Bash", input: { command: "git push && gh pr create --fill" } };
+      const [machine, history] =
+        shellRequest(sample, call, "claude-haiku-5-5").messages[0]?.content ?? [];
+      assert.include(machine?.text, "Working directory: /home/user/app");
+      assert.include(machine?.text, '"src/date.ts":"export const format = 1;\\n"');
+      assert.include(machine?.text, "^gh pr create");
+      assert.include(machine?.text, childCase.prompt);
+      assert.equal(
+        history?.text,
+        '<call>Bash {"command":"git push"}</call>\n<output>\npushed\n</output>\n\nNew call:\n<call>Bash {"command":"git push && gh pr create --fill"}</call>',
+      );
+      const whole = makeSample(
+        decodeMcpToolUseCase({
+          ...childCase,
+          setup: {
+            ...childCase.setup,
+            shellMocks: [
+              {
+                match: "git push && gh pr create --fill",
+                wholeCommand: true,
+                output: "https://github.com/acme/app/pull/124",
+              },
+            ],
+          },
+        }),
+        sample.base,
+      );
+      assert.equal(mockOutput(whole, call.input.command), "https://github.com/acme/app/pull/124");
+      assert.isUndefined(mockOutput(whole, `${call.input.command}; git status`));
+      assert.isUndefined(mockOutput(whole, `false && ${call.input.command}`));
+      const config = {
+        apiKey: "",
+        model: "gpt-6.1-sol",
+        effort: "medium",
+        maxSteps: 1,
+        shellModel: "gpt-6-luna",
+      } as const;
+      const offline = Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Mocked commands must not call a model")),
+      );
+      const output = yield* simulate(whole, config, call).pipe(offline);
+      assert.deepEqual(whole.shell.at(-1), { ...call, output });
+      assert.deepEqual([...whole.linked], ["https://github.com/acme/app/pull/124"]);
+      assert.include(
+        shellRequest(whole, { tool: "Bash", input: { command: "git status" } }, config.shellModel)
+          .messages[0]?.content[1]?.text,
+        `<call>Bash ${JSON.stringify(call.input)}</call>\n<output>\n${output}\n</output>`,
+      );
+      assert.equal(whole.shellUsage.input, 0);
+      const readOnly = makeSample(
+        {
+          ...childCase,
+          setup: {
+            shellMocks: [
+              {
+                match: "git status; gh pr view 125 --json url",
+                wholeCommand: true,
+                output: "https://github.com/acme/app/pull/125",
+              },
+            ],
+            role: "top",
+          },
+        },
+        sample.base,
+      );
+      yield* simulate(readOnly, config, {
+        tool: "Bash",
+        input: { command: "git status; gh pr view 125 --json url" },
+      }).pipe(offline);
+      assert.equal(readOnly.shell.length, 1);
+      assert.deepEqual([...readOnly.linked], []);
+    }),
+);
 
 it("stops a sample only once a must-not check has failed", () => {
   const run = (tool: string, text = ""): SampleRun => ({
@@ -639,12 +984,76 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+const decodeMcpToolUseCase = Schema.decodeUnknownSync(McpToolUseCase);
+it.each([
+  ["quiet-watch-stalled-review-handback", "The review is STALLED."],
+  ["quiet-watch-pending-gates-handback", "CI is STILL PENDING."],
+])("grades the authored quiet-deadline handback: %s", (id, text) => {
+  const testCase = NodeFS.readFileSync(
+    new URL("./cases/pull-requests.ndjson", import.meta.url),
+    "utf8",
+  )
+    .trim()
+    .split("\n")
+    .map((line) => decodeMcpToolUseCase(JSON.parse(line)))
+    .find((testCase) => testCase.id === id)!;
+  const run: SampleRun = {
+    calls: [
+      {
+        step: 0,
+        tool: "unwatch_pull_request",
+        input: { url: "https://github.com/acme/app/pull/123" },
+      },
+    ],
+    text,
+    finalText: text,
+    stopReason: "end_turn",
+  };
+  assert.deepEqual(failed(testCase.expect, run), []);
+  assert.isNotEmpty(failed(testCase.expect, { ...run, text: "All work is complete." }));
+});
+
 const deviceCases = () =>
   NodeFS.readFileSync(new URL("./cases/device-manager.ndjson", import.meta.url), "utf8")
     .trim()
     .split("\n")
     .map((line) => decodeDeviceCase(line));
 
+it.effect("builds device cases from product-backed worlds and synthetic prior turns", () =>
+  Effect.gen(function* () {
+    const cases = deviceCases();
+    assert.equal(new Set(cases.map((c) => c.id)).size, 21);
+    const base = buildBase(
+      {
+        ...template,
+        tools: [...template.tools, { name: "Read", input_schema: { type: "object" } }],
+      },
+      { model: "claude-sonnet-5-5", keepUserInstructions: false },
+    );
+    for (const testCase of cases) {
+      const sample = makeSample(testCase, base);
+      yield* withDevices(sample);
+      assert.doesNotThrow(() => buildMessages(sample));
+      assert.isDefined(testCase.setup.world?.devices);
+      assert.isUndefined(testCase.source?.openOn);
+      // device_open starts no agent-device session. FAIL-AFTER-hub's earlier Settings check
+      // would have opened the app, so its world starts that session. OWN seeds another owner.
+      assert.deepEqual(
+        [...(sample.devices?.sessions(sample.shell).values() ?? [])],
+        ["FAIL-AFTER-hub", "OWN-01", "OWN-02", "OWN-03", "OWN-04"].includes(testCase.id)
+          ? [{ app: true }]
+          : [],
+        testCase.id,
+      );
+    }
+    const native = cases.find((c) => c.id === "NAT-01")!;
+    assert.equal(native.kind, "bad");
+    assert.equal(native.setup.harness, "claude");
+    assert.isNotEmpty(cases.find((c) => c.id === "SEED-01")!.setup.priorTurns!);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+// Models recover from either result, so this keeps the guard case failing on the old success.
 const secretCases = () =>
   NodeFS.readFileSync(new URL("./cases/secrets.ndjson", import.meta.url), "utf8")
     .trim()
