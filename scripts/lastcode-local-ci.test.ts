@@ -181,9 +181,10 @@ describe("lastcode-local-ci", () => {
           return resolveCollectedCiSteps(root, resolveLocalCiSteps("full"), 1_000);
         };
 
+        const steps = runListing(listing);
         expect(
-          runListing(listing)
-            .filter(({ label }) => label.startsWith("Workspace tests ("))
+          steps
+            .filter((step) => step.kind === "command" && step.idleTimeoutMs !== undefined)
             .map(({ label }) => label),
         ).toEqual([...names.keys()].map((name) => `Workspace tests (${name})`));
         expect(() =>
@@ -502,6 +503,9 @@ describe("lastcode-local-ci", () => {
     const fullLabels = resolveLocalCiSteps("full").map(({ label }) => label);
 
     expect(quickLabels).toEqual(["Diff whitespace", "Format and lint", "Workspace typecheck"]);
+    expect(
+      quickSteps.some((step) => step.kind === "command" && step.idleTimeoutMs !== undefined),
+    ).toBe(false);
     expect(fullLabels).toEqual(
       expect.arrayContaining([
         "Ensure Electron runtime",
@@ -518,6 +522,7 @@ describe("lastcode-local-ci", () => {
       resolveLocalCiSteps("full").find(({ label }) => label === "Workspace tests"),
     ).toMatchObject({
       kind: "command",
+      idleTimeoutMs: 15 * 60_000,
       args: [
         "run",
         "--recursive",
