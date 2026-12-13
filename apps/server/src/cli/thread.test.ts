@@ -25,6 +25,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Command } from "effect/cli";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import {
   ProjectId,
   CommandId,
@@ -53,6 +54,7 @@ import {
   isAuthoritativeDispatchFailure,
   isPendingCurrentThreadWait,
   readThreadOutput,
+  resolveActiveThreadTarget,
   retryAmbiguousTrackedDispatch,
   resolveThreadTarget,
   sendThreadOutput,
@@ -77,14 +79,20 @@ vi.mock("./threadCliAuth.ts", async () => {
   const Effect = await import("effect/Effect");
   const DateTime = await import("effect/DateTime");
   const { AuthSessionId } = await import("@t3tools/contracts");
+  const issueSession = () =>
+    Effect.map(DateTime.now, (expiresAt) => ({
+      sessionId: AuthSessionId.make("test-session"),
+      token: "synthetic-token",
+      method: "bearer-access-token" as const,
+      scopes: [],
+      subject: "test",
+      client: { deviceType: "unknown" as const },
+      expiresAt,
+    }));
   return {
     layer: Layer.mock(EnvironmentAuth)({
-      issueMcpClientSession: () =>
-        Effect.map(DateTime.now, (expiresAt) => ({
-          sessionId: AuthSessionId.make("test-session"),
-          token: "synthetic-token",
-          expiresAt,
-        })),
+      issueSession,
+      issueMcpClientSession: issueSession,
       revokeSession: () => Effect.succeed(true),
     }),
   };
@@ -1237,6 +1245,7 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
     const dispatched: unknown[] = [];
     const sendSource: ThreadSendSource = {
       ...source,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
       dispatch: (command) => {
         dispatched.push(command);
         return Effect.succeed({ sequence: 42 });
@@ -1277,16 +1286,20 @@ it.effect(
     Effect.gen(function* () {
       const { source } = runnerSource();
       const dispatched: unknown[] = [];
+      const steeringSource = {
+        ...source,
+        shell: {
+          ...source.shell,
+          threads: source.shell.threads.map((thread) => ({
+            ...thread,
+            activeRunId: RunId.make("run-active"),
+          })),
+        },
+      };
       yield* sendThreadOutput(
         {
-          ...source,
-          shell: {
-            ...source.shell,
-            threads: source.shell.threads.map((thread) => ({
-              ...thread,
-              activeRunId: RunId.make("run-active"),
-            })),
-          },
+          descriptor: source.descriptor,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(steeringSource, identifier),
           dispatch: (command) => Effect.sync(() => dispatched.push(command)),
         },
         {
@@ -1321,6 +1334,7 @@ it.effect("rejects a native steer to an idle thread without creating a queued tu
       sendThreadOutput(
         {
           ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () =>
             Effect.sync(() => {
               dispatchCount += 1;
@@ -1346,6 +1360,7 @@ it.effect("uses the same durable message identity for tracked and untracked send
     const dispatched: unknown[] = [];
     const sendSource: ThreadSendSource = {
       ...source,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
       dispatch: (command) => Effect.sync(() => dispatched.push(command)),
     };
     const input = {
@@ -1368,6 +1383,7 @@ it.effect("rejects waiting on the current thread before dispatch", () =>
       sendThreadOutput(
         {
           ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () => {
             dispatchCount += 1;
             return Effect.void;
@@ -1394,7 +1410,7 @@ it.effect("rejects blank, missing, ambiguous, and oversized sends before dispatc
   Effect.gen(function* () {
     const { source } = runnerSource();
     let dispatchCount = 0;
-    const sendSource: ThreadSendSource = {
+    const ambiguousSource = {
       ...source,
       shell: {
         ...source.shell,
@@ -1403,6 +1419,10 @@ it.effect("rejects blank, missing, ambiguous, and oversized sends before dispatc
           { ...source.shell.threads[0]!, id: ThreadId.make("thread-rival") },
         ],
       },
+    };
+    const sendSource: ThreadSendSource = {
+      descriptor: source.descriptor,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(ambiguousSource, identifier),
       dispatch: () => {
         dispatchCount += 1;
         return Effect.succeed({ sequence: 1 });
@@ -1451,9 +1471,13 @@ it.effect("does not send to an active prefix match for a recorded archived ID", 
   Effect.gen(function* () {
     const { source } = runnerSource();
     const archivedId = ThreadId.make("thread-run");
-    const sendSource = {
+    const archivedSource = {
       ...source,
       hasThreadRecord: (id: ThreadId) => Effect.succeed(id === archivedId),
+    };
+    const sendSource: ThreadSendSource = {
+      descriptor: source.descriptor,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(archivedSource, identifier),
       dispatch: () => Effect.die("The active prefix match must not receive this message."),
     };
     const failure = yield* sendThreadOutput(sendSource, {
@@ -1473,6 +1497,7 @@ it.effect("does not report acceptance when authoritative dispatch rejects the se
       sendThreadOutput(
         {
           ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () =>
             Effect.fail(
               new ThreadCliError({ operation: "test dispatch rejection", cause: "rejected" }),
@@ -1528,6 +1553,70 @@ const runThreadCli = (args: ReadonlyArray<string>) =>
   Command.runWith(threadCommand, { version: "0.0.0", renderErrors: false })(args).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
   );
+
+it.effect("dispatches to an exact live target when the full shell is unavailable", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-exact-send-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const { descriptor } = runnerSource().source;
+    const dispatches: unknown[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      switch (new URL(request.url).pathname) {
+        case "/.well-known/t3/environment":
+          return Response.json({
+            ...descriptor,
+            label: "Test",
+            platform: { os: "unknown", arch: "other" },
+            serverVersion: "test",
+            capabilities: { repositoryIdentity: false },
+          });
+        case "/api/orchestration/threads/thread-runner/send-target":
+          assert.strictEqual(request.headers.get("authorization"), "Bearer synthetic-token");
+          return Response.json({
+            id: "thread-runner",
+            activeRunId: "active-run",
+            active: true,
+          });
+        case "/api/orchestration/dispatch":
+          assert.strictEqual(request.headers.get("authorization"), "Bearer synthetic-token");
+          dispatches.push(await request.json());
+          return Response.json({ sequence: 42 });
+        default:
+          return new Response(null, { status: 503 });
+      }
+    };
+
+    yield* runThreadCli([
+      "send",
+      "thread-runner",
+      "--message",
+      "Checkpoint status",
+      "--steer-native",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+
+    const accepted = JSON.parse(String((yield* TestConsole.logLines).at(-1)));
+    assert.include(accepted, { kind: "accepted", threadId: "thread-runner" });
+    assert.lengthOf(dispatches, 1);
+    assert.deepInclude(dispatches[0], {
+      threadId: "thread-runner",
+      messageId: accepted.messageId,
+      text: "Checkpoint status",
+      dispatchMode: { type: "steer_active_native", targetRunId: "active-run" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each([
   { args: ["send", "thread-1"] },

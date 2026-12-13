@@ -308,8 +308,8 @@ export const retryAmbiguousTrackedDispatch = <R>(
   dispatch: Effect.Effect<void, ThreadCliError | ThreadDispatchUnknownError, R>,
 ) => dispatch.pipe(Effect.catchTags({ ThreadDispatchUnknownError: () => dispatch }));
 
-export type ThreadTargetResolution =
-  | { readonly kind: "resolved"; readonly thread: OrchestrationV2ThreadShell }
+export type ThreadTargetResolution<T = OrchestrationV2ThreadShell> =
+  | { readonly kind: "resolved"; readonly thread: T }
   | {
       readonly kind: "ambiguous";
       readonly identifier: string;
@@ -356,23 +356,25 @@ export function resolveThreadTarget(
   return { kind: "not-found", identifier: normalized };
 }
 
-const resolveActiveThreadTarget = Effect.fn("ThreadCli.resolveActiveThreadTarget")(function* (
-  source: ThreadTargetSource,
-  identifier: string,
-): Effect.fn.Return<ThreadTargetResolution, ThreadCliError> {
-  const normalized = identifier.trim();
-  const resolution = resolveThreadTarget(source.shell.threads, normalized);
-  if (
-    resolution.kind === "not-found" ||
-    (resolution.kind === "resolved" && resolution.thread.id === normalized)
-  ) {
-    return resolution;
-  }
-  // The roster omits archived threads and deleted IDs whose cleanup has finished.
-  return (yield* source.hasThreadRecord(ThreadId.make(normalized)))
-    ? { kind: "not-found", identifier: normalized }
-    : resolution;
-});
+export const resolveActiveThreadTarget = Effect.fn("ThreadCli.resolveActiveThreadTarget")(
+  function* (
+    source: ThreadTargetSource,
+    identifier: string,
+  ): Effect.fn.Return<ThreadTargetResolution, ThreadCliError> {
+    const normalized = identifier.trim();
+    const resolution = resolveThreadTarget(source.shell.threads, normalized);
+    if (
+      resolution.kind === "not-found" ||
+      (resolution.kind === "resolved" && resolution.thread.id === normalized)
+    ) {
+      return resolution;
+    }
+    // The roster omits archived threads and deleted IDs whose cleanup has finished.
+    return (yield* source.hasThreadRecord(ThreadId.make(normalized)))
+      ? { kind: "not-found", identifier: normalized }
+      : resolution;
+  },
+);
 
 export function validateThreadTurnLimit(value: number): number {
   if (!Number.isInteger(value) || value < 1 || value > THREAD_READ_MAX_TURN_LIMIT) {
@@ -595,8 +597,14 @@ export interface ThreadReadSource extends ThreadTargetSource {
   ) => Effect.Effect<ThreadCliProjection | null, ThreadCliError>;
 }
 
-export interface ThreadSendSource extends ThreadTargetSource {
+export interface ThreadSendSource {
   readonly descriptor: ExecutionEnvironmentDescriptor;
+  readonly resolveTarget: (
+    identifier: string,
+  ) => Effect.Effect<
+    ThreadTargetResolution<Pick<OrchestrationV2ThreadShell, "id" | "activeRunId">>,
+    ThreadCliError
+  >;
   readonly dispatch: (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
   ) => Effect.Effect<unknown, ThreadCliError | ThreadDispatchUnknownError>;
@@ -614,7 +622,7 @@ export const sendThreadOutput = Effect.fn("sendThreadOutput")(function* (
     readonly rejectWaitForThreadId?: ThreadId;
   },
 ) {
-  const resolution = yield* resolveActiveThreadTarget(source, input.identifier);
+  const resolution = yield* source.resolveTarget(input.identifier);
   if (resolution.kind !== "resolved") {
     return yield* new ThreadSendTargetError({
       reason: resolution.kind,
@@ -927,6 +935,43 @@ export const withThreadSendTimeout = <A, E, R>(effect: Effect.Effect<A, E, R>) =
 const makeLiveClient = (origin: string) =>
   HttpApiClient.make(EnvironmentHttpApi, { baseUrl: origin });
 
+const resolveLiveSendTarget = Effect.fn("ThreadCli.resolveLiveSendTarget")(function* (
+  orchestration: Effect.Success<ReturnType<typeof makeLiveClient>>["orchestration"],
+  headers: Parameters<typeof orchestration.threadSendTarget>[0]["headers"],
+  config: ServerConfig.ServerConfig["Service"],
+  identifier: string,
+): Effect.fn.Return<
+  ThreadTargetResolution<Pick<OrchestrationV2ThreadShell, "id" | "activeRunId">>,
+  ThreadCliError
+> {
+  const normalized = identifier.trim();
+  const notFound = { kind: "not-found", identifier: normalized } as const;
+  if (normalized.length === 0) return notFound;
+
+  const lookupError = (cause: unknown) =>
+    new ThreadCliError({ operation: "live send target lookup", cause });
+  const exact = yield* orchestration
+    .threadSendTarget({ params: { threadId: ThreadId.make(normalized) }, headers })
+    .pipe(
+      Effect.timeout(THREAD_CLI_LIVE_TIMEOUT),
+      Effect.catchTags({
+        EnvironmentResourceNotFoundError: (cause) =>
+          cause.reason === "thread_not_found" ? Effect.succeed(null) : Effect.fail(cause),
+      }),
+      Effect.mapError(lookupError),
+    );
+  if (exact !== null) return exact.active ? { kind: "resolved", thread: exact } : notFound;
+
+  const shell = yield* orchestration
+    .shellSnapshot({ headers, query: {} })
+    .pipe(Effect.timeout(THREAD_CLI_LIVE_TIMEOUT), Effect.mapError(lookupError));
+  if ("resumable" in shell) return yield* lookupError(shell);
+  return yield* resolveActiveThreadTarget(
+    { shell, hasThreadRecord: (threadId) => hasLocalThreadRecord(config, threadId) },
+    normalized,
+  );
+});
+
 const readEnvironmentId = Effect.fn("readThreadCliEnvironmentId")(function* (
   config: ServerConfig.ServerConfig["Service"],
 ) {
@@ -1135,18 +1180,6 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
             authorization: `Bearer ${token}`,
             [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT,
           } as const;
-          const shell = yield* client.orchestration.shellSnapshot({ headers, query: {} }).pipe(
-            Effect.timeout(THREAD_CLI_LIVE_TIMEOUT),
-            Effect.mapError(
-              (cause) => new ThreadCliError({ operation: "live send target lookup", cause }),
-            ),
-          );
-          if ("resumable" in shell) {
-            return yield* new ThreadCliError({
-              operation: "live send target lookup",
-              cause: shell,
-            });
-          }
           const random = yield* SecureRandom.SecureRandom;
           const commandId = CommandId.make(
             yield* random
@@ -1169,8 +1202,8 @@ const runThreadSend = Effect.fn("runThreadSend")(function* (
           return yield* sendThreadOutput(
             {
               descriptor,
-              shell,
-              hasThreadRecord: (threadId) => hasLocalThreadRecord(config, threadId),
+              resolveTarget: (identifier) =>
+                resolveLiveSendTarget(client.orchestration, headers, config, identifier),
               dispatch: (command) => {
                 waitHandle = {
                   kind: "wait-handle",
