@@ -525,29 +525,72 @@ export function checkpointResolvedMessage(incident) {
   return `Automated LastCode checkpoint maintenance resolved alert ${incident.fingerprint.slice(0, 12)}${nightly}. The checkpoint service completed successfully again.`;
 }
 
-// The CLI opens and migrates the live database, so it must be the installed
-// app's own build. Source checkouts can carry migrations the app lacks.
-function sendThread(home, threadId, message, environment) {
-  runCommand(
-    "alert-delivery",
-    home,
+// Use the installed CLI because a source checkout can carry database migrations the app lacks.
+function checkpointThreadCommand(home, threadId, message) {
+  return [
     NodePath.join(home, ".lastcode", "bin", "t3"),
-    [
-      "thread",
-      "send",
-      "--base-dir",
-      NodePath.join(home, ".lastcode"),
-      "--state-dir",
-      NodePath.join(home, ".lastcode", "userdata"),
-      threadId,
-      "--message",
-      message,
-      "--json",
-    ],
-    environment,
+    "thread",
+    "send",
+    "--base-dir",
+    NodePath.join(home, ".lastcode"),
+    "--state-dir",
+    NodePath.join(home, ".lastcode", "userdata"),
+    threadId,
+    "--message",
+    message,
+    "--json",
+  ];
+}
+
+function sendThread(home, threadId, message, environment) {
+  const [command, ...args] = checkpointThreadCommand(home, threadId, message);
+  runCommand("alert-delivery", home, command, args, environment, {
     // The CLI logs its errors to stdout; stderr carries only runtime warnings.
-    { capture: true, stdoutDiagnostic: true },
-  );
+    capture: true,
+    stdoutDiagnostic: true,
+  });
+}
+
+export async function sendCheckpointEarlyCiFailure({
+  supervision,
+  checkpointTag,
+  commit,
+  label,
+  reportPath,
+  signal,
+}) {
+  try {
+    const checkpointPid = String(process.ppid);
+    const match = /^(\d+):(\d+)$/u.exec(supervision);
+    if (match?.[1] !== checkpointPid || process.ppid <= 1 || Number(match[2]) <= 1) return;
+    const parent = NodeChildProcess.spawnSync("ps", ["-p", checkpointPid, "-o", "ppid="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    });
+    if (parent.status !== 0 || parent.stdout.trim() !== match[2]) return;
+
+    const home = NodeOS.homedir();
+    const config = readJson(supervisorPaths(home).configPath, "checkpoint supervisor config");
+    if (typeof config?.recoveryThreadId !== "string" || !config.recoveryThreadId) return;
+
+    const message = [
+      `Early checkpoint Full CI failure: ${label}.`,
+      `Candidate: ${checkpointTag} at ${commit}.`,
+      `Full CI report: ${reportPath}`,
+      "More checks were pending when this alert was issued. The report shows the current status. Diagnosis can begin in a separate checkout.",
+    ].join("\n");
+    const [command, ...args] = checkpointThreadCommand(home, config.recoveryThreadId, message);
+    await NodeUtil.promisify(NodeChildProcess.execFile)(command, args, {
+      cwd: home,
+      timeout: 10_000,
+      killSignal: "SIGKILL",
+      signal,
+    });
+  } catch {
+    // This notice has one attempt. Terminal failure keeps the supervisor's normal delivery path.
+    if (!signal.aborted) console.warn("[lastcode:ci] Could not send the early Full CI alert.");
+  }
 }
 
 const INCIDENT_RECORD_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
