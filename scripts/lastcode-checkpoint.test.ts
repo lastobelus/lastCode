@@ -746,10 +746,13 @@ it("runs smoke checks with the isolated worktree's Vite+ binary", () => {
   assert.equal(worktreeVp("/tmp/sync"), "/tmp/sync/node_modules/.bin/vp");
 });
 
-it("removes the Electron host mode from checkpoint smoke subprocesses", () => {
+it("keeps host mode and service identity out of checkpoint smoke subprocesses", () => {
   assert.deepStrictEqual(
     checkpointSmokeEnvironment("/tmp/sync", {
       ELECTRON_RUN_AS_NODE: "1",
+      LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-run",
+      LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID: "123",
+      LASTCODE_CHECKPOINT_CI_SUPERVISION: "456:789",
       KEEP_ME: "yes",
       PATH: "/usr/bin:/bin",
     }),

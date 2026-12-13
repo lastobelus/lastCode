@@ -242,6 +242,11 @@ hold that version back until the command succeeds.
 
 After an authorized service run has started, run `./scripts/lc-run wait-checkpoint`
 to observe its completion. Follow the wrapper's wait instructions.
+The configured recovery thread also receives one early alert if a check fails
+with additional Full CI checks to collect. Diagnosis can start in a separate
+checkout while the checkpoint service finishes collecting results. The alert
+links the active report and does not change the service's terminal state.
+
 If the maintenance checkout predates `lc-run`, use the wrapper from the current
 primary LastCode checkout and keep the maintenance checkout as your shell's
 working directory. Use the wrapper's literal absolute path so LastCode can
@@ -257,7 +262,7 @@ without it is rejected. A result written while
 the supervisor is still delivering notifications is accepted after exit. The
 installed supervisor must include this PID field. A missing active run,
 unavailable service, replaced run, missing matching
-result, or one-hour timeout requires attention; an old success is not proof of
+result, or 90-minute timeout requires attention; an old success is not proof of
 the requested checkpoint. Cancelling the command leaves the service running.
 After it returns, inspect the result and use `lastcode-checkpoints --verbose` once
 for the concrete next recovery or verification step.

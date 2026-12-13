@@ -57,6 +57,7 @@ it.each(
         ...scenario,
         candidate,
         changeUpstream: false,
+        supervision: "live",
       })),
     )
     .concat([
@@ -67,17 +68,56 @@ it.each(
         failFinalReport: false,
         candidate: true,
         changeUpstream: true,
+        supervision: "live",
+      },
+      {
+        scenario: "manual candidate with failed checks",
+        changeCandidate: false,
+        allPass: false,
+        failFinalReport: false,
+        candidate: true,
+        changeUpstream: false,
+        supervision: "absent",
+      },
+      {
+        scenario: "candidate with a replaced supervisor",
+        changeCandidate: false,
+        allPass: false,
+        failFinalReport: false,
+        candidate: true,
+        changeUpstream: false,
+        supervision: "stale",
+      },
+      {
+        scenario: "terminal reporting cancels pending delivery",
+        changeCandidate: false,
+        allPass: false,
+        failFinalReport: false,
+        candidate: true,
+        changeUpstream: false,
+        supervision: "live",
       },
     ]),
 )(
   "collects validation and authorizes only complete success: $scenario (candidate: $candidate)",
-  ({ changeCandidate, allPass, failFinalReport, candidate, changeUpstream }) => {
+  ({
+    scenario,
+    changeCandidate,
+    allPass,
+    failFinalReport,
+    candidate,
+    changeUpstream,
+    supervision,
+  }) => {
     const directory = NodeFS.mkdtempSync(
       NodePath.join(NodeOS.tmpdir(), "lastcode-full-collection-"),
     );
     const root = NodePath.join(directory, "repo");
     const bin = NodePath.join(directory, "bin");
     const calls = NodePath.join(directory, "calls.jsonl");
+    const alerts = NodePath.join(directory, "alerts.jsonl");
+    const pendingDelivery = scenario === "terminal reporting cancels pending delivery";
+    const home = NodePath.join(directory, "home");
     const node = fixtureNodeExecutable();
     NodeFS.mkdirSync(root);
     NodeFS.mkdirSync(bin);
@@ -102,7 +142,7 @@ it.each(
       git("config", "user.email", "fixture@example.invalid");
       write(NodePath.join(root, "pnpm-workspace.yaml"), "packages:\n  - packages/*\n");
       write(NodePath.join(root, ".gitignore"), "node_modules\napps/desktop/dist-electron/\n");
-      for (const [index, name] of FULL_CI_ANCHOR_WORKSPACES.entries()) {
+      for (const [index, name] of FULL_CI_ANCHOR_WORKSPACES.toSorted().entries()) {
         write(
           NodePath.join(root, "packages", `anchor-${index}`, "package.json"),
           JSON.stringify({
@@ -143,6 +183,7 @@ it.each(
         "vp",
         [
           "const fs = require('node:fs'); const args = process.argv.slice(2);",
+          "if (process.env.LASTCODE_CHECKPOINT_CI_SUPERVISION || process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID) process.exit(99);",
           `if (args.length === 1 && args[0] === 'run') { console.log(${JSON.stringify(
             [...FULL_CI_ANCHOR_WORKSPACES, "@fixture/first", "@fixture/later"]
               .flatMap((name) =>
@@ -165,14 +206,44 @@ it.each(
             ? [
                 `if (args.includes('build:desktop')) { fs.mkdirSync('apps/desktop/dist-electron', {recursive:true}); fs.writeFileSync('apps/desktop/dist-electron/preload.cjs', 'desktopBridge getLocalEnvironmentBootstraps PICK_FOLDER_CHANNEL __clerk_internal_electron_passkeys'); }`,
               ]
-            : [
-                "if (args.includes('test') || args.includes('build:desktop') || args.includes('check')) process.exit(1);",
-              ]),
+            : ["if (args.includes('test') || args.includes('build:desktop')) process.exit(1);"]),
         ].join("\n"),
       );
       executable("brew", `process.exit(${allPass ? 0 : 1});`);
       executable("rustup", `console.log(${JSON.stringify(NodePath.join(bin, "cargo"))});`);
       executable("cargo", "process.exit(0);");
+      const t3 = NodePath.join(home, ".lastcode", "bin", "t3");
+      write(
+        NodePath.join(home, ".lastcode", "automation", "checkpoint-supervisor.json"),
+        JSON.stringify({ schemaVersion: 1, recoveryThreadId: "thread-maintenance" }),
+      );
+      write(
+        t3,
+        [
+          `#!${node}`,
+          "const fs = require('node:fs'); const args = process.argv.slice(2);",
+          "const message = args[args.indexOf('--message') + 1];",
+          "const reportPath = message.split('\\n').find(line => line.startsWith('Full CI report: ')).slice('Full CI report: '.length);",
+          "const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));",
+          `fs.appendFileSync(${JSON.stringify(alerts)}, JSON.stringify({ args, reportPath, status: report.status, failed: report.steps.find(step => step.status === 'failed')?.label }) + '\\n');`,
+          ...(changeCandidate ? ["process.exit(1);"] : []),
+          ...(pendingDelivery ? ["process.stdin.resume();"] : []),
+        ].join("\n"),
+      );
+      NodeFS.chmodSync(t3, 0o755);
+      write(
+        NodePath.join(
+          root,
+          ".git/lastcode-ci-diagnostics",
+          "00000000-0000-4000-8000-000000000001",
+          "report.json",
+        ),
+        JSON.stringify({
+          status: "running",
+          commit: head,
+          steps: [{ label: "Old failure", status: "failed" }],
+        }),
+      );
       const preload = NodePath.join(directory, "isolated-home.mjs");
       write(
         preload,
@@ -183,7 +254,7 @@ it.each(
                 "const writeFileSync = fs.writeFileSync; fs.writeFileSync = function(path, data, ...args) { if ((String(path).endsWith('/report.json') || String(path).endsWith('/report.json.pending')) && JSON.parse(String(data)).status === 'passed') { writeFileSync.call(this, path, String(data).slice(0, 20), ...args); throw new Error('fixture final diagnostics write failed'); } return writeFileSync.call(this, path, data, ...args); };",
               ]
             : []),
-          `os.homedir = () => ${JSON.stringify(NodePath.join(directory, "home"))}; syncBuiltinESMExports();`,
+          `os.homedir = () => ${JSON.stringify(home)}; syncBuiltinESMExports();`,
         ].join("\n"),
       );
       const env = { ...process.env };
@@ -220,6 +291,12 @@ it.each(
           env: {
             ...env,
             T3CODE_LOCAL_CI_SETTINGS_PATH: settingsPath,
+            LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID:
+              supervision === "absent" ? undefined : "fixture-supervisor-run",
+            LASTCODE_CHECKPOINT_CI_SUPERVISION:
+              supervision === "absent"
+                ? undefined
+                : `${process.pid}:${supervision === "stale" ? process.pid : process.ppid}`,
             LASTCODE_CHECKPOINT_FAILURE_STEPS_PATH: NodePath.join(
               root,
               ".git",
@@ -254,6 +331,32 @@ it.each(
               : "passed"
             : "failed",
       );
+      const earlyAlerts = NodeFS.existsSync(alerts)
+        ? NodeFS.readFileSync(alerts, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line))
+        : [];
+      if (candidate && supervision === "live" && !allPass) {
+        const firstFailure = "Workspace tests (@t3tools/desktop)";
+        expect(earlyAlerts).toEqual([
+          {
+            args: expect.arrayContaining([
+              "thread-maintenance",
+              expect.stringContaining(`Early checkpoint Full CI failure: ${firstFailure}.`),
+            ]),
+            reportPath,
+            status: "running",
+            failed: firstFailure,
+          },
+        ]);
+        if (changeCandidate)
+          expect(result.stderr).toContain("Could not send the early Full CI alert");
+        if (pendingDelivery)
+          expect(result.stderr).not.toContain("Could not send the early Full CI alert");
+      } else {
+        expect(earlyAlerts).toEqual([]);
+      }
       expect(
         JSON.parse(
           NodeFS.readFileSync(NodePath.join(root, ".git", "checkpoint-failing-steps.json"), "utf8"),

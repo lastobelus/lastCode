@@ -116,6 +116,7 @@
         "lastcode-install-outcome.d.mts",
         "lastcode-local-update.d.mts",
         "lastcode-checkpoint-effort.d.mts",
+        "lastcode-checkpoint-supervisor.d.mts",
         "lastcode-lock.d.mts",
       ],
       // esbuild bundles the Windows verifier; electron-builder loads the signer and Linux afterPack hook by path.

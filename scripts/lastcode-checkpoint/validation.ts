@@ -9,6 +9,9 @@ import type { CheckpointCiCandidate } from "../lastcode-local-ci.ts";
 import { withCiFailingSteps } from "../lib/lastcode-ci-diagnostics.ts";
 import { CiCommandFailure } from "../lib/lastcode-ci-process.ts";
 
+// Capture the supervisor before lengthy checkpoint preparation can outlive it.
+const supervisorPid = process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID ? process.ppid : 0;
+
 export function checkpointSmokeEnvironment(
   worktree: string,
   environment: NodeJS.ProcessEnv = process.env,
@@ -16,6 +19,9 @@ export function checkpointSmokeEnvironment(
   const resolved = { ...environment };
   resolved.PATH = `${NodePath.resolve(worktree, "node_modules/.bin")}${NodePath.delimiter}${environment.PATH ?? ""}`;
   delete resolved.ELECTRON_RUN_AS_NODE;
+  delete resolved.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID;
+  delete resolved.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID;
+  delete resolved.LASTCODE_CHECKPOINT_CI_SUPERVISION;
   return resolved;
 }
 
@@ -133,6 +139,8 @@ function runFullCandidateValidation(
         environment: {
           ...checkpointSmokeEnvironment(worktree),
           LASTCODE_CHECKPOINT_FAILURE_STEPS_PATH: failingStepsPath,
+          LASTCODE_CHECKPOINT_CI_SUPERVISION:
+            supervisorPid > 1 ? `${process.pid}:${supervisorPid}` : undefined,
         },
       },
     );
