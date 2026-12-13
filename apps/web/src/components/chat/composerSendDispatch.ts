@@ -18,7 +18,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
 import { settlePromise, type AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { type ChatMessage, DEFAULT_INTERACTION_MODE, type SessionPhase } from "../../types";
 import { recordPromptSent } from "../GitHubStarPrompt";
@@ -204,6 +204,11 @@ function buildComposerTurnInput(
   bootstrap: StartThreadTurnInput["bootstrap"],
 ): StartThreadTurnInput {
   const { buildOutgoingMessageContext } = turn;
+  const modelSelection = turn.sendCtx.selectedModelSelection;
+  const followsThreadSelection =
+    !bootstrap &&
+    turn.plan.turnDispatchMode === "queue" &&
+    modelSelectionsEqual(modelSelection, turn.activeThread.modelSelection);
   return {
     threadId: turn.activeThread.id,
     message: {
@@ -217,7 +222,7 @@ function buildComposerTurnInput(
         ),
       }),
     },
-    modelSelection: turn.sendCtx.selectedModelSelection,
+    ...(followsThreadSelection ? {} : { modelSelection }),
     titleSeed: title,
     runtimeMode,
     interactionMode: DEFAULT_INTERACTION_MODE,

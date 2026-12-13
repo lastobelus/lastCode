@@ -10338,9 +10338,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 activeTurn = yield* Deferred.await(activeTurn.turnRetryPending);
               }
               if (activeTurn === undefined) {
-                return yield* toProtocolError(
-                  `Provider turn ${turnInput.providerTurnId} is not active and cannot be steered.`,
-                );
+                // No steer was sent. Native completion can remove the turn before
+                // the orchestrator has persisted that completion.
+                return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: CODEX_PROVIDER,
+                  providerThreadId: turnInput.providerThread.id,
+                  providerTurnId: turnInput.providerTurnId,
+                });
               }
 
               yield* applyServiceTier(threadId, turnInput.modelSelection);
@@ -10403,15 +10407,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             },
             (effect, turnInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: turnInput.providerThread.id,
-                      providerTurnId: turnInput.providerTurnId,
-                      ...(isCodexSteerDeliveryRejected(cause) ? { deliveryRejected: true } : {}),
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: turnInput.providerThread.id,
+                        providerTurnId: turnInput.providerTurnId,
+                        ...(isCodexSteerDeliveryRejected(cause) ? { deliveryRejected: true } : {}),
+                        cause,
+                      }),
                 ),
               ),
           ),

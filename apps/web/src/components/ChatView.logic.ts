@@ -1815,14 +1815,11 @@ export function deriveThreadPendingBackgroundTasks(
 /** A visible predecessor pins a rewind through its provider turn or the first destination handoff. */
 export function deriveAvailableRevertTurnCounts(projection: ThreadStructure | null) {
   const available = new Map<RunId | null, number>();
-  const providerThread = projection?.providerThreads.find(
+  if (projection === null) return available;
+  const providerThread = projection.providerThreads.find(
     (candidate) => candidate.id === projection.thread.activeProviderThreadId,
   );
-  if (
-    !providerThread?.providerSessionId ||
-    providerThread.providerInstanceId !== projection?.thread.modelSelection.instanceId
-  )
-    return available;
+  if (!providerThread?.providerSessionId) return available;
   available.set(null, 0);
   const captured = new Set(
     projection.checkpoints.flatMap((checkpoint) =>

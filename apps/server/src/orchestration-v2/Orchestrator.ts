@@ -6842,7 +6842,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           targetModelSelection: command.modelSelection,
         })
         .pipe(mapDispatchError(command));
-      if (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0) {
+      const activeProviderThread = providerContext!.providerThreads.find(
+        (providerThread) => providerThread.id === thread.activeProviderThreadId,
+      );
+      // A picker change saves the desired instance. The next turn owns its handoff,
+      // including any session detach, so an active turn or question stays usable.
+      const deferProviderSwitch =
+        command.type === "thread.model-selection.set" &&
+        (plan.instanceChanged ||
+          (activeProviderThread !== undefined &&
+            activeProviderThread.providerInstanceId !== command.modelSelection.instanceId));
+      if (
+        !deferProviderSwitch &&
+        (plan.instanceChanged || plan.releaseProviderSessionIds.length > 0)
+      ) {
         const projection = yield* loadProjectionForCommand(command, ["runs"], {
           turnItemTypes: [],
         });
@@ -6853,7 +6866,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
-      providerSwitchPlan = plan;
+      providerSwitchPlan = deferProviderSwitch ? null : plan;
     }
 
     // Archive and settle stop idle background work; serialized commands prevent starts racing detach.
@@ -8998,6 +9011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly idleCompaction?: OrchestrationV2ConversationMessage["idleCompaction"];
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
+    readonly followsThreadSelection?: boolean;
     readonly forceRestart: boolean;
     readonly nativeOnly?: boolean;
   }) {
@@ -9174,6 +9188,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
           ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
           ...(input.idleCompaction === undefined ? {} : { idleCompaction: input.idleCompaction }),
+          ...(input.followsThreadSelection === true ||
+          (input.command.type === "message.dispatch" && input.command.modelSelection === undefined)
+            ? { followsThreadSelection: true as const }
+            : {}),
           id: input.messageId,
           threadId: input.command.threadId,
           runId: messageInput.runId,
@@ -10589,23 +10607,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A steer that switches provider needs a new turn. A provider that cannot restart its
     // turn for new input takes it after the turn, like a provider that cannot steer at all.
     // An explicit steer that Stop reached still fails below.
-    if (dispatchMode.type === "steer_active" && command.modelSelection !== undefined) {
+    if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       if (
         target !== undefined &&
         isActiveRun(target) &&
-        target.providerInstanceId !== command.modelSelection.instanceId &&
+        target.providerInstanceId !== modelSelection.instanceId &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
-        // Before the provider session starts, the adapter's capabilities stand in for its own.
-        const turns =
-          providerTurnCapabilities(projection, target) ??
-          (yield* providerAdapters.get(target.providerInstanceId).pipe(
-            Effect.flatMap((adapter) => adapter.getCapabilities()),
-            mapDispatchError(command),
-          )).turns;
-        if (providerSwitchWaitsForTurn(turns)) {
+        if (
+          projection.thread.providerInstanceId === modelSelection.instanceId ||
+          providerSwitchWaitsForTurn(
+            providerTurnCapabilities(projection, target) ??
+              (yield* providerAdapters.get(target.providerInstanceId).pipe(
+                Effect.flatMap((adapter) => adapter.getCapabilities()),
+                mapDispatchError(command),
+              )).turns,
+          )
+        ) {
           dispatchMode = { type: "queue_after_active" };
         }
       }
@@ -10897,6 +10917,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
     const incomingMessage = { ...command, delegatedCompletion };
+    const sentByUserFromClient =
+      command.steerFollowUpOfRunId === undefined &&
+      command.createdBy === "user" &&
+      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      command.scheduledTaskId === undefined;
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
@@ -10922,11 +10947,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // the queue again. Failed worktree setup stays held until a worktree exists
     // so queued messages cannot start in the project checkout.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
-    const sentByUserFromClient =
-      command.steerFollowUpOfRunId === undefined &&
-      command.createdBy === "user" &&
-      (command.creationSource === "web" || command.creationSource === "mobile") &&
-      command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient &&
       !isEnvironmentPauseMessageId(command.messageId) &&
@@ -16359,6 +16379,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.idleCompaction === undefined
         ? {}
         : { idleCompaction: queuedMessage.idleCompaction }),
+      followsThreadSelection: queuedMessage.followsThreadSelection === true,
       forceRestart: false,
     });
   });
@@ -19369,14 +19390,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const modelSelection = projection.thread.modelSelection;
-      const capabilities = yield* providerAdapters.get(modelSelection.instanceId).pipe(
+      const capabilities = yield* providerAdapters.get(providerThread.providerInstanceId).pipe(
         Effect.flatMap((adapter) => adapter.getCapabilities()),
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: modelSelection.instanceId,
+              providerInstanceId: providerThread.providerInstanceId,
               cause,
             }),
         ),
@@ -19385,7 +19405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandPolicy.ensureRollback({
           commandId: command.commandId,
           threadId: command.threadId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: providerThread.providerInstanceId,
           capabilities,
         }),
       );
@@ -19568,7 +19588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )({
         type: "checkpoint.rollback-requested",
         threadId: command.threadId,
-        providerInstanceId: modelSelection.instanceId,
+        providerInstanceId: providerThread.providerInstanceId,
         occurredAt: now,
         payload: {
           scopeId: targetScope.id,

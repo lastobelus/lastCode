@@ -184,10 +184,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
     const draft = draftModelSelectionApplies(storedDraft, threadHasStarted(activeThread))
       ? storedDraft
       : null;
-    const shownInstanceId =
-      draft?.activeProvider ??
-      activeRuntime?.providerInstanceId ??
-      activeThread.modelSelection.instanceId;
+    const shownInstanceId = draft?.activeProvider ?? activeThread.modelSelection.instanceId;
     const shownSelection =
       draft?.modelSelectionByProvider[shownInstanceId] ?? activeThread.modelSelection;
     if (

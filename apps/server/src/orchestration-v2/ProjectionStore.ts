@@ -452,6 +452,7 @@ export interface ProjectionCheckpointRollbackContext {
   readonly thread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
   readonly providerSession: OrchestrationV2ThreadProjection["providerSessions"][number] | undefined;
+  readonly retainedModelSelection?: OrchestrationV2Run["modelSelection"];
   readonly checkpoint: OrchestrationV2Checkpoint | undefined;
   readonly scope: OrchestrationV2CheckpointScope | undefined;
   readonly targetAttempt: (typeof RollbackTargetAttempts.Type)[number] | undefined;
@@ -8252,8 +8253,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               scope === undefined ||
               checkpoint.scopeId !== scope.id ||
               checkpoint.status === "stale" ||
-              providerThread.id !== thread.activeProviderThreadId ||
-              providerThread.providerInstanceId !== thread.modelSelection.instanceId
+              providerThread.id !== thread.activeProviderThreadId
             )
               return context;
 
@@ -8286,6 +8286,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               sessionRows,
               rolledBackAttempts,
               staleRows,
+              retainedModelRows,
             ] = yield* Effect.all([
               sql`SELECT attempt.attempt_id AS id, attempt.provider_turn_id AS "providerTurnId"
             FROM orchestration_v2_projection_run_attempts AS attempt
@@ -8321,6 +8322,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
                   WHERE thread_id = ${threadId} AND kind = 'manual')))
             ORDER BY scope_id = ${scope.id} DESC, scope_id ASC, ordinal_within_scope ASC`,
+              providerThread.providerInstanceId === thread.modelSelection.instanceId ||
+              providerThread.lastRunOrdinal === null
+                ? Effect.succeed<ReadonlyArray<PayloadRow>>([])
+                : sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${threadId} AND ordinal = ${providerThread.lastRunOrdinal}
+                    AND provider_thread_id = ${providerThread.id}
+                    AND provider_instance_id = ${providerThread.providerInstanceId}`,
             ]);
             const targetAttempt = (yield* decodeRollbackTargetAttempts(attemptRows))[0];
             const runsToRollback = yield* decodeRows(decodeRunPayload, threadId)(runRows);
@@ -8371,6 +8379,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               targetAttempt,
               runsToRollback,
               hasActiveRun: activeRunRows[0]?.active === 1,
+              ...(retainedModelRows[0] === undefined
+                ? {}
+                : {
+                    retainedModelSelection: (yield* decodeRunPayload(
+                      retainedModelRows[0].payload_json,
+                    )).modelSelection,
+                  }),
               providerSession:
                 sessionRows[0] === undefined
                   ? undefined

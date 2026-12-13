@@ -3645,6 +3645,23 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }),
         { status: "terminal", event: firstTerminal },
       );
+      // The orchestrator can still see this turn as running until it acknowledges the terminal.
+      const lateSteer = yield* harness.runtime
+        .steerTurn({
+          threadId: harness.threadId,
+          runId: RunId.make("run:late-steer"),
+          providerThread: harness.providerThread,
+          providerTurnId: firstTerminal.providerTurnId,
+          message: {
+            messageId: MessageId.make("message:late-steer"),
+            text: "Follow up after the first turn.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(lateSteer, ProviderAdapter.ProviderAdapterSteerDeclinedError);
       const latestProviderTurnId = idAllocator.derive.providerTurn({
         driver: CodexAdapterV2.CODEX_DRIVER_KIND,
         nativeTurnId: latestNativeTurnId,
