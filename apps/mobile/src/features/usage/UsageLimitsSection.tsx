@@ -25,7 +25,6 @@ import {
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
-import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
@@ -337,8 +336,6 @@ export function ResetCredits(props: {
   );
 }
 
-const IDLE_ATOM = Atom.make(undefined);
-
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   active = false,
@@ -368,13 +365,7 @@ export function useRefreshLimits(
     ([environmentId]) =>
       selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
   );
-  const connectedIds = selected
-    .filter(([, presentation]) => presentation.connection.phase === "connected")
-    .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(
-    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
-  );
+  useAtomMount(limitsAutoRefreshSetAtom(active && tabActive ? quotaTargets : []));
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );

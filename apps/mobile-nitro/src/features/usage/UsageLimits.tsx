@@ -21,7 +21,6 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -59,8 +58,6 @@ const PACE_LABEL = {
   under: msg("Under pace"),
 } as const;
 
-const IDLE_ATOM = Atom.make(undefined);
-
 /** Epoch ms floored to the minute, advancing each wall-clock minute. */
 export function useNowMinuteMs(): number {
   const minute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
@@ -94,11 +91,7 @@ export function useRefreshLimits(
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const selected = [...selectPresentations(presentations, selectedEnvironmentIds)];
-  const connectedIds = selected
-    .filter(([, presentation]) => presentation.connection.phase === "connected")
-    .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  useAtomMount(limitsAutoRefreshSetAtom(active ? quotaTargets : []));
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );

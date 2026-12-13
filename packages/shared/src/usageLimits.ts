@@ -60,6 +60,9 @@ export function nativeQuotaRefreshTargets(
       .filter(isNativeQuotaRefreshTarget)
       .map((provider) => ({
         id: JSON.stringify([environmentId, provider.instanceId]),
+        needsReading:
+          !provider.usageLimits?.windows.length ||
+          provider.usageLimits.unavailable?.reason === "probeFailed",
         environmentId,
         environmentLabel: presentation.entry.target.label,
         instanceId: provider.instanceId,
