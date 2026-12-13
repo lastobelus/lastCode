@@ -656,9 +656,12 @@ export const layerExecutor: Layer.Layer<
                         text: message.text,
                         ...(message.context ? { context: message.context } : {}),
                         attachments: message.attachments,
-                        ...(message.delegatedCompletion === undefined
-                          ? {}
-                          : { modelSelection: run.modelSelection }),
+                        ...(message.delegatedCompletion !== undefined
+                          ? { modelSelection: run.modelSelection }
+                          : message.followsThreadSelection !== true &&
+                              effect.request.modelSelection !== undefined
+                            ? { modelSelection: effect.request.modelSelection }
+                            : {}),
                         dispatchMode: {
                           type: queued ? "queue_after_active" : "start_immediately",
                         },

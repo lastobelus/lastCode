@@ -104,7 +104,7 @@ it("sends a Codex follow-up on a cold Claude thread without compacting first", a
   // The picker lists only the active provider's models until you search.
   await userEvent.type(page.getByPlaceholder("Search models..."), "GPT-5.4");
   await page.getByRole("option", { name: "GPT-5.4", exact: false }).click();
-  const pick = { instanceId: CODEX_PROVIDER.instanceId, model: "gpt-5.4" };
+  const pick = { instanceId: ProviderInstanceId.make(CODEX_PROVIDER.instanceId), model: "gpt-5.4" };
   await vi.waitFor(() =>
     expect(dispatchedCommands()).toContainEqual(
       expect.objectContaining({

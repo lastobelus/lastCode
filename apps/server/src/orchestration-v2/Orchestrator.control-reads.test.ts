@@ -225,7 +225,9 @@ it.effect.each(
       })
       .pipe(Effect.result);
     const after = yield* projections.getThreadProjection(threadId);
-    if (active && selectionChange !== "next-turn") {
+    const savesProviderForNextTurn =
+      type === "thread.model-selection.set" && selectionChange === "instance";
+    if (active && selectionChange !== "next-turn" && !savesProviderForNextTurn) {
       assert.deepEqual(
         after,
         before,
@@ -245,6 +247,11 @@ it.effect.each(
       assert.equal(after.thread.providerInstanceId, target.instanceId);
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
+      if (savesProviderForNextTurn) {
+        assert.deepEqual(after.providerSessions, before.providerSessions);
+        assert.deepEqual(after.providerThreads, before.providerThreads);
+        assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+      }
     }
   }).pipe(
     Effect.provide(
