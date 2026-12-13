@@ -6,6 +6,7 @@ import { useLastCodeSidebarFamiliesStore } from "../lastcodeSidebarFamilies.stor
 import { lastCodeProjectExpansionPreferenceKeys } from "./useLastCodeProjectHeaderGestures";
 import type { indexLastCodeSidebarThreads } from "./lastcodeSidebarProjects";
 import { projectLastCodeProjectThreads } from "./lastcodeProjectThreads";
+import type { ReadyMatches } from "../../lastcode/openDocket/sidebar/readyAsks";
 /** Root navigation uses the same pure projection inputs as project-local rendering. */
 export function useLastCodeSidebarOrder(
   sortedProjects: readonly SidebarProjectSnapshot[],
@@ -14,6 +15,7 @@ export function useLastCodeSidebarOrder(
   expandedThreadListsByProject: ReadonlySet<string>,
   threadIndex?: ReturnType<typeof indexLastCodeSidebarThreads>,
   expandedTemporarySection: SidebarProjectSnapshot | null = null,
+  readyMatches: ReadyMatches = null,
 ) {
   const collapsedFamiliesByKey = useLastCodeSidebarFamiliesStore((state) => state.collapsedByKey);
   const projectExpandedById = useUiStateStore((state) => state.projectExpandedById);
@@ -23,22 +25,27 @@ export function useLastCodeSidebarOrder(
   const sidebarThreadPreviewCount = useClientSetting("sidebarThreadPreviewCount");
   const orderProjectThreads = (project: SidebarProjectSnapshot, projectExpanded: boolean) => {
     const projectThreads = threadsByProjectKey.get(project.projectKey) ?? [];
-    return projectLastCodeProjectThreads(projectThreads, sidebarThreadSortOrder, {
-      ownership: threadIndex
-        ? {
-            projectKey: project.projectKey,
-            byThreadKey: threadIndex.byThreadKey,
-            hiddenThreadKeys: threadIndex.hiddenThreadKeys,
-          }
-        : undefined,
-      collapsedByKey: collapsedFamiliesByKey,
-      activeThreadKey: routeThreadKey,
-      projectExpanded,
-      previewCount: sidebarThreadPreviewCount,
-      listExpanded: expandedThreadListsByProject.has(project.projectKey),
-      groupingStyle,
-      showFamilyStatusSubheaders,
-    }).familyProjection.orderedThreadKeys;
+    return projectLastCodeProjectThreads(
+      projectThreads,
+      sidebarThreadSortOrder,
+      {
+        ownership: threadIndex
+          ? {
+              projectKey: project.projectKey,
+              byThreadKey: threadIndex.byThreadKey,
+              hiddenThreadKeys: threadIndex.hiddenThreadKeys,
+            }
+          : undefined,
+        collapsedByKey: collapsedFamiliesByKey,
+        activeThreadKey: routeThreadKey,
+        projectExpanded,
+        previewCount: sidebarThreadPreviewCount,
+        listExpanded: expandedThreadListsByProject.has(project.projectKey),
+        groupingStyle,
+        showFamilyStatusSubheaders,
+      },
+      readyMatches,
+    ).familyProjection.orderedThreadKeys;
   };
   return [
     ...sortedProjects.flatMap((project) =>

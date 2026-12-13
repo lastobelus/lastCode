@@ -64,6 +64,7 @@ import {
   followOpenAsk,
   isOpenAskEscapeTarget,
   openDocketReply,
+  openDocketPanelAskId,
   pendingAskReplyKeys,
   undoRowVisible,
 } from "./OpenDocketStrip.logic";
@@ -71,6 +72,7 @@ import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
 import { subscribeDraftWorkCompletion } from "./draftWorkCompletion";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
+import { clearSidebarAskIntent, useSidebarAskIntent } from "./sidebar/sidebarAskIntent";
 
 const stateNames = {
   draft: msg("First detected"),
@@ -594,20 +596,36 @@ function OpenDocketContent({
   const hasPreparingImages = usePreparingComposerImages(targetKey).length > 0;
   const supportsReplies = listing.supportsAskReplies === true;
   const selected = editingQueuedRun ? null : draftOpenAsk(thread, draftReply);
-  const selectedId =
-    selected?.ask.askId ?? (supportsReplies || editingQueuedRun ? null : viewOnlySelection);
+  const selectedId = editingQueuedRun
+    ? null
+    : openDocketPanelAskId(history, viewOnlySelection, selected);
   const asks = orderOpenAsks(listing.asks);
   const pendingReplies =
     asks.length === 0
       ? null
       : pendingAskReplyKeys(thread, optimisticMessages, projectedMessages, projectedRuns);
   const liveAsk = listing.asks.find(({ id }) => id === selectedId);
-  const showingHistory = history && !liveAsk && selected === null;
-  const panelOpen = liveAsk !== undefined || selected !== null || showingHistory;
+  const showingHistory = history;
+  const panelOpen = selectedId !== null || showingHistory;
+  const threadKey = scopedThreadKey(thread);
+  const sidebarIntent = useSidebarAskIntent((state) =>
+    state.intent?.threadKey === threadKey ? state.intent : null,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A one-shot sidebar navigation opens details without selecting a composer reply.
+  useEffect(() => {
+    if (!sidebarIntent || editingQueuedRun || !clearSidebarAskIntent(sidebarIntent)) return;
+    queueMicrotask(() => {
+      setHistory(false);
+      setHistorySelection(null);
+      setError(null);
+      setViewOnlySelection(sidebarIntent.askId);
+    });
+  }, [editingQueuedRun, sidebarIntent]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An empty draft follows the existing persisted selection as its ask changes.
   useEffect(() => {
     if (!selected) return;
-    const next = followOpenAsk(thread, selected, liveAsk, hasDraftContent || hasPreparingImages);
+    const replyAsk = listing.asks.find(({ id }) => id === selected.ask.askId);
+    const next = followOpenAsk(thread, selected, replyAsk, hasDraftContent || hasPreparingImages);
     if (selected === next) return;
     const followIfEmpty = () => {
       const store = useComposerDraftStore.getState();
@@ -623,9 +641,12 @@ function OpenDocketContent({
     if (pendingDraftWork.has(targetKey))
       return subscribeDraftWorkCompletion(targetKey, followIfEmpty);
     followIfEmpty();
-  }, [draftTarget, hasDraftContent, hasPreparingImages, liveAsk, selected, targetKey, thread]);
+  }, [draftTarget, hasDraftContent, hasPreparingImages, listing, selected, targetKey, thread]);
   const clearSelection = (askId: LastCodeOpenDocketAskId) => {
-    setViewOnlySelection((current) => (current === askId ? null : current));
+    if (viewOnlySelection === askId) {
+      setViewOnlySelection(null);
+      return;
+    }
     const store = useComposerDraftStore.getState();
     const reply = draftOpenAsk(thread, store.getComposerDraft(draftTarget)?.replyTo);
     if (reply?.ask.askId === askId) store.setReplyTo(draftTarget, null);
@@ -751,7 +772,10 @@ function OpenDocketContent({
                 busy={busy}
                 onAct={onAct}
                 replyDisabled={answeringProviderQuestion}
-                {...(supportsReplies && canSend && selected && liveAsk.requestLink === undefined
+                {...(supportsReplies &&
+                canSend &&
+                selected?.ask.askId === liveAsk.id &&
+                liveAsk.requestLink === undefined
                   ? {
                       onQuickReply: (answer: QuickReplyAnswer) =>
                         void onQuickReply(liveAsk, answer),
@@ -760,6 +784,12 @@ function OpenDocketContent({
                 onReply={
                   supportsReplies
                     ? () => {
+                        if (viewOnlySelection === liveAsk.id) {
+                          useComposerDraftStore
+                            .getState()
+                            .setReplyTo(draftTarget, openDocketReply(thread, liveAsk));
+                          setViewOnlySelection(null);
+                        }
                         const panel = panelRef.current;
                         const focused = panel?.ownerDocument.activeElement;
                         if (
@@ -774,6 +804,10 @@ function OpenDocketContent({
                 }
                 listRef={listRef}
               />
+            ) : viewOnlySelection ? (
+              <p role="status" className="px-3 py-2 text-muted-foreground">
+                {m(msg("This ask was closed."))}
+              </p>
             ) : selected ? (
               <ClosedAskDetails
                 key={selected.ask.askId}
@@ -805,7 +839,6 @@ function OpenDocketContent({
             onClick={() => {
               setHistory(!showingHistory);
               setHistorySelection(null);
-              if (selectedId !== null) clearSelection(selectedId);
               setError(null);
             }}
           >
@@ -836,6 +869,7 @@ function OpenDocketContent({
                   if (selected) clearSelection(selected.ask.askId);
                   return;
                 }
+                setViewOnlySelection(null);
                 const store = useComposerDraftStore.getState();
                 const current = draftOpenAsk(thread, store.getComposerDraft(draftTarget)?.replyTo);
                 store.setReplyTo(

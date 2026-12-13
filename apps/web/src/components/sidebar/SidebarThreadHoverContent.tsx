@@ -66,6 +66,7 @@ export interface SidebarThreadHoverContentProps {
   terminalProcessCount: number;
   cleanupBlockerTitle?: string | null;
   showCleanup?: boolean;
+  openAsks?: ReactNode;
   onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }
 
@@ -306,6 +307,7 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
             </div>
           </div>
         ) : null}
+        {props.openAsks}
       </div>
       {hasPullRequests ? (
         <div className="min-h-0 overflow-y-auto overscroll-contain border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">

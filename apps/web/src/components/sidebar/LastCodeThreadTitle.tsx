@@ -28,6 +28,7 @@ import type {
 import { LastCodeThreadSourceControl } from "./LastCodeThreadSourceControl";
 import type { LastCodeThreadSourceControlSnapshot } from "./useLastCodeThreadSourceControl";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ReactNode } from "react";
 
 // Physical pixels: outcome + PR + two gaps still leave at least 32px for the name.
 // The row wraps metadata instead of shrinking this budget, including at sidebar zoom.
@@ -109,10 +110,12 @@ function TitleText({
   family,
   presentation,
   threadStatus,
+  readyAskBadge,
 }: {
   family: LastCodeSidebarFamilyRow;
   presentation: LastCodeThreadFamilyPresentation;
   threadStatus: ThreadStatusPill | null;
+  readyAskBadge?: ReactNode;
 }) {
   const thread = family.thread;
   const subagentLabel = presentation.subagentLabel;
@@ -185,6 +188,7 @@ function TitleText({
               presentation={presentation}
               part={thread.groupThread ? "warning" : "all"}
             />
+            {readyAskBadge}
             {subagentLabel ? (
               <SubagentOutcome label={subagentStatus} leadingLabel={threadStatus?.label} />
             ) : null}
@@ -202,12 +206,14 @@ export function LastCodeThreadTitle({
   threadStatus,
   renameTarget,
   editing,
+  readyAskBadge,
 }: {
   family: LastCodeSidebarFamilyRow;
   presentation: LastCodeThreadFamilyPresentation;
   threadStatus: ThreadStatusPill | null;
   renameTarget: LastCodeRenameTarget | null;
   editing: LastCodeThreadEditingCapabilities;
+  readyAskBadge?: ReactNode;
 }) {
   const thread = family.thread;
   const compactStatusIndicators = useClientSetting("compactLegacySidebarStatuses");
@@ -228,7 +234,12 @@ export function LastCodeThreadTitle({
           finishRename={editing.finishRename}
         />
       ) : (
-        <TitleText family={family} presentation={presentation} threadStatus={threadStatus} />
+        <TitleText
+          family={family}
+          presentation={presentation}
+          threadStatus={threadStatus}
+          readyAskBadge={readyAskBadge}
+        />
       )}
     </>
   );
@@ -243,6 +254,7 @@ export function LastCodeThreadLeadingControls({
   editing,
   sourceControl,
   active,
+  readyAskBadge,
   navigateToThread,
 }: {
   family: LastCodeSidebarFamilyRow;
@@ -252,6 +264,7 @@ export function LastCodeThreadLeadingControls({
   editing: LastCodeThreadEditingCapabilities;
   sourceControl: LastCodeThreadSourceControlSnapshot;
   active: boolean;
+  readyAskBadge?: ReactNode;
   navigateToThread: (ref: ScopedThreadRef) => Promise<void>;
 }) {
   return (
@@ -273,6 +286,7 @@ export function LastCodeThreadLeadingControls({
         threadStatus={threadStatus}
         renameTarget={renameTarget}
         editing={editing}
+        readyAskBadge={readyAskBadge}
       />
     </div>
   );

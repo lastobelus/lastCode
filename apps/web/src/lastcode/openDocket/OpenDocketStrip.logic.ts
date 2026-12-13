@@ -1,4 +1,5 @@
 import type {
+  LastCodeOpenDocketAskId,
   LastCodeOpenDocketSummary,
   OrchestrationV2ThreadProjection,
   ResponseContextRecord,
@@ -49,6 +50,14 @@ export function pendingAskReplyKeys(
 }
 
 export type AskResponse = Extract<ResponseContextRecord, { ask: unknown }>;
+
+export function openDocketPanelAskId(
+  showingHistory: boolean,
+  viewOnlyAskId: LastCodeOpenDocketAskId | null,
+  draftReply: AskResponse | null,
+) {
+  return showingHistory ? null : (viewOnlyAskId ?? draftReply?.ask.askId ?? null);
+}
 
 export function openDocketReply(
   thread: ScopedThreadRef,

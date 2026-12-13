@@ -25450,5 +25450,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Ja",
-  "8d237c21512045de": "Nein"
+  "8d237c21512045de": "Nein",
+  "1f134d0975925525": ["Offene Fragen (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Offene Fragen (mindestens ", ["total"], ", Ergebnisse unvollständig)"],
+  "8bcde3deffcf72ae": "1 Frage wartet auf deine Antwort",
+  "a009eee1ccc438a6": [["count"], " Fragen warten auf deine Antwort"],
+  "fd1d57edb24763a5": "Keine Frage wartet auf deine Antwort",
+  "8953222694c69309": "Ergebnisse unvollständig. Einige Threads mit offenen Fragen werden möglicherweise nicht angezeigt",
+  "32636e92e72b8add": "Keine offenen Fragen mit diesem Tag",
+  "acf61e222a12bbef": "Alle Threads anzeigen",
+  "9588659c24367251": "Offene Fragen",
+  "3f9964b3dba25b96": [["ready"], " bereit"],
+  "84d25fea7ec57867": "Öffnen",
+  "314944084e2bf7c4": "Antwort wird gesendet…",
+  "198a6e452c52c60e": "Antwort übermittelt",
+  "5a7526b893b8ad3e": "Deine Antwort wurde nicht gesendet. Versuch es erneut.",
+  "a9b3a8a6a912dad8": "Beantworte zuerst die ausstehende Frage des Agenten.",
+  "68db6870bcb2e470": "Diese Frage wurde geschlossen.",
+  "6df9e3e9df4cd998": "Der Thread zu dieser Frage konnte nicht geöffnet werden."
 }

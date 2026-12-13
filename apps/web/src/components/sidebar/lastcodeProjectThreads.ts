@@ -7,6 +7,7 @@ import {
   toSortableTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import type { SidebarThreadSummary } from "../../types";
+import { matchesReadyAsks, type ReadyMatches } from "../../lastcode/openDocket/sidebar/readyAsks";
 import {
   resolveProjectStatusIndicator,
   resolveThreadLastVisitedAt,
@@ -22,11 +23,12 @@ export function projectLastCodeProjectThreads(
   threads: readonly SidebarThreadSummary[],
   sortOrder: SidebarThreadSortOrder,
   options: Omit<Parameters<typeof projectLastCodeSidebarFamilies>[0], "threads">,
+  readyMatches: ReadyMatches = null,
 ) {
   const hidden = options.ownership?.hiddenThreadKeys;
   const visibleThreads = sortThreads(
     threads.filter((thread) => {
-      if (!threadShellIsVisible(thread)) return false;
+      if (!threadShellIsVisible(thread) || !matchesReadyAsks(readyMatches, thread)) return false;
       if (!hidden?.size) return true;
       const key = lastcodeSidebarThreadKey(thread);
       return key === options.activeThreadKey || !hidden.has(key);
@@ -35,6 +37,14 @@ export function projectLastCodeProjectThreads(
   );
   const familyProjection = projectLastCodeSidebarFamilies({
     ...options,
+    ...(readyMatches === null
+      ? {}
+      : {
+          expandAll: true,
+          projectExpanded: true,
+          listExpanded: true,
+          previewCount: visibleThreads.length,
+        }),
     threads: visibleThreads,
   });
   const statusForThread = options.statusForThread ?? (() => null);

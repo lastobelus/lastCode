@@ -63,6 +63,7 @@ type RpcMethod<TTag extends EnvironmentRpcTag> = WsRpcProtocolClient[TTag];
 
 export type EnvironmentSubscriptionRpcTag =
   | typeof OPEN_DOCKET_RPC_METHODS.subscribe
+  | typeof OPEN_DOCKET_RPC_METHODS.subscribeReady
   | typeof WS_METHODS.threadReadConnect
   | typeof WS_METHODS.providerAuthSubscribe
   | typeof WS_METHODS.providerInstallSubscribe

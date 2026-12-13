@@ -5,6 +5,7 @@ import {
   CommandId,
   ComposerContextId,
   EnvironmentId,
+  EventId,
   LastCodeOpenDocketAskId,
   MessageId,
   NodeId,
@@ -14,6 +15,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  RpcScopeAuthorization,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -21,6 +23,8 @@ import {
   type LastCodeOpenDocketAgentInput,
   type OpenDocketPeerRequestsResult,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2StoredEvent,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -35,6 +39,8 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -191,6 +197,7 @@ const fixture = (
     readonly sourceArchived?: () => boolean;
     readonly peerMessage?: "independent" | "owned" | "released";
     readonly ordinaryChild?: "owned" | "promoted";
+    readonly events?: PubSub.PubSub<OrchestrationV2StoredEvent>;
   },
 ) =>
   Layer.unwrap(
@@ -422,7 +429,18 @@ const layerFixture = (...args: Parameters<typeof fixture>) =>
       Layer.merge(
         Layer.mock(EventSink.EventSinkV2)({
           latestSequence: () => Effect.succeed(0),
-          stream: () => Stream.empty,
+          stream: (input) => {
+            const events = args[1]?.events;
+            return events === undefined
+              ? Stream.empty
+              : Stream.fromPubSub(events).pipe(
+                  Stream.filter(
+                    ({ event }) =>
+                      (input?.threadId === undefined || event.threadId === input.threadId) &&
+                      (input?.eventType === undefined || event.type === input.eventType),
+                  ),
+                );
+          },
         }),
         Layer.mock(PeerForwarding.PeerForwarding)({}),
       ),
@@ -1743,4 +1761,129 @@ it.effect(
       ),
     );
   },
+);
+
+it.effect("streams ready counts across replies, cancellation, archive and reconnect", () =>
+  Effect.gen(function* () {
+    const events = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const docket = yield* OpenDocket.OpenDocket;
+      const rpc = yield* RpcTest.makeClient(rpcGroup).pipe(
+        Effect.provide(RpcAuthorization.layer([AuthOrchestrationReadScope])),
+      );
+      const denied = yield* RpcTest.makeClient(rpcGroup.middleware(RpcScopeAuthorization)).pipe(
+        Effect.provide(RpcAuthorization.layer([])),
+      );
+      expect(
+        yield* denied[OPEN_DOCKET_RPC_METHODS.subscribeReady]({}).pipe(Stream.runHead, Effect.flip),
+      ).toMatchObject({ requiredScope: AuthOrchestrationReadScope });
+
+      const time = DateTime.formatIso(createdAt);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+           created_at, updated_at, payload_json)
+        VALUES (${threadId}, 'project', 'Launch planning', 'codex', 'full-access', 'default',
+          ${time}, ${time}, '{}')
+      `;
+      const id = yield* openAsk();
+      const updates = yield* Queue.unbounded<unknown>();
+      yield* rpc[OPEN_DOCKET_RPC_METHODS.subscribeReady]({}).pipe(
+        Stream.runForEach((update) => Queue.offer(updates, update)),
+        Effect.forkScoped,
+      );
+      expect(yield* Queue.take(updates)).toEqual({
+        _tag: "snapshot",
+        entries: [{ threadId, readyCount: 1 }],
+      });
+      const expectCount = (readyCount: number) =>
+        Queue.take(updates).pipe(
+          Effect.tap((update) =>
+            Effect.sync(() => {
+              expect(update).toEqual({ _tag: "replacement", threadId, readyCount });
+            }),
+          ),
+        );
+      let sequence = 0;
+      const emit = (event: OrchestrationV2DomainEvent) =>
+        PubSub.publish(events, { sequence: ++sequence, commandId: null, event });
+      const base = { threadId, occurredAt: createdAt };
+      const replyRun = {
+        ...run,
+        id: RunId.make("run:sidebar-reply"),
+        ordinal: 2,
+        status: "queued" as const,
+        startedAt: null,
+      };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs
+          (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES (${replyRun.id}, ${threadId}, 2, 'codex', 'queued', ${time}, '{"startedAt":null}')
+      `;
+      for (const environmentId of [peerEnvironmentId, invocation.environmentId]) {
+        const reply = message({
+          id: MessageId.make(`yes:${environmentId}`),
+          runId: replyRun.id,
+          text: "Yes",
+          context: decodeMessageContext({
+            version: 1,
+            records: [
+              {
+                kind: "response",
+                version: 1,
+                contextId: ComposerContextId.make("reply-to-ask"),
+                label: baseInput.title,
+                ask: { askId: id, askVersion: 1, environmentId, threadId },
+              },
+            ],
+          }),
+        });
+        yield* writeMessage(reply);
+        yield* emit({
+          ...base,
+          id: EventId.make(reply.id),
+          type: "message.updated",
+          payload: reply,
+        });
+      }
+      yield* expectCount(0);
+      expect((yield* docket.listOpen(threadId)).asks[0]?.replyPending).toBe(true);
+
+      yield* sql`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ${replyRun.id}`;
+      yield* emit({
+        ...base,
+        id: EventId.make("cancelled"),
+        type: "run.updated",
+        payload: { ...replyRun, status: "cancelled" },
+      });
+      yield* expectCount(1);
+
+      const thread = idleThreadProjection(shell).thread;
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${time} WHERE thread_id = ${threadId}`;
+      yield* emit({
+        ...base,
+        id: EventId.make("archived"),
+        type: "thread.archived",
+        payload: { ...thread, archivedAt: createdAt },
+      });
+      yield* expectCount(0);
+      expect(
+        Option.getOrThrow(
+          yield* rpc[OPEN_DOCKET_RPC_METHODS.subscribeReady]({}).pipe(Stream.runHead),
+        ),
+      ).toEqual({ _tag: "snapshot", entries: [] });
+
+      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${threadId}`;
+      yield* emit({
+        ...base,
+        id: EventId.make("unarchived"),
+        type: "thread.unarchived",
+        payload: { ...thread, archivedAt: null },
+      });
+      yield* expectCount(1);
+      yield* docket.update(caller, { action: "update", askId: id, state: "waiting" });
+      yield* expectCount(0);
+    }).pipe(Effect.provide(layerFixture(undefined, { events })));
+  }),
 );

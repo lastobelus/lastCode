@@ -1,5 +1,7 @@
 import { LastCodeProjectRenameDialog } from "./LastCodeProjectRenameDialog";
 import { LastCodeProjectGroupingDialog } from "./LastCodeProjectGroupingDialog";
+import { useContext } from "react";
+import { ReadyMatchesContext } from "../../lastcode/openDocket/sidebar/readyAsks";
 
 import { useClientSetting } from "../../hooks/useSettings";
 import type { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -41,7 +43,8 @@ export function LastCodeSidebarProject(props: Props) {
   const projectExpanded = useUiStateStore((state) =>
     resolveProjectExpanded(state.projectExpandedById, preferenceKeys),
   );
-  const expanded = props.threadsOnly || projectExpanded;
+  const filtered = useContext(ReadyMatchesContext) !== null;
+  const expanded = props.threadsOnly || filtered || projectExpanded;
   const {
     threadsByKey,
     projectStatus,
@@ -85,6 +88,7 @@ export function LastCodeSidebarProject(props: Props) {
         <LastCodeProjectHeader
           project={project}
           expanded={expanded}
+          expansionLocked={filtered}
           status={projectStatus}
           environments={environments}
           latestThreadTimestamp={latestThreadTimestamp}
@@ -103,8 +107,8 @@ export function LastCodeSidebarProject(props: Props) {
         scale={scale}
         projectExpanded={expanded}
         projection={projection}
-        olderSettled={olderSettled}
-        listExpanded={listExpanded}
+        {...(filtered ? {} : { olderSettled })}
+        listExpanded={!filtered && listExpanded}
         onListExpandedChange={onExpandedChange}
         navigateToThread={navigation.navigateToThread}
         renderRow={renderRow}

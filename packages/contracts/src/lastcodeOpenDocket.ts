@@ -162,6 +162,17 @@ export const LastCodeOpenDocketListing = Schema.Struct({
 });
 export type LastCodeOpenDocketListing = typeof LastCodeOpenDocketListing.Type;
 
+const ReadyEntry = Schema.Struct({
+  threadId: ThreadId,
+  readyCount: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+export type LastCodeOpenDocketReadyEntry = typeof ReadyEntry.Type;
+const ReadyUpdate = Schema.Union([
+  Schema.TaggedStruct("snapshot", { entries: Schema.Array(ReadyEntry) }),
+  Schema.TaggedStruct("replacement", ReadyEntry.fields),
+]);
+export type LastCodeOpenDocketReadyUpdate = typeof ReadyUpdate.Type;
+
 const NotificationStatus = Schema.Literals(["owed", "sent", "not-delivered"]);
 export type LastCodeOpenDocketNotification = typeof NotificationStatus.Type;
 
@@ -280,6 +291,7 @@ export type LastCodeOpenDocketAgentResult = typeof LastCodeOpenDocketAgentResult
 
 export const OPEN_DOCKET_RPC_METHODS = {
   subscribe: "openDocket.subscribe",
+  subscribeReady: "openDocket.subscribeReady",
   history: "openDocket.history",
   origin: "openDocket.origin",
   act: "openDocket.act",
@@ -291,6 +303,12 @@ export const OPEN_DOCKET_RPCS = [
   Rpc.make(OPEN_DOCKET_RPC_METHODS.subscribe, {
     payload: LastCodeOpenDocketThreadInput,
     success: LastCodeOpenDocketListing,
+    error: OpenDocketRpcError,
+    stream: true,
+  }),
+  Rpc.make(OPEN_DOCKET_RPC_METHODS.subscribeReady, {
+    payload: Schema.Struct({}),
+    success: ReadyUpdate,
     error: OpenDocketRpcError,
     stream: true,
   }),
@@ -313,6 +331,7 @@ export const OPEN_DOCKET_RPCS = [
 
 export const OPEN_DOCKET_RPC_READ_SCOPES = {
   [OPEN_DOCKET_RPC_METHODS.subscribe]: AuthOrchestrationReadScope,
+  [OPEN_DOCKET_RPC_METHODS.subscribeReady]: AuthOrchestrationReadScope,
   [OPEN_DOCKET_RPC_METHODS.history]: AuthOrchestrationReadScope,
   [OPEN_DOCKET_RPC_METHODS.origin]: AuthOrchestrationReadScope,
 } as const;
@@ -323,6 +342,7 @@ export const OPEN_DOCKET_RPC_WRITE_SCOPES = {
 
 export const OPEN_DOCKET_RPC_AGGREGATES = {
   [OPEN_DOCKET_RPC_METHODS.subscribe]: "orchestration",
+  [OPEN_DOCKET_RPC_METHODS.subscribeReady]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.history]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.origin]: "orchestration",
   [OPEN_DOCKET_RPC_METHODS.act]: "orchestration",

@@ -63,10 +63,12 @@ function LinkedApproval({
   approval,
   target,
   canAct,
+  compact,
 }: {
   approval: ThreadPendingApproval;
   target: ScopedThreadRef;
   canAct: boolean;
+  compact: boolean;
 }) {
   const m = useMessages();
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -83,8 +85,12 @@ function LinkedApproval({
       ) : (
         <ApprovalText text={approval.detail || approval.requestKind} />
       )}
-      {approval.appName ? <p className="text-muted-foreground">{approval.appName}</p> : null}
-      {approval.reason ? <p className="text-muted-foreground">{approval.reason}</p> : null}
+      {!compact && approval.appName ? (
+        <p className="text-muted-foreground">{approval.appName}</p>
+      ) : null}
+      {!compact && approval.reason ? (
+        <p className="text-muted-foreground">{approval.reason}</p>
+      ) : null}
       {approval.fullAccessOverride ? (
         <p className="text-muted-foreground">
           {fullAccessOverrideExplanation(approval.fullAccessOverride, m)}
@@ -100,7 +106,13 @@ function LinkedApproval({
         </p>
       ) : null}
       {canAct && live ? (
-        <div className="flex flex-wrap gap-2">
+        <div
+          className={
+            compact
+              ? "flex flex-wrap gap-1 [&_button]:min-h-5 [&_button]:px-1.5 [&_button]:py-0.5 [&_button]:text-xs"
+              : "flex flex-wrap gap-2"
+          }
+        >
           <ComposerPendingApprovalActions
             requestId={approval.requestId}
             isResponding={responding}
@@ -140,10 +152,12 @@ export function OpenDocketLinkedRequest({
   source,
   link,
   reason,
+  compact = false,
 }: {
   source: ScopedThreadRef;
   link: LastCodeOpenDocketRequestLink;
   reason: LastCodeOpenDocketListedAsk["linkReason"];
+  compact?: boolean;
 }) {
   const m = useMessages();
   const target = scopeThreadRef(link.environmentId ?? source.environmentId, link.threadId);
@@ -166,7 +180,11 @@ export function OpenDocketLinkedRequest({
   const linkClass = "break-words font-medium text-primary underline-offset-2 hover:underline";
   const endedRequests = link.requests?.filter(requestEnded) ?? [];
   return (
-    <div className="mx-2 mb-1 space-y-1 border-l border-border pl-3">
+    <div
+      className={
+        compact ? "mt-1 min-w-0 space-y-1" : "mx-2 mb-1 space-y-1 border-l border-border pl-3"
+      }
+    >
       {endedRequests.map(({ id, status }) => (
         <p key={id} className="font-medium text-foreground">
           {m(linkedRequestStatus[status])}
@@ -207,7 +225,12 @@ export function OpenDocketLinkedRequest({
                   )}
                 </p>
                 {approval ? (
-                  <LinkedApproval approval={approval} target={target} canAct={canAct} />
+                  <LinkedApproval
+                    approval={approval}
+                    target={target}
+                    canAct={canAct}
+                    compact={compact}
+                  />
                 ) : null}
               </div>
             );

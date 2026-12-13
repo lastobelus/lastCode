@@ -1,4 +1,4 @@
-import { type ComponentProps, type ReactNode } from "react";
+import { useContext, type ComponentProps, type ReactNode } from "react";
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
@@ -13,6 +13,7 @@ import { LastCodeProjectDisclosure, type LastCodeProjectDragHandle } from "./Las
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useLastCodeProjectSorting } from "./useLastCodeProjectSorting";
 import { useLastCodeSidebarListAnimation } from "./useLastCodeSidebarListAnimation";
+import { ReadyMatchesContext } from "../../lastcode/openDocket/sidebar/readyAsks";
 function SortableProjectItem({
   projectId,
   children,
@@ -72,6 +73,7 @@ export function LastCodeSidebarProjectList(props: Props) {
   const sorting = useLastCodeProjectSorting(projects, orderedProjectKeys);
   const animate = useLastCodeSidebarListAnimation();
   const scale = useClientSetting("legacySidebarScale");
+  const filtered = useContext(ReadyMatchesContext) !== null;
   const { gestures } = sorting;
   const renderProject = (
     project: SidebarProjectSnapshot,
@@ -103,17 +105,26 @@ export function LastCodeSidebarProjectList(props: Props) {
         <SidebarMenuButton
           size="tree"
           render={<button type="button" />}
-          aria-expanded={temporarySection.expanded}
-          onClick={() => temporarySection.onExpandedChange(!temporarySection.expanded)}
+          aria-expanded={filtered || temporarySection.expanded}
+          aria-disabled={filtered || undefined}
+          onClick={
+            filtered
+              ? undefined
+              : () => temporarySection.onExpandedChange(!temporarySection.expanded)
+          }
         >
-          <LastCodeProjectDisclosure expanded={temporarySection.expanded} status={null} />
+          <LastCodeProjectDisclosure
+            expanded={filtered || temporarySection.expanded}
+            status={null}
+          />
           <FolderIcon aria-hidden />
           <span className="truncate text-sm font-medium text-sidebar-foreground/90">
             <T>Temporary projects</T>
           </span>
         </SidebarMenuButton>
       </div>
-      {temporarySection.expanded && renderProject(temporarySection.project, null, true)}
+      {(filtered || temporarySection.expanded) &&
+        renderProject(temporarySection.project, null, true)}
     </SidebarMenuItem>
   );
   if (sorting.manual)

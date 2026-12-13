@@ -25227,5 +25227,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Ja",
-  "8d237c21512045de": "Nej"
+  "8d237c21512045de": "Nej",
+  "1f134d0975925525": ["Frågor att besvara (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Frågor att besvara (minst ", ["total"], ", ofullständiga resultat)"],
+  "8bcde3deffcf72ae": "1 fråga väntar på ditt svar",
+  "a009eee1ccc438a6": [["count"], " frågor väntar på ditt svar"],
+  "fd1d57edb24763a5": "Inga frågor väntar på ditt svar",
+  "8953222694c69309": "Ofullständiga resultat. Vissa trådar med frågor att besvara kanske inte visas",
+  "32636e92e72b8add": "Inga frågor att besvara med den här taggen",
+  "acf61e222a12bbef": "Visa alla trådar",
+  "9588659c24367251": "Öppna frågor",
+  "3f9964b3dba25b96": [["ready"], " att besvara"],
+  "84d25fea7ec57867": "Öppna",
+  "314944084e2bf7c4": "Skickar svar…",
+  "198a6e452c52c60e": "Svaret har lämnats",
+  "5a7526b893b8ad3e": "Ditt svar skickades inte. Försök igen.",
+  "a9b3a8a6a912dad8": "Besvara agentens väntande fråga innan du svarar på den här.",
+  "68db6870bcb2e470": "Den här frågan har stängts.",
+  "6df9e3e9df4cd998": "Det gick inte att öppna tråden för den här frågan."
 }

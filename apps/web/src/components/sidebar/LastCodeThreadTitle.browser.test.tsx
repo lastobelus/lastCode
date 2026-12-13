@@ -97,7 +97,8 @@ vi.mock("../../state/use-orchestration-command", () => ({
   useOrchestrationCommand: () => mocks.update,
   ORCHESTRATION_OPERATE_DENIED_MESSAGE: "Read-only environment",
 }));
-vi.mock("../../state/session", () => ({
+vi.mock("../../state/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../state/session")>()),
   readEnvironmentScope: () => mocks.canOperate,
 }));
 vi.mock("../ui/toast", () => ({
