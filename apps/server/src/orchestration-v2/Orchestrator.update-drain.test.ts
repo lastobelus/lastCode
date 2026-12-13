@@ -26,7 +26,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ActionRunStore from "../actionResume/ActionRunStore.ts";
 import * as UpdateDrainRepository from "../persistence/UpdateDrainRepository.ts";
 import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
@@ -197,7 +196,6 @@ const makeHarness = Effect.gen(function* () {
       projections,
       CommandReceipts.layer.pipe(Layer.provide(database)),
       EffectOutbox.layer.pipe(Layer.provide(database)),
-      ActionRunStore.layer.pipe(Layer.provide(database)),
     ),
   };
 });
@@ -634,50 +632,6 @@ it.effect("blocks maintenance on a saved finalization effect after its turn ends
         "not_quiescent",
       );
       yield* outbox.succeed({ effectId, workerId: "maintenance-test" });
-      assert.isEmpty((yield* admission.status).blockers);
-      yield* admission.claimActivation({ requestId });
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("uses the Action ledger for a finished Action with a pending follow-up", () =>
-  Effect.gen(function* () {
-    const harness = yield* makeHarness;
-    yield* Effect.gen(function* () {
-      const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-      const actions = yield* ActionRunStore.ActionRunStore;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      yield* registerWatch;
-      const { projectId } = yield* projections.getThread(threadId);
-      const timestamp = DateTime.formatIso(yield* DateTime.now);
-      const result = {
-        runId: "saved-action",
-        threadId,
-        projectId,
-        actionId: "example-action",
-        actionName: "Example Action",
-        terminalId: "action-terminal",
-        outcome: "succeeded",
-        delivery: "pending",
-        startedAt: timestamp,
-        finishedAt: timestamp,
-        exitCode: 0,
-        exitSignal: null,
-      } as const;
-      yield* actions.save(result);
-      yield* admission.dispatch({
-        type: "update-drain.start",
-        commandId: CommandId.make("maintenance-watch:start-action-drain"),
-        requestId,
-        targetVersion: UpdateDrainTargetVersion.make("tool-maintenance"),
-        createdAt: timestamp,
-      });
-      assert.deepEqual((yield* admission.status).blockers, [
-        { type: "thread-background", threadId, status: "working" },
-      ]);
-      const blocked = yield* Effect.flip(admission.claimActivation({ requestId }));
-      assert.equal(blocked.reason, "not_quiescent");
-      yield* actions.save({ ...result, delivery: "disposed", revision: 1 });
       assert.isEmpty((yield* admission.status).blockers);
       yield* admission.claimActivation({ requestId });
     }).pipe(Effect.provide(harness.layer));

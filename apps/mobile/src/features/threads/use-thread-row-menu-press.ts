@@ -52,7 +52,6 @@ export function useThreadRowMenuPress(
     handleDelete,
   } = actions;
   const {
-    handleCancelAction,
     handleStopThreadProcesses,
     handleRetryWorktreeCleanup,
     handleKeepWorktree,
@@ -109,7 +108,6 @@ export function useThreadRowMenuPress(
           () => navigation.navigate("ThreadWorkspace", { ...threadRef, mode: "project" }),
         ],
         ["continue-elsewhere", () => navigation.navigate("ThreadHandoff", threadRef)],
-        ["cancel-action", handleCancelAction],
         ["stop-thread-processes", handleStopThreadProcesses],
         ["retry-worktree-cleanup", handleRetryWorktreeCleanup],
         ["keep-worktree", handleKeepWorktree],
@@ -157,7 +155,6 @@ export function useThreadRowMenuPress(
       navigation,
       handleArchive,
       handleFailedArchiveAction,
-      handleCancelAction,
       handleStopThreadProcesses,
       handleKeepWorktree,
       handlePersistence,

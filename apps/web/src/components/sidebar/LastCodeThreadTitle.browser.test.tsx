@@ -1,7 +1,7 @@
 import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
 import { act, render as renderUi } from "../../../test/render";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId, RunId, ThreadId, type ActionResumeState } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
@@ -334,28 +334,6 @@ describe("compact child outcomes", () => {
   );
 });
 describe("visible status transitions", () => {
-  const actionFor = (state: "working" | "waiting", family: ReturnType<typeof familyFor>) =>
-    ({
-      runId: "fixture-action",
-      threadId: family.thread.id,
-      projectId: family.thread.projectId,
-      actionId: "fixture-check",
-      actionName: "Fixture check",
-      command: "fixture-check",
-      terminalId: "fixture-terminal",
-      outcome: "running",
-      delivery: "armed",
-      startedAt: "2026-01-01T00:00:00Z",
-      finishedAt: null,
-      exitCode: null,
-      exitSignal: null,
-      progress: {
-        version: 1,
-        state,
-        summary: "Waiting for fixture",
-        updatedAt: "2026-01-01T00:00:00Z",
-      },
-    }) satisfies ActionResumeState;
   function StatusHarness({ family }: { family: ReturnType<typeof familyFor> }) {
     const { capabilities } = useLastCodeThreadEditing();
     return (
@@ -368,36 +346,6 @@ describe("visible status transitions", () => {
       />
     );
   }
-  it("keeps Working and the concurrent waiting Action separate, then transitions to Waiting", async () => {
-    await using fixture = await setup();
-    const { container, rerender } = fixture;
-
-    const family = familyFor(a, "Status transition");
-    family.thread = {
-      ...family.thread,
-      actionResume: actionFor("waiting", family),
-      runtime: {
-        status: "running",
-        activeRunId: null,
-        providerInstanceId: family.thread.providerInstanceId!,
-        providerName: "Fixture provider",
-        lastError: null,
-        updatedAt: "2026-01-01T00:00:00Z",
-      },
-    };
-    await rerender(<StatusHarness family={family} />);
-    expect(container.querySelector('[aria-label="Working"]')?.textContent).toContain("Working");
-    expect(container.querySelector('[aria-label^="Waiting for Fixture check."]')).not.toBeNull();
-    family.thread = { ...family.thread, runtime: null };
-    await rerender(<StatusHarness family={family} />);
-    expect(container.querySelector('[aria-label="Working"]')).toBeNull();
-    expect(container.querySelector('[aria-label="Waiting"]')?.textContent).toContain("Waiting");
-    expect(container.querySelector('[aria-label^="Waiting for Fixture check."]')).toBeNull();
-    mocks.compact = true;
-    await act(() => mocks.settingListeners.forEach((listener) => listener()));
-    expect(container.querySelector('[aria-label="Waiting"]')?.textContent).toBe("");
-    expect(mocks.update).not.toHaveBeenCalled();
-  });
   it("retains distinct Connecting and Completed labels when a queued run settles", async () => {
     await using fixture = await setup();
     const { container, rerender } = fixture;

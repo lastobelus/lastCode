@@ -153,7 +153,6 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           "pull-requests",
           "issues",
           ...requestedCapabilities,
-          ...(requestedCapabilities.has("preview") ? (["action-resume"] as const) : []),
         ]),
         issuedAt: issuedAlive.wallMs,
       };

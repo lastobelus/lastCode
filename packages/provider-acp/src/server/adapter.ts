@@ -149,7 +149,6 @@ import {
   type T3AcpInstructionState,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { projectActionLaunchDisabled } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -11654,7 +11653,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             hasDeviceTools: mcpSession?.capabilities?.has("device") === true,
             hasBrowserTools: mcpSession?.capabilities?.has("preview") === true,
             ...(toolExposure === undefined ? {} : { toolExposure }),
-            projectActionLaunchDisabled: projectActionLaunchDisabled(mcpSession?.capabilities),
           } satisfies T3AcpInstructionState;
           const userText =
             flavor.rewriteUserText === undefined

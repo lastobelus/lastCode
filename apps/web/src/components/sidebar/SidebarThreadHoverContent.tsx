@@ -11,7 +11,6 @@ import {
 import type { ProjectIconOverride } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentIconColor } from "@t3tools/contracts/settings";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 
 import type { MessageResolver } from "../../i18n/messages";
 import type { ProviderInstanceEntry } from "../../providerInstances";
@@ -23,7 +22,6 @@ import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import type { TerminalStatusIndicator } from "../ThreadStatusIndicators";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ConnectedEnvironmentIcon } from "../../environmentIcons";
-import { RotateCcwClockIcon } from "../icons/RotateCcwClockIcon";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { ThreadPullRequestsMiniList } from "../ThreadStatusIndicators";
 import { MiddleTruncate } from "../ui/middle-truncate";
@@ -107,10 +105,6 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
     threadStatus?.label === "Waiting" && watchedPullRequests.length > 0
       ? `Watching ${watchedPullRequests.length === 1 ? "PR" : "PRs"} ${watchedPullRequests.map((pr) => `#${pr.number}`).join(", ")}`
       : threadStatus?.label;
-  const actionPresentation =
-    props.thread.actionResume?.outcome === "running"
-      ? actionRunningPresentation(props.thread.actionResume)
-      : null;
   const hasPullRequests = supportsMultiplePullRequests && props.thread.pullRequests.length > 0;
 
   return (
@@ -273,21 +267,6 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
               )}
             </span>
             <div className="min-w-0 truncate">{statusLabel}</div>
-          </div>
-        ) : null}
-        {actionPresentation ? (
-          <div
-            className={cn(
-              "flex min-w-0 items-center gap-2",
-              actionPresentation.state === "working"
-                ? "text-info-foreground"
-                : "text-warning-foreground",
-            )}
-          >
-            <RotateCcwClockIcon aria-hidden className="size-3 shrink-0" />
-            <div className="min-w-0 truncate">
-              {actionPresentation.label}: {actionPresentation.summary}
-            </div>
           </div>
         ) : null}
         {props.thread.runtime?.lastError ? (

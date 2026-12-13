@@ -1,6 +1,6 @@
 import {
   OrchestrationV2ConversationMessage,
-  type ActionResumeOwner,
+  type PullRequestWatchOwner,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2Run,
@@ -81,7 +81,7 @@ type Candidate = { readonly nonce: MessageId; readonly at: number; readonly orig
 const sourceKey = (threadId: ThreadId, runId: RunId) => JSON.stringify([threadId, runId]);
 
 const validCompletion = Schema.is(OrchestrationV2ConversationMessage.fields.delegatedCompletion);
-const sameOwner = (a: ActionResumeOwner, b: ActionResumeOwner) =>
+const sameOwner = (a: PullRequestWatchOwner, b: PullRequestWatchOwner) =>
   a.sourceRunId === b.sourceRunId &&
   a.parentEnvironmentId === b.parentEnvironmentId &&
   a.parentThreadId === b.parentThreadId &&
@@ -101,8 +101,23 @@ const continuationSource = (
     run.manualContinuationOfRunId !== undefined ||
     run.usageLimitContinuationOfRunId !== undefined ||
     run.backgroundResultContinuation !== undefined;
-  if (trigger.createdBy !== "agent") return marked ? null : undefined;
   const server = trigger.creationSource === "server";
+  if (trigger.createdBy !== "agent") {
+    if (marked) return null;
+    if (trigger.createdBy !== "system" || !server) return undefined;
+    // Historical Action delivery stored a system message and a separate transfer record.
+    const historicalSources = records.runs.filter((candidate) =>
+      candidate.actionObligations?.some(
+        (row) =>
+          row.state === "transferred" &&
+          row.owner.sourceRunId === candidate.id &&
+          row.continuationRunId === run.id &&
+          row.messageId === run.userMessageId &&
+          row.messageId === `action-resume:${row.actionRunId}:follow-up`,
+      ),
+    );
+    return historicalSources.length > 1 ? null : historicalSources[0]?.id;
+  }
   if (!server && trigger.creationSource !== "provider") return marked ? null : undefined;
   const sources: RunId[] = [];
   if (trigger.delegatedCompletion !== undefined) {
@@ -123,19 +138,6 @@ const continuationSource = (
     )
       return null;
     sources.push(owner.id);
-  }
-  const actions = records.runs.filter((candidate) =>
-    candidate.actionObligations?.some(
-      (row) =>
-        row.state === "transferred" &&
-        row.owner.sourceRunId === candidate.id &&
-        row.continuationRunId === run.id &&
-        row.messageId === run.userMessageId,
-    ),
-  );
-  if (actions.length > 0) {
-    if (!server) return null;
-    sources.push(...actions.map((source) => source.id));
   }
   for (const pointer of [
     run.restartContinuationOfRunId,

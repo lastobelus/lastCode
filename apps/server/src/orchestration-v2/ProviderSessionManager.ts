@@ -3,7 +3,6 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
-  DEFAULT_SERVER_SETTINGS,
   isCodexRetryNotice,
   isOrchestrationV2WorkActive,
   ModelSelection,
@@ -80,12 +79,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import {
   codexBackgroundWaitForAttachedSession,
   readLastCodeBackgroundWaitEnabled,
-  projectActionFollowUpForProvider,
 } from "../provider/LastCodeBackgroundWait.ts";
-import {
-  PROJECT_ACTION_LAUNCH_DISABLED,
-  projectActionLaunchDisabled,
-} from "@t3tools/provider-core/server/lastcodeProjectActions";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import {
@@ -390,7 +384,6 @@ interface LiveSessionEntry {
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
   readonly mcpCredentialIdByThread: ReadonlyMap<ThreadId, string>;
-  readonly projectActionLaunchDisabled: boolean;
   readonly supportsMultipleProviderThreads: boolean;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly exposedRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -540,7 +533,7 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-      const readProjectActionLaunchDisabled = readLastCodeBackgroundWaitEnabled(
+      const readBackgroundWait = readLastCodeBackgroundWaitEnabled(
         Option.getOrUndefined(serverSettings)?.getSettings,
       );
       // Access only needs project existence; ProjectService depends on update
@@ -827,7 +820,6 @@ export const layerWithOptions = (
       const prepareMcpSession = (
         threadId: ThreadId,
         providerInstanceId: ProviderInstanceId,
-        actionLaunchDisabled: boolean,
         attachedBackgroundWait?: boolean,
         access?: Effect.Success<ReturnType<typeof agentAccessSettings>>,
       ): Effect.Effect<PreparedMcpCredential> =>
@@ -848,14 +840,13 @@ export const layerWithOptions = (
             ]);
             if (browserToolsAvailable) capabilities.add("preview");
             if (deviceToolsAvailable) capabilities.add("device");
-            if (actionLaunchDisabled) capabilities.add(PROJECT_ACTION_LAUNCH_DISABLED);
             const adapter = yield* registry.get(providerInstanceId).pipe(Effect.orDie);
             const driver = adapter.driver;
             const backgroundWait =
               attachedBackgroundWait !== undefined
                 ? Option.some(attachedBackgroundWait)
                 : driver === "codex" && Option.isSome(serverSettings)
-                  ? Option.some(actionLaunchDisabled)
+                  ? Option.some(yield* readBackgroundWait)
                   : yield* adapter.getCapabilities().pipe(
                       Effect.map((adapter) => adapter.tools.supportsBackgroundWait === true),
                       Effect.option,
@@ -904,7 +895,6 @@ export const layerWithOptions = (
                 resolved.thread.nativeExecutionAttribution === nativeExecutionAttribution &&
                 resolved.capabilities.has("preview") === browserToolsAvailable &&
                 resolved.capabilities.has("device") === deviceToolsAvailable &&
-                projectActionLaunchDisabled(resolved.capabilities) === actionLaunchDisabled &&
                 // A failed capability read cannot tell that the live credential is wrong.
                 (Option.isNone(backgroundWait) ||
                   resolved.capabilities.has("background-wait") === backgroundWait.value) &&
@@ -2292,14 +2282,9 @@ export const layerWithOptions = (
               Effect.uninterruptible,
             );
             if (attached !== undefined) {
-              const owningSession = (yield* Ref.get(sessions)).get(
-                sessionKey(input.providerSessionId),
-              );
               const prepared = yield* prepareMcpSession(
                 input.threadId,
                 input.providerInstanceId,
-                owningSession?.projectActionLaunchDisabled ??
-                  DEFAULT_SERVER_SETTINGS.lastcodeBackgroundWaitEnabled,
                 codexBackgroundWaitForAttachedSession(attached),
               );
               preparedForCleanup = prepared;
@@ -2924,7 +2909,6 @@ export const layerWithOptions = (
         eventSubscribers: Ref.Ref<
           ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
         >,
-        actionLaunchDisabled: boolean,
       ): ProviderAdapter.ProviderAdapterV2SessionRuntime => {
         const providerSessionId = runtime.providerSessionId;
         const subscribeEvents = makeEventSubscription(
@@ -3173,7 +3157,6 @@ export const layerWithOptions = (
                   runtime.startTurn({
                     ...input,
                     agentFeedback,
-                    message: projectActionFollowUpForProvider(input.message, actionLaunchDisabled),
                   }),
                 ),
                 turnMetrics("send", input.modelSelection.model),
@@ -4147,11 +4130,9 @@ export const layerWithOptions = (
                 const adapter = yield* lookupAdapter(target);
                 yield* checkDriver(target, adapter.driver);
                 const access = yield* agentAccessSettings(input.threadId);
-                const actionLaunchDisabled = yield* readProjectActionLaunchDisabled;
                 const prepared = yield* prepareMcpSession(
                   input.threadId,
                   input.modelSelection.instanceId,
-                  actionLaunchDisabled,
                   undefined,
                   access,
                 );
@@ -4231,15 +4212,10 @@ export const layerWithOptions = (
                 const eventSubscribers = yield* Ref.make<
                   ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
                 >(new Map());
-                const exposedRuntime = decorateRuntime(
-                  runtime,
-                  eventSubscribers,
-                  actionLaunchDisabled,
-                );
+                const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
                 const entry: LiveSessionEntry = {
                   attachedThreadIds: new Set([input.threadId]),
                   loadedProviderThreadKeyByThread: new Map(),
-                  projectActionLaunchDisabled: actionLaunchDisabled,
                   mcpCredentialIdByThread:
                     mcpCredentialId === undefined
                       ? new Map()

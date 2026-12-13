@@ -152,8 +152,8 @@ current GitHub thread and review-query mechanics.
    stack or a PR outside a clean matching checkout), and on `pending` end the
    turn. The check and the merge need only Node, `git` and `gh`, so run them in
    a checkout without `node_modules`; the flag stops pnpm from installing
-   dependencies first. Do not poll GitHub, sleep, or start a polling Action or
-   watcher. On each wake, rerun the check and fix actionable failures or
+   dependencies first. Do not poll GitHub, sleep, or start a watcher. On each
+   wake, rerun the check and fix actionable failures or
    findings even while another gate is pending; otherwise end the turn and let
    the watch continue. Call `unwatch_pull_request` before handing the work back.
 

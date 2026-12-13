@@ -1345,7 +1345,6 @@ export interface DesktopBridge {
   setLocalEnvironmentEnabled: (enabled: boolean) => Promise<void>;
   /** The environment ID recorded in this app's T3 home, such as its own machine's background service. */
   getHostEnvironmentId?: () => Promise<string | null>;
-  reportRunningActionCount?: (count: number) => Promise<void>;
   getLocalEnvironmentBearerToken: () => Promise<string>;
   getClientSettings: () => Promise<ClientSettings | null>;
   setClientSettings: (settings: ClientSettings) => Promise<void>;
@@ -1427,9 +1426,7 @@ export interface DesktopBridge {
   pasteAsText: (threadPopoutName?: string) => Promise<void>;
   onMenuAction: (listener: (action: string) => void) => () => void;
   onSnapShotEvent: (listener: (event: DesktopSnapShotEvent) => void) => () => void;
-  onQuitShortcut: (
-    listener: (event: QuitShortcutHintEvent, runningActionCount: number) => void,
-  ) => () => void;
+  onQuitShortcut: (listener: (event: QuitShortcutHintEvent) => void) => () => void;
   getWindowFullscreenState: () => boolean;
   /** Hears the main window, or only the thread pop-out `threadPopoutName`. */
   onWindowFullscreenStateChange: (

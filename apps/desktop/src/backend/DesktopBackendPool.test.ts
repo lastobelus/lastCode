@@ -301,10 +301,6 @@ function layerPool(
           threadPopout: () => Effect.succeedNone,
           runMainContentsCommand:
             options.onMainContentsCommand ?? (() => Effect.die("unexpected main contents command")),
-          runningActionCount: Effect.succeed(0),
-          reportRunningActionCount: () => Effect.void,
-          acknowledgeRunningActionQuitWarning: Effect.void,
-          consumeRunningActionQuitWarningAcknowledgment: Effect.succeed(false),
           syncAppearance: Effect.void,
         } satisfies DesktopWindow.DesktopWindow["Service"]),
       ),

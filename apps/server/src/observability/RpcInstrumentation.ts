@@ -82,8 +82,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.serverUpdateServer]: "server",
   [WS_METHODS.serverUpdateServerWithProgress]: "server",
   [WS_METHODS.serverCommitDesktopUpdate]: "server",
-  [WS_METHODS.actionResumeDiscard]: "action-resume",
-  [WS_METHODS.actionResumeResume]: "action-resume",
   [WS_METHODS.serverCancelUpdateDrain]: "update-drain",
   [WS_METHODS.serverClaimUpdateActivation]: "update-drain",
   [WS_METHODS.serverGetUpdateDrainStatus]: "update-drain",

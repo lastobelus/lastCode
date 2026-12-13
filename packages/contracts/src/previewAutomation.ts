@@ -769,7 +769,7 @@ const McpCapabilityErrorFields = {
 export class PreviewAutomationUnavailableError extends Schema.TaggedError<PreviewAutomationUnavailableError>()(
   "PreviewAutomationUnavailableError",
   {
-    capability: Schema.Literals(["preview", "action-resume"]),
+    capability: Schema.Literal("preview"),
     ...McpCapabilityErrorFields,
   },
 ) {

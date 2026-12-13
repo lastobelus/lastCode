@@ -21,7 +21,6 @@ const baseState: ThreadActionMenuState = {
   isRegeneratingTitle: false,
   isRunning: false,
   hasCompletedRun: true,
-  hasRunningAction: false,
   hasStoppableProcesses: false,
   supports: {
     settlement: true,
@@ -162,11 +161,6 @@ describe("buildThreadActionMenuItems", () => {
       items.filter((item) => item.id.startsWith("handoff:") && item.id !== "handoff-show-all"),
     ).toHaveLength(shown);
     expect(items.some((item) => item.id === "handoff-show-all")).toBe(overflow);
-  });
-
-  it.each([false, true])("offers Action cancellation when running is %s", (hasRunningAction) => {
-    const items = buildThreadActionMenuItems({ ...baseState, hasRunningAction });
-    expect(items.some((item) => item.id === "cancel-action")).toBe(hasRunningAction);
   });
 
   it.each([

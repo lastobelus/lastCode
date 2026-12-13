@@ -64,13 +64,6 @@ function hasOwnedContinuation(runs: ReadonlyArray<OrchestrationV2Run>): boolean 
   return runs.some(
     (run) =>
       (run.pullRequestWatchContinuation !== undefined && liveRuns.has(run.id)) ||
-      run.actionObligations?.some(
-        (row) =>
-          row.state === "waiting" ||
-          (row.state === "transferred" &&
-            row.continuationRunId !== undefined &&
-            liveRuns.has(row.continuationRunId)),
-      ) ||
       run.pullRequestWatchObligations?.some(
         (row) => row.state === "active" || row.state === "terminal-pending",
       ),

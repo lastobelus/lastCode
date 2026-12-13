@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- The eval harness reads local fixtures and emits diagnostic output outside the app runtime.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
-import { checkActionCatalog } from "./actionPolicy.ts";
+import { checkActionCatalog } from "./historicalActionCatalog.ts";
 import { cases } from "./cases.ts";
 import { median, type Results, type SampleResult } from "./metrics.ts";
 
@@ -13,6 +13,9 @@ function load(path: string): Results {
 }
 
 function paired(a: Results, b: Results, baselineHead?: string) {
+  if (a.config.sampling === "wrapper" || b.config.sampling === "wrapper") {
+    throw new Error("The paired comparison requires results from the original Action rollout.");
+  }
   if (a.version !== b.version || a.config.sampling !== b.config.sampling) {
     throw new Error(
       "Cannot compare runs with different catalog probe protocols. Run both arms with the same task prompts.",

@@ -47,7 +47,6 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import { PROJECT_ACTION_LAUNCH_DISABLED } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as UpdateDrainRepository from "../persistence/UpdateDrainRepository.ts";
@@ -2165,15 +2164,7 @@ it.effect(
         assert.isTrue(resolved?.thread.nativeExecutionAttribution);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set([
-            "preview",
-            "orchestration",
-            "worktree",
-            "pull-requests",
-            "issues",
-            "action-resume",
-            PROJECT_ACTION_LAUNCH_DISABLED,
-          ]),
+          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
@@ -2356,14 +2347,7 @@ it.effect(
         const resolved = yield* registry.resolve(token!);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set([
-            "orchestration",
-            "worktree",
-            "pull-requests",
-            "issues",
-            "project-action-launch-disabled",
-            "background-wait",
-          ]),
+          new Set(["orchestration", "worktree", "pull-requests", "issues", "background-wait"]),
         );
 
         yield* manager.close(providerSessionId);

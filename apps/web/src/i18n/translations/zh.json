@@ -7286,33 +7286,7 @@
       "v": "v"
     }
   ],
-  "2dc8e02d8210601e": [
-    "Hold ",
-    ["shortcut"],
-    " or press twice to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "cdf3e0b86fa4f6c9": ["按住 ", ["shortcut"], " 或连按两次退出"],
-  "92559d5ed8f40b0f": [
-    "Press ",
-    ["shortcut"],
-    " again to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "d71dae2d1974f886": ["再按一次 ", ["shortcut"], " 退出"],
   "95edd468c7119d8f": "无法重新打开视图",
   "158a785cabe10dda": "工作区面板",
@@ -8446,19 +8420,6 @@
   "7f8696ec0b38b0db": "会话标为已搞定时在该会话的工作树中运行",
   "0396d0a4da08cc4f": "会话标为已搞定时停止此操作",
   "186de0880630db0b": "运行此操作时自动打开预览",
-  "b824e99985921bbb": [
-    "Allow ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " to run and resume"
-  ],
   "f02cb349294e714e": "删除",
   "7c785ec68fc205f5": "正在保存…",
   "374caa799474ba78": "保存更改",
@@ -8489,7 +8450,6 @@
   "8b6b79702f5776bd": "重命名会话",
   "3c857a9759c68dc6": "正在重新生成…",
   "a63790d180d14271": "重新生成标题",
-  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "标为未读",
   "37217296b2d03faf": "移至项目…",
   "73b1134b02efda15": "在另一台机器上继续…",
@@ -8766,7 +8726,6 @@
   "2154e532c4f5d9e7": "正在开始问题排查…",
   "6a3b79ca9b94d253": "Failed to mark persistent thread",
   "b35267b46582f604": "Failed to disable persistent thread",
-  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "会话操作不可用",
   "26510fdbb3f18bcb": "此会话尚未加载。",
   "00fd39155f15d018": "此环境的服务器尚不支持“搞定”。请更新服务器后再使用。",
@@ -9408,11 +9367,6 @@
   "890b662798f00182": "没有输出。",
   "346e42415ac6d374": "更早的输出未显示",
   "c1bd3baa29cca071": "更多输入框控件",
-  "465f5ac73453fd17": "Working elapsed time",
-  "8c7b2ad8d65481c9": "Waiting elapsed time",
-  "f3e188429b431c74": "Open Action terminal",
-  "e21901a6c51f32b3": "Cancelling...",
-  "8e918791538b0914": "Cancel",
   "3276283a85b605cb": "图片附件",
   "2b42c1091a72572f": "草稿附件可能无法保留",
   "92628396c558d315": "正在准备",
@@ -10345,10 +10299,7 @@
   "01c4c228140e4c4d": ["移动", ["name"]],
   "3ed9c97f8d57c3ee": "会话详情",
   "43c5fbd02c6f330a": "收起",
-  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "1fc973ebb229d4ce": "Automated follow-up",
-  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
-  "ae856f3417aaa603": ["Running ", ["action"]],
   "7c339b0f80e33d97": "Show work details",
   "e04cf2520c9ee6fe": "Current work",
   "093b994ee2d52dc5": ["Current work · ", ["count"]],
@@ -11078,9 +11029,6 @@
   "8a26eab2f53bfc4e": "路径",
   "dc60a55261658ce6": "设置",
   "23b8c1f7de1c0d65": "打开终端",
-  "976c3d27d06947c2": "Discarding...",
-  "64760f1d1b009ba0": "Resuming...",
-  "07898a4bfb6de934": "Resume agent",
   "d493907255bf9f03": "在本地工作",
   "ca5397d714dca11e": [["name"], "，可缩放图片"],
   "a94e7cc3467cdfec": "点击放大或恢复适应窗口。双指捏合或按住 Ctrl 滚动可缩放，滚动或拖动可平移。按 Enter 切换缩放，按加号或减号缩放，按 0 适应窗口。",
@@ -11170,9 +11118,6 @@
   "42f51f3ddf0d05fa": ["正在网上搜索 ", ["label"]],
   "d5e49858274cf431": ["正在搜索 ", ["label"]],
   "d68b45e475008816": [["text"], " 更多内容见会话。"],
-  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
-  "8e68553208e540bb": "Failed to resume the interrupted Action.",
-  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "无法应用所选模型",
   "7e29ccd5cb6fa639": ["此模型选择未保存。", ["detail"]],
   "47290c89be393cdb": [
@@ -19378,7 +19323,6 @@
   "c711b55bc1500f08": "引导当前执行",
   "e79128045796685d": "侧边面板",
   "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
-  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
   "32e140df3fcc9e6b": "Protected",
   "26d6e20b43e88239": "Protected",
   "006db2a55e440246": "Protected from archive and deletion",
@@ -21832,22 +21776,7 @@
       }
     ]
   ],
-  "498e51e9836465a1": [
-    [
-      "state",
-      "select",
-      {
-        "other": "Waiting on Action:",
-        "working": "Working on Action:"
-      }
-    ],
-    " ",
-    ["actionName"],
-    ". ",
-    ["summary"]
-  ],
   "4eee0e126aaba815": "忽略已唤醒通知",
-  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "立即唤醒会话",
   "a8f30f631e2b010e": "正在等待与其环境同步",
   "374dac09151d4578": "待同步",
@@ -21870,8 +21799,6 @@
   "5c3e33c17a1c7cf2": "唤醒",
   "f8fec76a8dea38d4": "未发送的草稿",
   "b0b811c800c8af57": "取消置顶会话",
-  "24972124dfee44e1": "Open Terminal",
-  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "忽略已唤醒通知",
   "4fca00950ff1db87": "正在重新生成标题",
   "6bf3499c98fc67f2": "已唤醒",
@@ -23809,5 +23736,7 @@
   "5a7526b893b8ad3e": "回复未发送，请重试。",
   "a9b3a8a6a912dad8": "请先回答智能体尚待你回答的问题。",
   "68db6870bcb2e470": "此问题已关闭。",
-  "6df9e3e9df4cd998": "无法打开此问题所在的会话。"
+  "6df9e3e9df4cd998": "无法打开此问题所在的会话。",
+  "347df7e33f1a5070": "T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.",
+  "706af9495ae0cd8f": "Manage pause"
 }

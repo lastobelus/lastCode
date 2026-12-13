@@ -8643,33 +8643,7 @@
       "v": "v"
     }
   ],
-  "2dc8e02d8210601e": [
-    "Hold ",
-    ["shortcut"],
-    " or press twice to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "cdf3e0b86fa4f6c9": ["Удерживайте ", ["shortcut"], " или нажмите дважды для выхода"],
-  "92559d5ed8f40b0f": [
-    "Press ",
-    ["shortcut"],
-    " again to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "d71dae2d1974f886": ["Нажмите ", ["shortcut"], " ещё раз для выхода"],
   "95edd468c7119d8f": "Не удалось снова открыть вид",
   "158a785cabe10dda": "Панель рабочей области",
@@ -10058,19 +10032,6 @@
   "7f8696ec0b38b0db": "Запускать в рабочем дереве треда, когда тред разобран",
   "0396d0a4da08cc4f": "Останавливать это действие, когда тред разобран",
   "186de0880630db0b": "Открывать предпросмотр автоматически при запуске действия",
-  "b824e99985921bbb": [
-    "Allow ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " to run and resume"
-  ],
   "f02cb349294e714e": "Удалить",
   "7c785ec68fc205f5": "Сохранение…",
   "374caa799474ba78": "Сохранить изменения",
@@ -10101,7 +10062,6 @@
   "8b6b79702f5776bd": "Переименовать тред",
   "3c857a9759c68dc6": "Генерация…",
   "a63790d180d14271": "Сгенерировать название заново",
-  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "Отметить непрочитанным",
   "37217296b2d03faf": "Переместить в проект…",
   "73b1134b02efda15": "Продолжить на другой машине…",
@@ -10431,7 +10391,6 @@
   "2154e532c4f5d9e7": "Запуск разбора проблемы…",
   "6a3b79ca9b94d253": "Failed to mark persistent thread",
   "b35267b46582f604": "Failed to disable persistent thread",
-  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "Действия с тредом недоступны",
   "26510fdbb3f18bcb": "Этот тред ещё не загрузился.",
   "00fd39155f15d018": "Сервер этого окружения пока не поддерживает разбор тредов. Обновите сервер, чтобы использовать «Разобрать».",
@@ -11117,11 +11076,6 @@
   "890b662798f00182": "Нет вывода.",
   "346e42415ac6d374": "Более ранний вывод не показан",
   "c1bd3baa29cca071": "Другие элементы поля ввода",
-  "465f5ac73453fd17": "Working elapsed time",
-  "8c7b2ad8d65481c9": "Waiting elapsed time",
-  "f3e188429b431c74": "Open Action terminal",
-  "e21901a6c51f32b3": "Cancelling...",
-  "8e918791538b0914": "Cancel",
   "3276283a85b605cb": "Вложенное изображение",
   "2b42c1091a72572f": "Вложение черновика может не сохраниться",
   "92628396c558d315": "Подготовка",
@@ -12131,10 +12085,7 @@
   "01c4c228140e4c4d": ["Переместить: ", ["name"]],
   "3ed9c97f8d57c3ee": "Сведения о треде",
   "43c5fbd02c6f330a": "Показать меньше",
-  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "1fc973ebb229d4ce": "Automated follow-up",
-  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
-  "ae856f3417aaa603": ["Running ", ["action"]],
   "7c339b0f80e33d97": "Show work details",
   "e04cf2520c9ee6fe": "Current work",
   "093b994ee2d52dc5": ["Current work · ", ["count"]],
@@ -12889,9 +12840,6 @@
   "8a26eab2f53bfc4e": "Путь",
   "dc60a55261658ce6": "Настройка",
   "23b8c1f7de1c0d65": "Открыть терминал",
-  "976c3d27d06947c2": "Discarding...",
-  "64760f1d1b009ba0": "Resuming...",
-  "07898a4bfb6de934": "Resume agent",
   "d493907255bf9f03": "Работать локально",
   "ca5397d714dca11e": [["name"], ", масштабируемое изображение"],
   "a94e7cc3467cdfec": "Нажмите, чтобы увеличить или вернуть по размеру. Сведите пальцы или Ctrl+прокрутка для масштаба, прокрутка или перетаскивание для перемещения. Enter переключает масштаб, плюс и минус меняют его, 0 — по размеру.",
@@ -13018,9 +12966,6 @@
   "42f51f3ddf0d05fa": ["Поиск в интернете: ", ["label"]],
   "d5e49858274cf431": ["Поиск: ", ["label"]],
   "d68b45e475008816": [["text"], " Подробнее в треде."],
-  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
-  "8e68553208e540bb": "Failed to resume the interrupted Action.",
-  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "Не удалось применить выбор модели",
   "7e29ccd5cb6fa639": ["Выбор модели не сохранён. ", ["detail"]],
   "47290c89be393cdb": [
@@ -21991,7 +21936,6 @@
   "c711b55bc1500f08": "Корректировка",
   "e79128045796685d": "Боковая панель",
   "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
-  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
   "32e140df3fcc9e6b": "Protected",
   "26d6e20b43e88239": "Protected",
   "006db2a55e440246": "Protected from archive and deletion",
@@ -24663,22 +24607,7 @@
       }
     ]
   ],
-  "498e51e9836465a1": [
-    [
-      "state",
-      "select",
-      {
-        "other": "Waiting on Action:",
-        "working": "Working on Action:"
-      }
-    ],
-    " ",
-    ["actionName"],
-    ". ",
-    ["summary"]
-  ],
   "4eee0e126aaba815": "Скрыть уведомление о пробуждении",
-  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "Разбудить тред сейчас",
   "a8f30f631e2b010e": "Ожидает синхронизации со своей средой",
   "374dac09151d4578": "Ожидает",
@@ -24700,8 +24629,6 @@
   "5c3e33c17a1c7cf2": "Разбудить",
   "f8fec76a8dea38d4": "Неотправленный черновик",
   "b0b811c800c8af57": "Открепить тред",
-  "24972124dfee44e1": "Open Terminal",
-  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "Скрыть уведомление о пробуждении",
   "4fca00950ff1db87": "Обновление заголовка",
   "6bf3499c98fc67f2": "Проснулся",
@@ -26900,5 +26827,7 @@
   "5a7526b893b8ad3e": "Не удалось отправить ответ. Попробуйте ещё раз.",
   "a9b3a8a6a912dad8": "Сначала ответьте на ожидающий вопрос агента.",
   "68db6870bcb2e470": "Этот вопрос закрыт.",
-  "6df9e3e9df4cd998": "Не удалось открыть обсуждение с этим вопросом."
+  "6df9e3e9df4cd998": "Не удалось открыть обсуждение с этим вопросом.",
+  "347df7e33f1a5070": "T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.",
+  "706af9495ae0cd8f": "Manage pause"
 }

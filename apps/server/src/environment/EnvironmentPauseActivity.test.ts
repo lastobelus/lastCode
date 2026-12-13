@@ -28,25 +28,6 @@ it("excludes only the reporting caller's current turn and preserves its independ
   expect(
     activity({
       ...thread,
-      actionResume: {
-        runId: "action-run",
-        threadId,
-        projectId: thread.projectId,
-        actionId: "tests",
-        actionName: "Tests",
-        terminalId: "action-terminal",
-        outcome: "running",
-        delivery: "armed",
-        startedAt: "2026-01-01T00:00:00.000Z",
-        finishedAt: null,
-        exitCode: null,
-        exitSignal: null,
-      },
-    }),
-  ).toBe(true);
-  expect(
-    activity({
-      ...thread,
       pendingRuntimeRequest: {
         kind: "permission",
         id: RuntimeRequestId.make("approval"),

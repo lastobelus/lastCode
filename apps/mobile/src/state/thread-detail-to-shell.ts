@@ -85,7 +85,6 @@ export function threadDetailToShell(
     deletedAt: thread.deletedAt,
     persistent: thread.persistent,
     annotation: thread.annotation ?? null,
-    actionResume: thread.actionResume ?? null,
     worktreeCleanup: thread.worktreeCleanup ?? null,
   });
 }

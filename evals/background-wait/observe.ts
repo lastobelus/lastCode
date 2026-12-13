@@ -3,7 +3,6 @@ import * as NodeCrypto from "node:crypto";
 import type * as NodeSqlite from "node:sqlite";
 
 import { isLastCodeWrappedCommand } from "../../apps/server/src/provider/LastCodeWrappedBackgroundWait.ts";
-import { catalogMarker } from "./actionPolicy.ts";
 import { wrapperWaitInstruction } from "./project.ts";
 
 type Data = Record<string, unknown>;
@@ -156,30 +155,6 @@ export function readCodexRollout(input: string): { trace: TraceEvent[]; turns: n
     if (event) trace.push(event);
   }
   return { trace, turns };
-}
-
-export function readCodexActionCatalog(trace: readonly TraceEvent[]): string[] | undefined {
-  const probes = new Set<string>();
-  for (const event of trace) {
-    if (
-      event.kind === "call" &&
-      event.name === "exec" &&
-      event.args.includes("ALL_TOOLS") &&
-      event.args.includes(catalogMarker)
-    ) {
-      probes.add(event.id);
-    }
-    if (event.kind !== "output" || !probes.has(event.id)) continue;
-    const line = event.body.split("\n").find((line) => line.startsWith(catalogMarker));
-    if (line === undefined) continue;
-    try {
-      const names: unknown = JSON.parse(line.slice(catalogMarker.length));
-      if (Array.isArray(names) && names.every((name) => typeof name === "string")) return names;
-    } catch {
-      // An incomplete catalog is not evidence of tool visibility.
-    }
-  }
-  return undefined;
 }
 
 export function readNative(input: string, provider: "codex" | "claudeAgent"): NativeEvidence {

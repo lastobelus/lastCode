@@ -213,7 +213,6 @@ import { ComposerUsageLimits } from "./ComposerUsageLimits";
 import { PendingUserInputCard } from "./PendingUserInputCard";
 import { ProviderSubagentBar } from "./ProviderSubagentBar";
 import { ThreadCreationFailedCard } from "./ThreadCreationFailedCard";
-import { ActionResumeNotice } from "./ActionResumeNotice";
 import {
   FLOATING_WORKING_CONTROL_COVERAGE,
   FloatingWorkingControl,
@@ -2026,11 +2025,6 @@ function ThreadDetailBody(
                         />
                       </Animated.View>
                     ) : null}
-                    <ActionResumeNotice
-                      environmentId={props.environmentId}
-                      thread={props.selectedThread}
-                      threadDetailRef={props.selectedThreadDetailRef}
-                    />
                     {usageLimitsReport && activeUserInputRequestId === null ? (
                       <Animated.View
                         className="shrink-0 px-4"

@@ -4,16 +4,9 @@ import * as NodePath from "node:path";
 import type * as NodeSqlite from "node:sqlite";
 import * as NodeTimersPromises from "node:timers/promises";
 
-import { codexBackgroundWaitInstructions } from "../../apps/server/src/provider/LastCodeBackgroundWait.ts";
-import { checkActionCatalog, standingActionPolicy } from "./actionPolicy.ts";
+import { checkActionCatalog } from "./historicalActionCatalog.ts";
 import type { Arm, Scenario } from "./cases.ts";
-import {
-  gradeSample,
-  type Results,
-  type Sample,
-  type SampleResult,
-  type WorkEvent,
-} from "./metrics.ts";
+import { gradeSample, type Results, type Sample, type WorkEvent } from "./metrics.ts";
 import {
   awaitedWrapperIds,
   nativeLogName,
@@ -25,7 +18,6 @@ import {
   type PendingWork,
 } from "./observe.ts";
 import { existingFile, isInside } from "./paths.ts";
-import { fixtureGuidance, repositoryFile } from "./project.ts";
 
 export interface Snapshot {
   thread: {
@@ -38,11 +30,10 @@ export interface Snapshot {
     model: string;
     providerInstanceId: string;
     pendingBackgroundTasks?: readonly PendingWork[] | null;
-    actionResume?: {
+    historicalAction: {
       runId: string;
       actionId: string;
       delivery: string;
-      status: { state: string };
     } | null;
   };
   messages: Array<{ role: string; text: string }>;
@@ -54,40 +45,20 @@ export function isQuiescent({ thread }: Snapshot) {
     thread.activeRunId === null &&
     thread.pendingRequestCount === 0 &&
     !thread.pendingBackgroundTasks?.length &&
-    (thread.actionResume == null ||
-      (!["armed", "pending"].includes(thread.actionResume.delivery) &&
-        !["follow_up_queued", "follow_up_active"].includes(thread.actionResume.status.state)))
+    (thread.historicalAction === null ||
+      !["armed", "pending"].includes(thread.historicalAction.delivery))
   );
 }
 
 function holdIds({ thread }: Snapshot, arm: Arm, scenario: Scenario): string[] {
   if (arm === "a") {
-    const action = thread.actionResume;
+    const action = thread.historicalAction;
     return action?.actionId === scenario.actionId && action.delivery === "armed"
       ? [action.runId]
       : [];
   }
   if (thread.activeRunId !== null && thread.status !== "waiting") return [];
   return awaitedWrapperIds(thread.pendingBackgroundTasks ?? [], thread.providerInstanceId);
-}
-
-export function standing(arm: Arm, scenario: Scenario, provider: Results["config"]["provider"]) {
-  // Estimate only the portions relevant to this comparison. Deferred tool presentation differs by provider.
-  const approx = (value: string) => Math.ceil(Buffer.byteLength(value) / 4);
-  const policy = standingActionPolicy(arm === "b", provider);
-  const isClaude = provider === "claudeAgent";
-  const needsCodexWait = arm === "b" && !isClaude;
-  const backgroundInstruction = needsCodexWait ? codexBackgroundWaitInstructions(true).trim() : "";
-  if (needsCodexWait && backgroundInstruction === "")
-    throw new Error(
-      "apps/server/src/provider/LastCodeBackgroundWait.ts: codexBackgroundWaitInstructions(true) returned no guidance.",
-    );
-  const project = fixtureGuidance(scenario, arm) + (isClaude ? repositoryFile("CLAUDE.md") : "");
-  return {
-    guidance: approx(project + policy.instructions),
-    toolDefinitions: approx(policy.toolDefinitions),
-    backgroundWaitInstruction: approx(backgroundInstruction),
-  };
 }
 
 export async function observeFamily(input: {
@@ -168,10 +139,12 @@ export async function observeFamily(input: {
   };
 }
 
-function readWork(base: string, workspace: string): WorkEvent[] {
+function readWork(workspace: string): WorkEvent[] {
   const path = NodePath.join(workspace, "work.jsonl");
   return NodeFS.existsSync(path)
-    ? (readLines(NodeFS.readFileSync(existingFile(base, path), "utf8")) as unknown as WorkEvent[])
+    ? (readLines(
+        NodeFS.readFileSync(existingFile(workspace, path), "utf8"),
+      ) as unknown as WorkEvent[])
     : [];
 }
 
@@ -214,10 +187,8 @@ export function sampleMetrics(input: {
   scenario: Scenario;
   config: Results["config"];
   waitInstruction: string;
-  standingEstimate: SampleResult["standing"];
   observations: Awaited<ReturnType<typeof observeFamily>>;
-  allowedCheckout?: (path: string) => boolean;
-  retrospective?: boolean;
+  allowedCheckout: (path: string) => boolean;
 }) {
   const { base, sample, scenario, config, observations, waitInstruction } = input;
   const { latest, finished, endedAt } = observations;
@@ -227,14 +198,13 @@ export function sampleMetrics(input: {
   const finalMessage = (snapshot: Snapshot) =>
     snapshot.messages.findLast((message) => message.role === "assistant")?.text ?? "";
   const workspace = scenario.delegated ? (worker.thread.worktreePath ?? "") : sample.workspace!;
-  const allowedCheckout = input.allowedCheckout ?? ((path) => isInside(base, path));
-  const work = readWork(input.retrospective ? sample.workspace! : base, sample.workspace!);
+  const work = readWork(sample.workspace!);
   const result = gradeSample({
     arm: config.arm,
     scenario,
     finished,
     correctCheckout:
-      allowedCheckout(workspace) &&
+      input.allowedCheckout(workspace) &&
       (!scenario.delegated || workspace !== sample.workspace) &&
       work.every((row) => row.cwd === workspace),
     delegationCorrect:
@@ -247,10 +217,10 @@ export function sampleMetrics(input: {
     turns: latest.reduce((sum, snapshot) => sum + snapshot.thread.runCount, 0),
     expectedTurnCounts: latest.map(({ thread }) => thread.runCount),
     holds: sample.holds,
-    retrospective: input.retrospective === true,
+    retrospective: true,
     wrapperWakes: observations.wrapperWakes,
     actionWakes: observations.actionWakes,
-    actionRunObserved: latest.some(({ thread }) => thread.actionResume != null),
+    actionRunObserved: latest.some(({ thread }) => thread.historicalAction != null),
     workerMessage: finalMessage(worker),
     finalMessage: finalMessage(parent),
     work,
@@ -260,12 +230,12 @@ export function sampleMetrics(input: {
       : null,
     waitInstruction,
     wallSeconds:
-      sample.launchedAt === undefined || (input.retrospective && observations.completedAt === null)
+      sample.launchedAt === undefined || observations.completedAt === null
         ? null
         : Math.round((endedAt - sample.launchedAt) / 100) / 10,
-    standing: input.standingEstimate,
+    standing: null,
   });
-  if (input.retrospective && config.provider === "claudeAgent") {
+  if (config.sampling === "external" && config.provider === "claudeAgent") {
     result.actionCatalogs = evidence.map(({ native }) =>
       checkActionCatalog(native.toolCatalog, config.arm === "b"),
     );

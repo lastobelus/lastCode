@@ -3,12 +3,7 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
-import type {
-  ActionResumeState,
-  OrchestrationV2Run,
-  OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
-import { actionResumeStatus } from "@t3tools/shared/actionResume";
+import type { OrchestrationV2Run, OrchestrationV2ThreadProjection } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -53,13 +48,14 @@ export function readOnlySnapshots(db: NodeSqlite.DatabaseSync) {
     WHERE thread_id = ? AND role = 'assistant'
     ORDER BY created_at DESC, message_id DESC LIMIT 1
   `);
-  const latestAction = db.prepare(`
-    SELECT action.state_json, message.run_id AS follow_up FROM action_resume_runs AS action
-    LEFT JOIN orchestration_v2_projection_messages AS message
-      ON message.thread_id = action.thread_id
-      AND message.message_id = 'action-resume:' || action.run_id || ':follow-up'
-    WHERE action.thread_id = ? ORDER BY action.ordinal DESC LIMIT 1
-  `);
+  const latestAction = hasHistoricalActionRuns(db)
+    ? db.prepare(`
+        SELECT run_id,
+          json_extract(state_json, '$.actionId') AS action_id,
+          json_extract(state_json, '$.delivery') AS delivery
+        FROM action_resume_runs WHERE thread_id = ? ORDER BY ordinal DESC LIMIT 1
+      `)
+    : undefined;
 
   type BackgroundInput = Parameters<typeof derivePendingBackgroundWork>[0];
   const read = (threadId: string): Snapshot => {
@@ -88,8 +84,7 @@ export function readOnlySnapshots(db: NodeSqlite.DatabaseSync) {
         .map((item) => JSON.parse(String(item.payload_json))) as BackgroundInput["turnItems"],
       pullRequests: thread.pullRequests,
     });
-    const actionRow = latestAction.get(threadId);
-    const action = actionRow && (JSON.parse(String(actionRow.state_json)) as ActionResumeState);
+    const action = latestAction?.get(threadId);
     const status = latestRun?.status ?? "idle";
     const message = lastAssistant.get(threadId)?.text;
     return {
@@ -107,19 +102,12 @@ export function readOnlySnapshots(db: NodeSqlite.DatabaseSync) {
         model: thread.modelSelection.model,
         providerInstanceId: thread.modelSelection.instanceId,
         pendingBackgroundTasks,
-        actionResume: action
-          ? {
-              runId: action.runId,
-              actionId: action.actionId,
-              delivery: action.delivery,
-              status: actionResumeStatus({
-                action,
-                environmentPaused: false,
-                followUp: runRows.find((run) => run.id === actionRow?.follow_up),
-                hasPendingRequest: pendingRequestCount > 0,
-              }),
-            }
-          : null,
+        historicalAction:
+          typeof action?.run_id === "string" &&
+          typeof action.action_id === "string" &&
+          typeof action.delivery === "string"
+            ? { runId: action.run_id, actionId: action.action_id, delivery: action.delivery }
+            : null,
       },
       messages: typeof message === "string" ? [{ role: "assistant", text: message }] : [],
     };
@@ -134,11 +122,20 @@ export function readOnlySnapshots(db: NodeSqlite.DatabaseSync) {
   };
 }
 
+function hasHistoricalActionRuns(db: NodeSqlite.DatabaseSync) {
+  return (
+    db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'action_resume_runs'")
+      .get() !== undefined
+  );
+}
+
 export function retainedActionHoldIds(
   db: NodeSqlite.DatabaseSync,
   threadId: string,
   actionId: string,
 ) {
+  if (!hasHistoricalActionRuns(db)) return [];
   return db
     .prepare(`
     SELECT run_id FROM action_resume_runs

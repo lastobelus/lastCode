@@ -12,7 +12,6 @@ import {
   getArchiveRecoveryRows,
   presentThreadArchive,
 } from "@t3tools/client-runtime/state/thread-archive";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import {
   canSnooze,
   effectiveSnoozed,
@@ -358,23 +357,14 @@ export function resolveThreadListV2WokeAt(
 }
 
 type MobileThreadListStatusInput = Parameters<typeof resolveThreadListStatus>[0] &
-  Pick<EnvironmentThreadShell, "actionResume" | "archivePending" | "recovery">;
+  Pick<EnvironmentThreadShell, "archivePending" | "recovery">;
 
 export function resolveThreadListV2Status(thread: MobileThreadListStatusInput): ThreadListV2Status {
   const archive = presentThreadArchive(thread);
   if (archive) return archive.status;
   const recoveryLabel = threadRecoveryStatusLabel(thread.recovery);
   if (recoveryLabel) return recoveryLabel === "Needs repair" ? "needs-repair" : "not-responding";
-  const status = resolveThreadListStatus(thread);
-  if (
-    thread.actionResume?.outcome === "running" &&
-    (status === "ready" ||
-      (status === "waiting" && thread.runtime?.status === "idle") ||
-      (status === "working" && thread.runtime === null && thread.remoteWorking))
-  ) {
-    return actionRunningPresentation(thread.actionResume).state;
-  }
-  return status;
+  return resolveThreadListStatus(thread);
 }
 
 export function threadListV2ShowMoreAccessibilityLabel(

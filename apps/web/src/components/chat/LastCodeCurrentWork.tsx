@@ -1,19 +1,13 @@
 import { T, useGT, useMessages } from "gt-react";
-import type {
-  ActionResumeState,
-  OrchestrationV2PendingBackgroundTask,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { OrchestrationV2PendingBackgroundTask, ThreadId } from "@t3tools/contracts";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { presentPendingBackgroundWork } from "@t3tools/client-runtime/state/thread-execution";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import { CircleDashedIcon, InfoIcon, TerminalIcon } from "lucide-react";
 import { useClientSetting } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner } from "./ComposerBanner";
-import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import type { ThreadNowItem } from "./ThreadNow";
 
 const secondaryTextClassName = "text-muted-foreground/60 light:text-muted-foreground/80";
@@ -22,8 +16,6 @@ export interface LastCodeCurrentWorkProps {
   readonly work: ThreadNowItem | null;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly turnItems: ThreadStructure["turnItems"];
-  readonly action: ActionResumeState | null;
-  readonly actionItems: ReadonlyArray<ComposerBannerStackItem | null>;
   readonly onOpenThread: (threadId: ThreadId) => void;
 }
 
@@ -31,45 +23,27 @@ export function LastCodeCurrentWork({
   work,
   tasks,
   turnItems,
-  action,
-  actionItems,
   onOpenThread,
 }: LastCodeCurrentWorkProps) {
   const gt = useGT();
   const messages = useMessages();
   const hoverDetails = useClientSetting("hoverCurrentWorkDetails");
-  const actions = actionItems.filter((item) => item !== null);
   const background = presentPendingBackgroundWork(tasks, messages);
-  const count = actions.length + (background?.items.length ?? 0);
-  if (count === 0) return null;
+  if (background === null) return null;
 
-  const runningPresentation =
-    action?.outcome === "running" ? actionRunningPresentation(action) : null;
-  const actionTitle =
-    actions.length === 0 || action === null
-      ? null
-      : action.outcome === "running"
-        ? runningPresentation?.state === "waiting"
-          ? gt`Waiting for ${{ action: action.actionName }}`
-          : gt`Running ${{ action: action.actionName }}`
-        : typeof actions[0]?.title === "string"
-          ? actions[0].title
-          : action.actionName;
-  const title = [actionTitle, background?.title].filter(Boolean).join(" · ");
-  const needsAttention = actions.length > 0 && action?.outcome !== "running";
-  const icon = actions[0]?.icon ?? work?.icon ?? <CircleDashedIcon />;
-  const inlineActions = count === 1 ? (actions[0]?.actions ?? work?.actions) : undefined;
+  const count = background.items.length;
+  const title = background.title;
+  const icon = work?.icon ?? <CircleDashedIcon />;
+  const inlineActions = count === 1 ? work?.actions : undefined;
 
   return (
     <Popover>
       <div
         data-thread-now-line="true"
         data-lastcode-current-work="true"
-        role={needsAttention ? "status" : undefined}
         className={cn(
-          "mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-1.5 px-1 pb-2 text-xs [&_svg]:size-3.5 [&_svg]:shrink-0",
+          "mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0",
           "[&_button[data-slot=popover-trigger]]:-my-1.5",
-          needsAttention ? "text-warning-foreground" : "text-muted-foreground",
         )}
       >
         <span aria-hidden className="flex size-3.5 shrink-0 items-center justify-center">
@@ -109,25 +83,7 @@ export function LastCodeCurrentWork({
         <ComposerBanner.Scroll className="max-h-[min(var(--available-height),24rem,40dvh)]">
           <div className="flex flex-col gap-1.5 font-normal" data-lastcode-work-list="true">
             <div className="text-muted-foreground">{gt`Current work · ${{ count }}`}</div>
-            {actions.map((item) => (
-              <div key={item.id} className="flex min-w-0 gap-2">
-                <span
-                  aria-hidden
-                  className="mt-0.5 flex size-3.5 shrink-0 items-center justify-center text-muted-foreground"
-                >
-                  {item.icon}
-                </span>
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="wrap-anywhere">{item.title}</div>
-                  {item.description ? (
-                    <div className={secondaryTextClassName}>{item.description}</div>
-                  ) : null}
-                  {item.children}
-                  {item.actions ? <div className="flex flex-wrap gap-2">{item.actions}</div> : null}
-                </div>
-              </div>
-            ))}
-            {background?.items.map((task) => {
+            {background.items.map((task) => {
               const item = turnItems.findLast(
                 (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === task.taskId,
               );

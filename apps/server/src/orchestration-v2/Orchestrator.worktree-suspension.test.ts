@@ -160,12 +160,6 @@ it.effect("keeps read-state and administrative actions from adopting an agent wo
       commandId: CommandId.make("adoption:pin"),
       threadId: firstId,
     }).pipe(Effect.provide(ThreadManagement.layer));
-    yield* dispatchUserCommand({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("adoption:administrative"),
-      threadId: firstId,
-      actionResume: null,
-    }).pipe(Effect.provide(ThreadManagement.layer));
     assert.isFalse((yield* projections.getThread(firstId)).workspaceUserAdopted);
     assert.isFalse((yield* projections.getThreadShell(firstId))?.workspaceUserAdopted);
     assert.isTrue((yield* projections.getThread(secondId)).workspaceUserAdopted);
@@ -454,39 +448,6 @@ it.effect("refuses capture when a shared owner resumed after eligibility was rea
     );
     for (const id of [firstId, secondId])
       assert.isUndefined((yield* projections.getThread(id)).worktreeSuspension);
-  }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("refuses capture while an owner has an unresolved Action continuation", () =>
-  Effect.gen(function* () {
-    const engine = yield* setup;
-    yield* engine.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("suspension:pending-action"),
-      threadId: secondId,
-      actionResume: {
-        runId: "action:example",
-        threadId: secondId,
-        projectId,
-        actionId: "action:check",
-        actionName: "Check",
-        command: "true",
-        terminalId: "action:terminal",
-        outcome: "succeeded",
-        delivery: "pending",
-        startedAt: "2026-01-01T00:00:00.000Z",
-        finishedAt: "2026-01-01T00:00:01.000Z",
-        exitCode: 0,
-        exitSignal: null,
-        revision: 1,
-      },
-    });
-    assert.equal(
-      (yield* Effect.exit(
-        engine.transitionWorktreeSuspension(transition("action-eligibility", null, capturing)),
-      ))._tag,
-      "Failure",
-    );
   }).pipe(Effect.provide(testLayer)),
 );
 

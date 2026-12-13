@@ -14694,7 +14694,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             id: string,
             promptUuid?: string,
             parentToolUseId: string | null = null,
-            toolName = "mcp__t3-code__run_project_action_and_resume",
+            toolName = "mcp__t3-code__t3_thread_read",
           ) =>
             claudeSdkFrame({
               type: "assistant",
@@ -14711,7 +14711,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     input:
                       toolName === "SendMessage"
                         ? { to: "native-child-a", message: "Audit again." }
-                        : { actionId: "test" },
+                        : {},
                   },
                 ],
               },
@@ -14774,10 +14774,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           assert.isUndefined(yield* lookup("unknown"));
           const preToolUse = harness.getOpenedOptions()?.hooks?.PreToolUse?.[0];
           assert.match("mcp__t3-code__t3_thread_read", new RegExp(preToolUse?.matcher ?? "^$"));
-          assert.match(
-            "mcp__t3-code__run_project_action_and_resume",
-            new RegExp(preToolUse?.matcher ?? "^$"),
-          );
+          assert.match("mcp__t3-code__watch_pull_request", new RegExp(preToolUse?.matcher ?? "^$"));
           assert.notMatch("mcp__other__t3_thread_list", new RegExp(preToolUse?.matcher ?? "^$"));
           for (const name of ["t3_thread_list", "preview_snapshot", "device_open", "html_render"]) {
             assert.notMatch(`mcp__t3-code__${name}`, new RegExp(preToolUse?.matcher ?? "^$"));

@@ -74,16 +74,8 @@ writes described above. The command:
 6. installs `lastcode-checkpoints`, `lastcode-build`, and `lastcode-install`
    under `~/.local/bin` with their managed files under `~/.lastcode/bin`.
 
-Reconciled Actions are available immediately but are not granted agent resume
-permission by default. Existing imported Actions keep their IDs, keybindings,
-and local permission. To make a repository-owned Action resumable as an
-explicit setup choice, repeat `--trusted-project-action` with its stable source
-ID, such as `lc-prepare-dependencies`. Agent launch is available only with
-`lastcodeBackgroundWaitEnabled` turned off. LastCode agents prepare dependencies
-with `./scripts/lc-run prepare`. Setup saves the selected allowlist for
-reconciliation after later managed checkout
-refreshes; rerunning setup without an ID removes only the corresponding managed
-grant.
+Reconciled Actions are available immediately. Existing imported Actions keep
+their IDs and keybindings.
 
 If service setup or a later helper installation fails, the bootstrap disables a
 checkpoint service that it newly installed during that run. A service that was

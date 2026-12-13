@@ -24,6 +24,7 @@ import {
   ProviderThreadId,
   type Project,
   type RepositoryIdentity,
+  RunAttemptId,
   RunId,
   type ServerProvider,
   ThreadId,
@@ -50,7 +51,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
-import * as ActionResume from "../actionResume/ActionResume.ts";
 import * as ThreadReadBroker from "../mcp/ThreadReadBroker.ts";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -961,7 +961,6 @@ const boxToolkitLayer = (thread: BoxThread, owned: boolean, worktrees: boolean) 
                 service.capabilities(...args).pipe(
                   Effect.map((result) => {
                     const {
-                      appOwnedActionContinuationVersion: _actionVersion,
                       remoteOwnedContinuationVersion: _remoteVersion,
                       remoteWorktreeIsolationVersion: _worktreeVersion,
                       ...features
@@ -971,12 +970,7 @@ const boxToolkitLayer = (thread: BoxThread, owned: boolean, worktrees: boolean) 
                       features: {
                         ...features,
                         ...(worktrees ? { remoteWorktreeIsolationVersion: 1 as const } : {}),
-                        ...(owned
-                          ? {
-                              remoteOwnedContinuationVersion: 1 as const,
-                              appOwnedActionContinuationVersion: 1 as const,
-                            }
-                          : {}),
+                        ...(owned ? { remoteOwnedContinuationVersion: 1 as const } : {}),
                       },
                     };
                   }),
@@ -990,9 +984,6 @@ const boxToolkitLayer = (thread: BoxThread, owned: boolean, worktrees: boolean) 
     McpHttpServer.layerProjectRegistration,
   ).pipe(
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
-    Layer.provide(
-      Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-    ),
     Layer.provide(
       Layer.mock(ThreadReadBroker.ThreadReadBroker)({
         forSession: () => ({ authorize: () => Effect.undefined }),
@@ -1149,9 +1140,6 @@ const makeLaptop = (
       Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
     );
     const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
-      Layer.provide(
-        Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-      ),
       Layer.provide(
         Layer.mock(ThreadReadBroker.ThreadReadBroker)({
           forSession: () => ({ authorize: () => Effect.undefined }),
@@ -3740,7 +3728,7 @@ it.effect.each([
   { label: "unawaited command", background: { taskId: "native-command", kind: "command" } },
   { label: "unawaited monitor", background: { taskId: "native-monitor", kind: "monitor" } },
 ] as const)(
-  "prepares without a run and keeps one exact destination result across Action fences and later work ($label)",
+  "prepares without a run and keeps one exact destination result across PR-watch and background continuations ($label)",
   ({ background, label }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3816,19 +3804,18 @@ it.effect.each([
               },
             ],
           });
+        const watch = {
+          generation: "destination-watch",
+          key: { host: "github.com", repository: "example/project", number: 1 },
+          sourceAttemptId: RunAttemptId.make("destination-watch-attempt"),
+          owner,
+        };
         yield* writeRun("waiting", {
           ...run,
           status: "completed",
           startedAt: now,
           completedAt: now,
-          actionObligations: [
-            {
-              actionRunId: "action-1",
-              messageId: MessageId.make("action-message"),
-              owner,
-              state: "waiting",
-            },
-          ],
+          pullRequestWatchObligations: [{ ...watch, state: "active" }],
         });
         const settle = (key: string) =>
           a.orchestrator.dispatch({
@@ -3844,23 +3831,20 @@ it.effect.each([
         const continuationId = RunId.make("owned-continuation");
         yield* writeRun("transfer", {
           ...records.runs[0]!,
-          actionObligations: [
-            {
-              actionRunId: "action-1",
-              messageId: MessageId.make("action-message"),
-              owner,
-              state: "transferred",
-              continuationRunId: continuationId,
-            },
-          ],
+          pullRequestWatchObligations: [{ ...watch, state: "ended" }],
         });
-        yield* writeRun("held", {
+        const continuation = {
           ...run,
           id: continuationId,
           ordinal: run.ordinal + 1,
-          status: "queued",
-          queueHeld: true,
-        });
+          userMessageId: MessageId.make("destination-watch-wake"),
+          pullRequestWatchContinuation: {
+            generation: watch.generation,
+            owner,
+            messageId: MessageId.make("destination-watch-wake"),
+          },
+        };
+        yield* writeRun("held", { ...continuation, status: "queued", queueHeld: true });
         yield* settle("settle-held");
         expect(
           (yield* a.threads.getThreadRecords(threadId, [])).thread.remoteDelegations?.[0]?.stage,
@@ -3872,7 +3856,7 @@ it.effect.each([
           a.sink.write({
             events: [
               {
-                id: EventId.make(`action-background-roster:${pending}`),
+                id: EventId.make(`watch-background-roster:${pending}`),
                 type: "provider-thread.updated",
                 threadId,
                 occurredAt: now,
@@ -3894,9 +3878,7 @@ it.effect.each([
           });
         if (background !== undefined) yield* writeBackgroundRoster(true);
         yield* writeRun("final", {
-          ...run,
-          id: continuationId,
-          ordinal: run.ordinal + 1,
+          ...continuation,
           status: "completed",
           startedAt: now,
           completedAt: now,
@@ -3909,7 +3891,7 @@ it.effect.each([
           expect(waiting?.stage).toBe("active");
           expect(waiting?.finalRun).toBeUndefined();
           // The native roster clears before the result wake is admitted.
-          // The Action continuation's terminal waiting response is not the result.
+          // The PR-watch continuation's terminal waiting response is not the result.
           yield* writeBackgroundRoster(false);
           yield* settle("settle-before-background-wake");
           const beforeWake = (yield* a.threads.getThreadRecords(threadId, [])).thread
@@ -4030,9 +4012,7 @@ it.effect.each([
             });
             // The originating run's checkpoint can finish after its queued result is cancelled.
             yield* writeRun("late-origin-finalization", {
-              ...run,
-              id: continuationId,
-              ordinal: run.ordinal + 1,
+              ...continuation,
               status: "completed",
               startedAt: now,
               completedAt: DateTime.add(now, { seconds: 1 }),
@@ -4158,9 +4138,6 @@ it.effect.each([
           linkSessionId: "link-a",
         });
         const afterOldStop = yield* a.threads.getThreadRecords(threadId, ["runs"]);
-        expect(
-          afterOldStop.runs.find((entry) => entry.id === run.id)?.actionObligations?.[0]?.state,
-        ).toBe("disposed");
         expect(afterOldStop.runs.find((run) => run.id === nextRun.id)?.status).toBe(nextRun.status);
         expect(
           afterOldStop.thread.remoteDelegations?.find(
@@ -4280,7 +4257,6 @@ it.effect.each([
             ordinal: Math.max(...retained.runs.map((row) => row.ordinal)) + 1,
             remoteDelegation: undefined,
             delegatedTaskId: undefined,
-            actionObligations: [],
             queueHeld: undefined,
             status: "completed" as const,
             startedAt: now,

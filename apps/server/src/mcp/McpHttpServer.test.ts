@@ -14,7 +14,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   DeviceId,
   EnvironmentId,
-  ActionResumeError,
   OrchestratorMcpFailure,
   PreviewTabId,
   ProjectId,
@@ -96,7 +95,6 @@ import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
-import { ActionResume } from "../actionResume/ActionResume.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { WorktreeSuspension } from "../workspace/WorktreeSuspension.ts";
 import { UpdateDrainAdmission } from "../updateDrain/UpdateDrainAdmission.ts";
@@ -164,7 +162,10 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
             "preview",
             "device",
             "orchestration",
-            "action-resume",
+            "worktree",
+            "pull-requests",
+            "issues",
+            "background-wait",
           ]),
         },
         restricted: {
@@ -172,6 +173,8 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
           capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
         },
       };
+      const withoutBackgroundWait = new Set(scopes.full.capabilities);
+      withoutBackgroundWait.delete("background-wait");
       yield* HttpRouter.serve(McpHttpServer.layer, {
         disableListenLog: true,
         disableLogger: true,
@@ -198,9 +201,11 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
                 Effect.succeed(
                   token === "full"
                     ? scopes.full
-                    : token === "restricted"
-                      ? scopes.restricted
-                      : undefined,
+                    : token === "without-background-wait"
+                      ? { ...scopes.full, capabilities: withoutBackgroundWait }
+                      : token === "restricted"
+                        ? scopes.restricted
+                        : undefined,
                 ),
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({}),
@@ -214,7 +219,6 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
               summary: () => Effect.die("tool discovery must not read pull requests"),
             }),
             Layer.mock(GitManager.GitManager)({}),
-            Layer.mock(ActionResume)({}),
             Layer.mock(TaskFolders.TaskFolders)({}),
             Layer.mock(WorkspaceFolders.WorkspaceFolders)({}),
             Layer.mock(TerminalManager.TerminalManager)({}),
@@ -318,8 +322,9 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
         });
 
       const full = yield* listTools("/mcp", "full");
+      const withoutWait = yield* listTools("/mcp", "without-background-wait");
       const restricted = yield* listTools("/mcp/thread", "restricted");
-      for (const names of [full, restricted]) {
+      for (const names of [full, withoutWait, restricted]) {
         expect(names).toEqual(
           expect.arrayContaining([
             "html_preview",
@@ -332,17 +337,26 @@ it.effect("isolates full and restricted tool discovery over HTTP", () =>
         expect(names).not.toContain("remove_dashboard_item");
         expect(names).not.toContain("set_thread_attention");
         expect(names).not.toContain("clear_thread_attention");
+        for (const retired of [
+          "list_project_actions",
+          "run_project_action_and_resume",
+          "inspect_action_run",
+          "resume_interrupted_action",
+          "discard_interrupted_action",
+        ]) {
+          expect(names).not.toContain(retired);
+        }
         expect(new Set(names).size).toBe(names.length);
       }
-      for (const name of ["preview_status", "device_list", "list_project_actions"]) {
+      expect(full).toContain("t3_background_wait");
+      expect(withoutWait).not.toContain("t3_background_wait");
+      for (const name of ["preview_status", "device_list"]) {
         expect(full).toContain(name);
         expect(restricted).not.toContain(name);
       }
       expect(
         restricted.some((name) => name.startsWith("preview_") || name.startsWith("device_")),
       ).toBe(false);
-      expect(restricted).not.toContain("run_project_action_and_resume");
-      expect(restricted).not.toContain("inspect_action_run");
     }),
   ).pipe(
     Effect.provide(
@@ -666,121 +680,6 @@ it.effect.each([
     expect(orphanListAccess).toEqual([writes]);
     expect(orphanRestoreAccess).toEqual(writes ? [true] : []);
     expect(orphanKeepAccess).toEqual(writes ? [true] : []);
-  }),
-);
-
-it.effect("returns the Action service's update drain rejection over MCP", () =>
-  Effect.gen(function* () {
-    let requestedAction: string | undefined;
-    const maintenance = new ActionResumeError({
-      reason: "internal_error",
-      message: "LastCode is draining for an update.",
-    });
-    const layer = McpHttpServer.layerActionResumeToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-      Layer.provideMerge(
-        Layer.mock(ActionResume)({
-          runProjectActionAndResume: (_invocation, actionId) => {
-            requestedAction = actionId;
-            return Effect.fail(maintenance);
-          },
-        }),
-      ),
-    );
-
-    const result = yield* Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const listTool = server.tools.find(({ tool }) => tool.name === "list_project_actions");
-      expect(listTool?.tool.inputSchema).toEqual({
-        type: "object",
-        additionalProperties: false,
-      });
-      return yield* server
-        .callTool({ name: "run_project_action_and_resume", arguments: { actionId: "qa" } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            ...invocation,
-            capabilities: new Set(["action-resume"] as const),
-          }),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-    }).pipe(Effect.provide(layer));
-
-    expect(result.isError).toBe(true);
-    expect(requestedAction).toBe("qa");
-    expect(result.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "text",
-          text: expect.stringContaining(maintenance.message),
-        }),
-      ]),
-    );
-  }),
-);
-
-it.effect("inspects retained Action output within the credential-scoped thread", () =>
-  Effect.gen(function* () {
-    let inspected:
-      | { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId }
-      | undefined;
-    let inspectedRunId: string | undefined;
-    const layer = McpHttpServer.layerActionResumeToolkit.pipe(
-      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-      Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
-      Layer.provideMerge(
-        Layer.mock(ActionResume)({
-          inspectActionRun: (input, runId) =>
-            Effect.sync(() => {
-              inspected = input;
-              inspectedRunId = runId;
-              return {
-                runId,
-                actionName: "QA",
-                lifecycleOutcome: "succeeded" as const,
-                delivery: "delivered" as const,
-                status: {
-                  state: "follow_up_dispatched" as const,
-                  environmentPaused: false,
-                  automaticResumeArmed: false,
-                  attentionRequired: false,
-                },
-                exitCode: 0,
-                exitSignal: null,
-                outputTail: "retained output",
-              };
-            }),
-        }),
-      ),
-      Layer.provideMerge(
-        Layer.mock(UpdateDrainAdmission)({
-          admit: () => Effect.die("read-only inspection must bypass update drain admission"),
-        }),
-      ),
-    );
-
-    const result = yield* Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const inspectTool = server.tools.find(({ tool }) => tool.name === "inspect_action_run");
-      expect(inspectTool).toBeDefined();
-      return yield* server
-        .callTool({ name: "inspect_action_run", arguments: { runId: "run-1" } })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, {
-            ...invocation,
-            capabilities: new Set(["action-resume"] as const),
-          }),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-    }).pipe(Effect.provide(layer));
-
-    expect(result.isError).toBe(false);
-    expect(inspected).toEqual({
-      threadId,
-      providerInstanceId: invocation.thread.providerInstanceId,
-    });
-    expect(inspectedRunId).toBe("run-1");
   }),
 );
 

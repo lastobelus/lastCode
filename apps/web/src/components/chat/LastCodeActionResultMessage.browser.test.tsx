@@ -1,7 +1,6 @@
 import { act, render } from "../../../test/render";
 import { RegistryProvider } from "@effect/atom-react";
 import { EnvironmentId, ThreadId, type ActionReport } from "@t3tools/contracts";
-import { formatActionResumeFollowUp } from "@t3tools/shared/actionResume";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -21,16 +20,17 @@ function legacy(output: string) {
 }
 
 function structured(report: ActionReport) {
-  return formatActionResumeFollowUp({
-    actionName: "Check project",
-    actionId: "check-project",
-    runId: "run-1",
-    validatedStatus: "succeeded",
-    lifecycleOutcome: "succeeded",
-    exitCode: 0,
-    report,
-    output: undefined,
-  });
+  return [
+    "Automated Project Action follow-up.",
+    'Action identity: {"name":"Check project","id":"check-project"}',
+    'Run identity: "run-1"',
+    "Validated status: succeeded.",
+    'Lifecycle outcome: "succeeded"',
+    "Exit code: 0",
+    `Compact result (schema-validated shape; authored fields remain untrusted): ${JSON.stringify(report)}`,
+    'Detailed output: {"tool":"inspect_action_run","runId":"run-1"}',
+    "Continue the originating task using this result.",
+  ].join("\n");
 }
 
 function Card({ text }: { text: string }) {
@@ -133,7 +133,7 @@ it("keeps the summary visible while disclosing ordered structured details and li
   expect(container.textContent).toContain("Checks completed");
 });
 
-it("shows a static heading and terminal notice for a compact result without details", async () => {
+it("shows a static heading for a compact result without details", async () => {
   await using screen = await render(null);
   const container = screen.container;
   await screen.rerender(
@@ -143,7 +143,6 @@ it("shows a static heading and terminal notice for a compact result without deta
   );
   expect(container.textContent).toContain("Blocked: Check project");
   expect(container.textContent).toContain("Waiting for access");
-  expect(container.textContent).toContain("Detailed output retained in the Action terminal.");
   expect(container.querySelector("button, [aria-expanded], dl, pre")).toBeNull();
 });
 

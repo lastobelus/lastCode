@@ -22,7 +22,6 @@ export interface ProjectScriptInput {
   readonly stopOnSettle?: boolean;
   readonly previewUrl: Exclude<ProjectScript["previewUrl"], undefined> | null;
   readonly autoOpenPreview: boolean;
-  readonly allowAgentResume?: boolean;
   readonly terminalLinkProfileName?: string;
 }
 
@@ -36,7 +35,6 @@ export function buildProjectScript(id: string, input: ProjectScriptInput): Proje
     ...(input.runOnWorktreeCreate && input.waitForSetup ? { async: false } : {}),
     ...(input.runOnSettle ? { runOnSettle: true } : {}),
     ...(input.stopOnSettle ? { stopOnSettle: true } : {}),
-    ...(input.allowAgentResume ? { allowAgentResume: true } : {}),
     ...(input.terminalLinkProfileName === undefined
       ? {}
       : { terminalLinkProfileName: input.terminalLinkProfileName }),

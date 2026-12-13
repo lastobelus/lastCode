@@ -123,7 +123,6 @@ import * as AssetSigner from "./assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "./assets/WorkspacePreviewRevisions.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ActionResume from "./actionResume/ActionResume.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import { liveThreadShell, idleThreadProjection } from "./mcp/McpToolAccess.testkit.ts";
@@ -7328,7 +7327,6 @@ it.effect("disconnects a pending remote read through the public RPC transport an
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),
       Layer.mock(PeerForwarding.PeerForwarding)({}),
-      Layer.mock(ActionResume.ActionResume)({}),
     );
     // The returned broker retains SQL services, so its database shares the test's outer scope.
     const context = yield* Layer.build(

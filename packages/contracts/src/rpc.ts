@@ -99,7 +99,6 @@ import {
   ChatGptHandoffState,
 } from "./providerSetup.ts";
 import * as Schema from "effect/Schema";
-import { ActionResumeError } from "./actionResume.ts";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
@@ -713,9 +712,6 @@ export const WS_METHODS = {
   terminalResize: "terminal.resize",
   terminalClear: "terminal.clear",
   terminalClose: "terminal.close",
-
-  actionResumeResume: "actionResume.resume",
-  actionResumeDiscard: "actionResume.discard",
 
   // Preview methods
   subscribeDesktopBrowserCommands: "desktopBrowser.subscribeCommands",
@@ -2523,21 +2519,6 @@ const WsTerminalCloseRpc = Rpc.make(WS_METHODS.terminalClose, {
   error: Schema.Union([TerminalError, EnvironmentAuthorizationError]),
 });
 
-const WsActionResumeResumeRpc = Rpc.make(WS_METHODS.actionResumeResume, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  error: Schema.Union([
-    ActionResumeError,
-    UpdateDrainAdmissionError,
-    UpdateDrainError,
-    EnvironmentAuthorizationError,
-  ]),
-});
-
-const WsActionResumeDiscardRpc = Rpc.make(WS_METHODS.actionResumeDiscard, {
-  payload: Schema.Struct({ threadId: ThreadId }),
-  error: Schema.Union([ActionResumeError, EnvironmentAuthorizationError]),
-});
-
 const WsSubscribeDesktopBrowserCommandsRpc = Rpc.make(WS_METHODS.subscribeDesktopBrowserCommands, {
   payload: DesktopBrowserHostInput,
   success: DesktopBrowserCommand,
@@ -3458,8 +3439,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsTerminalResizeRpc,
   WsTerminalClearRpc,
   WsTerminalCloseRpc,
-  WsActionResumeResumeRpc,
-  WsActionResumeDiscardRpc,
   WsSubscribeTerminalMetadataRpc,
   WsSubscribeDesktopBrowserCommandsRpc,
   WsDesktopBrowserEventRpc,

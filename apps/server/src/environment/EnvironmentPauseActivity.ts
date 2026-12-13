@@ -125,7 +125,6 @@ export const pauseActivity = (
         ) ||
           thread.activeRunId !== null)) ||
       thread.pendingRuntimeRequest !== null ||
-      thread.actionResume?.outcome === "running" ||
       activeBackgroundWork(thread, new Set([...ancestors, thread.id]));
     activity.set(thread.id, active);
     return active;

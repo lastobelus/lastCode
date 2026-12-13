@@ -883,7 +883,7 @@ describe("CursorAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
-  it.effect("sends T3 instructions to each Cursor conversation that lacks them", () =>
+  it.effect.each([false, true])("refreshes resumed Cursor guidance (%s)", (backgroundWait) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const workspace = yield* fileSystem.makeTempDirectoryScoped({ prefix: "cursor-v2-device-" });
@@ -908,7 +908,10 @@ describe("CursorAdapterV2", () => {
           endpoint: "http://127.0.0.1:43123/mcp",
           authorizationHeader: "Bearer synthetic-cursor-token",
           browserToolsAvailable: true,
-          capabilities: new Set(device ? ["device", "preview"] : []),
+          capabilities: new Set([
+            ...(device ? ["device", "preview"] : []),
+            ...(backgroundWait ? ["background-wait"] : []),
+          ]),
         });
       const modelSelection = { instanceId, model: "composer-2.5" };
       const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
@@ -1104,7 +1107,10 @@ describe("CursorAdapterV2", () => {
 
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
+      const retirement = "No agent can launch Project Actions";
+      assert.include(sentMessages.at(-1)!, retirement);
       assert.deepEqual(yield* send(), told(false, false, false));
+      assert.notInclude(sentMessages.at(-1)!, retirement);
       yield* send(true);
       assert.deepEqual(
         yield* send(),

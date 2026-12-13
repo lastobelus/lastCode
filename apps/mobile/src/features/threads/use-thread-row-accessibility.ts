@@ -28,9 +28,6 @@ export function useThreadRowAccessibility(
     isRegeneratingTitle,
     hostPressure,
     prBadgeLabel,
-    showActionWaitingIndicator,
-    runningAction,
-    actionPresentation,
     archiveStatus,
     isRevealUnread,
     cleanupFailed,
@@ -98,16 +95,10 @@ export function useThreadRowAccessibility(
     ],
   );
 
-  const actionWaitingAccessibilityLabel =
-    showActionWaitingIndicator && runningAction && actionPresentation
-      ? gt`Waiting for ${{ actionName: runningAction.actionName }}. ${{ summary: actionPresentation.summary }}`
-      : undefined;
-  // The group heading is drawn inside its first row, so that row announces it.
   const threadAccessibilityLabel = [
     props.outline?.heading,
     labelWithHostPressure,
     archiveStatus ? `${archiveStatus.label}. ${archiveStatus.description}` : null,
-    actionWaitingAccessibilityLabel,
     variant === "slim" && isRevealUnread ? m(UNREAD_STATUS_LABEL.label) : null,
   ]
     .filter(Boolean)
@@ -139,7 +130,6 @@ export function useThreadRowAccessibility(
     threadAccessibilityLabel,
     rowAccessibilityActions,
     onAccessibilityAction,
-    actionWaitingAccessibilityLabel,
     handleAcknowledgeWoke,
   };
 }

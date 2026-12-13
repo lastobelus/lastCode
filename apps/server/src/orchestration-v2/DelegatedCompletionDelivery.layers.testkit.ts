@@ -1,6 +1,5 @@
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as CommandReceipts from "./CommandReceiptStore.ts";
-import * as ActionRunStore from "../actionResume/ActionRunStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -109,7 +108,6 @@ const layerLastCodeTestDependencies = Layer.mergeAll(
 
 const makeLayerTest = (runtime: typeof RuntimeLayer.layer) =>
   Layer.mergeAll(
-    ActionRunStore.layer,
     ProjectionStore.layer,
     ProjectionReplay.layer.pipe(
       Layer.provide(Layer.merge(EventStore.layer, ProjectionStore.layer)),

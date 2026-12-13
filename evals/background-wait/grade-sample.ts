@@ -8,7 +8,7 @@ import type { Results, Sample } from "./metrics.ts";
 import { isInside, outsideHome, positive } from "./paths.ts";
 import { git, wrapperWaitInstruction } from "./project.ts";
 import { openSampleDatabase, readOnlySnapshots, retainedActionHoldIds } from "./read-sample.ts";
-import { observeFamily, sampleMetrics, standing } from "./sample.ts";
+import { observeFamily, sampleMetrics } from "./sample.ts";
 
 function readResults(path: string, config: Results["config"]): Results {
   if (!NodeFS.existsSync(path)) return { version: 2, config, samples: [] };
@@ -30,7 +30,8 @@ async function main() {
       "fixtures-root": { type: "string" },
       "worktrees-root": { type: "string" },
       workspace: { type: "string" },
-      arm: { type: "string" },
+      arm: { type: "string", default: "b" },
+      historical: { type: "boolean" },
       case: { type: "string" },
       provider: { type: "string" },
       model: { type: "string" },
@@ -53,12 +54,13 @@ async function main() {
     !threadId ||
     !projectId ||
     (arm !== "a" && arm !== "b") ||
+    (arm === "a" && !values.historical) ||
     (provider !== "claudeAgent" && provider !== "codex") ||
     !model ||
     !scenario
   ) {
     throw new Error(
-      "Usage: grade-sample.ts --server-home DIR --thread-id ID --project-id ID --workspace DIR --fixtures-root DIR --worktrees-root DIR --arm a|b --case ID --provider claudeAgent|codex --model MODEL --results FILE [--timeout-seconds N] [--effort LEVEL] [--duration-scale N]",
+      "Usage: grade-sample.ts --server-home DIR --thread-id ID --project-id ID --workspace DIR --fixtures-root DIR --worktrees-root DIR [--historical --arm a|b] --case ID --provider claudeAgent|codex --model MODEL --results FILE [--timeout-seconds N] [--effort LEVEL] [--duration-scale N]",
     );
   }
   const home = NodeFS.realpathSync(values["server-home"]);
@@ -74,7 +76,7 @@ async function main() {
     model,
     ...(effort ? { effort } : {}),
     head: git(["rev-parse", "HEAD"]).trim(),
-    sampling: "external",
+    sampling: values.historical ? "external" : "wrapper",
     scale: positive(values["duration-scale"], "duration-scale", false),
     base: home,
   };
@@ -164,8 +166,6 @@ async function main() {
     config,
     observations,
     waitInstruction: wrapperWaitInstruction(),
-    standingEstimate: standing(arm, scenario, provider),
-    retrospective: true,
     allowedCheckout: (path) => {
       if (!path) return false;
       try {

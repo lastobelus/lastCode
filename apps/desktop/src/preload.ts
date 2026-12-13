@@ -177,8 +177,6 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     }
     return result as ReturnType<DesktopBridge["getLocalEnvironmentBootstraps"]>;
   },
-  reportRunningActionCount: (count) =>
-    ipcRenderer.invoke(IpcChannels.REPORT_RUNNING_ACTION_COUNT_CHANNEL, count),
   getLocalEnvironmentBearerToken: () =>
     ipcRenderer.invoke(IpcChannels.GET_LOCAL_ENVIRONMENT_BEARER_TOKEN_CHANNEL),
   getLocalEnvironmentEnabled: () => {
@@ -335,15 +333,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     };
   },
   onQuitShortcut: (listener) => {
-    const wrappedListener = (
-      _event: Electron.IpcRendererEvent,
-      hint: unknown,
-      runningActionCount: unknown,
-    ) => {
+    const wrappedListener = (_event: Electron.IpcRendererEvent, hint: unknown) => {
       if (typeof hint !== "object" || hint === null || !("state" in hint)) return;
-      const actionCount = typeof runningActionCount === "number" ? runningActionCount : 0;
       if (hint.state === "up") {
-        listener({ state: "up" }, actionCount);
+        listener({ state: "up" });
         return;
       }
       if (
@@ -351,7 +344,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
         "mode" in hint &&
         (hint.mode === "hold" || hint.mode === "double-click")
       ) {
-        listener({ state: "down", mode: hint.mode }, actionCount);
+        listener({ state: "down", mode: hint.mode });
       }
     };
 

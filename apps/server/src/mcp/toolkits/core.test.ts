@@ -68,7 +68,6 @@ import { layerUnusedForkPreparation } from "./thread/LastCodeForkWorkspace.testk
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
-import * as ActionResume from "../../actionResume/ActionResume.ts";
 import * as OwnerActivity from "../../background/OwnerActivity.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -77,9 +76,6 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
       forSession: () => ThreadReadAuthorization.defaultValue(),
       inherit: () => Effect.succeed(ThreadReadAuthorization.defaultValue()),
     }),
-  ),
-  Layer.provide(
-    Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
   ),
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),

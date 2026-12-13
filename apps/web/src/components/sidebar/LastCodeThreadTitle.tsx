@@ -5,7 +5,6 @@ import {
   isThreadAnnotationHidden,
   isThreadAnnotationRevealUnseen,
 } from "@t3tools/shared/threadAnnotation";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import { useClientSetting } from "~/hooks/useSettings";
 import { LastCodeThreadStatusLabel } from "./LastCodeThreadStatusLabel";
 import type { ThreadStatusPill } from "../Sidebar.logic";
@@ -14,7 +13,6 @@ import {
   lastcodeSidebarSubagentStatusLabel,
   type LastCodeSidebarFamilyRow,
 } from "../lastcodeSidebarFamilies.logic";
-import type { SidebarThreadSummary } from "../../types";
 import { LastCodeThreadTitleEditor } from "./LastCodeThreadTitleEditor";
 import {
   LastCodeThreadRelationshipBadge,
@@ -33,41 +31,6 @@ import type { ReactNode } from "react";
 // Physical pixels: outcome + PR + two gaps still leave at least 32px for the name.
 // The row wraps metadata instead of shrinking this budget, including at sidebar zoom.
 export const LASTCODE_THREAD_LEADING_MIN_WIDTH = 72;
-function WaitingAction({
-  thread,
-  threadStatus,
-}: {
-  thread: SidebarThreadSummary;
-  threadStatus: ThreadStatusPill | null;
-}) {
-  const gt = useGT();
-  return (
-    <>
-      {thread.actionResume?.outcome === "running" &&
-      actionRunningPresentation(thread.actionResume).state === "waiting" &&
-      threadStatus?.label !== "Waiting" ? (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <span
-                aria-label={gt`Waiting for ${{ action: thread.actionResume.actionName }}. ${{ summary: actionRunningPresentation(thread.actionResume).summary }}`}
-                className="inline-flex size-3.5 shrink-0 items-center justify-center text-warning-foreground"
-              />
-            }
-          >
-            <span
-              data-lastcode-sidebar-unscaled-content
-              className="size-1.5 rounded-full bg-warning"
-            />
-          </TooltipTrigger>
-          <TooltipPopup side="top">
-            {actionRunningPresentation(thread.actionResume).summary}
-          </TooltipPopup>
-        </Tooltip>
-      ) : null}
-    </>
-  );
-}
 /** Keep a distinct child outcome visible without repeating the row's leading status. */
 function SubagentOutcome({
   label,
@@ -219,7 +182,6 @@ export function LastCodeThreadTitle({
   const compactStatusIndicators = useClientSetting("compactLegacySidebarStatuses");
   return (
     <>
-      <WaitingAction thread={thread} threadStatus={threadStatus} />
       {threadStatus && (
         <span className="inline-flex min-w-0 max-w-[35%]">
           <LastCodeThreadStatusLabel status={threadStatus} compact={compactStatusIndicators} />

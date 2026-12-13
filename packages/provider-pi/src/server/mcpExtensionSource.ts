@@ -10,7 +10,6 @@ export const T3_MCP_BROWSER_TOOLS_ENV = "T3_MCP_BROWSER_TOOLS";
 
 export const T3_MCP_URL_ENV = "T3_MCP_URL";
 export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
-export const T3_PI_ACTION_LAUNCH_DISABLED_ENV = "T3_PI_ACTION_LAUNCH_DISABLED";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
@@ -46,12 +45,9 @@ const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
-const ACTION_LAUNCH_DISABLED_ENV = ${JSON.stringify(T3_PI_ACTION_LAUNCH_DISABLED_ENV)};
 const T3_INSTRUCTIONS = ${JSON.stringify(
-  [false, true].map((disabled) =>
-    [false, true].map((browser) =>
-      [t3CodeMcpInstructions(disabled, browser), PULL_REQUEST_LINKING_INSTRUCTIONS].join("\n\n"),
-    ),
+  [false, true].map((browser) =>
+    [t3CodeMcpInstructions(browser), PULL_REQUEST_LINKING_INSTRUCTIONS].join("\n\n"),
   ),
 )};
 const SERVICE_TIER_COMMAND = ${JSON.stringify(PI_T3_SERVICE_TIER_COMMAND)};
@@ -799,7 +795,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // Keep guidance in the system prompt so leading slash commands still expand.
   pi.on("before_agent_start", (event, ctx) => {
     reconcileDiscovery(ctx);
-    const instructions = T3_INSTRUCTIONS[env(ACTION_LAUNCH_DISABLED_ENV) === "1" ? 1 : 0][env(BROWSER_TOOLS_ENV) === "1" ? 1 : 0];
+    const instructions = T3_INSTRUCTIONS[env(BROWSER_TOOLS_ENV) === "1" ? 1 : 0];
     const sections = event.systemPromptOptions?.sections;
     if (sections && typeof sections === "object" && event.systemPromptOptions?.forceSystemPrompt === undefined) {
       // A full prompt override bypasses Pi's later section rendering.

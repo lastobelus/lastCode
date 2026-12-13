@@ -254,16 +254,6 @@ export const getLocalEnvironmentBootstraps = DesktopIpc.makeSyncIpcMethod({
   }),
 });
 
-export const reportRunningActionCount = DesktopIpc.makeIpcMethod({
-  channel: IpcChannels.REPORT_RUNNING_ACTION_COUNT_CHANNEL,
-  payload: Schema.Number,
-  result: Schema.Void,
-  handler: Effect.fn("desktop.ipc.window.reportRunningActionCount")(function* (count) {
-    const desktopWindow = yield* DesktopWindow.DesktopWindow;
-    yield* desktopWindow.reportRunningActionCount(count);
-  }),
-});
-
 // Pull the distro selection out of a backend instance id like
 // "wsl:ubuntu". Returns null for "wsl:default", which is the sentinel
 // for "track the user's WSL default distro" and maps to the

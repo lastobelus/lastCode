@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  OrchestrationV2RunJson,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -14,7 +15,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
-  type ActionResumeOwner,
+  type PullRequestWatchOwner,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type {
   ProjectionRecordField,
@@ -41,6 +43,8 @@ const target = {
 };
 const instance = ProviderInstanceId.make("codex");
 const at = (ms: number) => DateTime.makeUnsafe(ms);
+const encodeRun = Schema.encodeEffect(OrchestrationV2RunJson);
+const decodeRun = Schema.decodeUnknownEffect(OrchestrationV2RunJson);
 const reference: ThreadContextRecord = {
   version: 1,
   contextId: ComposerContextId.make("attached"),
@@ -114,7 +118,7 @@ const completion = (source: OrchestrationV2Run, wake: OrchestrationV2Run) =>
     delegatedCompletion: { parentRunId: source.id, generation: 1, taskIds: [NodeId.make("task")] },
   });
 
-const owner = (source: OrchestrationV2Run): ActionResumeOwner => ({
+const owner = (source: OrchestrationV2Run): PullRequestWatchOwner => ({
   parentEnvironmentId: EnvironmentId.make("environment-a"),
   parentThreadId: threadB,
   taskId: NodeId.make("task"),
@@ -741,57 +745,107 @@ describe("ThreadReadContinuation", () => {
     }),
   );
 
-  it.effect(
-    "keeps Action and watch ownership exact, including watch generation and all owner fields",
-    () =>
-      Effect.gen(function* () {
-        const source = run("source", 1, 10);
-        const wake = run("wake", 2, 20);
-        const h = makeHarness(source, wake);
-        const ownership = owner(source);
-        h.bind("run", source, source.id, "source");
-        h.setMessage(wake, message(wake, { createdBy: "agent", creationSource: "server" }));
-        const action = {
-          actionRunId: "action",
-          owner: ownership,
-          messageId: wake.userMessageId,
-          state: "transferred" as const,
-          continuationRunId: wake.id,
-        };
-        h.runs[0] = { ...source, actionObligations: [action] };
-        expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
-        for (const invalid of [
-          { ...action, messageId: MessageId.make("other") },
-          { ...action, continuationRunId: RunId.make("other") },
-          { ...action, owner: { ...ownership, sourceRunId: wake.id } },
-          { ...action, state: "waiting" as const },
-        ]) {
-          h.runs[0] = { ...source, actionObligations: [invalid] };
-          expect(yield* h.resolve(wake)).toBeUndefined();
-        }
-        const watch = { generation: "generation", owner: ownership, messageId: wake.userMessageId };
-        const obligation = {
-          generation: watch.generation,
-          key: { host: "github.com", repository: "example/project", number: 1 },
-          owner: ownership,
-          sourceAttemptId: RunAttemptId.make("attempt"),
-          state: "ended" as const,
-        };
-        h.runs[0] = { ...source, pullRequestWatchObligations: [obligation] };
-        h.runs[1] = { ...wake, pullRequestWatchContinuation: watch };
-        expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
-        for (const invalid of [
-          { ...watch, generation: "other" },
-          { ...watch, messageId: MessageId.make("other") },
-          ...Object.keys(ownership).map((field) => ({
-            ...watch,
-            owner: { ...ownership, [field]: "other" } as ActionResumeOwner,
-          })),
-        ]) {
-          h.runs[1] = { ...wake, pullRequestWatchContinuation: invalid };
-          expect(yield* h.resolve(wake)).toBeUndefined();
-        }
-      }),
+  it.effect("keeps watch ownership exact, including watch generation and all owner fields", () =>
+    Effect.gen(function* () {
+      const source = run("source", 1, 10);
+      const wake = run("wake", 2, 20);
+      const h = makeHarness(source, wake);
+      const ownership = owner(source);
+      h.bind("run", source, source.id, "source");
+      h.setMessage(wake, message(wake, { createdBy: "agent", creationSource: "server" }));
+      const watch = { generation: "generation", owner: ownership, messageId: wake.userMessageId };
+      const obligation = {
+        generation: watch.generation,
+        key: { host: "github.com", repository: "example/project", number: 1 },
+        owner: ownership,
+        sourceAttemptId: RunAttemptId.make("attempt"),
+        state: "ended" as const,
+      };
+      h.runs[0] = { ...source, pullRequestWatchObligations: [obligation] };
+      h.runs[1] = { ...wake, pullRequestWatchContinuation: watch };
+      expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
+      for (const invalid of [
+        { ...watch, generation: "other" },
+        { ...watch, messageId: MessageId.make("other") },
+        ...Object.keys(ownership).map((field) => ({
+          ...watch,
+          owner: { ...ownership, [field]: "other" } as PullRequestWatchOwner,
+        })),
+      ]) {
+        h.runs[1] = { ...wake, pullRequestWatchContinuation: invalid };
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
+    }),
+  );
+
+  it.effect("restores an existing watch's inherited reference through a historical Action", () =>
+    Effect.gen(function* () {
+      const source = run("source", 1, 10);
+      const action = run("action", 2, 20, {
+        userMessageId: MessageId.make("action-resume:old-action-run:follow-up"),
+      });
+      const wake = run("wake", 3, 30);
+      const watch = {
+        generation: "generation",
+        owner: owner(action),
+        messageId: wake.userMessageId,
+      };
+      const persistedRun = yield* encodeRun(source);
+      const historicalEdge = {
+        actionRunId: "old-action-run",
+        owner: owner(source),
+        state: "transferred",
+        messageId: action.userMessageId,
+        continuationRunId: action.id,
+      };
+      const decodeSource = (edge: typeof historicalEdge) =>
+        decodeRun({
+          ...persistedRun,
+          actionObligations: [edge],
+        });
+      const h = makeHarness(
+        yield* decodeSource(historicalEdge),
+        {
+          ...action,
+          pullRequestWatchObligations: [
+            {
+              generation: watch.generation,
+              owner: watch.owner,
+              key: { host: "github.com", repository: "example/project", number: 1 },
+              sourceAttemptId: RunAttemptId.make("attempt"),
+              state: "ended",
+            },
+          ],
+        },
+        { ...wake, pullRequestWatchContinuation: watch },
+      );
+      const asServer = { createdBy: "agent", creationSource: "server" } as const;
+      h.setMessage(source, attached(source, "original"));
+      h.setMessage(action, message(action, { ...asServer, createdBy: "system" }));
+      h.setMessage(wake, message(wake, asServer));
+      h.bind("reference", source, MessageId.make("original"), "original grant");
+
+      expect(yield* h.resolve(wake)).toMatchObject({ grant: "original grant" });
+
+      for (const edge of [
+        { ...historicalEdge, state: "disposed" },
+        { ...historicalEdge, messageId: MessageId.make("unrelated") },
+        { ...historicalEdge, actionRunId: "different-action" },
+        { ...historicalEdge, owner: owner(wake) },
+      ]) {
+        h.runs[0] = yield* decodeSource(edge);
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
+      h.runs[0] = yield* decodeSource(historicalEdge);
+      for (const trigger of [
+        message(action, asServer),
+        message(action, { createdBy: "system", creationSource: "provider" }),
+        message(action),
+      ]) {
+        h.setMessage(action, trigger);
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
+    }),
   );
 
   it.effect("background results require the accepted origin's provider-thread ownership", () =>

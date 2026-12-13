@@ -19,8 +19,7 @@ New to T3 Code? Start with the **[User Guide & Index](./user/README.md)** for ho
 - [Activity log](./user/activity-log.md) · [Appearance and themes](./user/appearance.md) · [Keybindings](./user/keybindings.md) · [Keyboard focus](./user/keyboard-focus.md)
 
 - [LastCode appearance preferences](./user/lastcode-appearance.md)
-- [Resumable Project Actions in LastCode](./user/resumable-project-actions.md)
-- [Run long commands with an agent](./user/resumable-project-actions-for-agents.md)
+- [Run long commands with an agent](./user/long-running-agent-commands.md)
 
 ### Remote, security & operations
 
@@ -66,8 +65,6 @@ anything.
 - [16 · Performance regression checks](./internals/16_performance-regressions.md)
 - [17 · Scripts](./internals/17_scripts.md)
 - [Simulator ownership and shutdown](./internals/devices.md)
-- [Maintain legacy agent-launched Project Actions](./internals/resumable-project-actions-for-agents.md)
-- [Runbook for maintaining resumable Project Actions](./internals/resumable-project-actions-setup.md)
 
 ### Runbooks
 

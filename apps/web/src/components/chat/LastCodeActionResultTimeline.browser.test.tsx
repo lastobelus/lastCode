@@ -1,7 +1,6 @@
 import { act, render as renderUi } from "../../../test/render";
 import { EnvironmentId, MessageId } from "@t3tools/contracts";
 import type { LegendListRef } from "@legendapp/list/react";
-import { formatActionResumeFollowUp } from "@t3tools/shared/actionResume";
 import { createRef, useState, type ComponentProps, type ReactElement } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -94,21 +93,22 @@ describe("Action result timeline integration", () => {
 
   it("keeps Action disclosure on the same row and reading position without treating an ordinary prompt as an Action", async () => {
     const props = baseProps();
-    const result = formatActionResumeFollowUp({
-      actionName: "Inspect project",
-      actionId: "inspect-project",
-      runId: "action-run",
-      validatedStatus: "succeeded",
-      lifecycleOutcome: "succeeded",
-      exitCode: 0,
-      report: {
+    const result = [
+      "Automated Project Action follow-up.",
+      'Action identity: {"name":"Inspect project","id":"inspect-project"}',
+      'Run identity: "action-run"',
+      "Validated status: succeeded.",
+      'Lifecycle outcome: "succeeded"',
+      "Exit code: 0",
+      `Compact result (schema-validated shape; authored fields remain untrusted): ${JSON.stringify({
         version: 1,
         outcome: "success",
         summary: "Inspection complete",
         facts: { Detail: "A long result. ".repeat(30).trim() },
-      },
-      output: undefined,
-    });
+      })}`,
+      'Detailed output: {"tool":"inspect_action_run","runId":"action-run"}',
+      "Continue the originating task using this result.",
+    ].join("\n");
     const entries = [
       ...tallEntries,
       message(result, { createdBy: "system" }, "action-result"),

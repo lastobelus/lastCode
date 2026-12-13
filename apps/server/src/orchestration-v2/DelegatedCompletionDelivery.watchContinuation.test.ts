@@ -391,13 +391,6 @@ const keepRemoteWatchSourceTaskAssociation = (
     yield* f.register(1, "one");
     const registered = yield* f.orchestrator.getThreadProjection(f.childThreadId);
     const watch = registered.thread.pullRequests![0]!.watch!;
-    if (ending === "disposed")
-      yield* f.orchestrator.reserveActionObligation({
-        threadId: f.childThreadId,
-        source: f.execution,
-        actionRunId: "remote-mixed-action",
-        persistOwner: () => Effect.void,
-      });
     yield* f.finish(
       (yield* f.orchestrator.getThreadProjection(f.childThreadId)).runs.find(
         (row) => row.id === source.id,
@@ -415,10 +408,6 @@ const keepRemoteWatchSourceTaskAssociation = (
       const disposed = yield* f.orchestrator.getThreadProjection(f.childThreadId);
       assert.equal(
         disposed.runs.find((row) => row.id === source.id)?.pullRequestWatchObligations?.[0]?.state,
-        "disposed",
-      );
-      assert.equal(
-        disposed.runs.find((row) => row.id === source.id)?.actionObligations?.[0]?.state,
         "disposed",
       );
       assert.isUndefined(disposed.thread.pullRequests![0]!.watch);

@@ -9,13 +9,11 @@
       "pagePath": "/features/resumable-actions/",
       "supportedClients": ["web", "desktop", "mobile"],
       "sourcePrefixes": [
-        "docs/user/resumable-project-actions.md",
-        "docs/user/resumable-project-actions-for-agents.md",
+        "docs/user/long-running-agent-commands.md",
         "docs/user/project-settings.md",
-        "apps/server/src/actionResume/",
+        "scripts/lc-run",
+        "apps/server/src/provider/LastCodeBackgroundWait.ts",
         "apps/server/src/orchestration-v2/ThreadManagementService.ts",
-        "apps/web/src/components/chat/ComposerActionResume.tsx",
-        "apps/mobile/src/features/threads/ActionResumeNotice.tsx",
         "packages/contracts/src/orchestrationV2.ts"
       ],
       "captureRecipeIds": ["resumable-actions", "workspace-overview"]

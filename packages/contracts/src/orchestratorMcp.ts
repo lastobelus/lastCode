@@ -2,7 +2,6 @@ import { QueueWaitReason } from "./lastcodeQueueWait.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
-import { ActionRunSummary } from "./actionResume.ts";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
@@ -573,7 +572,6 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(OrchestratorMcpThreadPullRequest)),
   pullRequestCount: Schema.optional(NonNegativeInt),
   openPullRequestCount: Schema.optional(NonNegativeInt),
-  actionResume: Schema.optional(Schema.NullOr(ActionRunSummary)),
   autoSettleDisabledAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   recovery: Schema.optional(
     Schema.Struct({ ...OrchestrationV2ThreadRecovery.fields, updatedAt: IsoDateTime }),
@@ -992,7 +990,6 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
   providers: Schema.Array(OrchestratorMcpProviderCapability),
   features: Schema.Struct({
     appOwnedSubagents: Schema.Boolean,
-    appOwnedActionContinuationVersion: Schema.optional(Schema.Literal(1)),
     appOwnedPullRequestWatchContinuationVersion: Schema.optional(Schema.Literal(1)),
     remoteOwnedContinuationVersion: Schema.optional(Schema.Literal(1)),
     remoteWorktreeIsolationVersion: Schema.optional(Schema.Literal(1)),

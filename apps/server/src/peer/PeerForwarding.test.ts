@@ -30,7 +30,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
 import * as ThreadReadBroker from "../mcp/ThreadReadBroker.ts";
 import { ThreadReadAuthorization } from "../orchestration-v2/ThreadReadAuthorization.ts";
 import * as ThreadRecovery from "../orchestration-v2/ThreadRecoveryService.ts";
@@ -296,9 +295,6 @@ const serveBox = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
         Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
         Layer.provide(Layer.mock(ThreadRecovery.ThreadRecoveryService)({})),
         Layer.provide(Layer.mock(ThreadRecoveryRepair.ThreadRecoveryRepairService)({})),
-        Layer.provide(
-          Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-        ),
         Layer.provide(noClientBroker),
         Layer.provide(NodeCrypto.layer),
         Layer.provide(boxThreads(seen, linkSession)),
@@ -377,9 +373,6 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provide(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     Layer.provide(Layer.mock(ThreadRecovery.ThreadRecoveryService)({})),
     Layer.provide(Layer.mock(ThreadRecoveryRepair.ThreadRecoveryRepairService)({})),
-    Layer.provide(
-      Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-    ),
     Layer.provide(noClientBroker),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),

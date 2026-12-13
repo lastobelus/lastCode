@@ -23,10 +23,8 @@ import {
 } from "./ui/dialog";
 import { Spinner } from "./ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
-import { useActionEnvironmentPause } from "../state/actionResume";
+import { useEnvironmentPauseObservation } from "../state/useEnvironmentPauseObservation";
 import {
-  actionResumeControlCopy,
-  actionResumeUnknownPresentation,
   environmentPausePresentation,
   environmentPauseBlockerLabel,
 } from "@t3tools/shared/actionResume";
@@ -56,11 +54,17 @@ export function EnvironmentPauseNotice({
 }: {
   readonly environmentId: EnvironmentId;
 }) {
-  const { environment, phase, known, showUnknown } = useActionEnvironmentPause(environmentId);
+  const { environment, phase, known, showUnknown } = useEnvironmentPauseObservation(environmentId);
+  const gt = useGT();
   const [open, setOpen] = useState(false);
   if (environment === null || (phase === null && !showUnknown && !open)) return null;
   const presentation =
-    known && phase !== null ? environmentPausePresentation(phase) : actionResumeUnknownPresentation;
+    known && phase !== null
+      ? environmentPausePresentation(phase)
+      : {
+          label: gt`Status unavailable`,
+          detail: gt`T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.`,
+        };
   return (
     <div
       role="status"
@@ -71,7 +75,7 @@ export function EnvironmentPauseNotice({
           {environment.label} · {presentation.label}
         </span>
         <Button size="xs" variant="outline" onClick={() => setOpen(true)}>
-          {actionResumeControlCopy.manage_pause.label}
+          <T>Manage pause</T>
         </Button>
       </div>
       <p className="mt-1 text-xs text-muted-foreground">{presentation.detail}</p>

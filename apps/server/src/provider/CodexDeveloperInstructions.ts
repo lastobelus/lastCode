@@ -17,7 +17,6 @@ export interface T3CodeToolAvailability {
   readonly device: boolean;
   readonly nativeSubagents?: boolean;
   readonly backgroundWait?: boolean;
-  readonly projectActionLaunchDisabled?: boolean | undefined;
 }
 
 const normalizeAvailability = (
@@ -70,7 +69,6 @@ export function buildCodexAdditionalContext(
       t3CodeOrchestrationSections({
         nativeSubagents: availability.nativeSubagents,
         themeRouting: true,
-        projectActionLaunchDisabled: availability.projectActionLaunchDisabled,
       }).map((section, index) => [
         `t3_code_orchestration_${String(index + 1).padStart(2, "0")}`,
         { kind: "application" as const, value: section },

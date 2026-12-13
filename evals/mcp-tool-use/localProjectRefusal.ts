@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { ActionResume } from "../../apps/server/src/actionResume/ActionResume.ts";
 import type { McpThreadInvocationScope } from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import {
   idleThreadProjection,
@@ -70,7 +69,6 @@ const layer = OrchestratorMcpService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       NodeCrypto.layer,
-      Layer.mock(ActionResume)({}),
       Layer.mock(ThreadReadBroker)({
         forSession: () => ({ authorize: () => Effect.die("The refusal does not read threads.") }),
       }),

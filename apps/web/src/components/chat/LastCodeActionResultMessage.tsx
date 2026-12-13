@@ -136,11 +136,6 @@ function ActionResultBody({
     <div className="px-3 pb-2.5 pt-1">
       <p className="truncate text-sm text-foreground/90">{summary}</p>
       {details.length > 0 && expanded ? <ActionDetails details={details} /> : null}
-      {followUp.detailedOutputAvailable && details.length === 0 ? (
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          <T>Detailed output retained in the Action terminal.</T>
-        </p>
-      ) : null}
     </div>
   );
 }

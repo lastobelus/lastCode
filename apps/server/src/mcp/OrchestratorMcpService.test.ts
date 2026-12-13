@@ -23,6 +23,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   type OrchestrationV2ServerCommand,
@@ -92,7 +93,6 @@ import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
@@ -105,7 +105,6 @@ const layerThreadReadBroker = Layer.mock(ThreadReadBroker.ThreadReadBroker)({
 const layerOrchestratorReadDependencies = Layer.mergeAll(
   Layer.mock(PeerForwarding.PeerForwarding)({}),
   Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone }),
-  Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
   layerThreadReadBroker,
 );
 
@@ -705,14 +704,14 @@ describe("OrchestratorMcpService", () => {
   );
 
   it.effect.each(["owned", "later round", "other task", "other source", "disposed"] as const)(
-    "routes only an exact waiting Action owner to task cancellation: %s",
+    "routes only an exact PR-watch owner to task cancellation: %s",
     (ownership) =>
       Effect.gen(function* () {
         const parentThreadId = ThreadId.make("thread:mcp-cancel-parent");
         const childThreadId = ThreadId.make("thread:mcp-cancel-child");
         const taskId = NodeId.make("node:mcp-cancel-task");
-        const parentRunId = RunId.make("run:mcp-action-parent");
-        const sourceRunId = RunId.make("run:mcp-action-source");
+        const parentRunId = RunId.make("run:mcp-watch-parent");
+        const sourceRunId = RunId.make("run:mcp-watch-source");
         const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const parentProjection = {
           thread: { id: parentThreadId },
@@ -741,10 +740,12 @@ describe("OrchestratorMcpService", () => {
               ordinal: 1,
               status: "completed",
               delegatedTaskId: taskId,
-              actionObligations: [
+              pullRequestWatchObligations: [
                 {
-                  actionRunId: "action:mcp-cancel",
-                  state: ownership === "disposed" ? "disposed" : "waiting",
+                  generation: "mcp-cancel-watch",
+                  key: { host: "github.com", repository: "example/project", number: 1 },
+                  sourceAttemptId: RunAttemptId.make("mcp-cancel-watch-attempt"),
+                  state: ownership === "disposed" ? "disposed" : "active",
                   owner: {
                     parentThreadId,
                     taskId: ownership === "other task" ? NodeId.make("node:other") : taskId,
@@ -2979,11 +2980,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerService = OrchestratorMcpService.layer.pipe(
           Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
           Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone })),
-          Layer.provide(
-            Layer.mock(ActionResume.ActionResume)({
-              readLatestSummary: () => Effect.succeed(null),
-            }),
-          ),
           Layer.provide(layerThreadReadBroker),
           Layer.provide(
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({
@@ -3349,11 +3345,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         const layerTest = OrchestratorMcpService.layer.pipe(
           Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
           Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone })),
-          Layer.provide(
-            Layer.mock(ActionResume.ActionResume)({
-              readLatestSummary: () => Effect.succeed(null),
-            }),
-          ),
           Layer.provide(layerThreadReadBroker),
           Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
           Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
@@ -3742,9 +3733,6 @@ describe("OrchestratorMcpService provider resolution", () => {
     ) =>
       OrchestratorMcpService.layer.pipe(
         Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-        Layer.provide(
-          Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-        ),
         Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone })),
         Layer.provide(layerThreadReadBroker),
         Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -3988,9 +3976,6 @@ describe("OrchestratorMcpService provider resolution", () => {
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            Layer.mock(ActionResume.ActionResume)({
-              readLatestSummary: () => Effect.succeed(null),
-            }),
             Layer.mock(PeerForwarding.PeerForwarding)({}),
             Layer.mock(ThreadReadBroker.ThreadReadBroker)({
               forSession: () => ({ authorize: () => Effect.undefined }),

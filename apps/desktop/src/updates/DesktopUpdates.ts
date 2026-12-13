@@ -1476,7 +1476,6 @@ export const make = Effect.gen(function* () {
                     ),
                   );
                   yield* electronWindow.destroyAll;
-                  yield* Ref.set(desktopState.installQuitCommitted, true);
                   yield* electronApp.quit;
                   return { accepted: true, completed: false, failed: false };
                 }),
