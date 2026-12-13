@@ -307,6 +307,23 @@ export const layer = HttpApiBuilder.group(
         }),
       )
       .handle(
+        "threadSendTarget",
+        Effect.fn("environment.orchestration.threadSendTarget")(function* (args) {
+          yield* annotateEnvironmentRequest(args.endpoint.identifier);
+          yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const thread = yield* threadManagement.getThreadShell(args.params.threadId).pipe(
+            traceLocalHandlerWork,
+            Effect.catch((cause) => failEnvironmentInternal("internal_error", cause)),
+          );
+          if (thread === null) return yield* failEnvironmentNotFound("thread_not_found");
+          return {
+            id: thread.id,
+            activeRunId: thread.activeRunId,
+            active: thread.archivedAt === null && thread.deletedAt === null,
+          };
+        }),
+      )
+      .handle(
         "threadSnapshot",
         Effect.fn("environment.orchestration.threadSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.identifier);
