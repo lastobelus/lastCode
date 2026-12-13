@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 
 import { lastCodeAction } from "./lib/lastcode-action-kit.ts";
 
-export const DEFAULT_TIMEOUT_MS = 60 * 60_000;
+export const DEFAULT_TIMEOUT_MS = 90 * 60_000;
 export const POLL_INTERVAL_MS = 10_000;
 export const STARTUP_GRACE_MS = 30_000;
 const STARTUP_POLL_MS = 2_000;

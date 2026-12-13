@@ -31,6 +31,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "packages/shared/src/generatedBuildOwnership.ts",
   "packages/shared/src/nativeFileSystem.ts",
   "scripts/lastcode-local-ci.ts",
+  "scripts/lastcode-checkpoint-supervisor.mjs",
   "scripts/lib/lastcode-action-kit.ts",
   "scripts/lib/lastcode-build-progress.ts",
   "scripts/lib/lastcode-ci-admission-lock.ts",

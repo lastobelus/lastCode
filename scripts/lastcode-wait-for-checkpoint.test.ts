@@ -65,6 +65,27 @@ function stateFixture(value: unknown): string {
 }
 
 describe("wait for checkpoint", () => {
+  it("observes terminal failure after a Full CI pass lasting more than an hour", async () => {
+    const terminal: SupervisorState = {
+      ...success("1970-01-01T01:17:00.000Z"),
+      status: "failed",
+      phase: "checkpoint",
+    };
+    const finish = Date.parse(terminal.finishedAt);
+    let now = 0;
+    const deps = {
+      now: () => now,
+      sleep: async (milliseconds: number) => {
+        now += milliseconds;
+      },
+      readProcesses: () => [{ pid: 42, parentPid: 1, startedAt: 0 }],
+      readState: () => (now >= finish ? terminal : null),
+      daemonStatus: (): DaemonStatus =>
+        now >= finish ? { state: "idle", runs: 3 } : { state: "running", pid: 42, runs: 3 },
+    };
+    await expect(waitForCheckpoint(deps)).resolves.toEqual(terminal);
+  });
+
   it("matches daily success and failure to the scheduler, not its child", async () => {
     for (const wrapped of [false, true]) {
       for (const status of ["success", "failed"] as const) {
