@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 import {
   EnvironmentId,
+  MessageId,
   NodeId,
   RunId,
   IsoDateTime,
@@ -17,6 +18,15 @@ const LegacyActionResumeOwner = Schema.Struct({
   taskId: NodeId,
   sourceRunId: RunId,
   delegationId: Schema.optional(TrimmedNonEmptyString),
+});
+
+/** Historical run provenance kept for thread-read authority across an upgrade. */
+export const LegacyActionReadObligation = Schema.Struct({
+  actionRunId: TrimmedNonEmptyString,
+  messageId: MessageId,
+  owner: LegacyActionResumeOwner,
+  state: Schema.Literals(["waiting", "transferred", "disposed"]),
+  continuationRunId: Schema.optional(RunId),
 });
 
 export const ActionResumeOutcome = Schema.Literals([

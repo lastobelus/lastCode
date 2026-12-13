@@ -1276,6 +1276,9 @@ function preserveRunRecordedFields(
     ...(next.delegatedCompletion === undefined && current.delegatedCompletion !== undefined
       ? { delegatedCompletion: current.delegatedCompletion }
       : {}),
+    ...(next.actionObligations === undefined && current.actionObligations !== undefined
+      ? { actionObligations: current.actionObligations }
+      : {}),
     ...(next.pullRequestWatchObligations === undefined &&
     current.pullRequestWatchObligations !== undefined
       ? { pullRequestWatchObligations: current.pullRequestWatchObligations }
@@ -3283,12 +3286,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       keepRecordedRunField(
                         keepRecordedRunField(
                           keepRecordedRunField(
-                            sql`excluded.payload_json`,
-                            "$.pullRequestWatchObligations",
+                            keepRecordedRunField(
+                              sql`excluded.payload_json`,
+                              "$.pullRequestWatchObligations",
+                            ),
+                            "$.pullRequestWatchContinuation",
                           ),
-                          "$.pullRequestWatchContinuation",
+                          "$.delegatedCompletion",
                         ),
-                        "$.delegatedCompletion",
+                        "$.actionObligations",
                       ),
                       "$.restartCancelledBackgroundWork",
                     ),

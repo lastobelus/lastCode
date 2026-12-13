@@ -124,6 +124,20 @@ const continuationSource = (
       return null;
     sources.push(owner.id);
   }
+  // A running watch can have started from an Action follow-up on an older build.
+  const actions = records.runs.filter((candidate) =>
+    candidate.actionObligations?.some(
+      (row) =>
+        row.state === "transferred" &&
+        row.owner.sourceRunId === candidate.id &&
+        row.continuationRunId === run.id &&
+        row.messageId === run.userMessageId,
+    ),
+  );
+  if (actions.length > 0) {
+    if (!server) return null;
+    sources.push(...actions.map((source) => source.id));
+  }
   for (const pointer of [
     run.restartContinuationOfRunId,
     run.manualContinuationOfRunId,

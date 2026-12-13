@@ -1,3 +1,4 @@
+import { LegacyActionReadObligation } from "./actionResume.ts";
 import {
   LinkedArchiveOperation,
   LinkedArchivePreview,
@@ -1150,6 +1151,8 @@ export const OrchestrationV2Run = Schema.Struct({
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   remoteDelegation: Schema.optional(RemoteDelegationSelector),
+  /** Retained for historical read authority only. */
+  actionObligations: Schema.optional(Schema.Array(LegacyActionReadObligation)),
   pullRequestWatchObligations: Schema.optional(Schema.Array(PullRequestWatchObligation)),
   pullRequestWatchContinuation: Schema.optional(PullRequestWatchContinuation),
   backgroundResultContinuation: Schema.optional(BackgroundResultContinuation),

@@ -282,6 +282,7 @@ export const layer: Layer.Layer<
           // These fields can change while Git captures the checkpoint; keep the committed ownership.
           const {
             delegatedCompletion: _delegatedCompletion,
+            actionObligations: _actionObligations,
             pullRequestWatchObligations: _watchObligations,
             pullRequestWatchContinuation: _watchContinuation,
             ...runWithoutConcurrentObligations

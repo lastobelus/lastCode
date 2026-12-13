@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   MessageId,
   NodeId,
+  OrchestrationV2RunJson,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -25,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import type {
   ProjectionRecordField,
@@ -41,6 +43,8 @@ const target = {
 };
 const instance = ProviderInstanceId.make("codex");
 const at = (ms: number) => DateTime.makeUnsafe(ms);
+const encodeRun = Schema.encodeEffect(OrchestrationV2RunJson);
+const decodeRun = Schema.decodeUnknownEffect(OrchestrationV2RunJson);
 const reference: ThreadContextRecord = {
   version: 1,
   contextId: ComposerContextId.make("attached"),
@@ -771,6 +775,67 @@ describe("ThreadReadContinuation", () => {
         h.runs[1] = { ...wake, pullRequestWatchContinuation: invalid };
         expect(yield* h.resolve(wake)).toBeUndefined();
       }
+    }),
+  );
+
+  it.effect("restores an existing watch's inherited reference through a historical Action", () =>
+    Effect.gen(function* () {
+      const source = run("source", 1, 10);
+      const action = run("action", 2, 20);
+      const wake = run("wake", 3, 30);
+      const watch = {
+        generation: "generation",
+        owner: owner(action),
+        messageId: wake.userMessageId,
+      };
+      const persistedRun = yield* encodeRun(source);
+      const historicalEdge = {
+        actionRunId: "old-action-run",
+        owner: owner(source),
+        state: "transferred",
+        messageId: action.userMessageId,
+        continuationRunId: action.id,
+      };
+      const decodeSource = (edge: typeof historicalEdge) =>
+        decodeRun({
+          ...persistedRun,
+          actionObligations: [edge],
+        });
+      const h = makeHarness(
+        yield* decodeSource(historicalEdge),
+        {
+          ...action,
+          pullRequestWatchObligations: [
+            {
+              generation: watch.generation,
+              owner: watch.owner,
+              key: { host: "github.com", repository: "example/project", number: 1 },
+              sourceAttemptId: RunAttemptId.make("attempt"),
+              state: "ended",
+            },
+          ],
+        },
+        { ...wake, pullRequestWatchContinuation: watch },
+      );
+      const asServer = { createdBy: "agent", creationSource: "server" } as const;
+      h.setMessage(source, attached(source, "original"));
+      h.setMessage(action, message(action, asServer));
+      h.setMessage(wake, message(wake, asServer));
+      h.bind("reference", source, MessageId.make("original"), "original grant");
+
+      expect(yield* h.resolve(wake)).toMatchObject({ grant: "original grant" });
+
+      for (const edge of [
+        { ...historicalEdge, state: "disposed" },
+        { ...historicalEdge, messageId: MessageId.make("unrelated") },
+        { ...historicalEdge, owner: owner(wake) },
+      ]) {
+        h.runs[0] = yield* decodeSource(edge);
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
+      h.runs[0] = yield* decodeSource(historicalEdge);
+      h.setMessage(action, message(action, { ...asServer, creationSource: "provider" }));
+      expect(yield* h.resolve(wake)).toBeUndefined();
     }),
   );
 
