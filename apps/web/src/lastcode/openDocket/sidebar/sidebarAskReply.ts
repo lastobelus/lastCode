@@ -4,10 +4,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/model
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  ProviderDriverKind,
   type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type ScopedThreadRef,
@@ -15,15 +17,18 @@ import {
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 import { create } from "zustand";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import type { MessageResolver } from "~/i18n/messages";
 import { newMessageId } from "~/lib/utils";
 import { readThreadShell } from "~/state/entities";
+import { readEnvironmentProviders } from "~/state/environments";
 import { readEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useOrchestrationCommand } from "~/state/use-orchestration-command";
 import { openDocketCopy } from "../OpenDocketCopy";
 import { openDocketAtoms } from "../openDocketAtoms";
-import type { QuickReplyAnswer } from "../OpenDocketQuickReply";
+import { quickReplyModelOverride, type QuickReplyAnswer } from "../OpenDocketQuickReply";
 import { openDocketReply } from "../OpenDocketStrip.logic";
 
 const useSendingSidebarReplies = create<ReadonlySet<string>>(() => new Set());
@@ -39,9 +44,10 @@ export function verifySidebarAskReply(
   listing: LastCodeOpenDocketListing | null,
   shell: Pick<
     EnvironmentThreadShell,
-    "runtimeMode" | "interactionMode" | "hasPendingUserInput"
+    "runtimeMode" | "interactionMode" | "hasPendingUserInput" | "modelSelection"
   > | null,
   canOperate: boolean,
+  driver?: ProviderDriverKind,
 ): ReplyCheck {
   if (!canOperate) return { kind: "denied" };
   if (!listing?.supportsAskReplies || shell === null) return { kind: "unverified" };
@@ -50,6 +56,7 @@ export function verifySidebarAskReply(
   if (current?.version !== displayed.version || current.requestLink || current.replyPending) {
     return { kind: "changed" };
   }
+  const modelOverride = quickReplyModelOverride(shell.modelSelection, driver);
   return {
     kind: "send",
     input: {
@@ -57,6 +64,7 @@ export function verifySidebarAskReply(
       runtimeMode: shell.runtimeMode,
       interactionMode: shell.interactionMode,
       dispatchMode: "queue",
+      ...(modelOverride && { modelSelection: modelOverride }),
       message: {
         messageId: newMessageId(),
         role: "user",
@@ -76,6 +84,48 @@ const replyErrors = {
 };
 const sendingFailed = msg("Your reply wasn’t sent. Try again.");
 
+export async function performSidebarReply({
+  threadTitle,
+  m,
+  verify,
+  send,
+  refresh,
+}: {
+  readonly threadTitle: string;
+  readonly m: MessageResolver;
+  readonly verify: () => Promise<ReplyCheck>;
+  readonly send: (input: StartThreadTurnInput) => Promise<AtomCommandResult<unknown, unknown>>;
+  readonly refresh: () => Promise<boolean>;
+}) {
+  const notify = (type: "error" | "warning", title: string, failure?: unknown) => {
+    toastManager.add(
+      stackedThreadToast({
+        type,
+        title,
+        description: failure instanceof Error ? `${threadTitle} · ${failure.message}` : threadTitle,
+      }),
+    );
+  };
+  let submitted = false;
+  try {
+    const check = await verify();
+    if (check.kind !== "send") {
+      notify("warning", m(replyErrors[check.kind]));
+      return;
+    }
+    const result = await send(check.input);
+    if (result._tag === "Success") {
+      submitted = true;
+      if (!(await refresh())) notify("warning", m(openDocketCopy.replyUnverified));
+    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      notify("error", m(sendingFailed), squashAtomCommandFailure(result));
+    }
+  } catch (error) {
+    if (submitted) notify("warning", m(openDocketCopy.replyUnverified));
+    else notify("error", m(sendingFailed), error);
+  }
+}
+
 export function useSidebarAskReply(thread: ScopedThreadRef, ask: LastCodeOpenDocketListedAsk) {
   const m = useMessages();
   const read = useAtomCommand(openDocketAtoms.readOpen, { reportFailure: false });
@@ -85,53 +135,50 @@ export function useSidebarAskReply(thread: ScopedThreadRef, ask: LastCodeOpenDoc
   const target = { environmentId: thread.environmentId, input: { threadId: thread.threadId } };
   const sending = useSendingSidebarReplies((replies) => replies.has(key));
   const [submittedVersion, setSubmittedVersion] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
   async function readCurrent() {
     if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationReadScope)) return null;
     const result = await read(target);
     return result._tag === "Success" ? result.value : null;
   }
-  const sendVerifiedReply = async (answer: QuickReplyAnswer) => {
+  const verify = async (answer: QuickReplyAnswer) => {
     const current = await readCurrent();
-    const check = verifySidebarAskReply(
+    const shell = readThreadShell(thread);
+    const instanceId = shell?.modelSelection.instanceId;
+    const driver =
+      readEnvironmentProviders(thread.environmentId)?.find(
+        (provider) => provider.instanceId === instanceId,
+      )?.driver ??
+      (instanceId === "claudeAgent" ? ProviderDriverKind.make("claudeAgent") : undefined);
+    return verifySidebarAskReply(
       thread,
       ask,
       answer,
       current,
-      readThreadShell(thread),
+      shell,
       readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope),
+      driver,
     );
-    if (check.kind !== "send") {
-      setError(m(replyErrors[check.kind]));
-      return;
-    }
-    const result = await send({ environmentId: thread.environmentId, input: check.input });
-    if (result._tag === "Success") {
-      setSubmittedVersion(ask.version);
-      // Refresh the live listing itself. A separate read can see a queued reply that
-      // was cancelled before the live stream observed it, leaving that stream unchanged.
-      const updated = await refresh(target);
-      if (updated._tag !== "Success" || updated.value === null)
-        setError(m(openDocketCopy.replyUnverified));
-    } else if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : m(sendingFailed));
-    }
   };
   const reply = async (answer: QuickReplyAnswer) => {
     if (useSendingSidebarReplies.getState().has(key)) return;
     useSendingSidebarReplies.setState(new Set(useSendingSidebarReplies.getState()).add(key), true);
-    setError(null);
-    await sendVerifiedReply(answer)
-      .catch((error: unknown) => {
-        setError(error instanceof Error ? error.message : m(sendingFailed));
-      })
-      .finally(() => {
-        setSubmittedVersion(null);
-        const next = new Set(useSendingSidebarReplies.getState());
-        next.delete(key);
-        useSendingSidebarReplies.setState(next, true);
-      });
+    await performSidebarReply({
+      threadTitle: readThreadShell(thread)?.title ?? ask.title,
+      m,
+      verify: () => verify(answer),
+      send: (input) => send({ environmentId: thread.environmentId, input }),
+      refresh: async () => {
+        setSubmittedVersion(ask.version);
+        // A separate read can see a reply that was cancelled before the live stream observed it.
+        const updated = await refresh(target);
+        return updated._tag === "Success" && updated.value !== null;
+      },
+    }).finally(() => {
+      setSubmittedVersion(null);
+      const next = new Set(useSendingSidebarReplies.getState());
+      next.delete(key);
+      useSendingSidebarReplies.setState(next, true);
+    });
   };
-  return { sending, pending: submittedVersion === ask.version, error, reply };
+  return { sending, pending: submittedVersion === ask.version, reply };
 }

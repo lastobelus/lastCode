@@ -10,8 +10,10 @@ import {
   RuntimeRequestId,
   ThreadId,
   type LastCodeOpenDocketSummary,
+  type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { AsyncResult } from "effect/reactivity";
+import { expect, it, vi } from "vite-plus/test";
 import type { SendContext } from "~/components/chat/composerSendTypes";
 import { projectLastCodeProjectThreads } from "~/components/sidebar/lastcodeProjectThreads";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -20,7 +22,11 @@ import { formatOutgoingPrompt } from "~/components/ChatView.logic";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
 import { quickReplySendContext } from "./OpenDocketQuickReply";
 import { verifySidebarAskReply } from "./sidebar/sidebarAskReply";
-import { matchesReadyAsks, readyAsksAreComplete, readyThreadIsVisible } from "./sidebar/readyAsks";
+import {
+  collectReadyFamilies,
+  collectReadyFamilyEnvironments,
+  readyAsksAreComplete,
+} from "./sidebar/readyAsks";
 import {
   askSendTarget,
   draftOpenAsk,
@@ -89,33 +95,89 @@ it("reveals a ready child omitted by the settled shelf as soon as its shell is a
   expect(readyAsksAreComplete(true, [ref], () => child)).toBe(true);
 });
 
-it("keeps a hidden ready row out of project and tag results", () => {
+it("shows a hidden ready thread only while the ready filter is active", () => {
   const fixture = makeThreadFixture({ environmentId: thread.environmentId, id: thread.threadId });
   const row = { ...fixture, source: { ...fixture.source, tags: ["private"] } };
   const key = scopedThreadKey(thread);
-  const projection = projectLastCodeProjectThreads(
-    [row],
-    "created_at",
-    {
-      activeThreadKey: null,
-      collapsedByKey: {},
-      projectExpanded: true,
-      previewCount: 6,
-      listExpanded: true,
-      ownership: {
-        projectKey: "project",
-        byThreadKey: new Map([[key, row]]),
-        hiddenThreadKeys: new Set([key]),
+  const projection = (matches: ReadonlySet<string> | null) =>
+    projectLastCodeProjectThreads(
+      [row],
+      "created_at",
+      {
+        activeThreadKey: null,
+        collapsedByKey: {},
+        projectExpanded: true,
+        previewCount: 6,
+        listExpanded: true,
+        ownership: {
+          projectKey: "project",
+          byThreadKey: new Map([[key, row]]),
+          hiddenThreadKeys: new Set([key]),
+        },
       },
-    },
-    new Set([key]),
+      matches,
+    ).familyProjection.orderedThreadKeys;
+  expect(projection(null)).toEqual([]);
+  expect(projection(new Set([key]))).toEqual([key]);
+});
+
+it("reads unloaded ready families serially and skips siblings covered by a completed read", () => {
+  const row = (id: string) => makeThreadFixture({ id: ThreadId.make(id) }).source;
+  const first = row("first");
+  const sibling = row("sibling");
+  const independent = row("independent");
+  const ids = [first.id, sibling.id, independent.id];
+  const read = vi.fn((_id: ThreadId): AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, Error> =>
+    AsyncResult.initial(true),
   );
-  expect(projection.familyProjection.orderedThreadKeys).toEqual([]);
-  expect(readyThreadIsVisible(row, true, ["private"], false)).toBe(true);
-  const visibleReady = readyThreadIsVisible(row, false, ["private"], false)
-    ? new Set([key])
-    : new Set<string>();
-  expect([row].filter((candidate) => matchesReadyAsks(visibleReady, candidate))).toEqual([]);
+  const started = collectReadyFamilies(ids, new Set(), read);
+  expect(read.mock.calls).toEqual([[first.id]]);
+
+  const family = { snapshotSequence: 3, threads: [first, sibling, row("unrequested")] };
+  read.mockClear();
+  read.mockImplementation((id) =>
+    id === first.id ? AsyncResult.success(family) : AsyncResult.fail(new Error("disconnected")),
+  );
+  const stopped = collectReadyFamilies(ids, started.queried, read);
+  expect(read.mock.calls).toEqual([[first.id], [independent.id]]);
+  expect(stopped.rows).toEqual([{ snapshotSequence: 3, threads: [first, sibling] }]);
+  expect(stopped.failed).toEqual([independent.id]);
+
+  read.mockImplementation((id) =>
+    AsyncResult.success(
+      id === first.id
+        ? family
+        : {
+            snapshotSequence: 4,
+            threads: [independent],
+          },
+    ),
+  );
+  const recovered = collectReadyFamilies(ids, stopped.queried, read);
+  expect(recovered.failed).toEqual([]);
+  expect(recovered.rows.flatMap(({ threads }) => threads.map(({ id }) => id))).toEqual(ids);
+});
+
+it("limits unloaded family reads across environments and fills a slot when a read settles", () => {
+  const ids = Array.from({ length: 6 }, (_, index) => EnvironmentId.make(`environment-${index}`));
+  const environments = new Map(ids.map((id) => [id, { generation: 1, ids: [thread.threadId] }]));
+  const settled = new Set<EnvironmentId>();
+  const read = vi.fn((id: EnvironmentId) =>
+    settled.has(id)
+      ? AsyncResult.success({
+          snapshotSequence: 3,
+          threads: [makeThreadFixture({ id: thread.threadId }).source],
+        })
+      : AsyncResult.initial<OrchestrationV2ThreadFamily>(true),
+  );
+  const first = collectReadyFamilyEnvironments(environments, new Map(), read);
+  expect(first.pending).toBe(4);
+  expect(read.mock.calls.map(([environmentId]) => environmentId)).toEqual(ids.slice(0, 4));
+  settled.add(ids[0]!);
+  read.mockClear();
+  const next = collectReadyFamilyEnvironments(environments, first.results, read);
+  expect(next.pending).toBe(4);
+  expect(read.mock.calls.map(([environmentId]) => environmentId)).toEqual(ids.slice(0, 5));
 });
 
 it("shows History after a sidebar Open while retaining the existing draft target", () => {
@@ -151,6 +213,7 @@ it("queues the displayed ask version without needing or consuming a composer", (
     runtimeMode: "approval-required",
     interactionMode: "default",
     hasPendingUserInput: false,
+    modelSelection: makeThreadFixture().modelSelection,
   } as const;
   const drafts = useComposerDraftStore.getState();
   drafts.setPrompt(thread, "Work in progress");
@@ -170,6 +233,44 @@ it("queues the displayed ask version without needing or consuming a composer", (
       },
     });
     expect(result.kind === "send" && result.input.modelSelection).toBeUndefined();
+    const claude = {
+      ...shell,
+      modelSelection: {
+        instanceId: ProviderInstanceId.make("custom-claude"),
+        model: "claude-sonnet-4-6",
+        options: [
+          { id: "effort", value: "ultrathink" },
+          { id: "thinking", value: true },
+        ],
+      },
+    };
+    expect(
+      verifySidebarAskReply(
+        thread,
+        displayed,
+        "No",
+        listing,
+        claude,
+        true,
+        ProviderDriverKind.make("claudeAgent"),
+      ),
+    ).toMatchObject({
+      kind: "send",
+      input: {
+        modelSelection: { ...claude.modelSelection, options: [{ id: "thinking", value: true }] },
+        message: { text: "No" },
+      },
+    });
+    const other = verifySidebarAskReply(
+      thread,
+      displayed,
+      "No",
+      listing,
+      claude,
+      true,
+      ProviderDriverKind.make("codex"),
+    );
+    expect(other.kind === "send" && other.input.modelSelection).toBeUndefined();
     expect(
       verifySidebarAskReply(
         thread,

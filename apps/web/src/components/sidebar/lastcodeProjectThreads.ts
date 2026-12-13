@@ -28,7 +28,8 @@ export function projectLastCodeProjectThreads(
   const hidden = options.ownership?.hiddenThreadKeys;
   const visibleThreads = sortThreads(
     threads.filter((thread) => {
-      if (!threadShellIsVisible(thread) || !matchesReadyAsks(readyMatches, thread)) return false;
+      if (!threadShellIsVisible(thread)) return false;
+      if (readyMatches !== null) return matchesReadyAsks(readyMatches, thread);
       if (!hidden?.size) return true;
       const key = lastcodeSidebarThreadKey(thread);
       return key === options.activeThreadKey || !hidden.has(key);

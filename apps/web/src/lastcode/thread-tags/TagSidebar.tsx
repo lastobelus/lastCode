@@ -67,7 +67,12 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
   const environmentIds = useTagEnvironmentIds();
   const readyMatches = useReadyMatches();
   const [query, setQuery] = useState("");
-  const key = JSON.stringify({ environmentIds, tag, archived });
+  const key = JSON.stringify({
+    environmentIds,
+    tag,
+    archived,
+    ...(readyMatches !== null && !archived ? { includeHidden: true } : {}),
+  });
   const scopeKey = JSON.stringify({ key, query, ready: readyMatches !== null });
   const [pagination, setPagination] = useState({ scopeKey, cursor: 0 });
   const requestedCursor = pagination.scopeKey === scopeKey ? pagination.cursor : 0;

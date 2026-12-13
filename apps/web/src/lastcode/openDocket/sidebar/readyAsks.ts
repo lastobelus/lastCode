@@ -5,15 +5,21 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadFamily,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import { createContext } from "react";
 import { create } from "zustand";
 import { environmentCatalog } from "~/connection/catalog";
-import { useLastCodeSidebarRoute } from "~/components/sidebar/useLastCodeSidebarRoute";
-import { serverEnvironment } from "~/state/server";
-import { environmentSnapshotAtom } from "~/state/shell";
+import { environmentShell, environmentSnapshotAtom } from "~/state/shell";
 import { environmentThreadShells, threadFamilies } from "~/state/threads";
 import { openDocketAtoms } from "../openDocketAtoms";
 
@@ -51,16 +57,8 @@ export function matchesReadyAsks(
   );
 }
 
-export function readyThreadIsVisible(
-  thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt" | "source"> | null,
-  active: boolean,
-  hiddenTags: readonly string[] | null,
-  hiddenByAnnotation: boolean,
-) {
-  if (thread === null || thread.archivedAt !== null || thread.deletedAt !== null) return false;
-  if (active) return true;
-  return !hiddenByAnnotation && !thread.source.tags?.some((tag) => hiddenTags?.includes(tag));
-}
+const isOpenThread = (thread: Pick<EnvironmentThreadShell, "archivedAt" | "deletedAt"> | null) =>
+  thread !== null && thread.archivedAt === null && thread.deletedAt === null;
 
 const readyPopulation = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
@@ -95,35 +93,23 @@ const readyThreadRefs = Atom.make((get) =>
   }),
 ).pipe(Atom.setIdleTTL(0));
 
-const visibleReadyKeys = Atom.family((activeKey: string | null) =>
-  Atom.make((get) => {
-    const visibleKeys = new Set<string>();
-    for (const ref of get(readyThreadRefs)) {
-      const key = scopedThreadKey(ref);
-      const shell = get(environmentThreadShells.threadShellAtom(ref));
-      if (
-        readyThreadIsVisible(
-          shell,
-          key === activeKey,
-          get(serverEnvironment.hiddenThreadTagsAtom(ref.environmentId)),
-          get(environmentThreadShells.annotationHiddenThreadKeysAtom).has(key),
-        )
-      )
-        visibleKeys.add(key);
-    }
-    const previous = Option.getOrUndefined(get.self<ReadonlySet<string>>());
-    return previous?.size === visibleKeys.size && [...visibleKeys].every((key) => previous.has(key))
-      ? previous
-      : visibleKeys;
-  }).pipe(Atom.setIdleTTL(0)),
-);
+const visibleReadyKeys = Atom.make((get) => {
+  const visibleKeys = new Set<string>();
+  for (const ref of get(readyThreadRefs)) {
+    if (isOpenThread(get(environmentThreadShells.threadShellAtom(ref))))
+      visibleKeys.add(scopedThreadKey(ref));
+  }
+  const previous = Option.getOrUndefined(get.self<ReadonlySet<string>>());
+  return previous?.size === visibleKeys.size && [...visibleKeys].every((key) => previous.has(key))
+    ? previous
+    : visibleKeys;
+}).pipe(Atom.setIdleTTL(0));
 
 const unfiltered = Atom.make(null);
 
 export function useReadyMatches() {
   const active = useReadyAsksFilter((state) => state.active);
-  const { routeThreadKey } = useLastCodeSidebarRoute();
-  return useAtomValue(active ? visibleReadyKeys(routeThreadKey) : unfiltered);
+  return useAtomValue(active ? visibleReadyKeys : unfiltered);
 }
 
 const nativeShellIds = Atom.family((id: EnvironmentId) => {
@@ -131,7 +117,7 @@ const nativeShellIds = Atom.family((id: EnvironmentId) => {
   return Atom.map(threads, (rows) => new Set(rows?.map((thread) => thread.id)));
 });
 
-export const missingReadyThreadRefs = Atom.make((get) => {
+const missingReadyThreadRefs = Atom.make((get) => {
   const missing = get(readyThreadRefs).filter(
     ({ environmentId, threadId }) => !get(nativeShellIds(environmentId)).has(threadId),
   );
@@ -148,46 +134,157 @@ export const readyAsksComplete = Atom.make((get) =>
   ),
 ).pipe(Atom.setIdleTTL(0));
 
-const readyAsksTotal = Atom.family((activeKey: string | null) =>
-  Atom.make((get) => {
-    const { counts } = get(readyPopulation);
-    return [...get(visibleReadyKeys(activeKey))].reduce(
-      (total, key) => total + (counts.get(key) ?? 0),
-      0,
-    );
-  }).pipe(Atom.setIdleTTL(0)),
-);
+export const readyAsksTotal = Atom.make((get) =>
+  [...get(readyPopulation).counts.values()].reduce((total, count) => total + count, 0),
+).pipe(Atom.setIdleTTL(0));
 
-export function useReadyAsksTotal() {
-  const { routeThreadKey } = useLastCodeSidebarRoute();
-  return useAtomValue(readyAsksTotal(routeThreadKey));
+export const missingReadyThreadEnvironments = Atom.make((get) => {
+  const ids = [...new Set(get(missingReadyThreadRefs).map(({ environmentId }) => environmentId))];
+  const previous = Option.getOrUndefined(get.self<readonly EnvironmentId[]>());
+  return previous?.length === ids.length && ids.every((id, index) => id === previous[index])
+    ? previous
+    : ids;
+}).pipe(Atom.setIdleTTL(0));
+
+export function collectReadyFamilies(
+  missingIds: readonly ThreadId[],
+  previousReads: ReadonlySet<ThreadId>,
+  read: (id: ThreadId) => AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>,
+  allowNewRead = true,
+) {
+  const remaining = new Set(missingIds);
+  const queried = new Set<ThreadId>();
+  const failed: ThreadId[] = [];
+  const rows: OrchestrationV2ThreadFamily[] = [];
+  let pending = false;
+  // Keep prior reads mounted during a retry. Start one new family read at a time in this environment.
+  for (const id of new Set([...previousReads, ...missingIds])) {
+    if (!remaining.has(id) || ((!allowNewRead || pending) && !previousReads.has(id))) continue;
+    queried.add(id);
+    const result = read(id);
+    const status = threadFamilyRead(result);
+    pending ||= status === "pending";
+    if (status === "failed") failed.push(id);
+    if (AsyncResult.isSuccess(result)) {
+      const { snapshotSequence, threads } = result.value;
+      const matching = threads.filter((thread) => remaining.delete(thread.id));
+      if (matching.length > 0) rows.push({ snapshotSequence, threads: matching });
+    }
+  }
+  return { queried, pending, failed: failed.filter((id) => remaining.has(id)), rows };
 }
 
-const readyShellRows = Atom.family((key: string) => {
-  const ref = parseScopedThreadKey(key);
-  return Atom.make((get) => {
-    if (ref === null) return [];
-    const result = get(threadFamilies.familyAtom(ref.environmentId, ref.threadId));
-    if (!AsyncResult.isSuccess(result)) return [];
-    const { snapshotSequence, threads } = result.value;
-    const thread = threads.find((row) => row.id === ref.threadId);
-    return thread === undefined ? [] : [{ snapshotSequence, threads: [thread] }];
-  }).pipe(Atom.setIdleTTL(0));
-});
+const readyShellGeneration = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(
+    environmentShell.stateAtom(environmentId),
+    (state) => AsyncResult.getOrElse(state, () => null)?.generation ?? 0,
+  ),
+);
 
-export const mountReadyThreadShell = Atom.family((key: string) =>
-  Atom.make((get) => {
-    const ref = parseScopedThreadKey(key);
-    if (ref !== null) {
-      get.addFinalizer(
-        threadFamilies.mountRows(
-          get.registry,
-          ref.environmentId,
-          `ready-asks:${key}`,
-          readyShellRows(key),
-        ),
-      );
+type ReadyFamilyReads = ReturnType<typeof collectReadyFamilies> & { generation: number };
+type ReadyFamilyEnvironments = ReadonlyMap<EnvironmentId, ReadyFamilyReads>;
+const emptyReadyReads: ReadonlySet<ThreadId> = new Set();
+const maxConcurrentFamilyReads = 4;
+
+export function collectReadyFamilyEnvironments(
+  environments: ReadonlyMap<EnvironmentId, { generation: number; ids: readonly ThreadId[] }>,
+  previous: ReadyFamilyEnvironments,
+  read: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>,
+) {
+  const pendingEnvironments = [...previous]
+    .filter(([, result]) => result.pending)
+    .map(([id]) => id);
+  const results = new Map<EnvironmentId, ReadyFamilyReads>();
+  let pending = 0;
+  // Account for reads already in flight before starting work in the other environments.
+  for (const id of new Set([...pendingEnvironments, ...environments.keys()])) {
+    const environment = environments.get(id);
+    if (environment === undefined) continue;
+    const prior = previous.get(id);
+    const { generation, ids } = environment;
+    const result = collectReadyFamilies(
+      ids,
+      prior?.generation === generation ? prior.queried : emptyReadyReads,
+      (threadId) => read(id, threadId),
+      pending < maxConcurrentFamilyReads,
+    );
+    results.set(id, { ...result, generation });
+    if (result.pending) pending += 1;
+  }
+  return { results, pending };
+}
+
+const readyShellFamilies = Atom.make((get) => {
+  const previous = Option.getOrUndefined(
+    get.self<ReturnType<typeof collectReadyFamilyEnvironments>>(),
+  );
+  const environments = new Map<EnvironmentId, { generation: number; ids: ThreadId[] }>();
+  for (const { environmentId, threadId } of get(missingReadyThreadRefs)) {
+    const entry = environments.get(environmentId);
+    if (entry === undefined) {
+      environments.set(environmentId, {
+        generation: get(readyShellGeneration(environmentId)),
+        ids: [threadId],
+      });
+    } else {
+      entry.ids.push(threadId);
     }
+  }
+  return collectReadyFamilyEnvironments(
+    environments,
+    previous?.results ?? new Map(),
+    (environmentId, threadId) => get(threadFamilies.familyAtom(environmentId, threadId)),
+  );
+}).pipe(Atom.setIdleTTL(0));
+
+const emptyReadyFamilyRows: readonly OrchestrationV2ThreadFamily[] = [];
+const readyShellRows = Atom.family((environmentId: EnvironmentId) =>
+  Atom.map(
+    readyShellFamilies,
+    (result) => result.results.get(environmentId)?.rows ?? emptyReadyFamilyRows,
+  ).pipe(Atom.setIdleTTL(0)),
+);
+
+export const mountReadyThreadShells = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    get.addFinalizer(
+      threadFamilies.mountRows(
+        get.registry,
+        environmentId,
+        "ready-asks",
+        readyShellRows(environmentId),
+      ),
+    );
     return null;
   }).pipe(Atom.setIdleTTL(0)),
 );
+
+/** Reopening the filter retries failed reads. Keep them behind the first pass and one at a time. */
+export const retryReadyThreadShells = Atom.make((get) => {
+  const { registry } = get;
+  const { results } = get.once(readyShellFamilies);
+  return Effect.gen(function* () {
+    for (const [environmentId, { failed }] of results) {
+      for (const id of failed) {
+        const ready = yield* AtomRegistry.toStream(registry, readyShellFamilies).pipe(
+          Stream.filter((result) => result.pending === 0),
+          Stream.runHead,
+        );
+        if (
+          !Option.exists(
+            ready,
+            (result) => result.results.get(environmentId)?.failed.includes(id) === true,
+          )
+        )
+          continue;
+        threadFamilies.refresh(registry, environmentId, id);
+        yield* AtomRegistry.getResult(registry, threadFamilies.familyAtom(environmentId, id), {
+          suspendOnWaiting: true,
+        }).pipe(Effect.ignore);
+      }
+    }
+  });
+}).pipe(Atom.setIdleTTL(0));

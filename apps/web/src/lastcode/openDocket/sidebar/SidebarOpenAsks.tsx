@@ -78,7 +78,7 @@ function SidebarAskRow({
 }) {
   const m = useMessages();
   const titleId = useId();
-  const { sending, pending: awaitingListing, error, reply } = useSidebarAskReply(thread, ask);
+  const { sending, pending: awaitingListing, reply } = useSidebarAskReply(thread, ask);
   const pending = ask.replyPending || awaitingListing;
   const ready = isAskReadyForOwner(ask) && !pending;
   const label = pending
@@ -170,11 +170,6 @@ function SidebarAskRow({
               reason={undefined}
               compact
             />
-          ) : null}
-          {error ? (
-            <p role="alert" className="mt-1 text-destructive">
-              {error}
-            </p>
           ) : null}
         </div>
       </div>

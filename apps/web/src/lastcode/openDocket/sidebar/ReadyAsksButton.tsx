@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { T, useGT } from "gt-react";
 import { MessageCircleQuestionIcon } from "lucide-react";
 import { useEffect } from "react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { Button } from "~/components/ui/button";
 import { SidebarMenuButton } from "~/components/ui/sidebar";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
@@ -11,29 +10,32 @@ import { useSidebarMode } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 import { openDocketAtoms } from "../openDocketAtoms";
 import {
-  missingReadyThreadRefs,
-  mountReadyThreadShell,
+  missingReadyThreadEnvironments,
+  mountReadyThreadShells,
   readyAsksComplete,
+  readyAsksTotal,
+  retryReadyThreadShells,
   useReadyAsksFilter,
-  useReadyAsksTotal,
 } from "./readyAsks";
 
-function ReadyThreadShell({ threadKey }: { readonly threadKey: string }) {
-  useAtomValue(mountReadyThreadShell(threadKey));
+function ReadyThreadShellSource({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  useAtomValue(mountReadyThreadShells(environmentId));
   return null;
 }
 
-function ReadyThreadShells() {
-  const refs = useAtomValue(missingReadyThreadRefs);
-  return refs.map((ref) => {
-    const key = scopedThreadKey(ref);
-    return <ReadyThreadShell key={key} threadKey={key} />;
-  });
+function ReadyThreadShellSources() {
+  const environments = useAtomValue(missingReadyThreadEnvironments);
+  return environments.map((id) => <ReadyThreadShellSource key={id} environmentId={id} />);
+}
+
+function RetryReadyThreadShells() {
+  useAtomValue(retryReadyThreadShells);
+  return null;
 }
 
 function ReadyAsksControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
   const gt = useGT();
-  const total = useReadyAsksTotal();
+  const total = useAtomValue(readyAsksTotal);
   const complete = useAtomValue(readyAsksComplete);
   const active = useReadyAsksFilter((state) => state.active);
   const setActive = useReadyAsksFilter((state) => state.setActive);
@@ -42,7 +44,8 @@ function ReadyAsksControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
     : gt`Ready asks (at least ${{ total }}, results incomplete)`;
   return (
     <>
-      <ReadyThreadShells />
+      <ReadyThreadShellSources />
+      {active ? <RetryReadyThreadShells /> : null}
       {total > 0 || active || !complete ? (
         <SharedTooltipTrigger
           label={label}
