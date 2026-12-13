@@ -1,8 +1,10 @@
-import { RegistryContext } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import type {
   EnvironmentId,
   OrchestrationV2ShellSnapshot,
+  ScopedThreadRef,
+  ThreadId,
   ThreadTagQueryInput,
   ThreadTagQueryResult,
 } from "@t3tools/contracts";
@@ -15,6 +17,7 @@ import { SidebarProvider } from "../../components/ui/sidebar";
 import { tagMatches, useTagFilterStore } from "./state";
 import { TagSidebarResults } from "./TagSidebar";
 import { tagResultShells } from "./query";
+import { readyAsksTotal, useReadyAsksFilter } from "../openDocket/sidebar/readyAsks";
 
 const archiveActions = vi.hoisted(() => ({ unarchiveThread: vi.fn(), loadArchive: vi.fn() }));
 vi.mock("../../hooks/useThreadActions", () => ({
@@ -28,6 +31,31 @@ vi.mock("../../components/sidebar/SidebarChrome", () => ({
   SidebarChromeHeader: () => null,
   SidebarChromeFooter: () => null,
 }));
+vi.mock("~/connection/catalog", async (importOriginal) => {
+  const { Atom } = await import("effect/reactivity");
+  const actual = await importOriginal<typeof import("~/connection/catalog")>();
+  return {
+    ...actual,
+    environmentCatalog: {
+      ...actual.environmentCatalog,
+      catalogValueAtom: Atom.make({
+        isReady: true,
+        entries: new Map(),
+      }),
+    },
+  };
+});
+vi.mock("../openDocket/openDocketAtoms", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const ready = Atom.family((_id: EnvironmentId) => Atom.make(new Map<ThreadId, number>()));
+  return {
+    openDocketAtoms: {
+      ready,
+      readyCount: (ref: ScopedThreadRef) =>
+        Atom.map(ready(ref.environmentId), (counts) => counts.get(ref.threadId) ?? 0),
+    },
+  };
+});
 vi.mock("../../state/entities", async () => {
   return {
     useProjects: () => [],
@@ -477,4 +505,62 @@ it("loads tagged rows into the sidebar without reading them back into the privac
   expect(registry.get(threadFamilies.snapshotAtom(local))?.threads.map(({ id }) => id)).toContain(
     "zz-visible-child",
   );
+});
+
+function ReadyCount() {
+  return <output aria-label="Ready count">{useAtomValue(readyAsksTotal)}</output>;
+}
+
+it("counts a hidden ready thread and reveals it with a badge only while filtering ready asks", async () => {
+  useTagFilterStore.setState({ tag: "Work", archived: false });
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  using _filter = { [Symbol.dispose]: () => useReadyAsksFilter.getState().setActive(false) };
+  const { EnvironmentId, ThreadId } = await import("@t3tools/contracts");
+  const { environmentCatalog } = await import("~/connection/catalog");
+  const { openDocketAtoms } = await import("../openDocket/openDocketAtoms");
+  const { serverEnvironment } = await import("../../state/server");
+  const { snapshot } = await vi.importMock<{
+    snapshot: (id: EnvironmentId) => Atom.Writable<OrchestrationV2ShellSnapshot | null>;
+  }>("../../state/shell");
+  const { makeThreadFixture } = await import("../../test-fixtures");
+  const local = EnvironmentId.make("local");
+  const threadId = ThreadId.make("private");
+  registry.set(snapshot(local), {
+    schemaVersion: 1,
+    snapshotSequence: 0,
+    projects: [],
+    threads: [{ ...makeThreadFixture({ id: threadId }).source, tags: ["Work", "private"] }],
+    archivedThreads: [],
+  });
+  const catalog = environmentCatalog.catalogValueAtom as Atom.Writable<{
+    isReady: boolean;
+    entries: ReadonlyMap<EnvironmentId, unknown>;
+  }>;
+  registry.set(catalog, { isReady: true, entries: new Map([[local, null]]) });
+  registry.set(
+    openDocketAtoms.ready(local) as Atom.Writable<ReadonlyMap<ThreadId, number>>,
+    new Map([[threadId, 2]]),
+  );
+  registry.set(
+    serverEnvironment.hiddenThreadTagsAtom(local) as Atom.Writable<readonly string[] | null>,
+    ["private"],
+  );
+
+  await using screen = await render(
+    <RegistryContext.Provider value={registry}>
+      <SidebarProvider>
+        <ReadyCount />
+        <TagSidebarResults tag="Work" />
+      </SidebarProvider>
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByRole("status", { name: "Ready count" })).toHaveTextContent("2");
+  await expect.element(screen.getByText("Private tagged thread")).not.toBeInTheDocument();
+  await act(() => useReadyAsksFilter.getState().setActive(true));
+  await expect.element(screen.getByText("Private tagged thread")).toBeVisible();
+  await expect.element(screen.getByRole("img", { name: "2 asks ready for you" })).toBeVisible();
+  await expect.element(screen.getByText("Visible delegated child")).not.toBeInTheDocument();
+  await act(() => useReadyAsksFilter.getState().setActive(false));
+  await expect.element(screen.getByText("Private tagged thread")).not.toBeInTheDocument();
 });

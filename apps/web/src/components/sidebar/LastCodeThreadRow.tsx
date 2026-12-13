@@ -35,6 +35,7 @@ import { useLastCodeThreadProcesses } from "./useLastCodeThreadProcesses";
 import { LastCodeThreadProcesses } from "./LastCodeThreadProcesses";
 import { LastCodeThreadLeadingControls } from "./LastCodeThreadTitle";
 import { LastCodeThreadRowLayout } from "./LastCodeThreadRowLayout";
+import { ReadyAskBadge } from "../../lastcode/openDocket/sidebar/ReadyAsksButton";
 import type {
   LastCodeRenameTarget,
   LastCodeThreadEditingCapabilities,
@@ -148,6 +149,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
           editing={editing}
           sourceControl={sourceControl}
           active={isActive}
+          readyAskBadge={<ReadyAskBadge thread={threadRef} />}
           navigateToThread={navigation.navigateToThread}
         />
         <LastCodeThreadMetadataControls

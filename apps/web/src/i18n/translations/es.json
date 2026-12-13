@@ -25388,5 +25388,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Sí",
-  "8d237c21512045de": "No"
+  "8d237c21512045de": "No",
+  "1f134d0975925525": ["Preguntas pendientes (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Preguntas pendientes (al menos ", ["total"], ", resultados incompletos)"],
+  "8bcde3deffcf72ae": "1 pregunta pendiente de tu respuesta",
+  "a009eee1ccc438a6": [["count"], " preguntas pendientes de tu respuesta"],
+  "fd1d57edb24763a5": "No tienes preguntas pendientes de respuesta",
+  "8953222694c69309": "Resultados incompletos. Es posible que no se muestren algunos hilos con preguntas pendientes",
+  "32636e92e72b8add": "No hay preguntas pendientes con esta etiqueta",
+  "acf61e222a12bbef": "Mostrar todos los hilos",
+  "9588659c24367251": "Preguntas abiertas",
+  "3f9964b3dba25b96": [["ready"], " pendientes"],
+  "84d25fea7ec57867": "Abrir",
+  "314944084e2bf7c4": "Enviando respuesta…",
+  "198a6e452c52c60e": "Respuesta entregada",
+  "5a7526b893b8ad3e": "No se envió tu respuesta. Inténtalo de nuevo.",
+  "a9b3a8a6a912dad8": "Contesta la pregunta pendiente del agente antes de responder a esta.",
+  "68db6870bcb2e470": "Se cerró esta pregunta.",
+  "6df9e3e9df4cd998": "No se pudo abrir el hilo de esta pregunta."
 }

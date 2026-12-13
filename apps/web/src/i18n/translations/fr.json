@@ -25495,5 +25495,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Oui",
-  "8d237c21512045de": "Non"
+  "8d237c21512045de": "Non",
+  "1f134d0975925525": ["Questions à traiter (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Questions à traiter (au moins ", ["total"], ", résultats incomplets)"],
+  "8bcde3deffcf72ae": "1 question attend votre réponse",
+  "a009eee1ccc438a6": [["count"], " questions attendent votre réponse"],
+  "fd1d57edb24763a5": "Aucune question n’attend votre réponse",
+  "8953222694c69309": "Résultats incomplets. Certaines discussions avec des questions à traiter peuvent manquer",
+  "32636e92e72b8add": "Aucune question à traiter avec cette étiquette",
+  "acf61e222a12bbef": "Afficher toutes les discussions",
+  "9588659c24367251": "Questions ouvertes",
+  "3f9964b3dba25b96": [["ready"], " à traiter"],
+  "84d25fea7ec57867": "Ouvrir",
+  "314944084e2bf7c4": "Envoi de la réponse…",
+  "198a6e452c52c60e": "Réponse transmise",
+  "5a7526b893b8ad3e": "Votre réponse n’a pas été envoyée. Réessayez.",
+  "a9b3a8a6a912dad8": "Répondez d’abord à la question en attente de l’agent.",
+  "68db6870bcb2e470": "Cette question a été fermée.",
+  "6df9e3e9df4cd998": "Impossible d’ouvrir la discussion associée à cette question."
 }

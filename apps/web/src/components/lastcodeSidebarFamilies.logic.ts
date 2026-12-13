@@ -425,6 +425,7 @@ type FamilyProjectionInput = {
   ownership?: LastCodeSidebarOwnership | undefined;
   groupingStyle?: "minimal" | "typed-groups";
   showFamilyStatusSubheaders?: boolean;
+  expandAll?: boolean;
   statusForThread?: (thread: SidebarThreadSummary) => ThreadStatusPill | null;
 };
 
@@ -490,7 +491,8 @@ function buildFamilyRows(
       unavailableParentLabel: unavailableByKey.get(key) ?? null,
       descendantCount: 0,
       descendantsStatus: null,
-      expanded: familyExpanded(input.collapsedByKey, key, selectedDescendant),
+      expanded:
+        input.expandAll === true || familyExpanded(input.collapsedByKey, key, selectedDescendant),
       selectedDescendant,
       collapseNavigatesToParent: selectedDescendant && activeThreadIsSubagent,
       descendantStatusCounts: new Map(),
@@ -576,6 +578,7 @@ function familyVisibility(
     collapsedByKey: input.collapsedByKey,
     projectExpanded: input.projectExpanded,
     renderedRootKeys,
+    expandAll: input.expandAll === true,
     showFamilyStatusSubheaders: input.showFamilyStatusSubheaders !== false,
   };
 }
@@ -625,7 +628,7 @@ function buildSubagentGroup(
     parentKey: parentKey,
     parentTitle: byKey.get(parentKey)!.title,
     depth,
-    expanded: familyExpanded(collapsedByKey, groupKey, selectedDescendant),
+    expanded: visibility.expandAll || familyExpanded(collapsedByKey, groupKey, selectedDescendant),
     selectedDescendant,
     collapseNavigatesToParent: selectedDescendant && activeThreadIsSubagent,
     count: subagents.length,
@@ -686,9 +689,10 @@ function buildOwnerGroup(
     key,
     count: children.length,
     expanded:
-      preference === undefined
+      visibility.expandAll ||
+      (preference === undefined
         ? owner.unavailable || visibility.selectedPath.has(key)
-        : !preference,
+        : !preference),
     status: resolveProjectStatusIndicator(
       children.flatMap((childKey) => [
         index.statusByKey.get(childKey) ?? null,
@@ -773,7 +777,7 @@ function applyCreatorHeadings(
 /** Project sorted visible shells. Preview limits count families, and collapse keeps the selected path. */
 export function projectLastCodeSidebarFamilies(input: FamilyProjectionInput) {
   const graph = buildFamilyGraph(
-    input.threads.filter((thread) => thread.lineage.sideChat !== true),
+    input.threads.filter((thread) => input.expandAll === true || thread.lineage.sideChat !== true),
     input.ownership,
   );
   const selection = selectFamilyPath(graph, input.activeThreadKey);

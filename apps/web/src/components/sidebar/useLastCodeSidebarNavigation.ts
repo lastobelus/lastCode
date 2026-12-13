@@ -5,12 +5,14 @@ import type { indexLastCodeSidebarThreads } from "./lastcodeSidebarProjects";
 import { useLastCodeSidebarRoute } from "./useLastCodeSidebarRoute";
 import { useLastCodeSidebarOrder } from "./useLastCodeSidebarOrder";
 import { useLastCodeSidebarShortcuts } from "./useLastCodeSidebarShortcuts";
+import type { ReadyMatches } from "../../lastcode/openDocket/sidebar/readyAsks";
 /** Compose route, family order and shortcuts with the existing three-thread prewarm cap. */
 export function useLastCodeSidebarNavigation(
   projects: readonly SidebarProjectSnapshot[],
   expandedTemporarySection: SidebarProjectSnapshot | null,
   index: ReturnType<typeof indexLastCodeSidebarThreads>,
   expandedLists: ReadonlySet<string>,
+  readyMatches: ReadyMatches = null,
 ) {
   const route = useLastCodeSidebarRoute();
   const keys = useLastCodeSidebarOrder(
@@ -20,6 +22,7 @@ export function useLastCodeSidebarNavigation(
     expandedLists,
     index,
     expandedTemporarySection,
+    readyMatches,
   );
   const shortcuts = useLastCodeSidebarShortcuts(keys, index.byThreadKey, route);
   const prewarmKeys = getSidebarThreadIdsToPrewarm(keys);

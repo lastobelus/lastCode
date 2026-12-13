@@ -17,6 +17,7 @@ import {
   type LastCodeSidebarOwnerGroup,
 } from "../lastcodeSidebarFamilies.logic";
 import type { LastCodeThreadFamilyPresentation } from "./useLastCodeThreadFamily";
+import { useReadyAsksFilter } from "../../lastcode/openDocket/sidebar/readyAsks";
 type Navigate = (ref: ScopedThreadRef) => Promise<void>;
 function useFamilyToggle(
   item: Exclude<LastCodeSidebarFamilyItem, LastCodeSidebarOwnerGroup>,
@@ -80,11 +81,12 @@ export function LastCodeThreadFamilyDisclosure({
   const messages = useMessages();
   const typedGroups = useClientSetting("legacySidebarThreadGroupingStyle") === "typed-groups";
   const showSubheaders = useClientSetting("lastcodeSidebarFamilyStatusSubheaders");
+  const filtered = useReadyAsksFilter((state) => state.active);
   const toggle = useFamilyToggle({ type: "thread", row: family }, navigateToThread);
   const thread = family.thread;
   return (
     <>
-      {family.descendantCount > 0 && family.projectExpanded ? (
+      {!filtered && family.descendantCount > 0 && family.projectExpanded ? (
         <Tooltip>
           <TooltipTrigger
             render={
@@ -150,6 +152,7 @@ export function LastCodeSubagentGroup({
   const gt = useGT();
   const messages = useMessages();
   const compactStatusIndicators = useClientSetting("compactLegacySidebarStatuses");
+  const filtered = useReadyAsksFilter((state) => state.active);
   const toggle = useFamilyToggle(item, navigateToThread);
   const title = item.parentTitle;
   const disclosureLabel = item.expanded
@@ -164,13 +167,12 @@ export function LastCodeSubagentGroup({
       <LastCodeSidebarFamilyGuides depth={item.depth} />
       <button
         type="button"
-        aria-label={disclosureLabel}
+        aria-label={filtered ? undefined : disclosureLabel}
         aria-expanded={item.expanded}
+        aria-disabled={filtered || undefined}
         className="flex h-8 w-full items-center gap-1 rounded-md pr-2 text-3xs text-sidebar-muted-foreground uppercase hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         style={{ paddingLeft: 12 + Math.min(item.depth, 6) * 12 }}
-        onClick={() => {
-          toggle();
-        }}
+        onClick={filtered ? undefined : toggle}
       >
         <ChevronRightIcon aria-hidden className={cn("size-3", item.expanded && "rotate-90")} />
         <BotIcon aria-hidden className="size-3" />
@@ -195,6 +197,7 @@ export function LastCodeOwnerGroup({
   const gt = useGT();
   const setCollapsed = useLastCodeSidebarFamiliesStore((state) => state.setCollapsed);
   const compact = useClientSetting("compactLegacySidebarStatuses");
+  const filtered = useReadyAsksFilter((state) => state.active);
   const { ownerRef } = item;
   const title = item.title ?? gt`Creator unavailable (${{ id: item.ownerId }})`;
   return (
@@ -203,13 +206,16 @@ export function LastCodeOwnerGroup({
         <button
           type="button"
           aria-label={
-            item.expanded
-              ? gt`Collapse children of ${{ title }}`
-              : gt`Expand children of ${{ title }}`
+            filtered
+              ? undefined
+              : item.expanded
+                ? gt`Collapse children of ${{ title }}`
+                : gt`Expand children of ${{ title }}`
           }
           aria-expanded={item.expanded}
+          aria-disabled={filtered || undefined}
           className="flex h-8 min-w-0 flex-1 items-center gap-1 rounded-md pl-3 pr-1 text-xs text-sidebar-muted-foreground hover:bg-sidebar-row-hover focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
-          onClick={() => setCollapsed(item.key, item.expanded)}
+          onClick={filtered ? undefined : () => setCollapsed(item.key, item.expanded)}
         >
           <ChevronRightIcon
             aria-hidden

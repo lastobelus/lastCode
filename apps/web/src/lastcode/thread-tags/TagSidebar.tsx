@@ -50,6 +50,8 @@ import { useTagEnvironmentIds, useTagFilterStore } from "./state";
 import { tagResultRows, tagResultShells } from "./query";
 import { TagThreadRow } from "./TagThreadRow";
 import { showSidebarThreadTagMenu } from "./sidebarThreadTagMenu";
+import { EmptyReadyAsks } from "../openDocket/sidebar/ReadyAsksButton";
+import { matchesReadyAsks, useReadyMatches } from "../openDocket/sidebar/readyAsks";
 
 export function useActiveTagFilter() {
   const enabled = useClientSettings((settings) => settings.lastcodeThreadTagsSidebarEnabled);
@@ -63,11 +65,17 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
   const select = useTagFilterStore((state) => state.select);
   const setArchived = useTagFilterStore((state) => state.setArchived);
   const environmentIds = useTagEnvironmentIds();
+  const readyMatches = useReadyMatches();
   const [query, setQuery] = useState("");
-  const key = JSON.stringify({ environmentIds, tag, archived });
-  const scopeKey = JSON.stringify({ key, query });
+  const key = JSON.stringify({
+    environmentIds,
+    tag,
+    archived,
+    ...(readyMatches !== null && !archived ? { includeHidden: true } : {}),
+  });
+  const scopeKey = JSON.stringify({ key, query, ready: readyMatches !== null });
   const [pagination, setPagination] = useState({ scopeKey, cursor: 0 });
-  const cursor = pagination.scopeKey === scopeKey ? pagination.cursor : 0;
+  const requestedCursor = pagination.scopeKey === scopeKey ? pagination.cursor : 0;
   if (pagination.scopeKey !== scopeKey) setPagination({ scopeKey, cursor: 0 });
   const setCursor = (cursor: number) => setPagination({ scopeKey, cursor });
   const projects = useProjects();
@@ -75,12 +83,12 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
   const [restoring, setRestoring] = useState(false);
   const { isMobile, setOpenMobile } = useSidebar();
   const result = useAtomValue(tagResultRows(key));
+  const candidates =
+    readyMatches === null
+      ? result.threads
+      : result.threads.filter((thread) => !archived && matchesReadyAsks(readyMatches, thread));
   const messageQuery = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH).trim();
-  const search = useThreadSearch(
-    environmentIds,
-    query,
-    threadTagMessageSearchScope(result.threads),
-  );
+  const search = useThreadSearch(environmentIds, query, threadTagMessageSearchScope(candidates));
   const incomplete = result.failed || search.partialFailure;
   const messageMatches = new Map(
     (search.query === messageQuery ? search.matches : []).map((match) => [
@@ -88,11 +96,10 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
       match,
     ]),
   );
-  const threads = taggedThreadSearch(
-    result.threads,
-    query,
-    messageMatches,
-    Date.parse(useNowMinute()),
+  const threads = taggedThreadSearch(candidates, query, messageMatches, Date.parse(useNowMinute()));
+  const cursor = Math.min(
+    requestedCursor,
+    Math.max(0, Math.floor((threads.length - 1) / 100) * 100),
   );
   const page = threads.slice(cursor, cursor + 100);
   const titles = new Map(
@@ -203,7 +210,17 @@ export function TagSidebarResults({ tag }: { readonly tag: string }) {
               {gt`Couldn't search thread messages`}
             </p>
           ) : null}
-          {!result.loading &&
+          {readyMatches !== null && threads.length === 0 ? (
+            <EmptyReadyAsks
+              tagged
+              {...(candidates.length > 0 && query.trim()
+                ? { emptyLabel: gt`No matching threads.` }
+                : {})}
+              incomplete={result.loading || search.isPending || incomplete || search.failed}
+            />
+          ) : null}
+          {readyMatches === null &&
+          !result.loading &&
           !search.isPending &&
           !incomplete &&
           !search.failed &&

@@ -11,8 +11,10 @@ import {
   type LastCodeOpenDocketListedAsk,
   type LastCodeOpenDocketListing,
   type LastCodeOpenDocketOrigin,
+  type LastCodeOpenDocketReadyUpdate,
   LastCodeOpenDocketRequestLink,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2DomainEvent,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -25,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Schedule from "effect/Schedule";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -84,6 +87,10 @@ export class OpenDocket extends Context.Service<
     readonly subscribe: (
       threadId: ThreadId,
     ) => Stream.Stream<LastCodeOpenDocketListing, LastCodeOpenDocketError>;
+    readonly subscribeReady: () => Stream.Stream<
+      LastCodeOpenDocketReadyUpdate,
+      LastCodeOpenDocketError
+    >;
   }
 >()("t3/openDocket/OpenDocket") {}
 
@@ -103,6 +110,16 @@ const isOpenDocketError = Schema.is(LastCodeOpenDocketError);
 const encodeTitle = Schema.encodeEffect(Schema.fromJsonString(Schema.String));
 const operationError = (cause: { readonly message: string }) =>
   isOpenDocketError(cause) ? cause : invalid(`Could not access open asks. ${cause.message}`);
+
+function changesPendingReply(event: OrchestrationV2DomainEvent) {
+  return (
+    (event.type === "message.updated" &&
+      event.payload.role === "user" &&
+      event.payload.createdBy === "user") ||
+    (event.type === "run.updated" &&
+      (event.payload.status === "rolled_back" || cancelledBeforeStart(event.payload)))
+  );
+}
 
 const invalidState = (ask: Ask, action: string) =>
   new LastCodeOpenDocketError({
@@ -185,14 +202,7 @@ const make = Effect.gen(function* () {
           .latestSequence({ threadId })
           .pipe(Effect.mapError(operationError));
         const replyChanges = sink.stream({ threadId, afterSequence, bounded: true }).pipe(
-          Stream.filter(
-            ({ event }) =>
-              (event.type === "message.updated" &&
-                event.payload.role === "user" &&
-                event.payload.createdBy === "user") ||
-              (event.type === "run.updated" &&
-                (event.payload.status === "rolled_back" || cancelledBeforeStart(event.payload))),
-          ),
+          Stream.filter(({ event }) => changesPendingReply(event)),
           Stream.as(threadId),
           Stream.mapError(operationError),
         );
@@ -223,6 +233,50 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+
+  const subscribeReady: OpenDocket["Service"]["subscribeReady"] = () =>
+    Stream.unwrap(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        // The cursor covers writes committed while the live event reader is starting.
+        const afterSequence = yield* sink.latestSequence();
+        const notifications = yield* Queue.unbounded<ThreadId, EventSink.EventSinkV2Error>();
+        const events = sink.stream({ afterSequence }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              changesPendingReply(event) ||
+              event.type === "thread.archived" ||
+              event.type === "thread.unarchived" ||
+              event.type === "thread.deleted",
+          ),
+          Stream.map(({ event }) => event.threadId),
+        );
+        yield* Stream.merge(Stream.fromSubscription(subscription), events).pipe(
+          Stream.runForEach((threadId) => Queue.offer(notifications, threadId)),
+          Effect.catchCause((cause) => Queue.failCause(notifications, cause)),
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const entries = yield* store.readyCounts(requests.environmentId);
+        const counts = new Map(entries.map(({ threadId, readyCount }) => [threadId, readyCount]));
+        const changesFor = Effect.fn("OpenDocket.readyReplacements")(function* () {
+          const threadIds = new Set(yield* Queue.takeAll(notifications));
+          const updates: LastCodeOpenDocketReadyUpdate[] = [];
+          for (const threadId of threadIds) {
+            const rows = yield* store.readyCounts(requests.environmentId, threadId);
+            const readyCount = rows[0]?.readyCount ?? 0;
+            if (readyCount === (counts.get(threadId) ?? 0)) continue;
+            if (readyCount === 0) counts.delete(threadId);
+            else counts.set(threadId, readyCount);
+            updates.push({ _tag: "replacement", threadId, readyCount });
+          }
+          return updates;
+        });
+        return Stream.concat(
+          Stream.succeed<LastCodeOpenDocketReadyUpdate>({ _tag: "snapshot", entries }),
+          Stream.fromEffectRepeat(changesFor()).pipe(Stream.flatMap(Stream.fromIterable)),
+        );
+      }),
+    ).pipe(Stream.mapError(operationError));
 
   const write = Effect.fn("OpenDocket.write")(function* (ask: Ask, change: Change) {
     yield* change.kind === "opened" ? store.insert(ask) : store.update(ask);
@@ -1044,6 +1098,7 @@ const make = Effect.gen(function* () {
     listClosed,
     origin,
     subscribe,
+    subscribeReady,
   });
 });
 

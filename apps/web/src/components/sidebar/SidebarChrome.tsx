@@ -1,4 +1,5 @@
 import { TagFilterButton } from "../../lastcode/thread-tags/TagFilterButton";
+import { ReadyAsksButton } from "../../lastcode/openDocket/sidebar/ReadyAsksButton";
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
@@ -100,6 +101,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           </div>
         ) : null}
       </div>
+      <ReadyAsksButton onBackdrop={backdropVariant !== null} />
       <TagFilterButton onBackdrop={backdropVariant !== null} />
       <EnvironmentPauseControl onBackdrop={backdropVariant !== null} />
     </div>

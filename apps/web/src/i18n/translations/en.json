@@ -25081,5 +25081,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Yes",
-  "8d237c21512045de": "No"
+  "8d237c21512045de": "No",
+  "1f134d0975925525": ["Ready asks (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Ready asks (at least ", ["total"], ", results incomplete)"],
+  "8bcde3deffcf72ae": "1 ask ready for you",
+  "a009eee1ccc438a6": [["count"], " asks ready for you"],
+  "fd1d57edb24763a5": "No asks are ready for you",
+  "8953222694c69309": "Results incomplete; some ready threads may not be shown",
+  "32636e92e72b8add": "No ready asks with this tag",
+  "acf61e222a12bbef": "Show all threads",
+  "9588659c24367251": "Open asks",
+  "3f9964b3dba25b96": [["ready"], " ready"],
+  "84d25fea7ec57867": "Open",
+  "314944084e2bf7c4": "Sending reply…",
+  "198a6e452c52c60e": "Reply submitted",
+  "5a7526b893b8ad3e": "Your reply wasn’t sent. Try again.",
+  "a9b3a8a6a912dad8": "Answer the agent’s pending question before replying to this ask.",
+  "68db6870bcb2e470": "This ask was closed.",
+  "6df9e3e9df4cd998": "Couldn’t open this ask’s thread."
 }

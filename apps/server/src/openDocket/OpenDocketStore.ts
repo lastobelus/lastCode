@@ -2,6 +2,7 @@ import type {
   EnvironmentId,
   LastCodeOpenDocketAskId,
   LastCodeOpenDocketListedAsk,
+  LastCodeOpenDocketReadyEntry,
   LastCodeOpenDocketChange,
   LastCodeOpenDocketState,
   LastCodeOpenDocketSummary,
@@ -95,6 +96,38 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
       ORDER BY c.version DESC LIMIT 1
     ) = 'not-delivered', 0)
   `;
+  const currentVersion = sql`
+    LEFT JOIN ${changes} current_version
+      ON current_version.ask_id = a.id AND current_version.version = a.version
+  `;
+  const replyPending = (environmentId: EnvironmentId) => sql`
+    EXISTS (
+      SELECT 1
+      FROM orchestration_v2_projection_messages m
+      CROSS JOIN json_each(m.payload_json, '$.context.records') record
+      WHERE m.thread_id = a.thread_id AND m.role = 'user'
+        -- A linked request can refresh the ask's updated_at without changing its version.
+        AND m.updated_at >= COALESCE(current_version.created_at, a.created_at)
+        AND m.payload_json ->> '$.createdBy' = 'user'
+        AND record.value ->> '$.kind' = 'response'
+        AND record.value -> '$.ask.question' IS NULL
+        AND record.value ->> '$.ask.askId' = a.id
+        AND record.value ->> '$.ask.askVersion' = a.version
+        AND record.value ->> '$.ask.environmentId' = ${environmentId}
+        AND record.value ->> '$.ask.threadId' = a.thread_id
+        AND NOT EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs r
+          WHERE r.run_id = m.run_id AND (
+            r.status = 'rolled_back' OR (
+              r.status = 'cancelled'
+              AND r.payload_json ->> '$.startedAt' IS NULL
+              AND r.payload_json ->> '$.restartContinuationOfRunId' IS NULL
+            )
+          )
+        )
+    )
+  `;
+
   const decodeAsk = ({ requestLink, ...row }: AskRow): Ask => ({
     ...row,
     blocking: row.blocking === 1,
@@ -162,6 +195,17 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
         NodeSqliteClient.readOnly,
         Effect.map((rows) => rows.map(listed)),
       ),
+    readyCounts: (environmentId: EnvironmentId, threadId?: ThreadId) =>
+      sql<LastCodeOpenDocketReadyEntry>`
+        SELECT a.thread_id AS "threadId", COUNT(*) AS "readyCount"
+        FROM ${asks} a
+        JOIN orchestration_v2_projection_threads t ON t.thread_id = a.thread_id
+        ${currentVersion}
+        WHERE a.state = 'ready' AND t.archived_at IS NULL AND t.deleted_at IS NULL
+          ${threadId === undefined ? sql`` : sql`AND a.thread_id = ${threadId}`}
+          AND NOT ${replyPending(environmentId)}
+        GROUP BY a.thread_id
+      `.pipe(NodeSqliteClient.readOnly),
     listing: (threadId: ThreadId, environmentId: EnvironmentId) =>
       sql<
         AskRow & {
@@ -189,36 +233,11 @@ export const makeStore = (sql: SqlClient.SqlClient) => {
           counts.versions || ':' || settlements.count AS "historyRevision",
           failures.count AS failures,
           ${askFields}, ${notificationFailed} AS "notificationFailed",
-          EXISTS (
-            SELECT 1
-            FROM orchestration_v2_projection_messages m
-            CROSS JOIN json_each(m.payload_json, '$.context.records') record
-            WHERE m.thread_id = a.thread_id AND m.role = 'user'
-              -- A linked request can refresh the ask's updated_at without changing its version.
-              AND m.updated_at >= COALESCE(current_version.created_at, a.created_at)
-              AND m.payload_json ->> '$.createdBy' = 'user'
-              AND record.value ->> '$.kind' = 'response'
-              AND record.value -> '$.ask.question' IS NULL
-              AND record.value ->> '$.ask.askId' = a.id
-              AND record.value ->> '$.ask.askVersion' = a.version
-              AND record.value ->> '$.ask.environmentId' = ${environmentId}
-              AND record.value ->> '$.ask.threadId' = a.thread_id
-              AND NOT EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs r
-                WHERE r.run_id = m.run_id AND (
-                  r.status = 'rolled_back' OR (
-                    r.status = 'cancelled'
-                    AND r.payload_json ->> '$.startedAt' IS NULL
-                    AND r.payload_json ->> '$.restartContinuationOfRunId' IS NULL
-                  )
-                )
-              )
-          ) AS "replyPending"
+          ${replyPending(environmentId)} AS "replyPending"
         FROM counts CROSS JOIN failures CROSS JOIN settlements
         LEFT JOIN ${asks} a
           ON a.thread_id = ${threadId} AND a.state IN ${openStates}
-        LEFT JOIN ${changes} current_version
-          ON current_version.ask_id = a.id AND current_version.version = a.version
+        ${currentVersion}
         ORDER BY a.created_at, a.id
       `.pipe(
         NodeSqliteClient.readOnly,

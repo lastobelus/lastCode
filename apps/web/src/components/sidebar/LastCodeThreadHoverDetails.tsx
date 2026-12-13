@@ -12,6 +12,7 @@ import type { LastCodeThreadIdentity } from "./useLastCodeThreadIdentity";
 import type { LastCodeThreadSourceControlSnapshot } from "./useLastCodeThreadSourceControl";
 import type { LastCodeThreadProcessSnapshot } from "./useLastCodeThreadProcesses";
 import type { LastCodeThreadFamilyPresentation } from "./useLastCodeThreadFamily";
+import { SidebarOpenAsks } from "../../lastcode/openDocket/sidebar/SidebarOpenAsks";
 export function LastCodeThreadHoverDetails({
   thread,
   threadStatus,
@@ -55,6 +56,14 @@ export function LastCodeThreadHoverDetails({
       threadStatus={threadStatus}
       cleanupBlockerTitle={cleanupBlockerTitle}
       showCleanup={!hasActiveAnnotation}
+      openAsks={
+        thread.archivedAt === null && thread.deletedAt === null ? (
+          <SidebarOpenAsks
+            thread={scopeThreadRef(thread.environmentId, thread.id)}
+            hasPendingUserInput={thread.hasPendingUserInput}
+          />
+        ) : null
+      }
       onOpenPullRequest={onOpenPullRequest}
     />
   );

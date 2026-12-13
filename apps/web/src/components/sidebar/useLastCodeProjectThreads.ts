@@ -1,6 +1,8 @@
 import type { OlderSettledScope } from "@t3tools/client-runtime/state/threads";
 import { useOlderSettledShelf } from "../../state/olderSettledShelf";
 import { useShallow } from "zustand/react/shallow";
+import { useContext } from "react";
+import { ReadyMatchesContext } from "../../lastcode/openDocket/sidebar/readyAsks";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useClientSetting } from "../../hooks/useSettings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
@@ -27,6 +29,7 @@ export function useLastCodeProjectThreads(
   threadIndex?: ReturnType<typeof indexLastCodeSidebarThreads>,
 ) {
   const threads = useThreadShellsForProjectRefs(project.memberProjectRefs);
+  const readyMatches = useContext(ReadyMatchesContext);
   const scopes: OlderSettledScope[] = [
     ...new Set(project.memberProjectRefs.map((ref) => ref.environmentId)),
   ].map((environmentId) => ({
@@ -37,7 +40,7 @@ export function useLastCodeProjectThreads(
   }));
   const shelf = useOlderSettledShelf({
     scopes,
-    expanded: projectExpanded && listExpanded,
+    expanded: readyMatches === null && projectExpanded && listExpanded,
     initialPages: 1,
     visibleCount: 0,
   });
@@ -87,16 +90,21 @@ export function useLastCodeProjectThreads(
     ),
   );
   const statusForThread = lastCodeProjectThreadStatus(threads, localVisits);
-  const result = projectLastCodeProjectThreads(threads, sortOrder, {
-    ownership,
-    collapsedByKey,
-    activeThreadKey,
-    projectExpanded,
-    previewCount,
-    listExpanded,
-    groupingStyle,
-    showFamilyStatusSubheaders,
-    statusForThread,
-  });
+  const result = projectLastCodeProjectThreads(
+    threads,
+    sortOrder,
+    {
+      ownership,
+      collapsedByKey,
+      activeThreadKey,
+      projectExpanded,
+      previewCount,
+      listExpanded,
+      groupingStyle,
+      showFamilyStatusSubheaders,
+      statusForThread,
+    },
+    readyMatches,
+  );
   return { ...result, threadsByKey, groupingStyle, olderSettled };
 }

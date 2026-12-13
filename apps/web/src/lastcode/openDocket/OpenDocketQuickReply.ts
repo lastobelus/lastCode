@@ -1,5 +1,5 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ModelSelection, ProviderDriverKind, ScopedThreadRef } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { msg } from "gt-react";
 import type { SendContext } from "~/components/chat/composerSendTypes";
@@ -14,12 +14,24 @@ export interface OpenDocketQuickReply {
   readonly selection: AskResponse;
 }
 
-export function quickReplySendContext(context: SendContext, answer: QuickReplyAnswer): SendContext {
-  const { selectedModelSelection, selectedProvider } = context;
-  const { instanceId, model, options } = selectedModelSelection;
+export function quickReplyModelOverride(
+  { instanceId, model, options }: ModelSelection,
+  driver: ProviderDriverKind | undefined,
+): ModelSelection | undefined {
   // Claude can also inject Ultrathink from the wire options before invoking the model.
   const promptOnlyEffort = (option: NonNullable<typeof options>[number]) =>
     option.id === "effort" && option.value === "ultrathink";
+  return driver === "claudeAgent" && options?.some(promptOnlyEffort)
+    ? createModelSelection(
+        instanceId,
+        model,
+        options.filter((option) => !promptOnlyEffort(option)),
+      )
+    : undefined;
+}
+
+export function quickReplySendContext(context: SendContext, answer: QuickReplyAnswer): SendContext {
+  const { selectedModelSelection, selectedProvider } = context;
   return {
     answeringPendingUserInput: false,
     prompt: answer,
@@ -32,13 +44,7 @@ export function quickReplySendContext(context: SendContext, answer: QuickReplyAn
     environmentContexts: [],
     selectedPromptEffort: null,
     selectedModelSelection:
-      selectedProvider === "claudeAgent" && options?.some(promptOnlyEffort)
-        ? createModelSelection(
-            instanceId,
-            model,
-            options.filter((option) => !promptOnlyEffort(option)),
-          )
-        : selectedModelSelection,
+      quickReplyModelOverride(selectedModelSelection, selectedProvider) ?? selectedModelSelection,
     multipleModelSelections: null,
     providerAvailable: context.providerAvailable,
     selectedProvider,

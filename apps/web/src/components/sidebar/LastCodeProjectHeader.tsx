@@ -139,6 +139,7 @@ function ProjectEnvironmentBadges({
 export function LastCodeProjectHeader({
   project,
   expanded: projectExpanded,
+  expansionLocked = false,
   status: projectStatus,
   environments: projectEnvironmentIcons,
   latestThreadTimestamp,
@@ -149,6 +150,7 @@ export function LastCodeProjectHeader({
 }: {
   project: SidebarProjectSnapshot;
   expanded: boolean;
+  expansionLocked?: boolean;
   status: ThreadStatusPill | null;
   environments: readonly LastCodeProjectEnvironmentBadge[];
   latestThreadTimestamp: string | null;
@@ -170,6 +172,7 @@ export function LastCodeProjectHeader({
     projectExpanded,
     gestures,
     showMenu,
+    expansionLocked,
   );
   return (
     <div

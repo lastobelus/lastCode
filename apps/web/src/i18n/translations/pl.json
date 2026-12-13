@@ -27015,5 +27015,22 @@
     ")"
   ],
   "1576ca9943828f5c": "Tak",
-  "8d237c21512045de": "Nie"
+  "8d237c21512045de": "Nie",
+  "1f134d0975925525": ["Pytania do odpowiedzi (", ["total"], ")"],
+  "608ae40b36a1bb9d": ["Pytania do odpowiedzi (co najmniej ", ["total"], ", niepełne wyniki)"],
+  "8bcde3deffcf72ae": "1 pytanie czeka na Twoją odpowiedź",
+  "a009eee1ccc438a6": ["Pytania czekające na Twoją odpowiedź: ", ["count"]],
+  "fd1d57edb24763a5": "Żadne pytanie nie czeka na Twoją odpowiedź",
+  "8953222694c69309": "Wyniki są niepełne. Niektóre wątki z pytaniami do odpowiedzi mogą być niewidoczne",
+  "32636e92e72b8add": "Brak pytań do odpowiedzi z tym tagiem",
+  "acf61e222a12bbef": "Pokaż wszystkie wątki",
+  "9588659c24367251": "Otwarte pytania",
+  "3f9964b3dba25b96": ["Do odpowiedzi: ", ["ready"]],
+  "84d25fea7ec57867": "Otwórz",
+  "314944084e2bf7c4": "Wysyłanie odpowiedzi…",
+  "198a6e452c52c60e": "Odpowiedź przesłana",
+  "5a7526b893b8ad3e": "Nie udało się wysłać Twojej odpowiedzi. Spróbuj ponownie.",
+  "a9b3a8a6a912dad8": "Najpierw odpowiedz na oczekujące pytanie agenta.",
+  "68db6870bcb2e470": "To pytanie zostało zamknięte.",
+  "6df9e3e9df4cd998": "Nie udało się otworzyć wątku z tym pytaniem."
 }

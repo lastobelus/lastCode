@@ -14,13 +14,16 @@ const tagResultPages = Atom.family((key: string) => {
     environmentIds: EnvironmentId[];
     tag: string;
     archived: boolean;
+    includeHidden?: boolean;
   };
   return Atom.make((get) => {
     let loading = false;
     let failed = false;
     const settings = target.environmentIds.map((environmentId) => ({
       environmentId,
-      hiddenTags: get(serverEnvironment.hiddenThreadTagsAtom(environmentId)),
+      hiddenTags: target.includeHidden
+        ? null
+        : get(serverEnvironment.hiddenThreadTagsAtom(environmentId)),
     }));
     const hidingAnywhere = settings.some(({ hiddenTags }) => hiddenTags !== null);
     // The family registry includes these query pages, so use the shell stream before rows merge.
