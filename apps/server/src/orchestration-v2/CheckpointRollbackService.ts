@@ -47,6 +47,20 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 export const ROLLBACK_FAILED_MESSAGE =
   "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
 
+function rollbackModelSelection(context: ProjectionCheckpointRollbackContext) {
+  const providerInstanceId = context.providerThread?.providerInstanceId;
+  if (providerInstanceId === context.thread.modelSelection.instanceId) {
+    return context.thread.modelSelection;
+  }
+  const session = context.providerSession;
+  return (
+    context.retainedModelSelection ??
+    (providerInstanceId !== undefined && session?.model != null
+      ? { instanceId: providerInstanceId, model: session.model }
+      : undefined)
+  );
+}
+
 export class CheckpointRollbackExecutionError extends Schema.TaggedError<CheckpointRollbackExecutionError>()(
   "CheckpointRollbackExecutionError",
   {
@@ -266,10 +280,7 @@ export const layer: Layer.Layer<
       ) {
         return yield* invalidTarget();
       }
-      if (
-        providerThread.id !== context.thread.activeProviderThreadId ||
-        providerThread.providerInstanceId !== context.thread.modelSelection.instanceId
-      ) {
+      if (providerThread.id !== context.thread.activeProviderThreadId) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "active-provider-changed",
           threadId: input.threadId,
@@ -277,6 +288,8 @@ export const layer: Layer.Layer<
           checkpointId: input.checkpointId,
         });
       }
+      const modelSelection = rollbackModelSelection(context);
+      if (modelSelection === undefined) return yield* invalidTarget();
 
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
       const rewindHandoff = context.rewindHandoff;
@@ -344,7 +357,7 @@ export const layer: Layer.Layer<
       // this thread (a retired adapter, or its instance id now another driver's) stops first.
       const ensureProviderCanOpen = sessions.checkCompatible({
         providerSessionId: providerThread.providerSessionId,
-        instanceId: context.thread.modelSelection.instanceId,
+        instanceId: providerThread.providerInstanceId,
         expectedDriver,
       });
 
@@ -474,7 +487,6 @@ export const layer: Layer.Layer<
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
 
-      const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
         thread: context.thread,
         modelSelection,
@@ -722,8 +734,7 @@ export const layer: Layer.Layer<
                     const canOpenTarget =
                       providerThread?.providerSessionId != null &&
                       providerThread.id === current.thread.activeProviderThreadId &&
-                      providerThread.providerInstanceId ===
-                        current.thread.modelSelection.instanceId &&
+                      rollbackModelSelection(current) !== undefined &&
                       scope !== undefined &&
                       typeof scope.repositoryPath !== "string" &&
                       checkpoint !== undefined &&

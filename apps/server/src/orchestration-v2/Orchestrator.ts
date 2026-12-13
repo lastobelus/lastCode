@@ -19390,14 +19390,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
 
-      const modelSelection = projection.thread.modelSelection;
-      const capabilities = yield* providerAdapters.get(modelSelection.instanceId).pipe(
+      const capabilities = yield* providerAdapters.get(providerThread.providerInstanceId).pipe(
         Effect.flatMap((adapter) => adapter.getCapabilities()),
         Effect.mapError(
           (cause) =>
             new OrchestratorProviderAdapterError({
               commandId: command.commandId,
-              providerInstanceId: modelSelection.instanceId,
+              providerInstanceId: providerThread.providerInstanceId,
               cause,
             }),
         ),
@@ -19406,7 +19405,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandPolicy.ensureRollback({
           commandId: command.commandId,
           threadId: command.threadId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: providerThread.providerInstanceId,
           capabilities,
         }),
       );
@@ -19589,7 +19588,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )({
         type: "checkpoint.rollback-requested",
         threadId: command.threadId,
-        providerInstanceId: modelSelection.instanceId,
+        providerInstanceId: providerThread.providerInstanceId,
         occurredAt: now,
         payload: {
           scopeId: targetScope.id,

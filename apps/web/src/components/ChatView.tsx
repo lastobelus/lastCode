@@ -1731,10 +1731,16 @@ export default function ChatView(props: ChatViewProps) {
   const conversationProviderStatus =
     providerStatuses.find((status) => status.instanceId === activeRuntime?.providerInstanceId) ??
     activeProviderStatus;
+  const rewindProviderInstanceId = serverProjection?.providerThreads.find(
+    (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
+  )?.providerInstanceId;
+  const rewindProvider = providerStatuses.find(
+    (status) => status.instanceId === rewindProviderInstanceId,
+  );
   const supportsConversationRollback =
     canOperateThread &&
-    conversationProviderStatus !== null &&
-    conversationProviderStatus.supportsConversationRollback !== false;
+    rewindProvider !== undefined &&
+    rewindProvider.supportsConversationRollback !== false;
   const phase = derivePhase(activeRuntime);
   const serverThreadId = serverThread?.id;
   const serverThreadEnvironmentId = serverThread?.environmentId;
