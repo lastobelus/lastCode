@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/settings";
 
 import { cleanGitEnvironment, parseLastCodeInstallableTag } from "./lastcode-nightly.ts";
+import { sendCheckpointEarlyCiFailure } from "./lastcode-checkpoint-supervisor.mjs";
 import { lastCodeAction } from "./lib/lastcode-action-kit.ts";
 import {
   acquireLocalCiBudget,
@@ -1260,6 +1261,7 @@ async function executeLocalCi(
   policy: LastCodeLocalCiSettings,
   repositoryIntegrity: RepositoryIntegritySnapshot,
   signal: AbortSignal,
+  checkpointCiSupervision: string | undefined,
   prePushUpdates?: ReadonlyArray<PrePushUpdate>,
 ): Promise<void> {
   await assertCleanWorktreeWithCancellation(repoRoot, signal);
@@ -1644,6 +1646,8 @@ async function executeLocalCi(
     };
     try {
       if (options.mode === "full") {
+        const candidate = options.candidate;
+        let earlyFailureAlert: AbortController | undefined;
         await runCollectedCiSteps({
           steps,
           signal,
@@ -1652,11 +1656,29 @@ async function executeLocalCi(
           onResult: (result) => {
             results.push(result);
             writeDiagnostics("running");
+            if (
+              candidate &&
+              checkpointCiSupervision &&
+              reportPath &&
+              !earlyFailureAlert &&
+              result.status === "failed" &&
+              results.length < steps.length
+            ) {
+              earlyFailureAlert = new AbortController();
+              void sendCheckpointEarlyCiFailure({
+                supervision: checkpointCiSupervision,
+                checkpointTag: candidate.checkpointTag,
+                commit: commitBefore,
+                label: result.label,
+                reportPath,
+                signal: AbortSignal.any([signal, earlyFailureAlert.signal]),
+              });
+            }
             console.log(
               `[lastcode:ci] ${result.status}: ${result.label}${result.error ? `: ${result.error}` : ""}${result.blockedBy ? ` (blocked by ${result.blockedBy.join(", ")})` : ""}`,
             );
           },
-        });
+        }).finally(() => earlyFailureAlert?.abort());
         await assertCandidateUnchanged();
         const failed = results.filter((result) => result.status === "failed");
         const blocked = results.filter((result) => result.status === "blocked");
@@ -1749,6 +1771,10 @@ async function executeLocalCi(
 }
 
 async function runLocalCi(options: LocalCiOptions): Promise<void> {
+  const checkpointCiSupervision = process.env.LASTCODE_CHECKPOINT_CI_SUPERVISION;
+  delete process.env.LASTCODE_CHECKPOINT_CI_SUPERVISION;
+  delete process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID;
+  delete process.env.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID;
   const prePushUpdates = options.prePush
     ? parsePrePushUpdates(NodeFS.readFileSync(0, "utf8"))
     : undefined;
@@ -1791,6 +1817,7 @@ async function runLocalCi(options: LocalCiOptions): Promise<void> {
       policy,
       repositoryIntegrity,
       controller.signal,
+      checkpointCiSupervision,
       prePushUpdates,
     );
   } finally {
