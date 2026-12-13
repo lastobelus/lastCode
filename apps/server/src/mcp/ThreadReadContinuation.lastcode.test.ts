@@ -781,7 +781,9 @@ describe("ThreadReadContinuation", () => {
   it.effect("restores an existing watch's inherited reference through a historical Action", () =>
     Effect.gen(function* () {
       const source = run("source", 1, 10);
-      const action = run("action", 2, 20);
+      const action = run("action", 2, 20, {
+        userMessageId: MessageId.make("action-resume:old-action-run:follow-up"),
+      });
       const wake = run("wake", 3, 30);
       const watch = {
         generation: "generation",
@@ -819,7 +821,7 @@ describe("ThreadReadContinuation", () => {
       );
       const asServer = { createdBy: "agent", creationSource: "server" } as const;
       h.setMessage(source, attached(source, "original"));
-      h.setMessage(action, message(action, asServer));
+      h.setMessage(action, message(action, { ...asServer, createdBy: "system" }));
       h.setMessage(wake, message(wake, asServer));
       h.bind("reference", source, MessageId.make("original"), "original grant");
 
@@ -828,14 +830,21 @@ describe("ThreadReadContinuation", () => {
       for (const edge of [
         { ...historicalEdge, state: "disposed" },
         { ...historicalEdge, messageId: MessageId.make("unrelated") },
+        { ...historicalEdge, actionRunId: "different-action" },
         { ...historicalEdge, owner: owner(wake) },
       ]) {
         h.runs[0] = yield* decodeSource(edge);
         expect(yield* h.resolve(wake)).toBeUndefined();
       }
       h.runs[0] = yield* decodeSource(historicalEdge);
-      h.setMessage(action, message(action, { ...asServer, creationSource: "provider" }));
-      expect(yield* h.resolve(wake)).toBeUndefined();
+      for (const trigger of [
+        message(action, asServer),
+        message(action, { createdBy: "system", creationSource: "provider" }),
+        message(action),
+      ]) {
+        h.setMessage(action, trigger);
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
     }),
   );
 

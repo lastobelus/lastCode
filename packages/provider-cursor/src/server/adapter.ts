@@ -63,7 +63,10 @@ import {
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
-import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  PROJECT_ACTION_RETIREMENT_INSTRUCTIONS,
+  t3OrchestrationPrompt,
+} from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -3007,7 +3010,12 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
-            providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
+            // Existing Cursor histories need the new Action guidance on the first ordinary send.
+            providerInstructions: delivered.orchestration
+              ? CURSOR_BACKGROUND_WAIT_INSTRUCTIONS +
+                "\n\n" +
+                PROJECT_ACTION_RETIREMENT_INSTRUCTIONS
+              : CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
             providerInstructionsDelivered: delivered.backgroundWait,
           });
           const userText =

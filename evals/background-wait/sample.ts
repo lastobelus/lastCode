@@ -6,12 +6,7 @@ import * as NodeTimersPromises from "node:timers/promises";
 
 import { checkActionCatalog } from "./historicalActionCatalog.ts";
 import type { Arm, Scenario } from "./cases.ts";
-import {
-  gradeSample,
-  type Results,
-  type Sample,
-  type WorkEvent,
-} from "./metrics.ts";
+import { gradeSample, type Results, type Sample, type WorkEvent } from "./metrics.ts";
 import {
   awaitedWrapperIds,
   nativeLogName,

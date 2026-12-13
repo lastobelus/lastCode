@@ -7,6 +7,9 @@ import { LASTCODE_THREAD_INSTRUCTIONS } from "./lastcodeThreadInstructions.ts";
 const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means the app they run: \`t3_theme_read\`, then \`t3_theme_set\`. One who says they are working on T3 Code's source, or on a project's own styles, wants a file edit.
 `;
 
+export const PROJECT_ACTION_RETIREMENT_INSTRUCTIONS =
+  "No agent can launch Project Actions, even your parent. Run the Action's shell command in this checkout.";
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 const baseOrchestrationSections = (
   nativeSubagents: boolean,
@@ -35,7 +38,7 @@ Ordinary coding tasks need no T3 tools.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 - T3 tools may load late. Try the name once before you call it absent.`,
   `- Whoever you brief is a peer. Use the owner's words for the question, sources, result and qualifiers. Carry needed facts, decisions and blockers the peer lacks. Pass observations as given. Do not turn them into causal claims or exclusions. Keep open checks open to none or contrary evidence. Label hunches unverified. Say what suffices; make scope exclusive only if the owner does. Add no methods, per-record reports, response formats or constraints. Same-checkout peers load the same files and rules. Before dispatch, cut details they can read and rules they already load: tool procedures, per-step settings, edit limits, citations and reporting format. Put settings in tool fields; relay unseen values needed to act.`,
-  "No agent can launch Project Actions, even your parent. Run the Action's shell command in this checkout.",
+  PROJECT_ACTION_RETIREMENT_INSTRUCTIONS,
   `### Find mentioned threads
 
 When the user mentions or pastes another thread, finding it is your job; they should not have to track which environment owns it. Thread IDs are opaque. UI threads use bare UUIDs and agent-launched threads can use IDs such as \`mcp:<uuid>\`; the prefix is part of the ID, so pass the full ID unchanged.
