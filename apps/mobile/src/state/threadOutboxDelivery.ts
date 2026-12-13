@@ -1,5 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { trimMessageText } from "@t3tools/shared/model";
+import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../components/ui/Dialog";
@@ -1125,7 +1125,10 @@ export function createThreadOutboxDelivery(): {
           ),
           attachments: prepared.attachments,
         },
-        modelSelection: sendSettings.modelSelection,
+        ...(queuedMessage.modelSelection === undefined &&
+        modelSelectionsEqual(sendSettings.modelSelection, thread.modelSelection)
+          ? {}
+          : { modelSelection: sendSettings.modelSelection }),
         titleSeed: deriveThreadTitleSeed(
           { text: queuedMessage.text, attachments: queuedMessage.attachments },
           m,
