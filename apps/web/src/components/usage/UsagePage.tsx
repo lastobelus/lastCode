@@ -5,8 +5,7 @@ import {
   usesChatGptSharing,
 } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
-import { makeMissingLimitsRefresh } from "@t3tools/client-runtime/state/usage";
-import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
 import { Atom } from "effect/reactivity";
 import {
@@ -145,8 +144,6 @@ function usageLoading(
   };
 }
 
-const missingLimitsAtom = makeMissingLimitsRefresh(serverEnvironment);
-
 /** Keep dialog selection outside UsagePage so opening/closing rerenders only its host. */
 const selectedUsageModelKeyAtom = Atom.make<string | null>(null).pipe(
   Atom.keepAlive,
@@ -275,7 +272,6 @@ export function UsagePage() {
     presentationsWithProviders,
     selectedEnvironmentIds,
   );
-  useAtomMount(missingLimitsAtom(showingLimits ? quotaTargets : []));
   const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
     presentationsWithProviders,
     selectedEnvironmentIds,

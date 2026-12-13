@@ -7,11 +7,17 @@ import {
 import { nativeQuotaRefreshTargets } from "@t3tools/shared/usageLimits";
 import * as Effect from "effect/Effect";
 import { Atom, AtomRegistry } from "effect/reactivity";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 
 import { makeMissingLimitsRefresh } from "./lastcode-missing-limits.ts";
 
-it("requests only missing accounts as Limits opens and providers arrive, without retrying siblings", () => {
+it("requests only missing accounts as Limits opens and providers arrive, without retrying siblings", async ({
+  onTestFinished,
+}) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
   const environmentId = EnvironmentId.make("test");
   const checkedAt = "2026-01-01T00:00:00.000Z";
   const provider = (id: string): ServerProvider => ({
@@ -70,14 +76,16 @@ it("requests only missing accounts as Limits opens and providers arrive, without
     usageLimits: { ...limits, unavailable: { reason: "probeFailed" as const } },
   };
   const closeFirst = mount([missing, complete]);
-  const closeSecond = mount([missing, complete, partial]);
   closeFirst();
-  const closeLast = mount([missing, complete, { ...partial, usageLimits: limits }]);
+  const closeSecond = mount([missing, complete, partial]);
   closeSecond();
+  const closeLast = mount([missing, complete, { ...partial, usageLimits: limits }]);
+  await vi.advanceTimersByTimeAsync(10 * 60_000);
   closeLast();
+  await vi.advanceTimersByTimeAsync(5 * 60_000);
   registry.dispose();
   expect(requests).toEqual(
-    [missing, partial].map(({ instanceId }) => ({
+    [missing, partial, missing, missing].map(({ instanceId }) => ({
       environmentId,
       input: { limitsOnly: true, instanceId },
     })),

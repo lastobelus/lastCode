@@ -12,13 +12,13 @@ export function makeMissingLimitsRefresh(
   const account = Atom.family((id: string) => {
     const [environmentId, instanceId] = JSON.parse(id) as [EnvironmentId, ProviderInstanceId];
     return Atom.make((get) => {
-      void runAtomCommand(
+      return runAtomCommand(
         get.registry,
         server.refreshProviders,
         { environmentId, input: { limitsOnly: true, instanceId } },
         { reportFailure: false },
       );
-    });
+    }).pipe(Atom.withRefresh("5 minutes"), Atom.setIdleTTL(0));
   });
   const selection = Atom.family((key: string) =>
     Atom.make((get) => {

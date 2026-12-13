@@ -8,11 +8,15 @@ import {
   ServerProviderUsageWindow,
   UsageProviderKind,
 } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
+import {
+  makeMissingLimitsRefresh,
+  resetCreditFailureText,
+} from "@t3tools/client-runtime/state/usage";
 import {
   type LimitPace,
+  nativeQuotaRefreshTargets,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
@@ -393,6 +397,8 @@ export function ResetCredits({
   );
 }
 
+const missingLimitsAtom = makeMissingLimitsRefresh(serverEnvironment);
+
 /** Advance now only on explicit refresh to avoid page repaints from ticking. */
 export function UsageLimitsSection({
   selectedEnvironmentIds,
@@ -433,5 +439,6 @@ export function UsageLimitsSection({
       ];
     }),
   );
+  useAtomMount(missingLimitsAtom(nativeQuotaRefreshTargets(selected, null)));
   return <UsageLimitsPooled presentations={selected} now={now} />;
 }
