@@ -1,0 +1,85 @@
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import { nativeQuotaRefreshTargets } from "@t3tools/shared/usageLimits";
+import * as Effect from "effect/Effect";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import { expect, it } from "vite-plus/test";
+
+import { makeMissingLimitsRefresh } from "./lastcode-missing-limits.ts";
+
+it("requests only missing accounts as Limits opens and providers arrive, without retrying siblings", () => {
+  const environmentId = EnvironmentId.make("test");
+  const checkedAt = "2026-01-01T00:00:00.000Z";
+  const provider = (id: string): ServerProvider => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    auth: { status: "authenticated" },
+    status: "ready",
+    version: null,
+    checkedAt,
+    models: [],
+    skills: [],
+    slashCommands: [],
+  });
+  const limits = {
+    checkedAt,
+    windows: [{ id: "primary", kind: "weekly" as const, label: "Weekly", usedPercent: 47 }],
+  };
+  const requests: unknown[] = [];
+  const refresh = makeMissingLimitsRefresh({
+    refreshProviders: {
+      label: "refresh",
+      requiredScopes: () => [],
+      permissionAtom: () => Atom.make(true),
+      run: (_, input) =>
+        Effect.sync(() => {
+          requests.push(input);
+          return { providers: [] };
+        }),
+    },
+  });
+  const registry = AtomRegistry.make();
+  const mount = (providers: ServerProvider[]) =>
+    registry.mount(
+      refresh(
+        nativeQuotaRefreshTargets(
+          new Map([
+            [
+              environmentId,
+              {
+                connection: { phase: "connected" },
+                entry: { target: { label: "Test" } },
+                serverConfig: { providers },
+              },
+            ],
+          ]),
+          null,
+        ),
+      ),
+    );
+  const missing = provider("missing");
+  const complete = { ...provider("complete"), usageLimits: limits };
+  const partial = {
+    ...provider("partial"),
+    usageLimits: { ...limits, unavailable: { reason: "probeFailed" as const } },
+  };
+  const closeFirst = mount([missing, complete]);
+  const closeSecond = mount([missing, complete, partial]);
+  closeFirst();
+  const closeLast = mount([missing, complete, { ...partial, usageLimits: limits }]);
+  closeSecond();
+  closeLast();
+  registry.dispose();
+  expect(requests).toEqual(
+    [missing, partial].map(({ instanceId }) => ({
+      environmentId,
+      input: { limitsOnly: true, instanceId },
+    })),
+  );
+});

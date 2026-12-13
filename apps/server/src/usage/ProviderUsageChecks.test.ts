@@ -62,6 +62,50 @@ const provider = (
 });
 
 describe("provider usage checks", () => {
+  it.effect("refreshes a partial Codex reading immediately and respects the account cooldown", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse(checkedAt));
+      const id = ProviderInstanceId.make("codex");
+      const weekly = {
+        ...session,
+        id: "primary",
+        kind: "weekly" as const,
+        windowDurationMins: 10080,
+      };
+      const partial: ServerProvider = {
+        ...provider(id, [weekly]),
+        driver: ProviderDriverKind.make("codex"),
+        usageLimits: { checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } },
+      };
+      const hits = yield* Ref.make<readonly (ProviderInstanceId | undefined)[]>([]);
+      const registry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
+          ...mock,
+          refreshUsageLimits: (target?: ProviderInstanceId) =>
+            Ref.update(hits, (current) => [...current, target]),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer([partial])));
+      yield* Effect.gen(function* () {
+        const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
+        yield* quota.refresh(id);
+        yield* quota.refresh(id);
+        assert.deepStrictEqual(yield* Ref.get(hits), [id]);
+        yield* TestClock.adjust("5 minutes");
+        yield* quota.refresh(id);
+        assert.deepStrictEqual(yield* Ref.get(hits), [id, id]);
+      }).pipe(
+        Effect.provide(
+          ProviderUsageChecks.layer.pipe(
+            Layer.provide(ProviderUsageCache.layer),
+            Layer.provide(registry),
+            Layer.provide(withoutPeers),
+          ),
+        ),
+      );
+    }),
+  );
+
   it.effect("requires a model when the instance has no default and usage is model-scoped", () => {
     const snapshot = provider(first, [
       session,

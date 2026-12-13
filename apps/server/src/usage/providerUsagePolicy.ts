@@ -140,7 +140,8 @@ export function nextQuotaDisplayRead(
   limits: ServerProviderUsageLimits | undefined,
   now: number,
 ): number {
-  if (!limits?.windows.length) return now;
+  // Session updates can carry recent windows before the first complete account read.
+  if (!limits?.windows.length || limits.unavailable?.reason === "probeFailed") return now;
   return Math.min(
     ...limits.windows.map((window) => {
       const checkedAt = Date.parse(windowObservedAt(window, limits.checkedAt));
