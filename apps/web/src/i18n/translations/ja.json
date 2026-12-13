@@ -7575,33 +7575,7 @@
       "v": "v"
     }
   ],
-  "2dc8e02d8210601e": [
-    "Hold ",
-    ["shortcut"],
-    " or press twice to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "cdf3e0b86fa4f6c9": ["終了するには ", ["shortcut"], " を長押しするか 2 回押します"],
-  "92559d5ed8f40b0f": [
-    "Press ",
-    ["shortcut"],
-    " again to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "d71dae2d1974f886": ["終了するにはもう一度 ", ["shortcut"], " を押します"],
   "95edd468c7119d8f": "ビューを再度開けませんでした",
   "158a785cabe10dda": "ワークスペースパネル",
@@ -8729,19 +8703,6 @@
   "7f8696ec0b38b0db": "スレッドが対応済みになったら、スレッドのワークツリーで実行",
   "0396d0a4da08cc4f": "スレッドが対応済みになったら、このアクションを停止",
   "186de0880630db0b": "このアクションの実行時に自動でプレビューを開く",
-  "b824e99985921bbb": [
-    "Allow ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " to run and resume"
-  ],
   "f02cb349294e714e": "削除",
   "7c785ec68fc205f5": "保存しています…",
   "374caa799474ba78": "変更を保存",
@@ -8772,7 +8733,6 @@
   "8b6b79702f5776bd": "スレッドの名前を変更",
   "3c857a9759c68dc6": "再生成しています…",
   "a63790d180d14271": "タイトルを再生成",
-  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "未読にする",
   "37217296b2d03faf": "プロジェクトに移動…",
   "73b1134b02efda15": "別のマシンで続ける…",
@@ -9065,7 +9025,6 @@
   "2154e532c4f5d9e7": "トリアージを開始しています…",
   "6a3b79ca9b94d253": "Failed to mark persistent thread",
   "b35267b46582f604": "Failed to disable persistent thread",
-  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "スレッドの操作を利用できません",
   "26510fdbb3f18bcb": "このスレッドはまだ読み込まれていません。",
   "00fd39155f15d018": "この環境のサーバーはまだ対応済みをサポートしていません。対応済みを使うにはサーバーを更新してください。",
@@ -9722,11 +9681,6 @@
   "890b662798f00182": "出力はありません。",
   "346e42415ac6d374": "以前の出力は表示されていません",
   "c1bd3baa29cca071": "その他の入力欄のコントロール",
-  "465f5ac73453fd17": "Working elapsed time",
-  "8c7b2ad8d65481c9": "Waiting elapsed time",
-  "f3e188429b431c74": "Open Action terminal",
-  "e21901a6c51f32b3": "Cancelling...",
-  "8e918791538b0914": "Cancel",
   "3276283a85b605cb": "画像の添付ファイル",
   "2b42c1091a72572f": "下書きの添付ファイルは保持されない可能性があります",
   "92628396c558d315": "準備中",
@@ -10681,10 +10635,7 @@
   "01c4c228140e4c4d": [["name"], " を移動"],
   "3ed9c97f8d57c3ee": "スレッドの詳細",
   "43c5fbd02c6f330a": "表示を減らす",
-  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "1fc973ebb229d4ce": "Automated follow-up",
-  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
-  "ae856f3417aaa603": ["Running ", ["action"]],
   "7c339b0f80e33d97": "Show work details",
   "e04cf2520c9ee6fe": "Current work",
   "093b994ee2d52dc5": ["Current work · ", ["count"]],
@@ -11444,9 +11395,6 @@
   "8a26eab2f53bfc4e": "パス",
   "dc60a55261658ce6": "セットアップ",
   "23b8c1f7de1c0d65": "ターミナルを開く",
-  "976c3d27d06947c2": "Discarding...",
-  "64760f1d1b009ba0": "Resuming...",
-  "07898a4bfb6de934": "Resume agent",
   "d493907255bf9f03": "ローカルで作業",
   "ca5397d714dca11e": [["name"], "、ズーム可能な画像"],
   "a94e7cc3467cdfec": "クリックで拡大、またはウィンドウに合わせて表示に戻します。ピンチまたは Ctrl+スクロールでズーム、スクロールまたはドラッグでパンします。Enter でズームを切り替え、+ / - でズーム、0 でウィンドウに合わせます。",
@@ -11541,9 +11489,6 @@
   "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
   "d5e49858274cf431": [["label"], " を検索中"],
   "d68b45e475008816": [["text"], " 続きはスレッドで。"],
-  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
-  "8e68553208e540bb": "Failed to resume the interrupted Action.",
-  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "モデルの選択を適用できませんでした",
   "7e29ccd5cb6fa639": ["このモデルの選択は保存されませんでした。", ["detail"]],
   "47290c89be393cdb": [
@@ -19809,7 +19754,6 @@
   "c711b55bc1500f08": "軌道修正",
   "e79128045796685d": "サイドパネル",
   "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
-  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
   "32e140df3fcc9e6b": "Protected",
   "26d6e20b43e88239": "Protected",
   "006db2a55e440246": "Protected from archive and deletion",
@@ -22350,22 +22294,7 @@
       }
     ]
   ],
-  "498e51e9836465a1": [
-    [
-      "state",
-      "select",
-      {
-        "other": "Waiting on Action:",
-        "working": "Working on Action:"
-      }
-    ],
-    " ",
-    ["actionName"],
-    ". ",
-    ["summary"]
-  ],
   "4eee0e126aaba815": "再開の通知を閉じる",
-  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "スレッドを今すぐ再開",
   "a8f30f631e2b010e": "環境との同期を待っています",
   "374dac09151d4578": "保留中",
@@ -22387,8 +22316,6 @@
   "5c3e33c17a1c7cf2": "再開",
   "f8fec76a8dea38d4": "未送信の下書き",
   "b0b811c800c8af57": "スレッドのピン留めを解除",
-  "24972124dfee44e1": "Open Terminal",
-  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "再開の通知を閉じる",
   "4fca00950ff1db87": "タイトルを再生成しています",
   "6bf3499c98fc67f2": "再開",
@@ -24363,5 +24290,7 @@
   "5a7526b893b8ad3e": "回答を送信できませんでした。もう一度お試しください。",
   "a9b3a8a6a912dad8": "この質問に回答する前に、エージェントからの未回答の質問に答えてください。",
   "68db6870bcb2e470": "この質問は終了しました。",
-  "6df9e3e9df4cd998": "この質問のスレッドを開けませんでした。"
+  "6df9e3e9df4cd998": "この質問のスレッドを開けませんでした。",
+  "347df7e33f1a5070": "T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.",
+  "706af9495ae0cd8f": "Manage pause"
 }

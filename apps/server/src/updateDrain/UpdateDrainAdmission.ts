@@ -39,7 +39,6 @@ const UpdateDrainAdmissionKind = [
   "terminal-open",
   "terminal-restart",
   "terminal-write",
-  "action-resume",
   "setup-script",
 ] as const;
 type UpdateDrainAdmissionKind = (typeof UpdateDrainAdmissionKind)[number];

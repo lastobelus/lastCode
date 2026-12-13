@@ -15,7 +15,7 @@ import Migration0054 from "./Migrations/054_ProjectionThreadsUnsettledAt.ts";
 import Migration0055 from "./Migrations/055_ProjectionThreadMessageSource.ts";
 import Migration0056 from "./Migrations/056_ProjectionThreadsPersistent.ts";
 import Migration0057 from "./Migrations/057_ProjectionThreadAttention.ts";
-import ActionRunMigration from "../actionResume/ActionRunMigration.ts";
+import ActionRunMigration from "./ActionRunMigration.ts";
 import ThreadCreatorEvidenceIndexMigration from "./Migrations/057_ThreadCreatorEvidenceIndex.ts";
 import OwnedThreadIndexMigration from "./Migrations/OrchestrationV2/OwnedThreadIndex.ts";
 import GroupedCreatorThreadIndexMigration from "./Migrations/OrchestrationV2/GroupedCreatorThreadIndex.ts";

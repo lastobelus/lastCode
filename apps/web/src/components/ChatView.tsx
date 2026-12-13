@@ -52,7 +52,6 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFindIn, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-import { useActionResumeBanners } from "./chat/useActionResumeBanners";
 import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
   isThreadEnvironmentLocked,
@@ -291,7 +290,7 @@ import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoi
 import { useRememberedWorktreeRepositories } from "../worktreeRepositoryChoiceStore";
 import { useActiveCopyReferenceReader } from "../hooks/useActiveCopyReferenceTarget";
 import { isPreviewFocused } from "../lib/previewFocus";
-import { focusTerminal, getTerminalFocusOwner } from "../lib/terminalFocus";
+import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { draftModelSelectionApplies, threadHasStarted } from "../lib/chatThreadActions";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -421,7 +420,6 @@ import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEn
 import { useRightPanelSurfaceClose } from "../hooks/useRightPanelSurfaceClose";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./chat/ComposerBannerStack";
 import { EnvironmentPauseNotice } from "./EnvironmentPauseControl";
-import { useActionResumeWait } from "../state/actionResume";
 import { modelFallbackBannerItem } from "./chat/ComposerUsageLimits";
 import { ComposerSurface } from "./chat/ComposerSurface";
 import { resolveThreadSyncPhase } from "../threadSync";
@@ -475,7 +473,6 @@ import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadSyncStatus } from "./chat/ThreadNow";
 import { LastCodeThreadNow } from "./chat/LastCodeThreadNow";
-import { LastCodeCurrentWork } from "./chat/LastCodeCurrentWork";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -3013,25 +3010,6 @@ export default function ChatView(props: ChatViewProps) {
     scrollToEnd,
     persistThreadSettingsForNextTurn,
   });
-  const resumableActionWait = useActionResumeWait(
-    routeThreadDetailRef,
-    activeThreadShell?.actionResume ?? null,
-  );
-  const {
-    runningBanner: runningResumableActionBannerItem,
-    pendingBanner: pendingActionBannerItem,
-    interruptedBanner: interruptedActionBannerItem,
-  } = useActionResumeBanners({
-    routeThreadRef,
-    threadRef: activeThreadRef,
-    action:
-      resumableActionWait.presentation === null ? null : (activeThreadShell?.actionResume ?? null),
-    status: resumableActionWait.status,
-    onRequestTerminalFocus: (terminalId) => {
-      if (activeThreadRef) focusTerminal(activeThreadRef, terminalId);
-    },
-    onThreadError: setThreadError,
-  });
   const activeThreadHasCompactableConversation = hasCompactableConversation({
     visibleTurnItems: serverVisibleTurnItems,
     hasMoreHistory: serverThreadHistory.hasMoreHistory,
@@ -3878,11 +3856,7 @@ export default function ChatView(props: ChatViewProps) {
   ]);
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
-  const hasThreadNow =
-    attentionNow !== null ||
-    workNow !== null ||
-    runningResumableActionBannerItem !== null ||
-    goalNow !== null;
+  const hasThreadNow = attentionNow !== null || workNow !== null || goalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3932,8 +3906,6 @@ export default function ChatView(props: ChatViewProps) {
           key={routeThreadKey}
           attention={attentionNow}
           work={workNow}
-          action={activeThreadShell?.actionResume ?? null}
-          actionItems={[runningResumableActionBannerItem]}
           tasks={pendingBackgroundTasks}
           turnItems={serverProjection?.turnItems ?? EMPTY_TURN_ITEMS}
           onOpenThread={onOpenRelatedThreadStable}
@@ -4429,19 +4401,6 @@ export default function ChatView(props: ChatViewProps) {
                   data-chat-composer-stack="true"
                   className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
                 >
-                  {interruptedActionBannerItem !== null || pendingActionBannerItem !== null ? (
-                    <div className="mb-2 rounded-lg border border-border bg-background px-2 pt-2">
-                      <LastCodeCurrentWork
-                        key={routeThreadKey}
-                        work={null}
-                        action={activeThreadShell?.actionResume ?? null}
-                        actionItems={[interruptedActionBannerItem, pendingActionBannerItem]}
-                        tasks={[]}
-                        turnItems={EMPTY_TURN_ITEMS}
-                        onOpenThread={onOpenRelatedThreadStable}
-                      />
-                    </div>
-                  ) : null}
                   {isDraftHeroState ? (
                     <div className="absolute inset-x-0 bottom-full">
                       <div

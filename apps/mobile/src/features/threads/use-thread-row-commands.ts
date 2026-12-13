@@ -6,18 +6,12 @@ import * as Cause from "effect/Cause";
 import { useCallback } from "react";
 import { m as resolveMessage } from "../../i18n/messages";
 import { threadEnvironment } from "../../state/threads";
-import { terminalEnvironment } from "../../state/terminal";
 import { previewEnvironment } from "../../state/preview";
 import { beginStopThreadProcessesFeedback } from "../../state/stop-thread-processes-feedback";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadListV2ArchiveFailureActionId } from "./threadListV2";
-import type { ThreadRowState } from "./use-thread-row-state";
 
-export function useThreadRowCommands(
-  thread: EnvironmentThreadShell,
-  runningAction: ThreadRowState["runningAction"],
-  handleArchive: () => void,
-) {
+export function useThreadRowCommands(thread: EnvironmentThreadShell, handleArchive: () => void) {
   const retryWorktreeCleanup = useAtomCommand(threadEnvironment.retryWorktreeCleanup, {
     reportFailure: false,
   });
@@ -28,7 +22,6 @@ export function useThreadRowCommands(
   const setThreadPersistence = useAtomCommand(threadEnvironment.setPersistence, {
     reportFailure: false,
   });
-  const closeTerminal = useAtomCommand(terminalEnvironment.close, { reportFailure: false });
   const stopThreadProcesses = useAtomCommand(previewEnvironment.hostingStopThread, {
     reportFailure: false,
   });
@@ -90,23 +83,6 @@ export function useThreadRowCommands(
     },
     [setThreadPersistence, thread.environmentId, thread.id],
   );
-  const handleCancelAction = useCallback(async () => {
-    if (runningAction === null) return;
-    const result = await closeTerminal({
-      environmentId: thread.environmentId,
-      input: { threadId: thread.id, terminalId: runningAction.terminalId },
-    });
-    if (result._tag === "Failure") {
-      const error = Cause.squash(result.cause);
-      Dialog.alert(
-        resolveMessage(msg("Could not cancel Action")),
-        error instanceof Error
-          ? error.message
-          : resolveMessage(msg("The Project Action could not be cancelled.")),
-      );
-    }
-  }, [closeTerminal, runningAction, thread.environmentId, thread.id]);
-
   const handleStopThreadProcesses = useCallback(async () => {
     const finishFeedback = beginStopThreadProcessesFeedback(thread.title);
     const result = await stopThreadProcesses({
@@ -182,7 +158,6 @@ export function useThreadRowCommands(
   return {
     handleFailedArchiveAction,
     handlePersistence,
-    handleCancelAction,
     handleStopThreadProcesses,
     handleRetryWorktreeCleanup,
     handleKeepWorktree,

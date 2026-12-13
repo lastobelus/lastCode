@@ -399,10 +399,7 @@ const make = Effect.gen(function* () {
             "This peer does not support remote worktree isolation (features.remoteWorktreeIsolationVersion: 1). Upgrade the destination environment or omit isolation to use its existing checkout.",
         });
       }
-      if (
-        capabilities.features.remoteOwnedContinuationVersion !== 1 ||
-        capabilities.features.appOwnedActionContinuationVersion !== 1
-      ) {
+      if (capabilities.features.remoteOwnedContinuationVersion !== 1) {
         return yield* new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "This peer does not support owned remote continuations.",

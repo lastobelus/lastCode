@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import { assert, expect, it } from "@effect/vitest";
-import { projectActionLaunchInstructions } from "@t3tools/provider-core/server/lastcodeProjectActions";
 
 import {
   answerToolCall,
@@ -589,46 +588,32 @@ it("rebuilds the template from this checkout and sends a child T3's task prompt"
   assert.notEqual(prompt?.text, childCase.prompt);
 });
 
-it("uses the shipped Action retirement setting and keeps the off path on both harnesses", () => {
+it("offers the current shell workflow with either background-wait setting", () => {
   const claude = { model: "claude-sonnet-5-5", keepUserInstructions: false } as const;
   const codex = { model: "gpt-6-luna", keepUserInstructions: false } as const;
-  const launchTools = ["list_project_actions", "run_project_action_and_resume"];
-  const recoveryTools = ["inspect_action_run", "resume_interrupted_action"];
-  const promptText = (base: ReturnType<typeof buildCodexBase>) =>
-    (
-      base.codex?.input.flatMap((item) => (Array.isArray(item.content) ? item.content : [])) ??
-      base.system
-    )
-      .map((block) => block.text)
-      .join("\n");
-  for (const base of [buildBase(template, claude), buildCodexBase(codexTemplate, codex)]) {
-    const toolNames = base.t3.map((tool) => normalizeToolName(tool.name));
-    for (const tool of [...launchTools, "discard_interrupted_action"])
-      assert.notInclude(toolNames, tool);
-    assert.includeMembers(toolNames, [...recoveryTools, "t3_background_wait"]);
-    assert.include(promptText(base), projectActionLaunchInstructions(true));
+  for (const enabled of [true, false]) {
+    const claudeBase = buildBase(template, { ...claude, lastcodeBackgroundWaitEnabled: enabled });
+    const codexBase = buildCodexBase(codexTemplate, {
+      ...codex,
+      lastcodeBackgroundWaitEnabled: enabled,
+    });
+    const bases: readonly ReturnType<typeof buildCodexBase>[] = [claudeBase, codexBase];
+    for (const base of bases) {
+      const names = base.t3.map((tool) => normalizeToolName(tool.name));
+      for (const retired of [
+        "list_project_actions",
+        "run_project_action_and_resume",
+        "inspect_action_run",
+        "resume_interrupted_action",
+        "discard_interrupted_action",
+      ])
+        assert.notInclude(names, retired);
+      const prompt = JSON.stringify(base.codex?.input ?? base.system);
+      assert.include(prompt, "Run the Action's shell command in this checkout.");
+      assert.include(names, "watch_pull_request");
+      assert.equal(names.includes("t3_background_wait"), base === claudeBase || enabled);
+    }
   }
-
-  const claudeOff = buildBase(template, { ...claude, lastcodeBackgroundWaitEnabled: false });
-  const codexOff = buildCodexBase(codexTemplate, {
-    ...codex,
-    lastcodeBackgroundWaitEnabled: false,
-  });
-  for (const base of [claudeOff, codexOff]) {
-    assert.includeMembers(
-      base.t3.map((tool) => normalizeToolName(tool.name)),
-      [...launchTools, ...recoveryTools, "discard_interrupted_action"],
-    );
-    assert.include(promptText(base), projectActionLaunchInstructions(false));
-  }
-  assert.include(
-    claudeOff.t3.map((tool) => normalizeToolName(tool.name)),
-    "t3_background_wait",
-  );
-  assert.notInclude(
-    codexOff.t3.map((tool) => normalizeToolName(tool.name)),
-    "t3_background_wait",
-  );
 });
 
 it.effect("simulates watch admission only for a verified owning child fixture", () =>

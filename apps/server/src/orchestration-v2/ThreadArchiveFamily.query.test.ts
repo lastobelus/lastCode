@@ -217,8 +217,6 @@ it.effect.each([
   "stale",
   "recovering",
   "failed",
-  "running-action",
-  "finished-action",
   "unknown-running",
   "queued-work",
   "owner-work",
@@ -242,24 +240,6 @@ it.effect.each([
               status: state as "recovered" | "suspect" | "stale" | "recovering" | "failed",
               detail: "Provider recovery",
               updatedAt: now,
-            },
-          }
-        : {}),
-      ...(state === "running-action" || state === "finished-action"
-        ? {
-            actionResume: {
-              runId: "action-run",
-              threadId: childId,
-              projectId: root.projectId,
-              actionId: "wait-for-pr",
-              actionName: "Wait for PR",
-              terminalId: "action-terminal",
-              outcome: state === "running-action" ? "running" : "succeeded",
-              delivery: "pending",
-              startedAt: DateTime.formatIso(now),
-              finishedAt: state === "running-action" ? null : DateTime.formatIso(now),
-              exitCode: null,
-              exitSignal: null,
             },
           }
         : {}),
@@ -301,12 +281,7 @@ it.effect.each([
       });
     }
     const result = yield* service.getThreadArchiveFamily(rootId);
-    const needsConsent = [
-      "running-action",
-      "unknown-running",
-      "queued-work",
-      "owner-work",
-    ].includes(state);
+    const needsConsent = ["unknown-running", "queued-work", "owner-work"].includes(state);
     assert.equal(result.requiresConfirmation, needsConsent);
     assert.deepEqual(
       result.activeThreadIds,
@@ -746,19 +721,11 @@ const ownedArchiveCases = [
   { includeTypedIn: false, groupIsOwned: false, typedIsArchived: true },
   { includeTypedIn: true, groupIsOwned: false, typedIsArchived: true },
   { includeTypedIn: false, groupIsOwned: false, legacyBelowOwned: true },
-  { includeTypedIn: true, groupIsOwned: true, groupRanAction: true },
 ];
 
 it.effect.each(ownedArchiveCases)(
   "archives the observed cross-project targets (%j)",
-  ({
-    includeTypedIn,
-    groupIsOwned,
-    groupIsUsed,
-    typedIsArchived,
-    legacyBelowOwned,
-    groupRanAction,
-  }) =>
+  ({ includeTypedIn, groupIsOwned, groupIsUsed, typedIsArchived, legacyBelowOwned }) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -792,7 +759,7 @@ it.effect.each(ownedArchiveCases)(
       });
       const crossProjectId = launch(childId, rootId).projectId;
       const legacyProjectId = legacyBelowOwned ? crossProjectId : root.projectId;
-      const groupStaysOpen = groupIsUsed || groupRanAction;
+      const groupStaysOpen = groupIsUsed;
       const historical = launch(ThreadId.make("owned-archive:historical"), rootId);
       const remote = launch(ThreadId.make("owned-archive:wrong-environment"), rootId);
       const released = launch(ThreadId.make("owned-archive:released"), rootId);
@@ -803,24 +770,6 @@ it.effect.each(ownedArchiveCases)(
           projectId: crossProjectId,
           groupThread: true as const,
           ...(groupIsUsed ? { workspaceUserAdopted: true } : {}),
-          ...(groupRanAction
-            ? {
-                actionResume: {
-                  runId: "group-action",
-                  threadId: groupId,
-                  projectId: crossProjectId,
-                  actionId: "group-action",
-                  actionName: "Group action",
-                  terminalId: "group-action-terminal",
-                  outcome: "succeeded" as const,
-                  delivery: "delivered" as const,
-                  startedAt: DateTime.formatIso(now),
-                  finishedAt: DateTime.formatIso(now),
-                  exitCode: 0,
-                  exitSignal: null,
-                },
-              }
-            : {}),
         },
         { ...launch(childId, rootId), workspaceUserAdopted: true, groupedUnderThreadId: groupId },
         {

@@ -2,16 +2,19 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  EnvironmentId,
   GitRefName,
   IsoDateTime,
   MessageId,
+  NodeId,
+  RunId,
   RunAttemptId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ActionResumeOwner } from "./actionResume.ts";
 import {
   PullRequestActor,
   PullRequestChecksState,
@@ -19,6 +22,15 @@ import {
   PullRequestReviewDecision,
   PullRequestState,
 } from "./pullRequest.ts";
+
+export const PullRequestWatchOwner = Schema.Struct({
+  parentEnvironmentId: EnvironmentId,
+  parentThreadId: ThreadId,
+  taskId: NodeId,
+  sourceRunId: RunId,
+  delegationId: Schema.optional(TrimmedNonEmptyString),
+});
+export type PullRequestWatchOwner = typeof PullRequestWatchOwner.Type;
 
 export const ThreadLinkedPullRequest = Schema.Struct({
   projectId: ProjectId,
@@ -98,7 +110,7 @@ export const ThreadPullRequestWatchQuietDeadline = Schema.Struct({
 
 export const PullRequestWatchContinuation = Schema.Struct({
   generation: TrimmedNonEmptyString,
-  owner: ActionResumeOwner,
+  owner: PullRequestWatchOwner,
   messageId: MessageId,
 });
 export type PullRequestWatchContinuation = typeof PullRequestWatchContinuation.Type;
@@ -117,7 +129,7 @@ const PullRequestWatchEvent = Schema.Struct({
 export const PullRequestWatchObligation = Schema.Struct({
   generation: TrimmedNonEmptyString,
   key: ThreadPullRequestKey,
-  owner: ActionResumeOwner,
+  owner: PullRequestWatchOwner,
   sourceAttemptId: RunAttemptId,
   state: Schema.Literals(["active", "terminal-pending", "ended", "disposed"]),
   disposalReason: Schema.optional(

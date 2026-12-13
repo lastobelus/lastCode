@@ -28,7 +28,6 @@ export type ThreadActionMenuId =
   | GroupMenuId
   | "rename"
   | "regenerate-title"
-  | "cancel-action"
   | "stop-thread-processes"
   | "mark-unread"
   | "organize"
@@ -143,7 +142,6 @@ export interface ThreadActionMenuState {
   readonly hasCompletedRun: boolean;
   /** Waiting and queued runtimes without an active run can still have a completed reply. */
   readonly blocksMarkUnread?: boolean;
-  readonly hasRunningAction: boolean;
   readonly hasStoppableProcesses: boolean;
   readonly supports: {
     readonly settlement: boolean;
@@ -609,15 +607,6 @@ export function buildSidebarThreadMenuItems(
         ],
     [
       ...(stopProcesses ? [stopProcesses] : []),
-      ...(state.hasRunningAction
-        ? [
-            {
-              id: "cancel-action" as const,
-              label: resolve(msg("Cancel running Action")),
-              destructive: true,
-            },
-          ]
-        : []),
       {
         id: "archive",
         label: state.isPersistent
@@ -756,15 +745,6 @@ export function buildThreadActionMenuItems(
               : resolve(msg("Regenerate title")),
             icon: "refresh-cw",
             disabled: state.isRegeneratingTitle,
-          },
-        ]
-      : []),
-    ...(state.hasRunningAction
-      ? [
-          {
-            id: "cancel-action" as const,
-            label: resolve(msg("Cancel running Action")),
-            destructive: true,
           },
         ]
       : []),

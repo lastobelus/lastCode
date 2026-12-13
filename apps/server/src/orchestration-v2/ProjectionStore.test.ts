@@ -7867,17 +7867,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         completedAt: null,
         checkpointId: null,
         contextHandoffId: null,
-        actionObligations: [
+        pullRequestWatchObligations: [
           {
-            actionRunId: "action-owned",
-            messageId: MessageId.make("action-resume:action-owned:follow-up"),
+            generation: "projection-owned-watch",
+            key: { host: "github.com", repository: "example/project", number: 1 },
+            sourceAttemptId: RunAttemptId.make("projection-watch-attempt"),
             owner: {
               parentEnvironmentId: EnvironmentId.make("environment:parent"),
               parentThreadId: ThreadId.make("thread:parent"),
               taskId,
               sourceRunId: runId,
             },
-            state: "waiting" as const,
+            state: "active" as const,
           },
         ],
         delegatedCompletion: {
@@ -7957,7 +7958,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       // Lifecycle writers hold the run as it was when the turn started.
       const {
         delegatedCompletion: _delegatedCompletion,
-        actionObligations: _actionObligations,
+        pullRequestWatchObligations: _pullRequestWatchObligations,
         ...staleRun
       } = run;
       const { completionDelivery: _completionDelivery, ...staleTask } = task;
@@ -7997,7 +7998,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
       assert.deepEqual(projection.runs[0]?.output, output);
-      assert.deepEqual(projection.runs[0]?.actionObligations, run.actionObligations);
+      assert.deepEqual(
+        projection.runs[0]?.pullRequestWatchObligations,
+        run.pullRequestWatchObligations,
+      );
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {

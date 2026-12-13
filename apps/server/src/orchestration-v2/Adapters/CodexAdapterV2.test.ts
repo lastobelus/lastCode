@@ -4456,7 +4456,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection,
         hasT3Mcp: true,
-        projectActionLaunchDisabled: false,
         cyberAccess: { defaultProgram: "daybreakBlue" },
       });
       assert.include(
@@ -4599,7 +4598,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         hasT3Mcp: true,
-        projectActionLaunchDisabled: false,
       });
       const entries = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "work" }).map(
         (entry) =>
@@ -7692,270 +7690,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       },
     },
   ];
-
-  const waitEndings = ["dispatch", "4242", BG_COMMAND_ITEM, "clear-running"];
-  it.effect.each(waitEndings)("awaits only marked commands (%s)", (resolution) =>
-    Effect.gen(function* () {
-      const settled = yield* Deferred.make<void>();
-      const completed = yield* Deferred.make<void>();
-      const commandFinished = yield* Deferred.make<void>();
-      const registered = yield* Deferred.make<void>();
-      const nextTurn = codexReplayPreamble({
-        nativeThreadId: BG_NATIVE_THREAD,
-        nativeTurnId: "native-codex-bg-next-turn",
-        prompt: "Continue",
-      })
-        .slice(5)
-        .map((entry) =>
-          entry.type === "runtime_exit"
-            ? entry
-            : {
-                ...(Predicate.isObject(entry.frame) && "id" in entry.frame
-                  ? withReplayRequestId(entry, 5)
-                  : entry),
-                label: `next/${entry.label}`,
-              },
-        );
-      const harness = yield* makeCodexReplayHarness(
-        {
-          ...backgroundExecTranscript,
-          backgroundWait: true,
-          entries: [
-            ...backgroundExecTranscript.entries.slice(0, -1),
-            ...backgroundTerminalLive(4),
-            nextTurn[0]!,
-            {
-              type: "emit_inbound",
-              label: "item/completed/command-late",
-              frame: {
-                method: "item/completed",
-                params: {
-                  item: backgroundCommandItem("completed"),
-                  threadId: BG_NATIVE_THREAD,
-                  turnId: BG_NATIVE_TURN,
-                  completedAtMs: 1782622465500,
-                },
-              },
-            },
-            ...nextTurn.slice(1),
-            {
-              type: "emit_inbound",
-              label: "goal/updated/after-registration",
-              frame: {
-                method: "thread/goal/updated",
-                params: {
-                  threadId: BG_NATIVE_THREAD,
-                  turnId: "native-codex-bg-next-turn",
-                  goal: {
-                    threadId: BG_NATIVE_THREAD,
-                    objective: "Continue",
-                    status: "paused",
-                    tokenBudget: null,
-                    tokensUsed: 0,
-                    timeUsedSeconds: 0,
-                    createdAt: 1782622440,
-                    updatedAt: 1782622465,
-                  },
-                },
-              },
-            },
-          ],
-        },
-        (event) =>
-          event.type === "turn_item.updated" &&
-          event.turnItem.type === "command_execution" &&
-          event.turnItem.status === "completed"
-            ? Deferred.succeed(commandFinished, undefined)
-            : Effect.void,
-        undefined,
-        undefined,
-        (entry) =>
-          entry.label === "turn/completed"
-            ? Deferred.await(settled)
-            : entry.label === "item/completed/command-late"
-              ? Deferred.await(completed)
-              : entry.label === "goal/updated/after-registration"
-                ? Deferred.await(registered)
-                : entry.label === "next/turn/start"
-                  ? Deferred.await(commandFinished)
-                  : Effect.void,
-      );
-      const firstTurn = makeCodexTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId: RunAttemptId.make("attempt-command-completion-wake"),
-        text: BG_PROMPT,
-      });
-      yield* harness.runtime.startTurn(firstTurn);
-      const commands = () =>
-        harness.events.flatMap((event) =>
-          event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
-            ? [[event.turnItem.status, event.turnItem.completionWake]]
-            : [],
-        );
-      yield* harness.until(() => commands().length === 1);
-      const wait = harness.runtime.awaitBackgroundTasks;
-      assert.isDefined(wait);
-      const tasks = harness.pendingBackgroundTasks;
-      assert.deepEqual(tasks(), []);
-      assert.deepEqual(
-        yield* wait!({
-          providerThread: {
-            ...harness.providerThread,
-            id: ProviderThreadId.make("foreign-thread"),
-          },
-          taskIds: ["4242"],
-          awaited: true,
-        }),
-        { matched: [] },
-      );
-      assert.deepEqual(
-        yield* wait!({
-          providerThread: harness.providerThread,
-          taskIds: ["unknown"],
-          awaited: true,
-        }),
-        { matched: [] },
-      );
-      assert.deepEqual(
-        yield* wait!({
-          providerThread: harness.providerThread,
-          taskIds: ["4242", "4242", "unknown"],
-          awaited: true,
-        }),
-        { matched: ["4242"] },
-      );
-      yield* harness.until(() => tasks().length === 1);
-      assert.deepEqual(tasks(), [
-        {
-          taskId: BG_COMMAND_ITEM,
-          kind: "command",
-          description: BG_COMMAND,
-          awaited: true,
-          runId: firstTurn.runId,
-        },
-      ]);
-      yield* Deferred.succeed(settled, undefined);
-      yield* harness.firstTerminal;
-      assert.lengthOf(tasks(), 1);
-      assert.deepEqual(
-        yield* wait!({
-          providerThread: harness.providerThread,
-          taskIds: ["4242"],
-          awaited: false,
-        }),
-        { matched: ["4242"] },
-      );
-      yield* harness.until(() => tasks().length === 0);
-      assert.isTrue(
-        harness.events.findLast((event) => event.type === "provider_thread.updated")
-          ?.backgroundRosterOnly,
-      );
-      assert.isTrue(yield* harness.hasPendingBackgroundWork);
-      if (resolution !== "clear-running") {
-        yield* wait!({ providerThread: harness.providerThread, taskIds: ["4242"], awaited: true });
-        yield* harness.until(() => tasks().length === 1);
-      }
-      const nextStart = yield* harness.runtime
-        .startTurn(
-          makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: { ...harness.providerThread, pendingBackgroundTasks: tasks() },
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("attempt-command-next-turn"),
-            text: "Continue",
-          }),
-        )
-        .pipe(Effect.forkScoped);
-      yield* Deferred.succeed(completed, undefined);
-      yield* harness.until(
-        () =>
-          harness.continuationRequests.length === 1 &&
-          commands().length === 2 &&
-          tasks().length === 0,
-      );
-      // Restart recovery reads this to keep the wake the restart cut.
-      assert.deepEqual(commands(), [
-        ["running", "always"],
-        ["completed", "always"],
-      ]);
-      const [wake] = harness.continuationRequests;
-      assert.include(wake?.detail, "CODEX_BG_WAKE_DONE");
-      // An app-owned child must still owe the result after removing the live
-      // command, and the wake must claim it for the originating delegated run.
-      const latestRoster = () =>
-        harness.events.findLast((event) => event.type === "provider_thread.updated");
-      if (resolution === "clear-running") {
-        assert.isUndefined(wake?.backgroundResultContinuation);
-        assert.deepEqual(latestRoster()?.providerThread.owedBackgroundResults, []);
-        yield* Fiber.join(nextStart);
-        yield* Deferred.succeed(registered, undefined);
-        return;
-      }
-      const owedResult = { taskId: BG_COMMAND_ITEM, originRunId: firstTurn.runId };
-      assert.deepEqual(latestRoster()?.providerThread.owedBackgroundResults, [owedResult]);
-      assert.isTrue(latestRoster()?.sessionScoped);
-      assert.isTrue(latestRoster()?.backgroundRosterOnly);
-      assert.deepEqual(wake?.backgroundResultContinuation, {
-        providerThreadId: harness.providerThread.id,
-        originRunId: firstTurn.runId,
-        taskIds: [BG_COMMAND_ITEM],
-      });
-      assert.isBelow(
-        harness.events.findLastIndex((event) => event.type === "provider_thread.updated"),
-        harness.events.findLastIndex(
-          (event) =>
-            event.type === "turn_item.updated" &&
-            event.turnItem.type === "command_execution" &&
-            event.turnItem.status === "completed",
-        ),
-      );
-      assert.deepEqual(
-        yield* wait!({
-          providerThread: harness.providerThread,
-          taskIds: ["4242"],
-          awaited: true,
-        }),
-        { matched: [] },
-      );
-      yield* Fiber.join(nextStart);
-      yield* Deferred.succeed(registered, undefined);
-      yield* harness.until(() =>
-        harness.events.some(
-          (event) =>
-            event.type === "provider_thread.updated" &&
-            event.providerThread.goal?.objective === "Continue",
-        ),
-      );
-      assert.deepEqual(tasks(), []);
-      assert.deepEqual(latestRoster()?.providerThread.owedBackgroundResults, [owedResult]);
-
-      if (resolution !== "dispatch") {
-        assert.deepEqual(
-          yield* wait!({
-            providerThread: harness.providerThread,
-            taskIds: [resolution],
-            awaited: false,
-          }),
-          { matched: [resolution] },
-        );
-        const skipped = yield* wake!.dispatchIfCurrent!(
-          Effect.die("cleared result woke the thread"),
-        );
-        assert.isTrue(Option.isNone(skipped));
-      } else {
-        yield* wake!.dispatchIfCurrent!(
-          Effect.sync(() => {
-            assert.deepEqual(latestRoster()?.providerThread.owedBackgroundResults, [owedResult]);
-          }),
-        );
-      }
-      yield* harness.until(
-        () => latestRoster()?.providerThread.owedBackgroundResults?.length === 0,
-      );
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
 
   it.effect("keeps a completed background wait cleared when a native resume returns", () =>
     Effect.gen(function* () {
@@ -11689,7 +11423,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
         modelSelection: CODEX_TEST_MODEL_SELECTION,
         hasT3Mcp: true,
-        projectActionLaunchDisabled: false,
       });
       const harness = yield* makeCodexReplayHarness(
         makeCodexReplayTranscript({
@@ -11794,7 +11527,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             hasT3Mcp: true,
-            projectActionLaunchDisabled: false,
           });
         const firstStartParams = yield* nativeMcpStart(RESUME_PROMPT);
         const secondStartParams = yield* nativeMcpStart(secondPrompt);
@@ -13894,7 +13626,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
               modelSelection: CODEX_TEST_MODEL_SELECTION,
               hasT3Mcp: true,
-              projectActionLaunchDisabled: false,
             }),
             (params): CodexReplay.CodexAppServerReplayEntry => ({
               type: "expect_outbound",

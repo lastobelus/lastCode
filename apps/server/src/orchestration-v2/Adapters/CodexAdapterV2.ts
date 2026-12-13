@@ -133,7 +133,6 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { buildCodexAdditionalContext } from "../../provider/CodexDeveloperInstructions.ts";
 import { codexDelegatedTaskContext } from "../../provider/LastCodeCodexDelegation.ts";
-import { projectActionLaunchDisabled } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import {
   codexBackgroundCommandNeedsWake,
   codexBackgroundResultRequest,
@@ -1067,7 +1066,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly backgroundWaitAvailable?: boolean;
-    readonly projectActionLaunchDisabled?: boolean | undefined;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
     readonly appOwnedTaskPrompt?: ProviderAdapter.ProviderAdapterV2TurnInput["appOwnedTaskPrompt"];
     /** Set only for a model that offers Cyber Access; custom models never do. */
@@ -1114,7 +1112,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
               device: input.deviceToolsAvailable ?? false,
               nativeSubagents: input.subscriptionSharing !== true,
               backgroundWait: input.backgroundWaitAvailable === true,
-              projectActionLaunchDisabled: input.projectActionLaunchDisabled,
             },
           )
         : undefined;
@@ -9232,7 +9229,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               browserToolsAvailable: mcpSession?.browserToolsAvailable ?? true,
               deviceToolsAvailable: mcpSession?.capabilities?.has("device") ?? false,
               subscriptionSharing: adapterOptions.resolveRuntime !== undefined,
-              projectActionLaunchDisabled: projectActionLaunchDisabled(mcpSession?.capabilities),
               backgroundWaitAvailable: backgroundWaitEnabled,
               appOwnedTaskPrompt: turnInput.appOwnedTaskPrompt,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),

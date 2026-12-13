@@ -23,7 +23,6 @@ export const TRACKPAD_SCROLL_BEGIN_CHANNEL = "desktop:trackpad-scroll-begin";
 export const TRACKPAD_SCROLL_END_CHANNEL = "desktop:trackpad-scroll-end";
 export const GET_OWNER_ACTIVITY_STATE_CHANNEL = "desktop:get-owner-activity-state";
 export const OWNER_ACTIVITY_CHANGED_CHANNEL = "desktop:owner-activity-changed";
-export const REPORT_RUNNING_ACTION_COUNT_CHANNEL = "desktop:report-running-action-count";
 export const GET_WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:get-window-fullscreen-state";
 export const WINDOW_FULLSCREEN_STATE_CHANNEL = "desktop:window-fullscreen-state";
 export const SYNC_HTML_FULLSCREEN_CHANNEL = "desktop:sync-html-fullscreen";

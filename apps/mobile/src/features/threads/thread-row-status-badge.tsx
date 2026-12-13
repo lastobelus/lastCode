@@ -259,33 +259,24 @@ function WokeStatusBadge({
 export function resolveThreadRowStatusEntry({
   status,
   cleanupStatus,
-  actionWaiting,
   isRevealUnread,
   goalActive,
   isUnread,
 }: {
   status: ThreadListV2Status;
   cleanupStatus: ReturnType<typeof resolveWorktreeCleanupStatus>;
-  actionWaiting: boolean;
   isRevealUnread: boolean;
   goalActive: boolean;
   isUnread: boolean;
 }) {
   return cleanupStatus
     ? { label: cleanupStatus.label, className: cleanupStatus.textClassName }
-    : status === "waiting" && actionWaiting
-      ? {
-          ...STATUS_LABEL_BY_STATUS.waiting,
-          label: msg({ context: "thread status, waiting for a project action" })`Action`,
-          className: "text-warning-foreground",
-          iconTintClassName: "accent-warning-foreground",
-        }
-      : isRevealUnread
-        ? UNREAD_STATUS_LABEL
-        : threadRowStatusLabel(status, {
-            goalActive,
-            unread: isUnread,
-          });
+    : isRevealUnread
+      ? UNREAD_STATUS_LABEL
+      : threadRowStatusLabel(status, {
+          goalActive,
+          unread: isUnread,
+        });
 }
 
 export function renderThreadRowStatus(

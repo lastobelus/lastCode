@@ -260,8 +260,6 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.terminalResize]: AuthTerminalOperateScope,
   [WS_METHODS.terminalClear]: AuthTerminalOperateScope,
   [WS_METHODS.terminalClose]: AuthTerminalOperateScope,
-  [WS_METHODS.actionResumeResume]: AuthOrchestrationOperateScope,
-  [WS_METHODS.actionResumeDiscard]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverStartUpdateDrain]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverCancelUpdateDrain]: AuthOrchestrationOperateScope,
   [WS_METHODS.serverClaimUpdateActivation]: AuthOrchestrationOperateScope,

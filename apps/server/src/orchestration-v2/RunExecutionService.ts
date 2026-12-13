@@ -891,7 +891,6 @@ export const layer: Layer.Layer<
         // Use the committed ownership when Actions, watches, or delegated deliveries change during the turn.
         const {
           delegatedCompletion: _delegatedCompletion,
-          actionObligations: _actionObligations,
           pullRequestWatchObligations: _watchObligations,
           pullRequestWatchContinuation: _watchContinuation,
           ...runWithoutConcurrentObligations

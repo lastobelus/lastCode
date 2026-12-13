@@ -65,7 +65,6 @@ import {
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 import { t3OrchestrationPrompt } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
-import { projectActionLaunchDisabled } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
@@ -1143,7 +1142,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
         const told = yield* Ref.make<{
           readonly agent: string;
           readonly orchestration: boolean;
-          readonly projectActionLaunchDisabled?: boolean | undefined;
           readonly device: boolean;
           readonly browser: boolean;
           readonly backgroundWait: boolean;
@@ -2980,10 +2978,8 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           hasT3Mcp: boolean,
           hasDeviceTools: boolean,
           hasBrowserTools: boolean,
-          actionLaunchDisabled: boolean,
           delivered: {
             readonly orchestration: boolean;
-            readonly projectActionLaunchDisabled?: boolean | undefined;
             readonly device: boolean;
             readonly browser: boolean;
             readonly backgroundWait: boolean;
@@ -3009,9 +3005,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             hasDeviceTools,
             hasBrowserTools,
             orchestrationDelivered: delivered.orchestration,
-            projectActionLaunchDisabled: actionLaunchDisabled,
-            projectActionLaunchInstructionsDelivered:
-              delivered.projectActionLaunchDisabled === actionLaunchDisabled,
             deviceInstructionsDelivered: delivered.device,
             browserInstructionsDelivered: delivered.browser,
             providerInstructions: CURSOR_BACKGROUND_WAIT_INSTRUCTIONS,
@@ -3097,15 +3090,13 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               reportLaunch: true,
             });
             const mcpSession = yield* mcpSessions.read(turnInput.threadId);
-            const actionLaunchDisabled = projectActionLaunchDisabled(mcpSession?.capabilities);
             const known = yield* Ref.get(told);
-            // A resumed conversation already has general guidance, but its Action setting may differ.
+            // A resumed conversation already has general guidance.
             const delivered =
               known?.agent === agent.nativeThreadId
                 ? known
                 : {
                     orchestration: turnInput.nativeThreadHasTurns ?? turnInput.runOrdinal > 1,
-                    projectActionLaunchDisabled: undefined,
                     device: false,
                     browser: false,
                     backgroundWait: false,
@@ -3168,7 +3159,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                         hasT3Mcp,
                         hasDeviceTools,
                         hasBrowserTools,
-                        actionLaunchDisabled,
                         delivered,
                         dropped?.text,
                       );
@@ -3265,11 +3255,6 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               yield* Ref.set(told, {
                 agent: agent.nativeThreadId,
                 orchestration: !compacted && (delivered.orchestration || hasT3Mcp),
-                projectActionLaunchDisabled: compacted
-                  ? undefined
-                  : hasT3Mcp
-                    ? actionLaunchDisabled
-                    : delivered.projectActionLaunchDisabled,
                 device: !compacted && hasDeviceTools,
                 browser: !compacted && hasBrowserTools,
                 backgroundWait: !compacted && (delivered.backgroundWait || hasT3Mcp),

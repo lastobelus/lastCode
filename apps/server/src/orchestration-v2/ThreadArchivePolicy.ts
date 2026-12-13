@@ -8,7 +8,7 @@ import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2Pendi
 import * as DateTime from "effect/DateTime";
 
 export interface ArchiveControls {
-  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "actionResume">;
+  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id">;
   readonly runs: ReadonlyArray<
     Pick<OrchestrationV2ThreadProjection["runs"][number], "id" | "ordinal" | "status">
   >;
@@ -69,8 +69,7 @@ export function hasUnfinishedArchiveWork(projection: ArchiveControls): boolean {
         task.ownershipReleased !== true &&
         isOrchestrationV2WorkActive(task.status),
     ) ??
-      false) ||
-    projection.thread.actionResume?.outcome === "running"
+      false)
   );
 }
 

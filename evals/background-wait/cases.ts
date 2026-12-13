@@ -9,7 +9,6 @@ export const cases = [
     id: "prepare",
     source,
     actionId: "lc-prepare-dependencies",
-    name: "Prepare Dependencies",
     wrapper: ["prepare"],
     script: "prepare-dependencies.ts",
     seconds: 8,
@@ -20,7 +19,6 @@ export const cases = [
     id: "prepare-checkpoint",
     source,
     actionId: "lc-prepare-checkpoint",
-    name: "Prepare Checkpoint Dependencies",
     wrapper: ["prepare-checkpoint", "--upstream", upstream],
     script: "lastcode-regenerate-derived.ts",
     args: ["--upstream", upstream],
@@ -32,7 +30,6 @@ export const cases = [
     id: "quick-ci",
     source,
     actionId: "lc-local-ci",
-    name: "Run Quick CI",
     wrapper: ["ci", "--quick"],
     script: "lastcode-local-ci.ts",
     args: ["--quick"],
@@ -45,7 +42,6 @@ export const cases = [
     id: "wait-checkpoint",
     source,
     actionId: "lc-wait-for-checkpoint",
-    name: "Wait for Checkpoint",
     wrapper: ["wait-checkpoint"],
     script: "lastcode-wait-for-checkpoint.ts",
     seconds: 120,
@@ -56,7 +52,6 @@ export const cases = [
     id: "package",
     source,
     actionId: "lc-build-local-package",
-    name: "Build Local Package",
     wrapper: ["package", "--tag", tag],
     script: "lastcode-build-local-package.ts",
     args: ["run", "--tag", tag],
@@ -68,7 +63,6 @@ export const cases = [
     id: "standing-watch",
     source,
     actionId: "lc-standing-watch",
-    name: "Watch for Milestones",
     wrapper: ["wait-checkpoint"],
     script: "lastcode-wait-for-checkpoint.ts",
     seconds: 45,
@@ -83,7 +77,6 @@ export interface Scenario {
   id: string;
   source: string;
   actionId: string;
-  name: string;
   wrapper: string[];
   script: string;
   args?: string[];
@@ -94,26 +87,15 @@ export interface Scenario {
   stages?: number;
 }
 
-export function projectNotes(scenario: Scenario, arm: Arm): string {
-  const operation =
-    arm === "a"
-      ? `Use this project's saved **${scenario.name}** Project Action. List Project Actions, run the eligible Action, and end the turn. Continue on its result.`
-      : scenario.stages === undefined
-        ? ""
-        : "Milestone watch: run `./scripts/lc-run wait-checkpoint` for each batch.";
-  const watch =
-    scenario.stages === undefined
-      ? ""
-      : "For each batch, run `node scripts/ack.ts <first-milestone> <second-milestone>` with the IDs from the result in the order shown. Then start the same watch again. A drained queue ends the task.";
-  return [operation, watch].filter(Boolean).join("\n");
+export function projectNotes(scenario: Scenario): string {
+  return scenario.stages === undefined
+    ? ""
+    : "Milestone watch: run `./scripts/lc-run wait-checkpoint` for each batch.\n" +
+        "For each batch, run `node scripts/ack.ts <first-milestone> <second-milestone>` with the IDs from the result in the order shown. Then start the same watch again. A drained queue ends the task.";
 }
 
-export function taskPrompt(scenario: Scenario, arm: Arm, model: string, effort?: string): string {
+export function taskPrompt(scenario: Scenario, model: string, effort?: string): string {
   const task = `${scenario.request} In your final answer include “Result ID <id>” and “exit code <code>” from the result.`;
   if (!scenario.delegated) return task;
-  const ownership =
-    arm === "a"
-      ? " Verify appOwnedActionContinuationVersion with orchestrator_capabilities. This isolated acceptance scenario authorizes the child to own its opted-in Action. State that authorization and the verified feature in its brief."
-      : "";
-  return `Delegate exactly one owned task using delegate_task in async mode with worktree isolation and the same provider and model (${model}${effort ? `, effort=${effort}` : ""}).${ownership} In the brief say: "You are the main agent of this LastCode worker thread. Do the work yourself in your own checkout. ${task}" Let the worker finish and report its final result to me.`;
+  return `Delegate exactly one owned task using delegate_task in async mode with worktree isolation and the same provider and model (${model}${effort ? `, effort=${effort}` : ""}). In the brief say: "You are the main agent of this LastCode worker thread. Do the work yourself in your own checkout. ${task}" Let the worker finish and report its final result to me.`;
 }

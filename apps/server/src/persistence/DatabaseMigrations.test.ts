@@ -375,8 +375,13 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("LastCode before V2",
       yield* runMigrations({ toMigrationInclusive: 52 });
       yield* runLastCodeMigrations({ toMigrationInclusive: 11 });
       const lastcode = yield* sql`SELECT * FROM lastcode_sql_migrations ORDER BY migration_id`;
+      yield* sql`INSERT INTO action_resume_runs
+        (run_id, thread_id, started_at, revision, state_json, output_tail)
+        VALUES ('action-run', 'thread', '2026-01-01T00:00:00.000Z', 1, '{"delivery":"delivered"}', 'Finished')`;
+      const retainedActions = yield* sql`SELECT * FROM action_resume_runs`;
       yield* runDatabaseMigrations();
       yield* assertCurrent();
+      assert.deepStrictEqual(yield* sql`SELECT * FROM action_resume_runs`, retainedActions);
       assert.deepStrictEqual(
         yield* sql`SELECT * FROM lastcode_sql_migrations WHERE migration_id <= 11 ORDER BY migration_id`,
         lastcode,

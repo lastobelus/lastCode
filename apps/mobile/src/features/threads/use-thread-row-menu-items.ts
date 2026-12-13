@@ -24,7 +24,7 @@ export function useThreadRowMenuItems(
   controls: ReturnType<typeof useThreadRowProcessControls>,
 ) {
   const { thread, variant, onStartMultiSelect } = props;
-  const { runningAction, isRegeneratingTitle, cleanupFailed, cleanupPending, snoozedRow } = state;
+  const { isRegeneratingTitle, cleanupFailed, cleanupPending, snoozedRow } = state;
   const { swipeActions, snoozePresetActions } = snooze;
   const { archiveFamiliesSupported, hasManagedProcesses } = controls;
   const gt = useGT();
@@ -122,21 +122,6 @@ export function useThreadRowMenuItems(
       isRegeneratingTitle,
     ],
   );
-  const actionMenuItems = useMemo<MenuAction[]>(
-    () =>
-      runningAction === null
-        ? []
-        : [
-            {
-              id: "cancel-action",
-              title: gt`Cancel ${{ actionName: runningAction.actionName }}`,
-              image: "stop.fill",
-              attributes: { destructive: true },
-            },
-          ],
-    [gt, runningAction],
-  );
-
   const lane = resolveThreadRowMenuLane(snoozedRow, props.settlementSupported, variant);
   const menuActions = useMemo<MenuAction[]>(() => {
     if (cleanupFailed) return failedCleanupMenuItems(m);
@@ -169,7 +154,7 @@ export function useThreadRowMenuItems(
     const sections = threadRowMenuSections(lane, {
       ...groups,
       quickTail,
-      secondary: [...secondaryMetaItems, ...actionMenuItems],
+      secondary: secondaryMetaItems,
       autoSettleMenuItems,
       reorderMenuItems,
       pinMenuItems,
@@ -189,7 +174,6 @@ export function useThreadRowMenuItems(
       m,
     });
   }, [
-    actionMenuItems,
     archiveFamiliesSupported,
     canOperateThread,
     cleanupFailed,

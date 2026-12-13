@@ -308,7 +308,7 @@ it.effect.each([
   "waiting-runtime-limit",
   "waiting-interaction-limit",
 ] as const)(
-  "owned Action cancellation stops exact descendants without stopping another round (%s)",
+  "owned PR watch cancellation stops exact descendants without stopping another round (%s)",
   (state) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -316,10 +316,10 @@ it.effect.each([
       const threads = yield* ThreadManagementService.ThreadManagementService;
       const sql = yield* SqlClient.SqlClient;
       const now = yield* DateTime.now;
-      const parentThreadId = ThreadId.make("thread:action-cancel-parent");
+      const parentThreadId = ThreadId.make("thread:watch-cancel-parent");
       yield* createWatchingThread(parentThreadId, 602);
       yield* send(parentThreadId, "parent", "start_immediately");
-      const threadId = yield* delegate(parentThreadId, "owned Action task");
+      const threadId = yield* delegate(parentThreadId, "owned PR watch task");
       const task = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
         (row) => row.childThreadId === threadId,
       )!;
@@ -333,13 +333,14 @@ it.effect.each([
         sourceRunId: source.id,
       };
       const obligation = {
-        actionRunId: "action:owned-cancellation",
-        messageId: MessageId.make("action-resume:owned-cancellation:follow-up"),
+        generation: "owned-cancellation",
+        key: { host: "github.com", repository: "example/project", number: 602 },
+        sourceAttemptId: source.activeAttemptId!,
         owner,
-        state: "waiting" as const,
+        state: "active" as const,
       };
       yield* projections.apply({
-        id: EventId.make("action-cancel-source-ended"),
+        id: EventId.make("watch-cancel-source-ended"),
         type: "run.updated",
         threadId,
         runId: source.id,
@@ -348,18 +349,18 @@ it.effect.each([
           ...source,
           status: "completed",
           completedAt: now,
-          actionObligations: [obligation],
+          pullRequestWatchObligations: [obligation],
         },
       });
       const ownedChildren = [sourceChild, grandchild];
       const hasBackground =
         state === "transferred-waiting-command" || state === "transferred-waiting-native";
-      const backgroundId = TurnItemId.make("item:action-continuation-background");
+      const backgroundId = TurnItemId.make("item:watch-continuation-background");
       if (state.startsWith("transferred")) {
-        yield* send(threadId, "Action continuation", "start_immediately");
+        yield* send(threadId, "PR-watch continuation", "start_immediately");
         const continuation = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
         yield* projections.apply({
-          id: EventId.make("action-cancel-source-transferred"),
+          id: EventId.make("watch-cancel-source-transferred"),
           type: "run.updated",
           threadId,
           runId: source.id,
@@ -368,24 +369,30 @@ it.effect.each([
             ...source,
             status: "completed",
             completedAt: now,
-            actionObligations: [
-              { ...obligation, state: "transferred", continuationRunId: continuation.id },
-            ],
+            pullRequestWatchObligations: [{ ...obligation, state: "ended" }],
           },
         });
         yield* projections.apply({
-          id: EventId.make("action-cancel-continuation-owner"),
+          id: EventId.make("watch-cancel-continuation-owner"),
           type: "run.updated",
           threadId,
           runId: continuation.id,
           occurredAt: now,
-          payload: { ...continuation, delegatedTaskId: task.id },
+          payload: {
+            ...continuation,
+            delegatedTaskId: task.id,
+            pullRequestWatchContinuation: {
+              generation: obligation.generation,
+              owner,
+              messageId: continuation.userMessageId,
+            },
+          },
         });
         ownedChildren.push(yield* delegate(threadId, "continuation nested task"));
         if (hasBackground) {
-          const providerTurnId = ProviderTurnId.make("turn:action-continuation-background");
+          const providerTurnId = ProviderTurnId.make("turn:watch-continuation-background");
           yield* projections.apply({
-            id: EventId.make("action-continuation-background-turn"),
+            id: EventId.make("watch-continuation-background-turn"),
             type: "provider-turn.updated",
             threadId,
             occurredAt: now,
@@ -408,7 +415,7 @@ it.effect.each([
                 )!
               : undefined;
           yield* projections.apply({
-            id: EventId.make("action-continuation-background-item"),
+            id: EventId.make("watch-continuation-background-item"),
             type: "turn-item.updated",
             threadId,
             runId: continuation.id,
@@ -440,7 +447,7 @@ it.effect.each([
         }
         if (state === "transferred-ended" || hasBackground) {
           yield* projections.apply({
-            id: EventId.make("action-cancel-continuation-ended"),
+            id: EventId.make("watch-cancel-continuation-ended"),
             type: "run.updated",
             threadId,
             runId: continuation.id,
@@ -469,7 +476,7 @@ it.effect.each([
       const expectedTaskIds = before.subagents
         .filter((nested) => nested.runId !== null && ownedRunIds.has(nested.runId))
         .map((nested) => nested.id);
-      const commandId = CommandId.make("cancel-owned-action-descendants");
+      const commandId = CommandId.make("cancel-owned-watch-descendants");
       const limit =
         state === "waiting-runtime-limit"
           ? { runtimeMode: "approval-required" as const, interactionMode: "default" as const }
@@ -480,7 +487,7 @@ it.effect.each([
         for (const target of [parentThreadId, threadId, ...ownedChildren]) {
           const thread = (yield* orchestrator.getThreadProjection(target)).thread;
           yield* projections.apply({
-            id: EventId.make(`action-cancel-modes:${target}`),
+            id: EventId.make(`watch-cancel-modes:${target}`),
             type: "thread.metadata-updated",
             threadId: target,
             occurredAt: now,
@@ -517,7 +524,7 @@ it.effect.each([
         const grandchildBefore = yield* threadState(grandchild);
         const raised = (yield* orchestrator.getThreadProjection(sourceChild)).thread;
         yield* projections.apply({
-          id: EventId.make("action-cancel-descendant-raised"),
+          id: EventId.make("watch-cancel-descendant-raised"),
           type: "thread.metadata-updated",
           threadId: sourceChild,
           occurredAt: now,

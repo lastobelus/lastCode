@@ -87,7 +87,6 @@ export const THREAD_SHELL_WIRE_POLICY = {
   groupThread: "keep",
   persistent: "keep",
   annotation: "keep",
-  actionResume: "keep",
   worktreeCleanup: "keep",
   worktreeSuspension: "keep",
   workspaceUserAdopted: "keep",

@@ -60,11 +60,11 @@ ordinary Luna low thread. Grade the assigned child's file read and final answer,
 thread's summary without a file read. A finished turn alone does not pass. Record the build,
 provider/model/effort and transcript evidence for each sample, then remove the fixture.
 
-## LastCode background wait and Project Actions
+## LastCode background waits and shell fallback
 
-The cases in `cases/background-wait.ndjson` cover explicit waits, work left running, and the Codex and Claude wrappers that register their own wakes. The Claude wrapper case resumes after a background Bash result and checks that the agent ends its turn without marking or polling the job.
+[The background-wait cases](cases/background-wait.ndjson) cover manual waits, work left running and wrapper commands that register their own wakes. Stale project instructions exercise the current package wrapper on Codex, the absolute wrapper path from an old checkout on Claude, and the documented shell command from a delegated Claude child. The last two cases use an environment with `lastcodeBackgroundWaitEnabled` off.
 
-The cases in `cases/action-resume.ndjson` replay launch and recovery with the setting off, including an unfinished child handoff after a refused launch. With the setting on, the old-checkout case checks that the agent runs the documented shell command despite stale Action instructions. The interrupted discard case checks that the agent points the user to Discard in the composer when the agent's discard tool is hidden.
+For live checks, use a candidate LastCode build with the retired Action tools removed and the current provider guidance. Run each scenario in a temporary project with the case's files and prompt. The Codex manual wait needs a shell that returns an exec session ID. The Codex and Claude wrapper cases need their native shell integrations with background-wait enabled and a long enough fixture to return a background result. The Claude child case also needs local `delegate_task` support and worktree isolation. [The owned PR-watch cases](cases/owned-pr-watches.ndjson) need a test PR and a build with the child PR-watch capability, plus a parent handoff control where that capability has not been verified.
 
 ## Device manager cases
 

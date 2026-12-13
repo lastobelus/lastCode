@@ -59,8 +59,6 @@ import { codexDelegatedTaskContext } from "../../apps/server/src/provider/LastCo
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
-import { ActionResumeToolkit } from "../../apps/server/src/mcp/toolkits/actionResume/tools.ts";
-import { visibleWithProjectActionLaunch } from "../../apps/server/src/mcp/toolkits/actionResume/LastCodeActionToolAccess.ts";
 import { AttachmentToolkit } from "../../apps/server/src/mcp/toolkits/attachment/tools.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import { FeedbackToolkit } from "../../apps/server/src/mcp/toolkits/feedback/tools.ts";
@@ -558,7 +556,6 @@ export const normalizeToolInput = (name: string, input: unknown) => {
 // description, and schema through unchanged.
 const t3SourceTools: ReadonlyArray<Tool.Any> = [
   OrchestratorToolkit,
-  ActionResumeToolkit,
   ThreadToolkit,
   AttachmentToolkit,
   ProjectToolkit,
@@ -630,7 +627,6 @@ const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents
 const hiddenWhileFeedbackOff = enabledWhen(McpInvocationContext.hiddenWhileFeedbackOff);
 // T3 lists PR and CI tools only to a thread whose project is on a forge it reads.
 const hiddenWithoutForge = enabledWhen(McpInvocationContext.hiddenWithoutForge);
-const hiddenWithProjectActionLaunchDisabled = enabledWhen(visibleWithProjectActionLaunch);
 const hiddenWithoutBackgroundWait = enabledWhen(McpInvocationContext.hiddenWithoutBackgroundWait);
 const defaultBackgroundWait = Contracts.DEFAULT_SERVER_SETTINGS.lastcodeBackgroundWaitEnabled;
 /**
@@ -653,15 +649,11 @@ const visibleT3Tools = (options: {
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
   readonly arm?: Arm;
   readonly ownedPullRequestWatch?: boolean;
-  readonly projectActionLaunchDisabled: boolean;
   readonly backgroundWaitAvailable: boolean;
 }) =>
   t3Tools.filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
-      !(
-        options.projectActionLaunchDisabled && hiddenWithProjectActionLaunchDisabled.has(tool.name)
-      ) &&
       (options.backgroundWaitAvailable || !hiddenWithoutBackgroundWait.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
       (options.forge !== false || !hiddenWithoutForge.has(tool.name)) &&
@@ -683,7 +675,7 @@ const claudeQueryOptions = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
-  projectActionLaunchDisabled = defaultBackgroundWait,
+  backgroundWaitEnabled = defaultBackgroundWait,
 ) => {
   // Refs whose text follows a capability read its flag; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
@@ -696,7 +688,7 @@ const claudeQueryOptions = (
     cwd: null,
     mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     agentFeedback,
-    projectActionLaunchDisabled,
+    backgroundWaitEnabled,
     deviceToolsAvailable: device,
     browserToolsAvailable: browser,
   };
@@ -709,14 +701,14 @@ export const t3SystemAppend = (
   device = true,
   browser = true,
   agentFeedback: Contracts.AgentFeedbackMode = "off",
-  projectActionLaunchDisabled = defaultBackgroundWait,
+  backgroundWaitEnabled = defaultBackgroundWait,
 ) => {
   const { systemPrompt } = claudeQueryOptions(
     model,
     device,
     browser,
     agentFeedback,
-    projectActionLaunchDisabled,
+    backgroundWaitEnabled,
   );
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
@@ -732,9 +724,9 @@ export const t3SubagentContext = async (
   model: Model,
   device = true,
   browser = true,
-  projectActionLaunchDisabled = defaultBackgroundWait,
+  backgroundWaitEnabled = defaultBackgroundWait,
 ) => {
-  const options = claudeQueryOptions(model, device, browser, "off", projectActionLaunchDisabled);
+  const options = claudeQueryOptions(model, device, browser, "off", backgroundWaitEnabled);
   const hooks = (options.hooks?.SubagentStart ?? []).flatMap((m) => m.hooks);
   const input = {
     hook_event_name: "SubagentStart" as const,
@@ -766,9 +758,7 @@ const t3ContextReport = (model: Model, backgroundWait: boolean) => {
   const size = (chars: number) => `${chars} chars (~${Math.round(chars / 4)} tokens)`;
   const codex = isCodex(model);
   const tools = t3Tools.filter(
-    (tool) =>
-      !(backgroundWait && hiddenWithProjectActionLaunchDisabled.has(tool.name)) &&
-      (!codex || backgroundWait || !hiddenWithoutBackgroundWait.has(tool.name)),
+    (tool) => !codex || backgroundWait || !hiddenWithoutBackgroundWait.has(tool.name),
   );
   const descriptions = tools.reduce((sum, tool) => sum + valueText(tool.description).length, 0);
   const schemas = JSON.stringify(tools).length;
@@ -780,7 +770,6 @@ const t3ContextReport = (model: Model, backgroundWait: boolean) => {
             browser: true,
             device: true,
             backgroundWait,
-            projectActionLaunchDisabled: backgroundWait,
           },
         ),
       )
@@ -836,11 +825,9 @@ export const buildBase = (
     readonly arm?: Arm;
   },
 ) => {
-  const projectActionLaunchDisabled =
-    options.lastcodeBackgroundWaitEnabled ?? defaultBackgroundWait;
+  const backgroundWaitEnabled = options.lastcodeBackgroundWaitEnabled ?? defaultBackgroundWait;
   const t3 = visibleT3Tools({
     ...options,
-    projectActionLaunchDisabled,
     backgroundWaitAvailable: true,
   });
   const firstAssistant = template.messages.findIndex((message) => message.role === "assistant");
@@ -871,7 +858,7 @@ export const buildBase = (
           options.deviceAccess,
           options.browserAccess,
           options.agentFeedback,
-          projectActionLaunchDisabled,
+          backgroundWaitEnabled,
         ),
         options.arm,
       );
@@ -953,7 +940,6 @@ export const buildCodexBase = (
   const backgroundWait = options.lastcodeBackgroundWaitEnabled ?? defaultBackgroundWait;
   const t3 = visibleT3Tools({
     ...options,
-    projectActionLaunchDisabled: backgroundWait,
     backgroundWaitAvailable: backgroundWait,
   });
   const contentText = (item: Block) =>
@@ -996,7 +982,6 @@ export const buildCodexBase = (
       browser: options.browserAccess ?? true,
       device: options.deviceAccess ?? true,
       backgroundWait,
-      projectActionLaunchDisabled: backgroundWait,
     },
   );
   input.push(

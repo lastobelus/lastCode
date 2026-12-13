@@ -3,25 +3,23 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import { projectActionLaunchInstructions } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import { describe, expect, it } from "vite-plus/test";
 
 import { parseLastCodeWrappedAction } from "../../packages/shared/src/lastcodeWrappedCommands.ts";
-import { catalogMarker, checkActionCatalog, standingActionPolicy } from "./actionPolicy.ts";
 import { cases, taskPrompt } from "./cases.ts";
 import { compare } from "./compare.ts";
-import { gradeSample, requireCompleteSamples, type Results } from "./metrics.ts";
+import { checkActionCatalog } from "./historicalActionCatalog.ts";
+import { gradeSample, type Results } from "./metrics.ts";
 import {
   awaitedWrapperIds,
   gradeTrace,
   ownedWorkerLookup,
   readBackgroundWakes,
-  readCodexActionCatalog,
   readCodexRollout,
   readNative,
 } from "./observe.ts";
 import { fixtureGuidance, wrapperWaitInstruction } from "./project.ts";
-import { openSampleDatabase } from "./read-sample.ts";
+import { openSampleDatabase, readOnlySnapshots, retainedActionHoldIds } from "./read-sample.ts";
 
 const native = (...rows: object[]) =>
   rows
@@ -61,62 +59,59 @@ describe("real-session evidence", () => {
     }
   });
 
-  it("measures the flag-selected Action guidance and advertised tool schemas", () => {
-    const enabled = standingActionPolicy(false, "codex");
-    const disabled = standingActionPolicy(true, "codex");
-    expect(enabled.instructions).toBe(projectActionLaunchInstructions(false));
-    expect(disabled.instructions).toBe(projectActionLaunchInstructions(true));
-    expect(JSON.parse(enabled.toolDefinitions).map((tool: { name: string }) => tool.name)).toEqual([
-      "list_project_actions",
-      "run_project_action_and_resume",
-      "inspect_action_run",
-      "resume_interrupted_action",
-      "discard_interrupted_action",
-    ]);
-    expect(JSON.parse(disabled.toolDefinitions).map((tool: { name: string }) => tool.name)).toEqual(
-      ["inspect_action_run", "resume_interrupted_action", "t3_background_wait"],
-    );
-  });
-
-  it("uses the executed Codex catalog probe, with recovery tools as a positive control", () => {
+  it("grades the catalog names recorded before retirement", () => {
     const recovery = [
       "mcp__t3_code__inspect_action_run",
       "mcp__t3_code__resume_interrupted_action",
     ];
-    const output = {
-      kind: "output",
-      id: "probe",
-      body: "Output:\n" + catalogMarker + JSON.stringify(recovery),
-    } as const;
-    expect(readCodexActionCatalog([output])).toBeUndefined();
-    const catalog = readCodexActionCatalog([
-      { kind: "call", id: "probe", name: "exec", args: "ALL_TOOLS " + catalogMarker },
-      output,
-    ]);
-    expect(checkActionCatalog(catalog, true)).toBe("verified");
-    expect(checkActionCatalog(catalog, false)).toBe("mismatch");
+    const launch = [
+      "mcp__t3_code__list_project_actions",
+      "mcp__t3_code__run_project_action_and_resume",
+      "mcp__t3_code__discard_interrupted_action",
+    ];
+    expect(checkActionCatalog(recovery, true)).toBe("verified");
+    expect(checkActionCatalog([...recovery, ...launch], false)).toBe("verified");
+    expect(checkActionCatalog(recovery, false)).toBe("mismatch");
     expect(checkActionCatalog([], true)).toBe("mismatch");
-    expect(
-      checkActionCatalog([...recovery, "mcp__t3_code__discard_interrupted_action"], true),
-    ).toBe("mismatch");
+    expect(checkActionCatalog([...recovery, launch[2]!], true)).toBe("mismatch");
+    expect(checkActionCatalog(undefined, true)).toBe("unverified");
+  });
+
+  it("reads historical Action holds only when their table exists", () => {
+    using db = new NodeSqlite.DatabaseSync(":memory:");
+    db.exec(`
+      CREATE TABLE orchestration_v2_projection_threads(thread_id, deleted_at, payload_json);
+      CREATE TABLE orchestration_v2_projection_runs(thread_id, ordinal, payload_json);
+      CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id, status);
+      CREATE TABLE orchestration_v2_projection_provider_threads(thread_id, payload_json);
+      CREATE TABLE orchestration_v2_projection_turn_items(thread_id, type, status, payload_json);
+      CREATE TABLE orchestration_v2_projection_messages(thread_id, role, created_at, message_id, payload_json);
+      INSERT INTO orchestration_v2_projection_threads VALUES
+        ('thread', NULL, '{"modelSelection":{"model":"test","instanceId":"codex"}}');
+    `);
+    expect(readOnlySnapshots(db)(["thread"])[0]?.thread.historicalAction).toBeNull();
+    expect(retainedActionHoldIds(db, "thread", "prepare")).toEqual([]);
+    db.exec(`
+      CREATE TABLE action_resume_runs(thread_id, ordinal, run_id, state_json);
+      INSERT INTO action_resume_runs VALUES
+        ('thread', 1, 'held', '{"actionId":"prepare","delivery":"delivered"}'),
+        ('thread', 2, 'disposed', '{"actionId":"prepare","delivery":"disposed"}');
+    `);
+    expect(readOnlySnapshots(db)(["thread"])[0]?.thread.historicalAction).toEqual({
+      runId: "disposed",
+      actionId: "prepare",
+      delivery: "disposed",
+    });
+    expect(retainedActionHoldIds(db, "thread", "prepare")).toEqual(["held"]);
   });
 
   it("keeps catalog instructions out of the Quick CI parent and worker prompt", () => {
     const scenario = cases.find((entry) => entry.id === "quick-ci")!;
-    for (const arm of ["a", "b"] as const) {
-      const prompt = taskPrompt(scenario, arm, "gpt-6-luna");
-      expect(prompt).toContain("Do the work yourself in your own checkout. " + scenario.request);
-      expect(prompt).not.toMatch(/catalog|ALL_TOOLS/u);
-    }
+    const prompt = taskPrompt(scenario, "gpt-6-luna");
+    expect(prompt).toContain("Do the work yourself in your own checkout. " + scenario.request);
+    expect(prompt).not.toMatch(/catalog|ALL_TOOLS/u);
   });
 
-  it("reports unfinished samples after a stop and distinguishes starts from pending work", () => {
-    const sample = { caseId: "quick-ci", index: 1, title: "fixture", holds: [] };
-    expect(() => requireCompleteSamples([{ ...sample, launchedAt: 1 }, sample], "SIGTERM")).toThrow(
-      "Run incomplete after SIGTERM. Graded 0/2; 1 started and awaiting a grade, 1 not started. Repeat the same command to resume 2 samples.",
-    );
-    expect(() => requireCompleteSamples([], "SIGINT")).not.toThrow();
-  });
   it("requires an exact opt-in to reuse a baseline recorded at another head", () => {
     const a: Results = {
       version: 1,
@@ -152,13 +147,8 @@ describe("real-session evidence", () => {
 
   it("puts the fixture recipes within Codex's default project instruction read limit", () => {
     const instructionPrefix = (text: string) => Buffer.from(text).subarray(0, 32768).toString();
-    for (const scenario of cases) {
-      const read = instructionPrefix(fixtureGuidance(scenario, "a"));
-      expect(read).toContain(`saved **${scenario.name}**`);
-      if ("stages" in scenario) expect(read).toContain("A drained queue ends the task.");
-    }
     const watch = cases.find((scenario) => scenario.id === "standing-watch")!;
-    const read = instructionPrefix(fixtureGuidance(watch, "b"));
+    const read = instructionPrefix(fixtureGuidance(watch));
     expect(read).toContain("A drained queue ends the task.");
     expect(read).toContain("Milestone watch: run `./scripts/lc-run");
   });

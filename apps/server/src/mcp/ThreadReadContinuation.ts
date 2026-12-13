@@ -1,6 +1,6 @@
 import {
   OrchestrationV2ConversationMessage,
-  type ActionResumeOwner,
+  type PullRequestWatchOwner,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2Run,
@@ -81,7 +81,7 @@ type Candidate = { readonly nonce: MessageId; readonly at: number; readonly orig
 const sourceKey = (threadId: ThreadId, runId: RunId) => JSON.stringify([threadId, runId]);
 
 const validCompletion = Schema.is(OrchestrationV2ConversationMessage.fields.delegatedCompletion);
-const sameOwner = (a: ActionResumeOwner, b: ActionResumeOwner) =>
+const sameOwner = (a: PullRequestWatchOwner, b: PullRequestWatchOwner) =>
   a.sourceRunId === b.sourceRunId &&
   a.parentEnvironmentId === b.parentEnvironmentId &&
   a.parentThreadId === b.parentThreadId &&
@@ -123,19 +123,6 @@ const continuationSource = (
     )
       return null;
     sources.push(owner.id);
-  }
-  const actions = records.runs.filter((candidate) =>
-    candidate.actionObligations?.some(
-      (row) =>
-        row.state === "transferred" &&
-        row.owner.sourceRunId === candidate.id &&
-        row.continuationRunId === run.id &&
-        row.messageId === run.userMessageId,
-    ),
-  );
-  if (actions.length > 0) {
-    if (!server) return null;
-    sources.push(...actions.map((source) => source.id));
   }
   for (const pointer of [
     run.restartContinuationOfRunId,

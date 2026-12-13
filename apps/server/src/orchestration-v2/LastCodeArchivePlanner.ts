@@ -306,7 +306,6 @@ export function makeLastCodeArchivePlanner(ports: LastCodeArchivePlannerPorts) {
           group.lineage.independent !== true &&
           group.persistent !== true &&
           group.workspaceUserAdopted !== true &&
-          group.actionResume == null &&
           (group.archivePending?.status !== "failed" || group.archivePending.threadId === rootId) &&
           group.latestRunId === null &&
           group.latestUserMessageAt === null &&
@@ -1752,17 +1751,7 @@ export function makeLastCodeArchivePlanner(ports: LastCodeArchivePlannerPorts) {
         );
       if (
         current?.archivePending?.status === "stopping" &&
-        (current.deletedAt === null || current.worktreeCleanup != null) &&
-        // Only settle an Action already admitted before the hold. Publishing the
-        // initial state admits a new terminal command, so it must remain blocked.
-        !(
-          command.type === "thread.metadata.update" &&
-          command.actionResume != null &&
-          current.actionResume?.runId === command.actionResume.runId &&
-          Object.keys(command).every((key) =>
-            ["type", "commandId", "threadId", "actionResume"].includes(key),
-          )
-        )
+        (current.deletedAt === null || current.worktreeCleanup != null)
       ) {
         return yield* new OrchestratorThreadArchivingError({
           commandId: command.commandId,

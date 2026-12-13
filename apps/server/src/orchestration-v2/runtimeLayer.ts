@@ -84,8 +84,6 @@ import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as ThreadWait from "../threadTools/ThreadWait.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
-import * as ActionRunStore from "../actionResume/ActionRunStore.ts";
 import * as UpdateDrainRepositoryPersistence from "../persistence/UpdateDrainRepository.ts";
 import * as WorktreeCleanupService from "./WorktreeCleanupService.ts";
 import * as ThreadRecovery from "./ThreadRecoveryService.ts";
@@ -328,18 +326,6 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
     ),
   ),
 );
-const layerActionResumeProvided = ActionResume.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadManagementProvided,
-      ProjectStore.layer,
-      layerCommandReceiptStoreProvided,
-      ActionRunStore.layer,
-      GitVcsDriver.layer,
-    ),
-  ),
-  Layer.provide(layerUpdateDrainAdmission),
-);
 const layerWorktreeCleanupProvided = WorktreeCleanupService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -546,7 +532,6 @@ const layerEnvironmentAutomationResume = Layer.effectDiscard(
   Effect.gen(function* () {
     const scheduler = yield* Scheduler.Scheduler;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const actions = yield* ActionResume.ActionResume;
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const pause = yield* EnvironmentPause.EnvironmentPause;
     // Delivery ordering must settle even while automatic admission is closed.
@@ -557,7 +542,6 @@ const layerEnvironmentAutomationResume = Layer.effectDiscard(
     yield* scheduler.register(
       "environment-pause-resume",
       Effect.gen(function* () {
-        yield* actions.retryPendingFollowUps;
         yield* orchestrator.resumeQueuedRuns;
         yield* outbox.notifyAvailable();
       }),
@@ -565,12 +549,7 @@ const layerEnvironmentAutomationResume = Layer.effectDiscard(
   }),
 ).pipe(
   Layer.provide(
-    Layer.mergeAll(
-      layerOrchestratorProvided,
-      layerActionResumeProvided,
-      EffectOutbox.layer,
-      layerEnvironmentPauseProvided,
-    ),
+    Layer.mergeAll(layerOrchestratorProvided, EffectOutbox.layer, layerEnvironmentPauseProvided),
   ),
 );
 
@@ -580,7 +559,6 @@ export const layerProduction = Layer.mergeAll(
   layerEnvironmentPauseProvided,
   layerThreadRecoveryRepairProvided,
   layerThreadWaitProvided,
-  layerActionResumeProvided,
   layerWorktreeCleanupWorkerProvided,
   // The effect executor runs delayed workspace preparation retries through thread launches.
   layerCore.pipe(Layer.provide(layerThreadLaunchProvided)),

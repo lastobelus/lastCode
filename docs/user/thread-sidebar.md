@@ -29,7 +29,7 @@ you reconnect or restart. PR watches stop polling while paused. Scheduled tasks
 follow their usual missed-run policy when you return.
 
 The environment is quiet once its agents stop and its real background work ends:
-background commands, Project Actions and cleanup still count as unfinished.
+background commands and cleanup still count as unfinished.
 Browser previews keep running and don't need to stop before you move your laptop.
 Progress is shown while threads stop, but you don't need to watch it.
 
@@ -183,15 +183,6 @@ reappears. LastCode sends one validation request with the checkpoint version whe
 **Settings → LastCode → PR checks for hidden threads** controls how often the environment checks PR
 triggers. The default is 15 minutes. Pausing the environment pauses PR checks. Date, archive, and
 checkpoint triggers keep running.
-
-## Resumable Project Actions in LastCode
-
-Threads with an in-flight resumable Project Action keep a yellow waiting indicator beside any active
-**Working** status. When the agent becomes idle, the primary status changes to **Waiting**. Hover
-the indicator on web or desktop to see the Action name. See
-[Resumable Project Actions in LastCode](./resumable-project-actions.md) for the automatic follow-up
-behavior and the composer controls. Agents normally use
-[background waits for long commands](./resumable-project-actions-for-agents.md).
 
 ## Worktree cleanup in LastCode
 

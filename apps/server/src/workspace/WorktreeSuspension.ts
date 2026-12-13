@@ -733,9 +733,7 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
     owner.activeRunId !== null ||
     owner.pendingRuntimeRequest !== null ||
     (owner.pendingBackgroundTasks?.length ?? 0) > 0 ||
-    owner.archivePending != null ||
-    (owner.actionResume != null &&
-      !["delivered", "disposed"].includes(owner.actionResume.delivery));
+    owner.archivePending != null;
   const guardBeforePreviews = Effect.fn("WorktreeSuspension.guardBeforePreviews")(function* (
     record: CheckoutAuthority,
     physicalPath = record.path,

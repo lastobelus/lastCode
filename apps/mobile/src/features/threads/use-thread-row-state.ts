@@ -2,7 +2,6 @@ import { resolveThreadRowStatusEntry } from "./thread-row-status-badge";
 import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import { plural, part, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import { useCallback, useMemo } from "react";
 import { providerInstanceNameLabel } from "../../components/ProviderIcon";
 import { useThreadRowAppearance } from "./use-thread-row-appearance";
@@ -23,7 +22,7 @@ import {
 import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { StackActions, useNavigation } from "@react-navigation/native";
-import { resolveWorktreeCleanupStatus, shouldShowActionWaitingIndicator } from "./thread-status";
+import { resolveWorktreeCleanupStatus } from "./thread-status";
 import { presentThreadArchive } from "@t3tools/client-runtime/state/thread-archive";
 import { useThreadHostPressureNote } from "./ThreadHostPressureIcon";
 import type { ThreadRowProps } from "./thread-row-props";
@@ -45,8 +44,6 @@ export function useThreadRowState(props: ThreadRowProps) {
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
   const archiveStatus = presentThreadArchive(thread, m);
-  const { runningAction, actionPresentation, actionWaiting, showActionWaitingIndicator } =
-    resolveThreadRowAction(thread, status);
   const { cleanupStatus, ...cleanup } = resolveThreadRowCleanup(thread, m);
   // "Done" marks a completion the user has not opened yet — same emerald
   // label as the web sidebar, sourced from the server-side visited watermark
@@ -64,7 +61,6 @@ export function useThreadRowState(props: ThreadRowProps) {
   const statusEntry = resolveThreadRowStatusEntry({
     status,
     cleanupStatus,
-    actionWaiting,
     isRevealUnread,
     goalActive: thread.goal?.status === "active",
     isUnread: isUnread && fresh,
@@ -88,8 +84,6 @@ export function useThreadRowState(props: ThreadRowProps) {
     pinnedRow,
     selectionMode,
     multiSelected,
-    runningAction,
-    actionPresentation,
     ...cleanup,
     ...provider,
     ...pullRequests,
@@ -99,7 +93,6 @@ export function useThreadRowState(props: ThreadRowProps) {
     rawStatus,
     status,
     archiveStatus,
-    showActionWaitingIndicator,
     isRevealUnread,
     showsWoke,
     syncDimmed,
@@ -124,14 +117,6 @@ function resolveThreadRowCleanup(
   const cleanupPending = thread.worktreeCleanup != null && !cleanupFailed;
   const cleanupStatus = resolveWorktreeCleanupStatus(thread, m);
   return { cleanupFailed, cleanupPending, cleanupStatus };
-}
-
-function resolveThreadRowAction(thread: ThreadRowProps["thread"], status: ThreadListV2Status) {
-  const runningAction = thread.actionResume?.outcome === "running" ? thread.actionResume : null;
-  const actionPresentation = runningAction ? actionRunningPresentation(runningAction) : null;
-  const actionWaiting = actionPresentation?.state === "waiting";
-  const showActionWaitingIndicator = shouldShowActionWaitingIndicator(thread, status);
-  return { runningAction, actionPresentation, actionWaiting, showActionWaitingIndicator };
 }
 
 function useThreadRowSyncPresentation(

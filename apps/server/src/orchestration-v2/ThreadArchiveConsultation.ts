@@ -15,14 +15,7 @@ export interface ArchiveConsultationSnapshot extends Omit<
 > {
   readonly thread: Pick<
     OrchestrationV2AppThread,
-    | "id"
-    | "title"
-    | "creationSource"
-    | "lineage"
-    | "archivedAt"
-    | "deletedAt"
-    | "archivePending"
-    | "actionResume"
+    "id" | "title" | "creationSource" | "lineage" | "archivedAt" | "deletedAt" | "archivePending"
   >;
   readonly runs: ReadonlyArray<
     Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "activeAttemptId">

@@ -93,7 +93,6 @@ export function makeSubagentChildThread(input: {
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
     activeProviderThreadId: input.activeProviderThreadId,
-    actionResume: null,
     persistent: false,
     annotation: null,
     lineage: {
@@ -362,10 +361,8 @@ function resultOfRun(
   readonly turnItemId: OrchestrationV2TurnItem["id"] | null;
 } {
   if (
-    (run.status === "interrupted" &&
-      run.actionObligations?.some((row) => row.state === "disposed")) ||
-    ((run.status === "interrupted" || run.status === "cancelled") &&
-      run.pullRequestWatchObligations?.some((row) => row.state === "disposed"))
+    (run.status === "interrupted" || run.status === "cancelled") &&
+    run.pullRequestWatchObligations?.some((row) => row.state === "disposed")
   )
     return {
       text: `Child task ended with status ${run.status}.`,
@@ -505,23 +502,9 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const actionContinuations = new Set(
-    workRuns.flatMap(
-      (run) =>
-        run.actionObligations?.flatMap((obligation) =>
-          obligation.state === "transferred" && obligation.continuationRunId !== undefined
-            ? [obligation.continuationRunId]
-            : [],
-        ) ?? [],
-    ),
-  );
   const active = workRuns.some(
     (run) =>
-      (!terminal(run.status) &&
-        (!held(run) ||
-          actionContinuations.has(run.id) ||
-          run.pullRequestWatchContinuation !== undefined)) ||
-      run.actionObligations?.some((row) => row.state === "waiting") === true ||
+      (!terminal(run.status) && (!held(run) || run.pullRequestWatchContinuation !== undefined)) ||
       run.pullRequestWatchObligations?.some(
         (row) => row.state === "active" || row.state === "terminal-pending",
       ) === true,

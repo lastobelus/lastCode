@@ -1,5 +1,4 @@
 import { requireRemoteDelegationPeer } from "./linkOrigin.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import * as ThreadRecoveryService from "../orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadRecoveryRepairService from "../orchestration-v2/ThreadRecoveryRepairService.ts";
@@ -148,9 +147,6 @@ const layerTools = Layer.mergeAll(
   .pipe(
     Layer.provide(layerUnusedForkPreparation),
     Layer.provide(ThreadReadBroker.layer),
-    Layer.provide(
-      Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
-    ),
     Layer.provide(Layer.mock(ThreadRecoveryService.ThreadRecoveryService)({})),
     Layer.provide(Layer.mock(ThreadRecoveryRepairService.ThreadRecoveryRepairService)({})),
     Layer.provide(

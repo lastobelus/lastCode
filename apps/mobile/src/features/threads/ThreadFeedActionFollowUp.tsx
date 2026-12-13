@@ -1,4 +1,3 @@
-import { T } from "gt-react-native";
 import {
   type ActionResultDetail,
   type ActionResultPresentationOutcome,
@@ -76,11 +75,6 @@ export const ActionFollowUpCard = memo(function ActionFollowUpCard(props: {
           </Text>
           {detailsAvailable && props.expanded ? (
             <View className="mt-2 gap-1.5">{props.details.map(renderActionDetail)}</View>
-          ) : null}
-          {props.detailedOutputAvailable && !detailsAvailable ? (
-            <Text className="mt-0.5 text-xs text-foreground-muted">
-              <T>Detailed output retained in the Action terminal.</T>
-            </Text>
           ) : null}
         </View>
       )}

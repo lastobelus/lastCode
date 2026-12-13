@@ -42,7 +42,6 @@ import {
 } from "@t3tools/contracts";
 import type { SidebarProjectSortOrder, SidebarThreadSortOrder } from "@t3tools/contracts/settings";
 import type { AsyncResult } from "effect/reactivity";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import {
   effectiveSnoozed,
   hasUnseenRunFailure,
@@ -1175,7 +1174,6 @@ type ThreadStatusInput = Pick<
   | "runtime"
   | "connectionPhase"
   | "remoteWorking"
-  | "actionResume"
   | "worktreeCleanup"
   | "recovery"
   | "archivePending"
@@ -1482,7 +1480,6 @@ type SidebarThreadStatusInput = Pick<
   | "blockedOnThreadWait"
   | "connectionPhase"
   | "remoteWorking"
-  | "actionResume"
   | "worktreeCleanup"
   | "recovery"
   | "archivePending"
@@ -1524,12 +1521,6 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
-  }
-  if (
-    thread.actionResume?.outcome === "running" &&
-    (thread.pendingBackgroundTasks?.length ?? 0) === 0
-  ) {
-    return actionRunningPresentation(thread.actionResume).state;
   }
   if (thread.runtime?.status === "idle") return "waiting";
   if (thread.remoteWorking) return "working";
@@ -1829,22 +1820,6 @@ export function resolveThreadStatusPill(
     thread.hasActionableProposedPlan;
   if (hasPlanReadyPrompt) {
     return { label: msg("Plan Ready"), ...THREAD_STATUS_PRIORITY["Plan Ready"].presentation };
-  }
-
-  if (thread.actionResume?.outcome === "running") {
-    const action = actionRunningPresentation(thread.actionResume);
-    return {
-      label: action.state === "working" ? msg("Working") : msg("Waiting"),
-      colorClass:
-        action.state === "working"
-          ? "text-sky-600 dark:text-sky-300/80"
-          : "text-yellow-700 dark:text-yellow-300/90",
-      dotClass:
-        action.state === "working"
-          ? "bg-sky-500 dark:bg-sky-300/80"
-          : "bg-yellow-500 dark:bg-yellow-300/90",
-      pulse: false,
-    };
   }
 
   if (hasUnseenCompletion(thread)) {

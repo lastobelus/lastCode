@@ -14,7 +14,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
-  type ActionResumeOwner,
+  type PullRequestWatchOwner,
   type OrchestrationV2ContextTransfer,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -114,7 +114,7 @@ const completion = (source: OrchestrationV2Run, wake: OrchestrationV2Run) =>
     delegatedCompletion: { parentRunId: source.id, generation: 1, taskIds: [NodeId.make("task")] },
   });
 
-const owner = (source: OrchestrationV2Run): ActionResumeOwner => ({
+const owner = (source: OrchestrationV2Run): PullRequestWatchOwner => ({
   parentEnvironmentId: EnvironmentId.make("environment-a"),
   parentThreadId: threadB,
   taskId: NodeId.make("task"),
@@ -741,57 +741,37 @@ describe("ThreadReadContinuation", () => {
     }),
   );
 
-  it.effect(
-    "keeps Action and watch ownership exact, including watch generation and all owner fields",
-    () =>
-      Effect.gen(function* () {
-        const source = run("source", 1, 10);
-        const wake = run("wake", 2, 20);
-        const h = makeHarness(source, wake);
-        const ownership = owner(source);
-        h.bind("run", source, source.id, "source");
-        h.setMessage(wake, message(wake, { createdBy: "agent", creationSource: "server" }));
-        const action = {
-          actionRunId: "action",
-          owner: ownership,
-          messageId: wake.userMessageId,
-          state: "transferred" as const,
-          continuationRunId: wake.id,
-        };
-        h.runs[0] = { ...source, actionObligations: [action] };
-        expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
-        for (const invalid of [
-          { ...action, messageId: MessageId.make("other") },
-          { ...action, continuationRunId: RunId.make("other") },
-          { ...action, owner: { ...ownership, sourceRunId: wake.id } },
-          { ...action, state: "waiting" as const },
-        ]) {
-          h.runs[0] = { ...source, actionObligations: [invalid] };
-          expect(yield* h.resolve(wake)).toBeUndefined();
-        }
-        const watch = { generation: "generation", owner: ownership, messageId: wake.userMessageId };
-        const obligation = {
-          generation: watch.generation,
-          key: { host: "github.com", repository: "example/project", number: 1 },
-          owner: ownership,
-          sourceAttemptId: RunAttemptId.make("attempt"),
-          state: "ended" as const,
-        };
-        h.runs[0] = { ...source, pullRequestWatchObligations: [obligation] };
-        h.runs[1] = { ...wake, pullRequestWatchContinuation: watch };
-        expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
-        for (const invalid of [
-          { ...watch, generation: "other" },
-          { ...watch, messageId: MessageId.make("other") },
-          ...Object.keys(ownership).map((field) => ({
-            ...watch,
-            owner: { ...ownership, [field]: "other" } as ActionResumeOwner,
-          })),
-        ]) {
-          h.runs[1] = { ...wake, pullRequestWatchContinuation: invalid };
-          expect(yield* h.resolve(wake)).toBeUndefined();
-        }
-      }),
+  it.effect("keeps watch ownership exact, including watch generation and all owner fields", () =>
+    Effect.gen(function* () {
+      const source = run("source", 1, 10);
+      const wake = run("wake", 2, 20);
+      const h = makeHarness(source, wake);
+      const ownership = owner(source);
+      h.bind("run", source, source.id, "source");
+      h.setMessage(wake, message(wake, { createdBy: "agent", creationSource: "server" }));
+      const watch = { generation: "generation", owner: ownership, messageId: wake.userMessageId };
+      const obligation = {
+        generation: watch.generation,
+        key: { host: "github.com", repository: "example/project", number: 1 },
+        owner: ownership,
+        sourceAttemptId: RunAttemptId.make("attempt"),
+        state: "ended" as const,
+      };
+      h.runs[0] = { ...source, pullRequestWatchObligations: [obligation] };
+      h.runs[1] = { ...wake, pullRequestWatchContinuation: watch };
+      expect(yield* h.resolve(wake)).toMatchObject({ grant: "source" });
+      for (const invalid of [
+        { ...watch, generation: "other" },
+        { ...watch, messageId: MessageId.make("other") },
+        ...Object.keys(ownership).map((field) => ({
+          ...watch,
+          owner: { ...ownership, [field]: "other" } as PullRequestWatchOwner,
+        })),
+      ]) {
+        h.runs[1] = { ...wake, pullRequestWatchContinuation: invalid };
+        expect(yield* h.resolve(wake)).toBeUndefined();
+      }
+    }),
   );
 
   it.effect("background results require the accepted origin's provider-thread ownership", () =>

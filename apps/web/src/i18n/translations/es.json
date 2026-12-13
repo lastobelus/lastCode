@@ -7949,33 +7949,7 @@
       "v": "v"
     }
   ],
-  "2dc8e02d8210601e": [
-    "Hold ",
-    ["shortcut"],
-    " or press twice to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "cdf3e0b86fa4f6c9": ["Mantén pulsado ", ["shortcut"], " o púlsalo dos veces para salir"],
-  "92559d5ed8f40b0f": [
-    "Press ",
-    ["shortcut"],
-    " again to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "d71dae2d1974f886": ["Pulsa ", ["shortcut"], " otra vez para salir"],
   "95edd468c7119d8f": "No se pudo volver a abrir la vista",
   "158a785cabe10dda": "Panel de trabajo",
@@ -9208,19 +9182,6 @@
   "7f8696ec0b38b0db": "Ejecutar en el worktree del hilo cuando el hilo se resuelva",
   "0396d0a4da08cc4f": "Detener esta acción cuando el hilo se resuelva",
   "186de0880630db0b": "Abrir la vista previa automáticamente cuando se ejecute esta acción",
-  "b824e99985921bbb": [
-    "Allow ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " to run and resume"
-  ],
   "f02cb349294e714e": "Eliminar",
   "7c785ec68fc205f5": "Guardando…",
   "374caa799474ba78": "Guardar cambios",
@@ -9251,7 +9212,6 @@
   "8b6b79702f5776bd": "Cambiar nombre del hilo",
   "3c857a9759c68dc6": "Regenerando…",
   "a63790d180d14271": "Regenerar título",
-  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "Marcar como no leído",
   "37217296b2d03faf": "Mover a un proyecto…",
   "73b1134b02efda15": "Continuar en otra máquina…",
@@ -9552,7 +9512,6 @@
   "2154e532c4f5d9e7": "Iniciando el análisis…",
   "6a3b79ca9b94d253": "Failed to mark persistent thread",
   "b35267b46582f604": "Failed to disable persistent thread",
-  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "Acciones del hilo no disponibles",
   "26510fdbb3f18bcb": "Este hilo aún no se ha cargado.",
   "00fd39155f15d018": "El servidor de este entorno aún no permite resolver hilos. Actualiza el servidor para usar Resolver.",
@@ -10217,11 +10176,6 @@
   "890b662798f00182": "Sin salida.",
   "346e42415ac6d374": "No se muestra la salida anterior",
   "c1bd3baa29cca071": "Más controles del cuadro de mensaje",
-  "465f5ac73453fd17": "Working elapsed time",
-  "8c7b2ad8d65481c9": "Waiting elapsed time",
-  "f3e188429b431c74": "Open Action terminal",
-  "e21901a6c51f32b3": "Cancelling...",
-  "8e918791538b0914": "Cancel",
   "3276283a85b605cb": "Imagen adjunta",
   "2b42c1091a72572f": "Puede que el adjunto del borrador no se conserve",
   "92628396c558d315": "Preparando",
@@ -11191,10 +11145,7 @@
   "01c4c228140e4c4d": ["Mover ", ["name"]],
   "3ed9c97f8d57c3ee": "Detalles del hilo",
   "43c5fbd02c6f330a": "Mostrar menos",
-  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "1fc973ebb229d4ce": "Automated follow-up",
-  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
-  "ae856f3417aaa603": ["Running ", ["action"]],
   "7c339b0f80e33d97": "Show work details",
   "e04cf2520c9ee6fe": "Current work",
   "093b994ee2d52dc5": ["Current work · ", ["count"]],
@@ -11947,9 +11898,6 @@
   "8a26eab2f53bfc4e": "Ruta",
   "dc60a55261658ce6": "Configuración",
   "23b8c1f7de1c0d65": "Abrir terminal",
-  "976c3d27d06947c2": "Discarding...",
-  "64760f1d1b009ba0": "Resuming...",
-  "07898a4bfb6de934": "Resume agent",
   "d493907255bf9f03": "Trabajar en local",
   "ca5397d714dca11e": [["name"], ", imagen ampliable"],
   "a94e7cc3467cdfec": "Haz clic para acercar o volver a ajustar. Pellizca o usa Ctrl+desplazamiento para hacer zoom; desplázate o arrastra para moverte. Usa Enter para alternar el zoom, más o menos para hacer zoom y 0 para ajustar.",
@@ -12050,9 +11998,6 @@
   "42f51f3ddf0d05fa": ["Buscando ", ["label"], " en la web"],
   "d5e49858274cf431": ["Buscando ", ["label"]],
   "d68b45e475008816": [["text"], " Más en el hilo."],
-  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
-  "8e68553208e540bb": "Failed to resume the interrupted Action.",
-  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "No se pudo aplicar la selección de modelo",
   "7e29ccd5cb6fa639": ["No se guardó esta selección de modelo. ", ["detail"]],
   "47290c89be393cdb": [
@@ -20698,7 +20643,6 @@
   "c711b55bc1500f08": "Redirigir",
   "e79128045796685d": "Panel lateral",
   "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
-  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
   "32e140df3fcc9e6b": "Protected",
   "26d6e20b43e88239": "Protected",
   "006db2a55e440246": "Protected from archive and deletion",
@@ -23257,22 +23201,7 @@
       }
     ]
   ],
-  "498e51e9836465a1": [
-    [
-      "state",
-      "select",
-      {
-        "other": "Waiting on Action:",
-        "working": "Working on Action:"
-      }
-    ],
-    " ",
-    ["actionName"],
-    ". ",
-    ["summary"]
-  ],
   "4eee0e126aaba815": "Descartar notificación de reactivación",
-  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "Reactivar hilo ahora",
   "a8f30f631e2b010e": "Esperando para sincronizar con su entorno",
   "374dac09151d4578": "Pendiente",
@@ -23294,8 +23223,6 @@
   "5c3e33c17a1c7cf2": "Reactivar",
   "f8fec76a8dea38d4": "Borrador sin enviar",
   "b0b811c800c8af57": "Desfijar hilo",
-  "24972124dfee44e1": "Open Terminal",
-  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "Descartar notificación de reactivación",
   "4fca00950ff1db87": "Regenerando título",
   "6bf3499c98fc67f2": "Reactivado",
@@ -25405,5 +25332,7 @@
   "5a7526b893b8ad3e": "No se envió tu respuesta. Inténtalo de nuevo.",
   "a9b3a8a6a912dad8": "Contesta la pregunta pendiente del agente antes de responder a esta.",
   "68db6870bcb2e470": "Se cerró esta pregunta.",
-  "6df9e3e9df4cd998": "No se pudo abrir el hilo de esta pregunta."
+  "6df9e3e9df4cd998": "No se pudo abrir el hilo de esta pregunta.",
+  "347df7e33f1a5070": "T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.",
+  "706af9495ae0cd8f": "Manage pause"
 }

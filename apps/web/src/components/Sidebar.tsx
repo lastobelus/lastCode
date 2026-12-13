@@ -190,9 +190,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { environmentProjects } from "../state/projects";
 import { environmentThreadShells, threadEnvironment } from "../state/threads";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../state/olderSettledShelf";
-import { terminalEnvironment } from "../state/terminal";
 import { useThreadSearch } from "../state/queries";
-import { useAtomCommand } from "../state/use-atom-command";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import {
   readEnvironmentScope,
@@ -1100,7 +1098,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const setThreadGroup = useOrchestrationCommand(threadEnvironment.setGroup, {
     reportFailure: false,
   });
-  const closeTerminal = useAtomCommand(terminalEnvironment.close, "cancel Project Action");
   const stopThreadProcesses = useStopThreadProcesses();
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onError: (error) => {
@@ -1519,20 +1516,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     outline.section === "pinned"
       ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
       : outline.members;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronizes the Electron background-process indicator with running Actions in local environments
-  useEffect(() => {
-    const bridge = window.desktopBridge;
-    if (!bridge?.reportRunningActionCount) return;
-    const localEnvironmentIds = new Set(
-      bridge.getLocalEnvironmentBootstraps().map((bootstrap) => bootstrap.id),
-    );
-    const runningActionCount = threads.filter(
-      (thread) =>
-        localEnvironmentIds.has(thread.environmentId) && thread.actionResume?.outcome === "running",
-    ).length;
-    void bridge.reportRunningActionCount(runningActionCount);
-  }, [threads]);
-
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.
@@ -3315,7 +3298,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   isRunning: threadRuntimeIsActive(thread.runtime),
                   blocksMarkUnread: threadRuntimeBlocksMarkUnread(thread.runtime),
                   hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
-                  hasRunningAction: thread.actionResume?.outcome === "running",
                   hasStoppableProcesses,
                   canShareWithGuest: appAtomRegistry.get(
                     canShareWithGuestAtom(threadRef.environmentId),
@@ -3480,15 +3462,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               }),
             ]);
             if (toast) toastManager.add(toast);
-            return;
-          }
-          case "cancel-action": {
-            const action = thread.actionResume;
-            if (action?.outcome !== "running") return;
-            await closeTerminal({
-              environmentId: thread.environmentId,
-              input: { threadId: thread.id, terminalId: action.terminalId },
-            });
             return;
           }
           case "stop-thread-processes":

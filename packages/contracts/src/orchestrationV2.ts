@@ -18,7 +18,6 @@ export {
   ThreadArchiveOperation,
   ThreadArchivePending,
 } from "./threadArchive.ts";
-import { ActionResumeState, ActionResumeOwner, ActionResumeObligation } from "./actionResume.ts";
 import { ThreadOwnershipAvailability, ThreadOwnershipChange } from "./lastCodeThreadOwnership.ts";
 import { SettleThreadLaunchInput, SettleThreadLaunchResult } from "./threadLaunchSettlement.ts";
 import {
@@ -784,7 +783,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   groupThread: Schema.optional(Schema.Literal(true)),
   persistent: Schema.optional(Schema.Boolean),
   annotation: Schema.optional(Schema.NullOr(ThreadAnnotation)),
-  actionResume: Schema.optional(Schema.NullOr(ActionResumeState)),
   worktreeCleanup: Schema.optional(Schema.NullOr(ThreadWorktreeCleanup)),
   worktreeSuspension: Schema.optional(WorktreeSuspensionSummary),
   workspaceUserAdopted: Schema.optional(Schema.Boolean),
@@ -1152,7 +1150,6 @@ export const OrchestrationV2Run = Schema.Struct({
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   remoteDelegation: Schema.optional(RemoteDelegationSelector),
-  actionObligations: Schema.optional(Schema.Array(ActionResumeObligation)),
   pullRequestWatchObligations: Schema.optional(Schema.Array(PullRequestWatchObligation)),
   pullRequestWatchContinuation: Schema.optional(PullRequestWatchContinuation),
   backgroundResultContinuation: Schema.optional(BackgroundResultContinuation),
@@ -2961,7 +2958,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   groupThread: OrchestrationV2AppThread.fields.groupThread,
   persistent: Schema.optional(Schema.Boolean),
   annotation: Schema.optional(Schema.NullOr(ThreadAnnotation)),
-  actionResume: Schema.optional(Schema.NullOr(ActionResumeState)),
   worktreeCleanup: Schema.optional(Schema.NullOr(ThreadWorktreeCleanup)),
   worktreeSuspension: Schema.optional(WorktreeSuspensionSummary),
   workspaceUserAdopted: Schema.optional(Schema.Boolean),
@@ -3073,7 +3069,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   groupThread: OrchestrationV2ThreadShell.fields.groupThread,
   persistent: OrchestrationV2ThreadShell.fields.persistent,
   annotation: OrchestrationV2ThreadShell.fields.annotation,
-  actionResume: OrchestrationV2ThreadShell.fields.actionResume,
   worktreeCleanup: OrchestrationV2ThreadShell.fields.worktreeCleanup,
   worktreeSuspension: OrchestrationV2ThreadShell.fields.worktreeSuspension,
   workspaceUserAdopted: OrchestrationV2ThreadShell.fields.workspaceUserAdopted,
@@ -4320,7 +4315,6 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),
-    actionResume: Schema.optional(Schema.NullOr(ActionResumeState)),
     workspaceUserAdopted: Schema.optional(Schema.Literal(true)),
     commandId: CommandId,
     threadId: ThreadId,
@@ -4483,9 +4477,6 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     pullRequestWatchContinuation: Schema.optional(PullRequestWatchContinuation),
-    actionContinuation: Schema.optional(
-      Schema.Struct({ actionRunId: TrimmedNonEmptyString, owner: ActionResumeOwner }),
-    ),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
     steerFollowUpOfRunId: Schema.optional(RunId),

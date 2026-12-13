@@ -1,4 +1,3 @@
-// oxlint-disable effecttsgo/global-console -- The eval harness reads local fixtures and emits diagnostic output outside the app runtime.
 import {
   gradeTrace,
   type NativeEvidence,
@@ -7,7 +6,7 @@ import {
   sumUsage,
 } from "./observe.ts";
 import type { Arm, Scenario } from "./cases.ts";
-import type { ActionCatalogCheck } from "./actionPolicy.ts";
+import type { ActionCatalogCheck } from "./historicalActionCatalog.ts";
 
 export interface SampleResult {
   finished: boolean;
@@ -29,7 +28,7 @@ export interface SampleResult {
   wallSeconds: number | null;
   firstInput: number | null;
   contextGrowth: number | null;
-  standing: { guidance: number; toolDefinitions: number; backgroundWaitInstruction: number };
+  standing: { guidance: number; toolDefinitions: number; backgroundWaitInstruction: number } | null;
   standingAcrossRequests: number | null;
 }
 
@@ -201,7 +200,7 @@ export function gradeSample(input: GradeInput): SampleResult {
         : null,
     standing: input.standing,
     standingAcrossRequests:
-      requests === null
+      requests === null || input.standing === null
         ? null
         : Object.values(input.standing).reduce((sum, value) => sum + value, 0) * requests,
   };
@@ -231,7 +230,7 @@ export interface Results {
     effort?: string;
     head: string;
     serverCli?: string;
-    sampling?: "external";
+    sampling?: "external" | "wrapper";
     scale: number;
     base: string;
   };
@@ -239,48 +238,9 @@ export interface Results {
   samples: Sample[];
 }
 
-export function requireCompleteSamples(samples: readonly Sample[], signal?: string) {
-  const missing = samples.filter((sample) => sample.result === undefined);
-  if (missing.length === 0) return;
-  const awaitingGrade = missing.filter((sample) => sample.launchedAt !== undefined).length;
-  throw new Error(
-    `Run incomplete${signal === undefined ? "" : ` after ${signal}`}. ` +
-      `Graded ${samples.length - missing.length}/${samples.length}; ${awaitingGrade} started and awaiting a grade, ` +
-      `${missing.length - awaitingGrade} not started. Repeat the same command to resume ${missing.length} samples.`,
-  );
-}
-
 export function median(numbers: number[]): number {
   if (numbers.length === 0) throw new Error("Cannot calculate a median without observations.");
   const sorted = numbers.toSorted((a, b) => a - b);
   const middle = Math.floor(sorted.length / 2);
   return (sorted[middle]! + sorted[Math.floor((sorted.length - 1) / 2)]!) / 2;
-}
-
-export function printCases(data: Results) {
-  for (const id of new Set(data.samples.map((sample) => sample.caseId))) {
-    console.log(`\n${id}, arm ${data.config.arm.toUpperCase()}`);
-    console.table(
-      data.samples
-        .filter((sample) => sample.caseId === id)
-        .map(({ index, result }) => ({
-          sample: index,
-          finished: result?.finished ?? null,
-          correct: result?.correct ?? null,
-          turns: result?.turns ?? null,
-          requests: result?.requests ?? null,
-          input: result?.tokens?.input ?? null,
-          cached: result?.tokens?.cached ?? null,
-          output: result?.tokens?.output ?? null,
-          raw: result?.rawTokens ?? null,
-          polls: result?.polls ?? null,
-          redundantMarks: result?.redundantMarks ?? null,
-          waitToolLookups: result?.waitToolLookups ?? null,
-          hold:
-            result === undefined ? null : `${result.holds ?? "?"}/${result.holdExpected ?? "?"}`,
-          standing: result?.standingAcrossRequests ?? null,
-          seconds: result?.wallSeconds ?? null,
-        })),
-    );
-  }
 }

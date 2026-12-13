@@ -59,7 +59,6 @@ import {
   PinOffIcon,
   ShieldQuestionIcon,
   SquarePenIcon,
-  TerminalIcon,
   Undo2Icon,
   UnplugIcon,
   UserRoundIcon,
@@ -77,7 +76,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, plural, part, n, select } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part, n } from "gt-react";
 
 import type { MessageResolver } from "../../i18n/messages";
 
@@ -130,7 +129,7 @@ import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../providerInstances";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
-import { Button, InlineButton } from "../ui/button";
+import { InlineButton } from "../ui/button";
 import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -146,7 +145,6 @@ import {
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import {
   ConnectedSidebarEnvironmentIcon,
   SidebarEnvironmentIcon,
@@ -165,11 +163,6 @@ import {
   resolveEnvironmentIconColor,
   showV2ThreadCardEnvironmentIcon,
 } from "../../environmentIcons";
-import { RotateCcwClockIcon } from "../icons/RotateCcwClockIcon";
-import { useAtomCommand } from "../../state/use-atom-command";
-import { terminalEnvironment } from "../../state/terminal";
-import { useTerminalUiStateStore } from "../../terminalUiStateStore";
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SidebarThreadHover } from "./SidebarThreadHover";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
@@ -718,31 +711,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     event.stopPropagation();
     discardComposerDraft(threadRef);
   };
-  const closeTerminal = useAtomCommand(terminalEnvironment.close, "cancel Project Action");
-  const ensureTerminal = useTerminalUiStateStore((state) => state.ensureTerminal);
-  const actionResume = thread.actionResume ?? null;
-  const actionPresentation =
-    actionResume?.outcome === "running" ? actionRunningPresentation(actionResume) : null;
-  const openActionTerminal = (event: ReactMouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (actionResume === null) return;
-    ensureTerminal(threadRef, actionResume.terminalId, { open: true, active: true });
-    onThreadActivate(threadRef);
-  };
-  const cancelAction = (event: ReactMouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (actionResume === null) return;
-    void closeTerminal({
-      environmentId: thread.environmentId,
-      input: {
-        threadId: thread.id,
-        terminalId: actionResume.terminalId,
-      },
-    });
-  };
-
   const linkedPullRequestStatus = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -790,20 +758,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isWoke,
     isRevealUnread,
   });
-  const actionIsPrimary =
-    archiveStatus === null &&
-    actionPresentation !== null &&
-    (status === "working" || status === "waiting") &&
-    (thread.runtime === null ||
-      ["idle", "completed", "cancelled", "interrupted", "rolled_back"].includes(
-        thread.runtime.status,
-      )) &&
-    !thread.hasPendingApprovals &&
-    !thread.hasPendingUserInput &&
-    (thread.pendingGuestMessageCount ?? 0) === 0 &&
-    !thread.pendingSubagentRequest &&
-    thread.pendingBackgroundTasks.length === 0 &&
-    cleanup === null;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const prStatus = prStatusIndicator(pr, linkedPullRequestStatus?.sourceControlProvider, messages);
@@ -1334,58 +1288,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </SharedTooltipTrigger>
   ) : pendingSync ? (
     <PendingSyncLabel />
-  ) : topStatus && actionIsPrimary && actionResume !== null && actionPresentation !== null ? (
-    <Popover>
-      <PopoverTrigger
-        render={
-          <button
-            type="button"
-            aria-label={gt`${select(
-              { state: actionPresentation.state },
-              { working: "Working on Action:", other: "Waiting on Action:" },
-            )} ${{ actionName: actionResume.actionName }}. ${{ summary: actionPresentation.summary }}`}
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={(event) => event.stopPropagation()}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded-sm font-medium outline-none hover:underline focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-              topStatus.className,
-            )}
-          />
-        }
-      >
-        <RotateCcwClockIcon aria-hidden className="size-4 shrink-0" />
-        <span role="status">{actionPresentation.label}</span>
-      </PopoverTrigger>
-      <PopoverPopup
-        align="end"
-        className="w-72"
-        onPointerDown={(event) => event.stopPropagation()}
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="space-y-3">
-          <div>
-            <p className="text-sm font-medium">{actionResume.actionName}</p>
-            <p className="text-xs text-muted-foreground">{actionPresentation.summary}</p>
-            <p className="text-xs text-muted-foreground">
-              {actionPresentation.label} for{" "}
-              <WorkingDuration
-                environmentId={thread.environmentId}
-                startedAt={actionResume.startedAt}
-              />
-            </p>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button size="sm" variant="outline" onClick={openActionTerminal}>
-              <TerminalIcon className="size-3.5" />
-              <T>Open Terminal</T>
-            </Button>
-            <Button size="sm" variant="destructive-outline" onClick={cancelAction}>
-              <T>Cancel Action</T>
-            </Button>
-          </div>
-        </div>
-      </PopoverPopup>
-    </Popover>
   ) : topStatus ? (
     isWokeStatus ? (
       <SharedTooltipTrigger
@@ -1412,19 +1314,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       />
     ) : (
       <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
-        {actionPresentation?.state === "waiting" && actionResume !== null && !actionIsPrimary ? (
-          <SharedTooltipTrigger
-            render={
-              <span
-                aria-label={gt`Waiting for ${{ actionName: actionResume.actionName }}. ${{ summary: actionPresentation.summary }}`}
-                className="inline-flex shrink-0 items-center text-warning-foreground"
-              />
-            }
-            label={actionPresentation.summary}
-          >
-            <RotateCcwClockIcon aria-hidden className="size-4 shrink-0" />
-          </SharedTooltipTrigger>
-        ) : null}
         <TopStatusIcon icon={topStatus.icon} className="size-4" />
         {/* Not a live region: a collapsed sidebar is inert, so
             BackgroundThreadAnnouncer and the open thread's
@@ -2069,7 +1958,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // With no controls to swap in, the label stays put and hover cannot reflow the title.
                     !hasStatusSlotControls
                       ? undefined
-                      : statusInSlot && !pendingSync && (isWokeStatus || actionIsPrimary)
+                      : statusInSlot && !pendingSync && isWokeStatus
                         ? "pointer-events-auto"
                         : cn(
                             "pointer-events-none group-has-[:focus-visible]/sidebar-status-slot:absolute group-has-[:focus-visible]/sidebar-status-slot:right-0 group-has-[:focus-visible]/sidebar-status-slot:opacity-0 group-any-hover/sidebar-row:absolute group-any-hover/sidebar-row:right-0 group-any-hover/sidebar-row:opacity-0",

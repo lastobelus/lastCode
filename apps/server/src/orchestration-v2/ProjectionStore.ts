@@ -1276,9 +1276,6 @@ function preserveRunRecordedFields(
     ...(next.delegatedCompletion === undefined && current.delegatedCompletion !== undefined
       ? { delegatedCompletion: current.delegatedCompletion }
       : {}),
-    ...(next.actionObligations === undefined && current.actionObligations !== undefined
-      ? { actionObligations: current.actionObligations }
-      : {}),
     ...(next.pullRequestWatchObligations === undefined &&
     current.pullRequestWatchObligations !== undefined
       ? { pullRequestWatchObligations: current.pullRequestWatchObligations }
@@ -1309,15 +1306,6 @@ function preserveCompletionDelivery(
   return { ...next, completionDelivery: current.completionDelivery };
 }
 
-// Children created during an Action once copied its parent's running state.
-// That Action belongs to its stamped thread, even when reading retained rows
-// or replaying the creation event after the parent has finished.
-function withOwnedActionResume(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
-  return thread.actionResume != null && thread.actionResume.threadId !== thread.id
-    ? { ...thread, actionResume: null }
-    : thread;
-}
-
 export function emptyProjection<
   Init extends Pick<
     Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
@@ -1325,7 +1313,7 @@ export function emptyProjection<
   >,
 >(event: Init): OrchestrationV2ThreadProjection {
   return {
-    thread: withOwnedActionResume(event.payload),
+    thread: event.payload,
     runs: [],
     attempts: [],
     nodes: [],
@@ -1407,7 +1395,7 @@ export function applyToProjection(
     case "thread.guest-share-updated":
       return {
         ...base,
-        thread: withOwnedActionResume(event.payload),
+        thread: event.payload,
       };
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
@@ -1417,14 +1405,14 @@ export function applyToProjection(
     case "thread.issue-synced":
       return {
         ...base,
-        thread: withOwnedActionResume(event.payload),
+        thread: event.payload,
         updatedAt: event.payload.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
       return {
         ...projection,
-        thread: withOwnedActionResume(event.payload),
+        thread: event.payload,
       };
     case "thread.visit-recorded":
       return {
@@ -1774,7 +1762,6 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     archivedAt,
     settledOverride,
     settledAt,
-    actionResume,
     linkedPullRequest,
     branchPullRequest,
     pullRequests,
@@ -1789,33 +1776,20 @@ const PullRequestThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     archivedAt,
     settledOverride,
     settledAt,
-    actionResume,
     linkedPullRequest,
     branchPullRequest,
     pullRequests,
   }),
 );
-const decodeStoredPullRequestThread = Schema.decodeEffect(Schema.fromJsonString(PullRequestThread));
-const decodePullRequestThread = (payload: string) =>
-  decodeStoredPullRequestThread(payload).pipe(
-    Effect.map((thread) => ({
-      ...thread,
-      actionResume:
-        thread.actionResume != null && thread.actionResume.threadId === thread.id
-          ? thread.actionResume
-          : null,
-    })),
-  );
+const decodePullRequestThread = Schema.decodeEffect(Schema.fromJsonString(PullRequestThread));
 
 const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
-const decodeStoredThreadPayload = Schema.decodeUnknownEffect(
+const decodeThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
-const decodeThreadPayload = (payload: string) =>
-  decodeStoredThreadPayload(payload).pipe(Effect.map(withOwnedActionResume));
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
@@ -2373,7 +2347,6 @@ export function threadShellFromProjection(
     ...(projection.thread.groupThread ? { groupThread: true } : {}),
     persistent: projection.thread.persistent ?? false,
     annotation: projection.thread.annotation ?? null,
-    actionResume: projection.thread.actionResume ?? null,
     worktreeCleanup: projection.thread.worktreeCleanup ?? null,
     ...(projection.thread.worktreeSuspension === undefined
       ? {}
@@ -2760,7 +2733,6 @@ function shellFromState(input: {
     ...(input.state.thread.groupThread ? { groupThread: true } : {}),
     persistent: input.state.thread.persistent ?? false,
     annotation: input.state.thread.annotation ?? null,
-    actionResume: input.state.thread.actionResume ?? null,
     worktreeCleanup: input.state.thread.worktreeCleanup ?? null,
     ...(input.state.thread.worktreeSuspension === undefined
       ? {}
@@ -3311,15 +3283,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       keepRecordedRunField(
                         keepRecordedRunField(
                           keepRecordedRunField(
-                            keepRecordedRunField(
-                              sql`excluded.payload_json`,
-                              "$.pullRequestWatchObligations",
-                            ),
-                            "$.pullRequestWatchContinuation",
+                            sql`excluded.payload_json`,
+                            "$.pullRequestWatchObligations",
                           ),
-                          "$.delegatedCompletion",
+                          "$.pullRequestWatchContinuation",
                         ),
-                        "$.actionObligations",
+                        "$.delegatedCompletion",
                       ),
                       "$.restartCancelledBackgroundWork",
                     ),
@@ -4868,24 +4837,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND CASE WHEN json_valid(payload_json)
             THEN json_type(payload_json, '$.delegatedCompletion.delivery') = 'object'
             ELSE 0 END
-        UNION
-        -- A completed Action source can still have pending work or own a queued follow-up.
-        SELECT json_extract(action.state_json, '$.owner.sourceRunId')
-        FROM action_resume_runs AS action
-        WHERE action.thread_id = ${threadId}
-          AND json_type(action.state_json, '$.owner.sourceRunId') = 'text'
-          AND (
-            json_extract(action.state_json, '$.delivery') IN ('armed', 'pending', 'available')
-            OR EXISTS (
-              SELECT 1
-              FROM orchestration_v2_projection_messages AS message
-              JOIN orchestration_v2_projection_runs AS continuation ON continuation.run_id = message.run_id
-              WHERE message.message_id = 'action-resume:' || action.run_id || ':follow-up'
-                AND message.thread_id = action.thread_id
-                AND continuation.thread_id = action.thread_id
-                AND continuation.status = 'queued'
-            )
-          )
         UNION
         SELECT substr(effect_id, length('effect:restart-continuation:') + 1)
         FROM orchestration_v2_effect_outbox
@@ -11605,47 +11556,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
-    const outstandingAction = (state: Statement.Fragment, thread: Statement.Fragment) => sql`
-      json_extract(${state}, '$.threadId') = ${thread}
-      AND (
-        json_extract(${state}, '$.delivery') IN ('armed', 'pending', 'available')
-        OR (json_extract(${state}, '$.delivery') = 'delivered' AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_messages message
-          JOIN orchestration_v2_projection_runs continuation ON continuation.run_id = message.run_id
-          WHERE message.thread_id = ${thread} AND continuation.thread_id = ${thread}
-            AND message.message_id = 'action-resume:' || json_extract(${state}, '$.runId') || ':follow-up'
-            AND continuation.status IN ('completed', 'failed', 'interrupted', 'cancelled', 'rolled_back')
-        ) AND NOT EXISTS (
-          -- V1 imports keep message IDs without V2 run IDs; their exact correlations survive cutover.
-          SELECT 1 FROM projection_turn_request_correlations legacy
-          WHERE legacy.thread_id = ${thread}
-            AND legacy.message_id = 'action-resume:' || json_extract(${state}, '$.runId') || ':follow-up'
-            AND NOT EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs native
-              WHERE native.thread_id = ${thread}
-                AND CASE WHEN json_valid(native.payload_json)
-                  THEN json_extract(native.payload_json, '$.userMessageId') ELSE X'' END = legacy.message_id
-            )
-            AND (legacy.state IN ('error', 'interrupted') OR (
-              legacy.state = 'started' AND EXISTS (
-                SELECT 1 FROM projection_turn_assistant_finalizations ended
-                WHERE ended.thread_id = legacy.thread_id AND ended.turn_id = legacy.turn_id
-              )
-            ))
-        ))
-      )
-    `;
-
-    const outstandingActionInShell = (thread: Statement.Fragment) => sql`
-      ${outstandingAction(sql`json_extract(owner.payload_json, '$.actionResume')`, thread)}
-      -- The ledger commits before shell publication, including disposal and completion.
-      AND NOT EXISTS (
-        SELECT 1 FROM action_resume_runs recorded
-        WHERE recorded.thread_id = owner.thread_id
-          AND recorded.run_id = json_extract(owner.payload_json, '$.actionResume.runId')
-      )
-    `;
-
     const getToolMaintenanceWork = sql<{
       readonly thread_id: string;
       readonly kind: "active-run" | "background" | "cleanup";
@@ -11654,15 +11564,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       JOIN orchestration_v2_projection_threads owner ON owner.thread_id = run.thread_id
       WHERE run.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
         AND owner.deleted_at IS NULL
-      UNION
-      SELECT action.thread_id, 'background' AS kind FROM action_resume_runs action
-      LEFT JOIN orchestration_v2_projection_threads owner ON owner.thread_id = action.thread_id
-      WHERE json_extract(action.state_json, '$.outcome') = 'running'
-        OR (owner.thread_id IS NOT NULL AND owner.deleted_at IS NULL
-          AND ${outstandingAction(sql`action.state_json`, sql`action.thread_id`)})
-      UNION
-      SELECT owner.thread_id, 'background' AS kind FROM orchestration_v2_projection_threads owner
-      WHERE owner.deleted_at IS NULL AND ${outstandingActionInShell(sql`owner.thread_id`)}
       UNION
       SELECT effect.thread_id,
         CASE WHEN effect.effect_type IN ${sql.in(CLEANUP_EFFECT_TYPES)} THEN 'cleanup' ELSE 'background' END AS kind
@@ -11708,14 +11609,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(continuation.payload_json, '$.pullRequestWatchContinuation.generation') = json_extract(watch.value, '$.generation')
                 AND continuation.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
             )))
-      ) OR EXISTS (
-        SELECT 1 FROM action_resume_runs action
-        WHERE action.thread_id = ${thread}
-          AND ${outstandingAction(sql`action.state_json`, thread)}
-      ) OR EXISTS (
-        SELECT 1 FROM orchestration_v2_projection_threads owner
-        WHERE owner.thread_id = ${thread}
-          AND ${outstandingActionInShell(thread)}
       ))
     `;
 

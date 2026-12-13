@@ -277,7 +277,6 @@ export interface EnvironmentThreadShell {
   readonly groupThread?: true;
   readonly persistent?: boolean;
   readonly annotation?: import("@t3tools/contracts").ThreadAnnotation | null;
-  readonly actionResume?: import("@t3tools/contracts").ActionResumeState | null;
   readonly worktreeCleanup?: import("@t3tools/contracts").ThreadWorktreeCleanup | null;
   readonly source: OrchestrationV2ThreadShell;
 }
@@ -503,7 +502,6 @@ export function presentThreadShell(
     ...(thread.persistent === undefined ? {} : { persistent: thread.persistent }),
     annotation: threadAnnotationOf(thread),
     // Cached shells and retained events can still carry a parent's Action.
-    actionResume: thread.actionResume?.threadId === thread.id ? thread.actionResume : null,
     worktreeCleanup: thread.worktreeCleanup ?? null,
     source: thread,
   };

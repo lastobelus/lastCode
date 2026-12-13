@@ -81,19 +81,10 @@ multiple managed checkouts can share one T3 home. Each reconciled declaration
 has an explicit stable `id`, so renaming
 its command entrypoint does not change ownership. Exact legacy imports are
 adopted without changing their saved Action IDs, so
-keybindings and local resume permission survive. Managed name, command, icon,
+keybindings survive. Managed name, command, icon,
 and preview changes propagate only while the saved Action still matches its last
 managed specification; a locally diverged or removed declaration is retained
-and reported instead of being overwritten or deleted. A managed resume grant is
-revoked while an Action's executable fields are locally diverged.
-
-Where legacy agent launches are still enabled, the environment must grant trust
-before an agent can launch a new saved Action.
-Setup accepts repeated `--trusted-project-action <lc-id>` flags and saves that
-allowlist for subsequent checkpoint-supervisor refreshes. Managed checkout
-configuration uses `projectActions.trustedActionIds`. Removing a managed trust
-entry revokes only that managed grant; permissions enabled directly in Project
-Settings remain local user state.
+and reported instead of being overwritten or deleted.
 
 Quick CI leaves the push to the agent. A changed head, changed base tracking ref,
 or dirty worktree makes the receipt unusable. Without a matching receipt, ordinary command-line pushes
@@ -145,7 +136,7 @@ takes longer than the task-runner defaults but avoids cross-suite state leaks
 plus memory and CPU contention between the web, mobile, desktop, and server
 suites on whichever CI node runs the gate.
 
-PR waits use the native pull-request watch, not a Project Action. Call
+PR waits use the native pull-request watch. Call
 `watch_pull_request` with the PR URL, then run the one-shot
 `pnpm --config.verify-deps-before-run=false lastcode:pr-gates [--pr PR_NUMBER]` check; when it reports `pending`, end
 the turn. On each wake, run the check again. It reads the exact GitHub pull-request workflow run,
@@ -527,7 +518,7 @@ expires. An interrupted report is incomplete evidence.
 
 ## Apple Silicon DMG builder
 
-### Resumable local builds
+### Local builds
 
 For an authorized local Apple Silicon build, pass the exact installable
 checkpoint or revision tag to the wrapper in the requesting thread's worktree:

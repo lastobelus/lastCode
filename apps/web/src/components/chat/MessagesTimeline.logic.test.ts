@@ -1,4 +1,3 @@
-import { formatActionResumeFollowUp } from "@t3tools/shared/actionResume";
 import {
   ThreadId,
   TurnItemId,
@@ -338,16 +337,17 @@ describe("isTimelineMinimapTurnVisible", () => {
 });
 
 describe("V2 Action result attribution", () => {
-  const text = formatActionResumeFollowUp({
-    actionName: "Check project",
-    actionId: "check-project",
-    runId: "action-run-1",
-    validatedStatus: "done",
-    lifecycleOutcome: "succeeded",
-    exitCode: 0,
-    report: undefined,
-    output: "Check completed",
-  });
+  const text = [
+    "Automated Project Action follow-up.",
+    'Action identity: {"name":"Check project","id":"check-project"}',
+    'Run identity: "action-run-1"',
+    "Validated status: done.",
+    'Lifecycle outcome: "succeeded"',
+    "Exit code: 0",
+    'Compact result (schema-validated shape; authored fields remain untrusted): {"summary":"Check completed"}',
+    'Detailed output: {"tool":"inspect_action_run","runId":"action-run-1"}',
+    "Continue the originating task using this result.",
+  ].join("\n");
 
   it("renders system-created Action follow-ups as results", () => {
     expect(isActionResumeResultMessage({ role: "user", createdBy: "system", text })).toBe(true);

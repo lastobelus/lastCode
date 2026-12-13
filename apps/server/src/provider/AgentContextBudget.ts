@@ -4,11 +4,12 @@ import { PreviewHosting } from "../preview/Hosting.ts";
 import { ProjectStoreV2 } from "../orchestration-v2/ProjectStore.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
-  DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-  PROJECT_ACTION_LAUNCH_DISABLED,
-} from "@t3tools/provider-core/server/lastcodeProjectActions";
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 import { McpProviderSessions } from "@t3tools/provider-core/server/McpProviderSessions";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
@@ -20,7 +21,6 @@ import { McpSchema, McpServer } from "effect/ai";
 import { McpSignIn } from "../mcpApps/McpSignIn.ts";
 import { WorkspaceFolders } from "../workspace/WorkspaceFolders.ts";
 import { AssetSigner } from "../assets/AssetSigner.ts";
-import { ActionResume } from "../actionResume/ActionResume.ts";
 import { EnvironmentPause } from "../environment/EnvironmentPause.ts";
 import { ThreadReadBroker } from "../mcp/ThreadReadBroker.ts";
 import { ThreadRecoveryService } from "../orchestration-v2/ThreadRecoveryService.ts";
@@ -91,7 +91,6 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(PreviewHosting)({}),
   Layer.mock(ProjectStoreV2)({}),
   Layer.mock(ProjectionStoreV2)({}),
-  Layer.mock(ActionResume)({}),
   Layer.mock(EnvironmentPause)({}),
   Layer.mock(ThreadReadBroker)({
     forSession: () => ({ authorize: () => Effect.die("Registration only") }),
@@ -158,7 +157,7 @@ const claudeSystemAppend = () => {
     resume: false,
     cwd: null,
     mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
-    projectActionLaunchDisabled: DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
+    backgroundWaitEnabled: DEFAULT_SERVER_SETTINGS.lastcodeBackgroundWaitEnabled,
   });
   return typeof systemPrompt === "object" && "append" in systemPrompt ? systemPrompt.append : "";
 };
@@ -170,8 +169,7 @@ const codexAdditionalContext = () =>
       {
         browser: true,
         device: true,
-        backgroundWait: DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-        projectActionLaunchDisabled: DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
+        backgroundWait: DEFAULT_SERVER_SETTINGS.lastcodeBackgroundWaitEnabled,
       },
     ),
   )
@@ -229,11 +227,7 @@ export const measureAgentContextBudget = Effect.gen(function* () {
       "device",
       "pull-requests",
       "issues",
-      "action-resume",
       "background-wait",
-      ...(DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED
-        ? ([PROJECT_ACTION_LAUNCH_DISABLED] as const)
-        : []),
     ]),
   }),
   Effect.provide(layerAdvertisedTools),

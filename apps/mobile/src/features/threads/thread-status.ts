@@ -5,7 +5,6 @@ import {
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
 } from "@t3tools/client-runtime/state/models";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { mFallback, msg } from "gt-react-native";
 import type { StatusTone } from "../../components/StatusPill";
@@ -32,17 +31,6 @@ export interface ThreadStatusPresentation extends StatusTone {
   readonly kind: ThreadStatusKind;
   /** Whether the indicator represents in-flight activity. */
   readonly pulse: boolean;
-}
-
-export function shouldShowActionWaitingIndicator(
-  thread: Pick<EnvironmentThreadShell, "actionResume">,
-  primaryStatus: string | null,
-): boolean {
-  return (
-    thread.actionResume?.outcome === "running" &&
-    actionRunningPresentation(thread.actionResume).state === "waiting" &&
-    primaryStatus !== "waiting"
-  );
 }
 
 function isLatestRunSettled(
@@ -164,21 +152,6 @@ export function resolveThreadStatus(
       label: resolve(msg({ context: "thread status" })`Error`),
       pillClassName: "bg-danger",
       textClassName: "text-danger-foreground",
-      pulse: false,
-    };
-  }
-
-  if (thread.actionResume?.outcome === "running") {
-    const action = actionRunningPresentation(thread.actionResume);
-    return {
-      kind: action.state,
-      label: action.label,
-      pillClassName:
-        action.state === "working"
-          ? "bg-adaptive-sky-500-a12-a16"
-          : "bg-adaptive-yellow-500-a12-a16",
-      textClassName:
-        action.state === "working" ? "text-adaptive-sky-700-300" : "text-adaptive-yellow-700-300",
       pulse: false,
     };
   }

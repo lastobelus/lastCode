@@ -178,7 +178,7 @@ export const seedParentWithTerminalTask = (input: {
 export const reconcileCommandId = (name: string) =>
   CommandId.make(`command:runtime-reconcile:${name}`);
 
-export const runEvent = (input: {
+const runEvent = (input: {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly ordinal: number;

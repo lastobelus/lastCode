@@ -221,11 +221,9 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import {
-  claudeBackgroundWaitForNewSession,
   claudeBackgroundWaitInstructions,
   readLastCodeBackgroundWaitEnabled,
 } from "../../provider/LastCodeBackgroundWait.ts";
-import { projectActionLaunchDisabled } from "@t3tools/provider-core/server/lastcodeProjectActions";
 import {
   makeLastCodeClaudeWrappedTaskMarker,
   withLastCodeClaudeBackgroundLimit,
@@ -2841,7 +2839,7 @@ export function makeClaudeQueryOptions(input: {
   readonly browserToolsAvailable?: boolean;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
-  readonly projectActionLaunchDisabled?: boolean | undefined;
+  readonly backgroundWaitEnabled?: boolean | undefined;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2947,7 +2945,7 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const browserInstructions =
     input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const mcpInstructions = t3CodeMcpInstructions(input.projectActionLaunchDisabled, false);
+  const mcpInstructions = t3CodeMcpInstructions(false);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
   const options: ClaudeAgentSdkQueryOptions = {
@@ -3011,7 +3009,7 @@ export function makeClaudeQueryOptions(input: {
           (input.mcpServers?.[CLAUDE_T3_MCP_SERVER] === undefined
             ? ""
             : `\n\n${mcpInstructions}` +
-              claudeBackgroundWaitInstructions(input.projectActionLaunchDisabled) +
+              claudeBackgroundWaitInstructions(input.backgroundWaitEnabled) +
               " If only the user can end it (a sign-in), add `needsUserAction: true`." +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
               (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
@@ -7030,10 +7028,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     openSession: Effect.fn("ClaudeAdapterV2.openSession")(
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const reportUsageLimits = yield* adapterOptions.onUsageLimits ?? Effect.undefined;
-        const backgroundWaitEnabled = yield* claudeBackgroundWaitForNewSession(
-          (yield* mcpSessions.read(input.threadId))?.capabilities,
-          readBackgroundWait,
-        );
+        const backgroundWaitEnabled = yield* readBackgroundWait;
         const wrappedBackgroundTasks = makeLastCodeClaudeWrappedTaskMarker(
           backgroundWaitEnabled,
           input.threadId,
@@ -16323,7 +16318,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               mcpSession?.browserToolsAvailable ??
               mcpSession?.capabilities?.has("preview") === true,
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            projectActionLaunchDisabled: projectActionLaunchDisabled(mcpSession?.capabilities),
+            backgroundWaitEnabled,
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}

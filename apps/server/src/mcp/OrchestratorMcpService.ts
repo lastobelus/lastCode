@@ -94,7 +94,6 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import { readThreadWithRoutes, readRouteTargetRequired } from "./threadReadRouting.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -1617,7 +1616,6 @@ const make = Effect.gen(function* () {
   const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
   const peerForwarding = yield* PeerForwarding.PeerForwarding;
   const peerLinks = yield* PeerLinks.PeerLinks;
-  const actionResume = yield* ActionResume.ActionResume;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const usageChecks = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
@@ -2930,7 +2928,7 @@ const make = Effect.gen(function* () {
       input.afterPosition === undefined &&
       input.itemId === undefined &&
       (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-    const detail = threadDetail(
+    const thread = threadDetail(
       scope,
       target,
       runCount,
@@ -2939,12 +2937,6 @@ const make = Effect.gen(function* () {
       yield* Clock.currentTimeMillis,
       firstPage,
     );
-    const thread = {
-      ...detail,
-      actionResume: yield* actionResume
-        .readLatestSummary(target.thread.id)
-        .pipe(Effect.mapError((error) => failure("orchestration_error", error.message))),
-    };
     const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
     const recent =
       effectiveRunLimit === 0
@@ -3571,7 +3563,6 @@ const make = Effect.gen(function* () {
         }),
         features: {
           appOwnedSubagents: true,
-          appOwnedActionContinuationVersion: 1,
           appOwnedPullRequestWatchContinuationVersion: 1,
           remoteOwnedContinuationVersion: 1,
           remoteWorktreeIsolationVersion: 1,
@@ -3901,30 +3892,23 @@ const make = Effect.gen(function* () {
         return { taskId: input.taskId, status: parentTask.status };
       }
       const child = yield* loadThreadRecords(childThreadId, ["runs"]);
-      const ownsActionContinuation =
+      const ownsWatchContinuation =
         parentTask?.runId != null &&
         isOrchestrationV2WorkActive(parentTask.status) &&
         child.runs.some(
           (run) =>
             run.delegatedTaskId === input.taskId &&
             ["completed", "failed", "cancelled", "interrupted"].includes(run.status) &&
-            (run.pullRequestWatchObligations?.some(
+            run.pullRequestWatchObligations?.some(
               (row) =>
                 row.state !== "disposed" &&
                 row.owner.taskId === input.taskId &&
                 row.owner.sourceRunId === run.id &&
                 row.owner.parentThreadId === scope.thread.threadId,
-            ) ||
-              run.actionObligations?.some(
-                (row) =>
-                  (row.state === "waiting" || row.state === "transferred") &&
-                  row.owner.taskId === input.taskId &&
-                  row.owner.sourceRunId === run.id &&
-                  row.owner.parentThreadId === scope.thread.threadId,
-              )),
+            ),
         );
       const stopChild = Effect.gen(function* () {
-        if (ownsActionContinuation && parentTask?.runId != null) {
+        if (ownsWatchContinuation && parentTask?.runId != null) {
           // The source provider turn has ended. Cancel its logical task under
           // the parent's lock rather than stopping another round in this child.
           yield* threadManagement
@@ -4058,7 +4042,7 @@ const make = Effect.gen(function* () {
         );
         return subagents.some((task) => task.id === input.taskId && task.status === "cancelled");
       }).pipe(Effect.mapError(threadManagementFailure));
-      if (ownsActionContinuation) {
+      if (ownsWatchContinuation) {
         yield* stopWithinLimit;
         yield* disposeCompletionDelivery;
         return { taskId: input.taskId, status: "cancel_requested" };
@@ -5096,7 +5080,6 @@ export const layer: Layer.Layer<
   OrchestratorMcpService,
   never,
   | SecureRandom.SecureRandom
-  | ActionResume.ActionResume
   | ThreadReadBroker.ThreadReadBroker
   | PeerForwarding.PeerForwarding
   | PeerLinks.PeerLinks

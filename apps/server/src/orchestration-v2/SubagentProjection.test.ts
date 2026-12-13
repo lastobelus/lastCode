@@ -233,43 +233,6 @@ it("omits retired dashboard requests from both subagent kinds", () => {
   }
 });
 
-it("keeps a running Project Action on its parent for both subagent kinds", () => {
-  const parentThread = {
-    ...makeParentThread(),
-    actionResume: {
-      runId: "action:parent-ci",
-      threadId: parentThreadId,
-      projectId: makeParentThread().projectId,
-      actionId: "quick-ci",
-      actionName: "Run Quick CI",
-      terminalId: "terminal:parent-ci",
-      outcome: "running" as const,
-      delivery: "armed" as const,
-      startedAt: DateTime.formatIso(snoozedAt),
-      finishedAt: null,
-      exitCode: null,
-      exitSignal: null,
-    },
-  };
-  for (const creationSource of ["provider", "mcp"] as const) {
-    const child = makeSubagentChildThread({
-      parentThread,
-      childThreadId,
-      parentNodeId: NodeId.make("node:subagent-parent"),
-      activeProviderThreadId: null,
-      providerInstanceId: childProviderInstanceId,
-      modelSelection: childModelSelection,
-      title: "Review helper",
-      now: childCreatedAt,
-      createdBy: "agent",
-      creationSource,
-    });
-    assert.isNull(child.actionResume);
-    assert.equal(parentThread.actionResume.outcome, "running");
-    assert.equal(parentThread.actionResume.threadId, parentThreadId);
-  }
-});
-
 function taskFixture() {
   const projection = ProjectionStore.emptyProjection({
     type: "thread.created",
@@ -380,29 +343,12 @@ it("waits for nested work and retains the report across monitor acknowledgements
   });
   assert.equal(held.state, "result_available");
   assert.equal(held.resultRun?.id, cancelled.id);
-  const obligation = {
-    actionRunId: "owned-action",
-    messageId: pending.userMessageId,
-    owner: {
-      parentEnvironmentId: EnvironmentId.make("parent-environment"),
-      parentThreadId,
-      taskId: NodeId.make("owned-task"),
-      sourceRunId: run.id,
-    },
-    state: "transferred" as const,
-    continuationRunId: pending.id,
+  const watchOwner = {
+    parentEnvironmentId: EnvironmentId.make("parent-environment"),
+    parentThreadId,
+    taskId: NodeId.make("owned-task"),
+    sourceRunId: run.id,
   };
-  assert.equal(
-    delegatedTaskProgress({
-      ...projection,
-      runs: [
-        { ...run, actionObligations: [obligation] },
-        { ...pending, queueHeld: true },
-      ],
-    }).state,
-    "working",
-  );
-  const watchOwner = obligation.owner;
   const watch = {
     generation: "watch-generation",
     key: { host: "github.com", repository: "example/project", number: 1 },
@@ -670,31 +616,6 @@ it("orders a task's assistant messages by turn item, not by timestamps", () => {
     ).text,
     "Requested model gpt-5.4; the provider reported running gpt-5.4-mini.\n\nAll steps passed.",
   );
-  const discarded = subagentResultForRun(
-    { ...projection, messages: [progress.message], turnItems: [progress.turnItem] },
-    {
-      ...run,
-      status: "interrupted",
-      actionObligations: [
-        {
-          actionRunId: "discarded",
-          messageId: MessageId.make("discarded"),
-          owner: {
-            parentEnvironmentId: EnvironmentId.make("parent"),
-            parentThreadId,
-            taskId: NodeId.make("task"),
-            sourceRunId: run.id,
-          },
-          state: "disposed",
-        },
-      ],
-    },
-  );
-  assert.deepEqual(discarded, {
-    text: "Child task ended with status interrupted.",
-    messageId: null,
-    turnItemId: null,
-  });
   for (const status of ["cancelled", "interrupted"] as const) {
     const stoppedWatch = subagentResultForRun(
       { ...projection, messages: [progress.message], turnItems: [progress.turnItem] },

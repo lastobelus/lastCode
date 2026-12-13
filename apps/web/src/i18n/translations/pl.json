@@ -8712,33 +8712,7 @@
       "v": "v"
     }
   ],
-  "2dc8e02d8210601e": [
-    "Hold ",
-    ["shortcut"],
-    " or press twice to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "cdf3e0b86fa4f6c9": ["Przytrzymaj ", ["shortcut"], " albo naciśnij dwukrotnie, aby wyjść"],
-  "92559d5ed8f40b0f": [
-    "Press ",
-    ["shortcut"],
-    " again to quit and cancel ",
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " running Action"],
-        "other": [["count"], " running Actions"]
-      }
-    ]
-  ],
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
@@ -10108,19 +10082,6 @@
   "7f8696ec0b38b0db": "Uruchom w worktree wątku, gdy wątek zostanie dokończony",
   "0396d0a4da08cc4f": "Zatrzymaj to działanie, gdy wątek zostanie dokończony",
   "186de0880630db0b": "Otwieraj podgląd automatycznie, gdy to działanie się uruchamia",
-  "b824e99985921bbb": [
-    "Allow ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " and ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " to run and resume"
-  ],
   "f02cb349294e714e": "Usuń",
   "7c785ec68fc205f5": "Zapisywanie…",
   "374caa799474ba78": "Zapisz zmiany",
@@ -10151,7 +10112,6 @@
   "8b6b79702f5776bd": "Zmień nazwę wątku",
   "3c857a9759c68dc6": "Ponowne generowanie…",
   "a63790d180d14271": "Wygeneruj ponownie tytuł",
-  "f3345d013343131c": "Cancel running Action",
   "9d28d58651b90271": "Oznacz jako nieprzeczytane",
   "37217296b2d03faf": "Przenieś do projektu…",
   "73b1134b02efda15": "Kontynuuj na innym komputerze…",
@@ -10491,7 +10451,6 @@
   "2154e532c4f5d9e7": "Rozpoczynanie triażu…",
   "6a3b79ca9b94d253": "Failed to mark persistent thread",
   "b35267b46582f604": "Failed to disable persistent thread",
-  "9a9167dd59cf6b64": "Failed to cancel Project Action",
   "73a5d7d37a9886ae": "Działania na wątkach niedostępne",
   "26510fdbb3f18bcb": "Ten wątek nie został jeszcze wczytany.",
   "00fd39155f15d018": "Serwer tego środowiska nie obsługuje jeszcze dokańczania. Zaktualizuj serwer, aby użyć Dokończ.",
@@ -11175,11 +11134,6 @@
   "890b662798f00182": "Brak wyjścia.",
   "346e42415ac6d374": "Wcześniejsze wyjście niewyświetlone",
   "c1bd3baa29cca071": "Więcej kontrolek kompozytora",
-  "465f5ac73453fd17": "Working elapsed time",
-  "8c7b2ad8d65481c9": "Waiting elapsed time",
-  "f3e188429b431c74": "Open Action terminal",
-  "e21901a6c51f32b3": "Cancelling...",
-  "8e918791538b0914": "Cancel",
   "3276283a85b605cb": "Załącznik obrazu",
   "2b42c1091a72572f": "Załącznik szkicu może nie zostać zachowany",
   "92628396c558d315": "Przygotowywanie",
@@ -12181,10 +12135,7 @@
   "01c4c228140e4c4d": ["Przenieś: ", ["name"]],
   "3ed9c97f8d57c3ee": "Szczegóły wątku",
   "43c5fbd02c6f330a": "Pokaż mniej",
-  "4cf98434962acdd4": "Detailed output retained in the Action terminal.",
   "1fc973ebb229d4ce": "Automated follow-up",
-  "7f18da2f3ad0edcf": ["Waiting for ", ["action"]],
-  "ae856f3417aaa603": ["Running ", ["action"]],
   "7c339b0f80e33d97": "Show work details",
   "e04cf2520c9ee6fe": "Current work",
   "093b994ee2d52dc5": ["Current work · ", ["count"]],
@@ -12945,9 +12896,6 @@
   "8a26eab2f53bfc4e": "Ścieżka",
   "dc60a55261658ce6": "Konfiguracja",
   "23b8c1f7de1c0d65": "Otwórz terminal",
-  "976c3d27d06947c2": "Discarding...",
-  "64760f1d1b009ba0": "Resuming...",
-  "07898a4bfb6de934": "Resume agent",
   "d493907255bf9f03": "Pracuj lokalnie",
   "ca5397d714dca11e": [["name"], ", obraz z możliwością powiększenia"],
   "a94e7cc3467cdfec": "Kliknij, aby powiększyć lub wrócić do dopasowania. Uszczypnij lub Ctrl+przewijaj, aby powiększać; przewijaj lub przeciągaj, aby przesuwać. Użyj Enter, aby przełączyć powiększenie, plus lub minus, aby powiększyć, i 0, aby dopasować.",
@@ -13070,9 +13018,6 @@
   "42f51f3ddf0d05fa": ["Wyszukiwanie ", ["label"], " w internecie"],
   "d5e49858274cf431": ["Wyszukiwanie ", ["label"]],
   "d68b45e475008816": [["text"], " Więcej w wątku."],
-  "a6f14254e88aa6b4": "Failed to cancel the running Action.",
-  "8e68553208e540bb": "Failed to resume the interrupted Action.",
-  "a926432d807162b2": "Failed to discard the interrupted Action.",
   "463fcb12d9b63828": "Nie udało się zastosować wyboru modelu",
   "7e29ccd5cb6fa639": ["Ten wybór modelu nie został zapisany. ", ["detail"]],
   "47290c89be393cdb": [
@@ -22150,7 +22095,6 @@
   "c711b55bc1500f08": "Steruj",
   "e79128045796685d": "Panel boczny",
   "03ffb5f6a5fd345c": ["PR #", ["number"], ", status pending"],
-  "7ebf44fd98eadeaf": ["Waiting for ", ["action"], ". ", ["summary"]],
   "32e140df3fcc9e6b": "Protected",
   "26d6e20b43e88239": "Protected",
   "006db2a55e440246": "Protected from archive and deletion",
@@ -24824,22 +24768,7 @@
       }
     ]
   ],
-  "498e51e9836465a1": [
-    [
-      "state",
-      "select",
-      {
-        "other": "Waiting on Action:",
-        "working": "Working on Action:"
-      }
-    ],
-    " ",
-    ["actionName"],
-    ". ",
-    ["summary"]
-  ],
   "4eee0e126aaba815": "Ukryj powiadomienie o obudzeniu",
-  "b6e507e0115e0c19": ["Waiting for ", ["actionName"], ". ", ["summary"]],
   "2e39e8c8279662d7": "Obudź wątek teraz",
   "a8f30f631e2b010e": "Oczekiwanie na synchronizację ze swoim środowiskiem",
   "374dac09151d4578": "Oczekujące",
@@ -24861,8 +24790,6 @@
   "5c3e33c17a1c7cf2": "Obudź",
   "f8fec76a8dea38d4": "Niewysłany szkic",
   "b0b811c800c8af57": "Odepnij wątek",
-  "24972124dfee44e1": "Open Terminal",
-  "143b42211f2c0c9f": "Cancel Action",
   "4851fe12e61ec84b": "Ukryj powiadomienie o obudzeniu",
   "4fca00950ff1db87": "Ponowne generowanie tytułu",
   "6bf3499c98fc67f2": "Obudzony",
@@ -27032,5 +26959,7 @@
   "5a7526b893b8ad3e": "Nie udało się wysłać Twojej odpowiedzi. Spróbuj ponownie.",
   "a9b3a8a6a912dad8": "Najpierw odpowiedz na oczekujące pytanie agenta.",
   "68db6870bcb2e470": "To pytanie zostało zamknięte.",
-  "6df9e3e9df4cd998": "Nie udało się otworzyć wątku z tym pytaniem."
+  "6df9e3e9df4cd998": "Nie udało się otworzyć wątku z tym pytaniem.",
+  "347df7e33f1a5070": "T3 Code can't check whether work in this environment is paused or will continue on its own. Check the connection banner or Settings > Environments.",
+  "706af9495ae0cd8f": "Manage pause"
 }

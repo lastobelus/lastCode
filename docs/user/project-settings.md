@@ -174,15 +174,9 @@ working. Current logs, message attachments, and browser profiles are kept.
 
 ## Project Actions and agent waits
 
-Run saved Project Actions from your project. Agents normally run long commands directly,
-using [background waits](./resumable-project-actions-for-agents.md) to continue when they finish.
-In an environment using legacy agent launches, **Allow Codex and Claude to run and resume** opts
-a saved Action into that fallback.
-
-Protocol-aware Actions can also report a short current status while they run. LastCode shows
-**Working** for active phases and **Waiting** when the command is paused on CI, review, approval, or
-another external condition. The current summary appears in the composer Action shoulder and Action
-details; thread lists keep the narrow row to the status label.
+Run saved Project Actions from your project; each one opens in a terminal. Agents run
+long commands themselves and use
+[background waits](./long-running-agent-commands.md) to continue when they finish.
 
 Completed Actions show a compact result with a standard icon and label for success, attention,
 blocked, execution failure, interruption, or cancellation, plus the structured summary reported

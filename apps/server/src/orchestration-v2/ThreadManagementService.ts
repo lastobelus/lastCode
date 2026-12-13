@@ -466,9 +466,6 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
 export interface ThreadManagementServiceShape {
-  readonly withActionObligation: Orchestrator.OrchestratorV2Shape["withActionObligation"];
-  readonly reserveActionObligation: Orchestrator.OrchestratorV2Shape["reserveActionObligation"];
-  readonly disposeActionObligation: Orchestrator.OrchestratorV2Shape["disposeActionObligation"];
   readonly deleteMany: (
     input: DeleteThreadsInput,
   ) => Effect.Effect<DeleteThreadsResult, WorktreeSuspensionRequestError>;
@@ -2450,7 +2447,6 @@ const make = Effect.gen(function* () {
         run.status === "running" ||
         run.status === "queued" ||
         run.delegatedCompletion?.delivery != null ||
-        run.actionObligations?.some((row) => row.state === "waiting") === true ||
         run.pullRequestWatchObligations?.some(
           (row) => row.state === "active" || row.state === "terminal-pending",
         ) === true,
@@ -2617,9 +2613,6 @@ const make = Effect.gen(function* () {
         Effect.andThen(orchestrator.searchThread(input)),
       );
     }),
-    withActionObligation: orchestrator.withActionObligation,
-    reserveActionObligation: orchestrator.reserveActionObligation,
-    disposeActionObligation: orchestrator.disposeActionObligation,
     dispatch,
     deleteMany,
     dispatchLaunch,

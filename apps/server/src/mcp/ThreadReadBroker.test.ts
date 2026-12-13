@@ -389,33 +389,35 @@ const makeHarness = Effect.gen(function* () {
     ]);
     return run;
   });
-  const continueAction = Effect.fn("brokerFixture.action")(function* (
+  const continueWatch = Effect.fn("brokerFixture.watch")(function* (
     thread: ThreadId,
     source: RunId,
-    actionRunId: string,
+    generation: string,
   ) {
-    const id = MessageId.make(`action-resume:${actionRunId}:follow-up`);
-    yield* start(thread, id, "running", undefined, {
+    const id = MessageId.make(`pr-watch:${generation}:wake`);
+    const wake = yield* start(thread, id, "running", undefined, {
       createdBy: "agent",
       creationSource: "server",
     });
     const sourceRun = runs.get(thread)!.find((run) => run.id === source)!;
-    sourceRun.actionObligations = [
-      ...(sourceRun.actionObligations ?? []),
+    const owner = {
+      parentEnvironmentId: EnvironmentId.make("parent-environment"),
+      parentThreadId: thread,
+      taskId: NodeId.make(`task:${thread}`),
+      sourceRunId: source,
+    };
+    sourceRun.pullRequestWatchObligations = [
+      ...(sourceRun.pullRequestWatchObligations ?? []),
       {
-        actionRunId,
-        messageId: id,
-        owner: {
-          parentEnvironmentId: EnvironmentId.make("parent-environment"),
-          parentThreadId: thread,
-          taskId: NodeId.make(`task:${thread}`),
-          sourceRunId: source,
-        },
-        state: "transferred",
-        continuationRunId: runId(id),
+        generation,
+        key: { host: "github.com", repository: "example/project", number: 1 },
+        owner,
+        sourceAttemptId: RunAttemptId.make("read-authority-attempt"),
+        state: "ended",
       },
     ];
-    return runId(id);
+    wake.pullRequestWatchContinuation = { generation, owner, messageId: id };
+    return wake.id;
   });
   const send = Effect.fn("brokerFixture.send")(function* (
     session: string,
@@ -538,7 +540,7 @@ const makeHarness = Effect.gen(function* () {
     nodes,
     messages,
     start,
-    continueAction,
+    continueWatch,
     send,
     attach,
     accept,
@@ -695,17 +697,17 @@ describe("ThreadReadBroker", () => {
             h.spawn(lateChild, sourceThreadId, sourceRunId, yield* DateTime.now),
           ]);
           expect(yield* h.readFrom(lateChild, runId(lateMessage), exact)).toBe("answering-client");
-          const earlyContinuation = yield* h.continueAction(
+          const earlyContinuation = yield* h.continueWatch(
             earlyChild,
             runId(earlyMessage),
-            "early-child-action",
+            "early-child-watch",
           );
           expect(yield* h.readFrom(earlyChild, earlyContinuation, exact)).toBe("client-session");
-          const first = yield* h.continueAction(lateChild, runId(lateMessage), "late-child-action");
-          const continuation = yield* h.continueAction(lateChild, first, "second-child-action");
+          const first = yield* h.continueWatch(lateChild, runId(lateMessage), "late-child-watch");
+          const continuation = yield* h.continueWatch(lateChild, first, "second-child-watch");
           expect(yield* h.readFrom(lateChild, continuation, exact)).toBe("answering-client");
-          const descendant = ThreadId.make("child-after-action");
-          const descendantMessage = MessageId.make("child-after-action-message");
+          const descendant = ThreadId.make("child-after-watch");
+          const descendantMessage = MessageId.make("child-after-watch-message");
           yield* h.start(descendant, descendantMessage, "running", undefined, {
             createdBy: "agent",
             creationSource: "server",
@@ -1137,7 +1139,7 @@ describe("ThreadReadBroker", () => {
             broker,
             start,
             spawn,
-            continueAction,
+            continueWatch,
             send,
             answer,
             callerRun,
@@ -1166,10 +1168,10 @@ describe("ThreadReadBroker", () => {
           yield* answer("other-session");
           expect(yield* reader(childThreadId)).toBe("client-session");
           const originalRun = runs.get(childThreadId)![0]!;
-          const continuation = yield* continueAction(
+          const continuation = yield* continueWatch(
             childThreadId,
             originalRun.id,
-            "delegated-action",
+            "delegated-watch",
           );
           expect(yield* reader(childThreadId)).toBe("client-session");
 
@@ -1182,39 +1184,9 @@ describe("ThreadReadBroker", () => {
           )).authorize(launchedThreadId, launched);
           yield* start(launchedThreadId, launched, "running", inherited);
           expect(yield* reader(launchedThreadId)).toBe("client-session");
-          const obligation = originalRun.actionObligations![0]!;
-          for (const state of ["waiting", "disposed"] as const) {
-            originalRun.actionObligations = [{ ...obligation, state }];
-            expect(yield* readFrom(childThreadId, continuation)).toBe("environment_unavailable");
-          }
-          originalRun.actionObligations = [
-            { ...obligation, messageId: MessageId.make("unrelated-message") },
-          ];
-          expect(yield* readFrom(childThreadId, continuation)).toBe("environment_unavailable");
-          originalRun.actionObligations = [
-            {
-              ...obligation,
-              owner: { ...obligation.owner, sourceRunId: RunId.make("unrelated-run") },
-            },
-          ];
-          expect(yield* readFrom(childThreadId, continuation)).toBe("environment_unavailable");
-          originalRun.actionObligations = [];
-          const watch = {
-            generation: "read-authority-watch",
-            owner: obligation.owner,
-            sourceAttemptId: RunAttemptId.make("read-authority-attempt"),
-            key: { host: "github.com", repository: "example/project", number: 1 },
-            state: "ended" as const,
-          };
-          originalRun.pullRequestWatchObligations = [watch];
+          const watch = originalRun.pullRequestWatchObligations![0]!;
           const wake = runs.get(childThreadId)!.find((row) => row.id === continuation)!;
-          const marker = {
-            generation: watch.generation,
-            owner: watch.owner,
-            messageId: wake.userMessageId,
-          };
-          wake.pullRequestWatchContinuation = marker;
-          expect(yield* readFrom(childThreadId, continuation)).toBe("client-session");
+          const marker = wake.pullRequestWatchContinuation!;
           for (const forged of [
             { ...marker, generation: "other-generation" },
             { ...marker, messageId: MessageId.make("other-message") },
@@ -1237,7 +1209,6 @@ describe("ThreadReadBroker", () => {
           expect(yield* readFrom(childThreadId, continuation)).toBe("client-session");
           originalRun.pullRequestWatchObligations = [];
           expect(yield* readFrom(childThreadId, continuation)).toBe("environment_unavailable");
-          originalRun.actionObligations = [obligation];
 
           const orphanThreadId = ThreadId.make("orphan-child");
           yield* spawned(orphanThreadId, sourceThreadId, RunId.make("missing-run"));
@@ -1248,7 +1219,7 @@ describe("ThreadReadBroker", () => {
             cyclicThreadId,
             runId(MessageId.make("cyclic-child-message")),
           );
-          yield* continueAction(cyclicThreadId, callerRun(cyclicThreadId)!, "cyclic-action");
+          yield* continueWatch(cyclicThreadId, callerRun(cyclicThreadId)!, "cyclic-watch");
           expect(yield* reader(cyclicThreadId)).toBe("environment_unavailable");
         }),
       ),

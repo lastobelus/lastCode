@@ -7,6 +7,7 @@ import {
   type EnvironmentPauseStatus,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
@@ -15,17 +16,19 @@ import { act, fakeTimers, render } from "../../test/render";
 import type { EnvironmentPresentation } from "../state/environments";
 
 const mocks = vi.hoisted(() => ({ pause: {}, noticeEnvironment: null as unknown }));
-vi.mock("../state/actionResume", () => ({
-  useActionEnvironmentPause: () => ({
-    environment: mocks.noticeEnvironment,
-    phase: "resuming",
-    known: true,
-    showUnknown: false,
-  }),
+vi.mock("../state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/environments")>()),
+  useEnvironment: () => mocks.noticeEnvironment,
 }));
-vi.mock("../state/environmentPause", () => ({
-  environmentPause: mocks.pause,
-}));
+vi.mock("../state/environmentPause", async () => {
+  const { Atom } = await import("effect/reactivity");
+  return {
+    environmentPause: mocks.pause,
+    environmentPauseConnectionsAtom: Atom.make([
+      { environmentId: "remote-environment", connected: true, since: 0 },
+    ]),
+  };
+});
 
 import { EnvironmentPauseControl, EnvironmentPauseNotice } from "./EnvironmentPauseControl";
 
@@ -68,7 +71,12 @@ type PauseFixtureFailure = EnvironmentPauseError | { readonly message?: string }
 
 function setup(holdResume = false) {
   const registry = AtomRegistry.make();
-  const status = Atom.make(AsyncResult.success(unpaused));
+  const status = Atom.make(
+    AsyncResult.success(unpaused) as AsyncResult.AsyncResult<
+      EnvironmentPauseStatus,
+      EnvironmentPauseError
+    >,
+  );
   const statusReads = vi.fn();
   const query = Atom.make((get) => {
     statusReads();
@@ -151,6 +159,39 @@ function setup(holdResume = false) {
     },
   };
 }
+
+it("shows an unknown pause without a session, then hides known unpaused and unsupported states", async () => {
+  using h = setup();
+  h.registry.set(
+    h.status,
+    AsyncResult.failure(
+      Cause.fail(
+        new EnvironmentPauseError({
+          operation: "status",
+          reason: "unavailable",
+        }),
+      ),
+    ),
+  );
+  await using screen = await render(h.view(environment, true));
+  await expect.element(screen.getByText("Remote environment · Status unavailable")).toBeVisible();
+  await act(() =>
+    h.registry.set(h.status, AsyncResult.success({ ...unpaused, observation: "unknown" })),
+  );
+  await expect.element(screen.getByText("Remote environment · Status unavailable")).toBeVisible();
+  await act(() => h.registry.set(h.status, AsyncResult.success(unpaused)));
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+  const unsupported = {
+    ...environment,
+    serverConfig: {
+      ...environment.serverConfig,
+      environment: { capabilities: { environmentPause: false } },
+    },
+  } as EnvironmentPresentation;
+  mocks.noticeEnvironment = unsupported;
+  await screen.rerender(h.view(unsupported, true));
+  await expect.element(screen.getByRole("status")).not.toBeInTheDocument();
+});
 
 it("sends Pause on the first click and Resume on the next while Pause is still in flight", async () => {
   using h = setup();

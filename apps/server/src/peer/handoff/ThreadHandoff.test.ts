@@ -33,7 +33,6 @@ import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
-import * as ActionResume from "../../actionResume/ActionResume.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../../config.ts";
@@ -225,7 +224,6 @@ const layerOrchestration = (
 };
 
 const unusedServices = Layer.mergeAll(
-  Layer.mock(ActionResume.ActionResume)({}),
   Layer.mock(ThreadReadBroker.ThreadReadBroker)({
     forSession: () => ({
       authorize: () => Effect.die("Handoff fixture does not read attachments"),

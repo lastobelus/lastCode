@@ -35,11 +35,7 @@ export function ThreadCardRowContent({
       content={content}
       layout={outline?.differences.layout ?? rowLayout}
       error={cardRowError(thread, state)}
-      topTrailing={cardRowTopTrailing(
-        row.hasQueuedMessages,
-        state,
-        accessibility.actionWaitingAccessibilityLabel,
-      )}
+      topTrailing={cardRowTopTrailing(row.hasQueuedMessages, state)}
       status={renderThreadRowStatus(thread, state, accessibility.handleAcknowledgeWoke)}
       belowTitle={cardRowBelowTitle(row, state)}
     />
@@ -226,35 +222,21 @@ function ThreadCardRowDetails({
 function cardRowTopTrailing(
   hasQueuedMessages: ThreadRowProps["hasQueuedMessages"],
   state: ThreadRowState,
-  actionWaitingAccessibilityLabel: ThreadRowAccessibility["actionWaitingAccessibilityLabel"],
 ) {
-  if (
-    !hasQueuedMessages &&
-    !state.pinnedRow &&
-    !state.hostPressure &&
-    !actionWaitingAccessibilityLabel
-  ) {
+  if (!hasQueuedMessages && !state.pinnedRow && !state.hostPressure) {
     return undefined;
   }
-  return (
-    <ThreadCardRowIndicators
-      hasQueuedMessages={hasQueuedMessages}
-      state={state}
-      actionWaitingAccessibilityLabel={actionWaitingAccessibilityLabel}
-    />
-  );
+  return <ThreadCardRowIndicators hasQueuedMessages={hasQueuedMessages} state={state} />;
 }
 
 function ThreadCardRowIndicators({
   hasQueuedMessages,
   state,
-  actionWaitingAccessibilityLabel,
 }: {
   readonly hasQueuedMessages?: boolean;
   readonly state: ThreadRowState;
-  readonly actionWaitingAccessibilityLabel?: string;
 }) {
-  const { selected, pinnedRow, rowAppearance, hostPressure, selectedForegroundColor } = state;
+  const { selected, pinnedRow, rowAppearance, hostPressure } = state;
   return (
     <>
       {hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
@@ -276,15 +258,6 @@ function ThreadCardRowIndicators({
           tintColorClassName={
             selected ? selectedThreadRowColors.iconTintClassName : "accent-warning-foreground"
           }
-        />
-      ) : null}
-      {actionWaitingAccessibilityLabel ? (
-        <SymbolView
-          accessibilityLabel={actionWaitingAccessibilityLabel}
-          name="clock.arrow.circlepath"
-          size={12}
-          tintColor={selected ? String(selectedForegroundColor) : "#eab308"}
-          type="monochrome"
         />
       ) : null}
     </>

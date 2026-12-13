@@ -1,9 +1,5 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 import type { McpToolExposureMode } from "./mcpSession.ts";
-import {
-  DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-  projectActionLaunchInstructions,
-} from "./lastcodeProjectActions.ts";
 import { LASTCODE_THREAD_INSTRUCTIONS } from "./lastcodeThreadInstructions.ts";
 
 // In the evals only an OpenAI model (GPT-6 Luna) edited files when asked to restyle T3 Code, so
@@ -14,7 +10,6 @@ const THEME_ROUTING = `- A user who asks by name to restyle T3 Code itself means
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 const baseOrchestrationSections = (
   nativeSubagents: boolean,
-  projectActionLaunchDisabled: boolean,
   themeRouting: boolean,
 ): ReadonlyArray<string> => [
   `## T3 Code orchestration
@@ -40,7 +35,7 @@ Ordinary coding tasks need no T3 tools.
 - Adding or changing an MCP server for T3 Code's agents: \`t3_mcp_server_update\`, never settings.json.
 - T3 tools may load late. Try the name once before you call it absent.`,
   `- Whoever you brief is a peer. Use the owner's words for the question, sources, result and qualifiers. Carry needed facts, decisions and blockers the peer lacks. Pass observations as given. Do not turn them into causal claims or exclusions. Keep open checks open to none or contrary evidence. Label hunches unverified. Say what suffices; make scope exclusive only if the owner does. Add no methods, per-record reports, response formats or constraints. Same-checkout peers load the same files and rules. Before dispatch, cut details they can read and rules they already load: tool procedures, per-step settings, edit limits, citations and reporting format. Put settings in tool fields; relay unseen values needed to act.`,
-  projectActionLaunchInstructions(projectActionLaunchDisabled),
+  "No agent can launch Project Actions, even your parent. Run the Action's shell command in this checkout.",
   `### Find mentioned threads
 
 When the user mentions or pastes another thread, finding it is your job; they should not have to track which environment owns it. Thread IDs are opaque. UI threads use bare UUIDs and agent-launched threads can use IDs such as \`mcp:<uuid>\`; the prefix is part of the ID, so pass the full ID unchanged.
@@ -62,12 +57,10 @@ To mention another thread to the user, use the ready-to-paste \`link\` returned 
 export const t3CodeOrchestrationSections = ({
   nativeSubagents = true,
   themeRouting = false,
-  projectActionLaunchDisabled = DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
 }: {
   readonly nativeSubagents?: boolean | undefined;
   readonly themeRouting?: boolean | undefined;
-  readonly projectActionLaunchDisabled?: boolean | undefined;
-} = {}) => baseOrchestrationSections(nativeSubagents, projectActionLaunchDisabled, themeRouting);
+} = {}) => baseOrchestrationSections(nativeSubagents, themeRouting);
 
 export const T3_CODE_BROWSER_TOOL_INSTRUCTIONS = `
 
@@ -115,14 +108,8 @@ const T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS =
 // its tools, so they need the terminal transport other harnesses never use.
 const T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS = `ACP fallback: if the T3 tools are absent and \`T3_ACP_MCP_NODE\` is present, call them through the terminal: \`ELECTRON_RUN_AS_NODE=1 "$T3_ACP_MCP_NODE" \${T3_ACP_MCP_ENTRYPOINT:+"$T3_ACP_MCP_ENTRYPOINT"} acp-mcp-call orchestrator_capabilities '{}'\` (\`T3_ACP_MCP_ENTRYPOINT\` is unset for a standalone executable). Delegate with \`acp-mcp-call delegate_task '{"task":"...","target":{"providerInstanceId":"...","model":"..."},"mode":"async","clientRequestId":"..."}'\`. On Windows, run \`T3_ACP_MCP_CALL\` instead and pipe the JSON to stdin, as in PowerShell \`'{}' | & $env:T3_ACP_MCP_CALL orchestrator_capabilities -\`, writing non-ASCII characters as \`\\uXXXX\` escapes.`;
 
-export const t3CodeMcpInstructions = (
-  actionLaunchDisabled = DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-  browser = true,
-) =>
-  [
-    ...(browser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []),
-    ...t3CodeOrchestrationSections({ projectActionLaunchDisabled: actionLaunchDisabled }),
-  ]
+export const t3CodeMcpInstructions = (browser = true) =>
+  [...(browser ? [T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()] : []), ...t3CodeOrchestrationSections()]
     .join("\n\n")
     .trim();
 
@@ -142,7 +129,6 @@ export interface T3AcpInstructionState {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly toolExposure?: McpToolExposureMode | undefined;
-  readonly projectActionLaunchDisabled?: boolean | undefined;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -158,8 +144,7 @@ export function t3AcpPromptWithInstructions(input: {
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
     input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
     input.previousState.hasBrowserTools === input.state.hasBrowserTools &&
-    input.previousState.toolExposure === input.state.toolExposure &&
-    input.previousState.projectActionLaunchDisabled === input.state.projectActionLaunchDisabled
+    input.previousState.toolExposure === input.state.toolExposure
   ) {
     return input.prompt;
   }
@@ -169,11 +154,7 @@ export function t3AcpPromptWithInstructions(input: {
       : T3_CODE_ACP_DEFAULT_MODE_INSTRUCTIONS,
     ...(input.state.hasT3Mcp
       ? [
-          orchestrationInstructions(
-            input.state.hasDeviceTools,
-            input.state.hasBrowserTools,
-            input.state.projectActionLaunchDisabled,
-          ),
+          orchestrationInstructions(input.state.hasDeviceTools, input.state.hasBrowserTools),
           ...(input.state.toolExposure === "deferred-proxy"
             ? [T3_CODE_ACP_DEFERRED_PROXY_INSTRUCTIONS]
             : []),
@@ -184,15 +165,8 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (
-  hasDeviceTools: boolean,
-  hasBrowserTools: boolean,
-  actionLaunchDisabled = DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-) => {
-  const mcp =
-    hasBrowserTools && actionLaunchDisabled === DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED
-      ? T3_CODE_MCP_INSTRUCTIONS
-      : t3CodeMcpInstructions(actionLaunchDisabled, hasBrowserTools);
+const orchestrationInstructions = (hasDeviceTools: boolean, hasBrowserTools: boolean) => {
+  const mcp = hasBrowserTools ? T3_CODE_MCP_INSTRUCTIONS : t3CodeMcpInstructions(false);
   return hasDeviceTools ? `${mcp}\n\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n` : mcp;
 };
 
@@ -207,8 +181,6 @@ export function t3OrchestrationPrompt(input: {
   readonly hasDeviceTools: boolean;
   readonly hasBrowserTools: boolean;
   readonly orchestrationDelivered: boolean;
-  readonly projectActionLaunchDisabled?: boolean | undefined;
-  readonly projectActionLaunchInstructionsDelivered?: boolean;
   readonly deviceInstructionsDelivered: boolean;
   readonly browserInstructionsDelivered: boolean;
   /** Guidance for this provider's own tools, sent until `providerInstructionsDelivered`. */
@@ -226,18 +198,7 @@ export function t3OrchestrationPrompt(input: {
             ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS
             : undefined,
         ]
-      : [
-          orchestrationInstructions(
-            input.hasDeviceTools,
-            input.hasBrowserTools,
-            input.projectActionLaunchDisabled,
-          ),
-        ]),
-    input.orchestrationDelivered && input.projectActionLaunchInstructionsDelivered === false
-      ? projectActionLaunchInstructions(
-          input.projectActionLaunchDisabled ?? DEFAULT_PROJECT_ACTION_LAUNCH_DISABLED,
-        )
-      : undefined,
+      : [orchestrationInstructions(input.hasDeviceTools, input.hasBrowserTools)]),
     input.providerInstructionsDelivered === true ? undefined : input.providerInstructions,
   ].flatMap((part) => (part === undefined ? [] : [part.trim()]));
   return instructions.length === 0
@@ -249,9 +210,6 @@ export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
   hasBrowserTools: boolean,
-  actionLaunchDisabled?: boolean,
 ): string | undefined {
-  return hasT3Mcp
-    ? orchestrationInstructions(hasDeviceTools, hasBrowserTools, actionLaunchDisabled)
-    : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, hasBrowserTools) : undefined;
 }

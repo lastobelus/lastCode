@@ -35,7 +35,7 @@ pnpm --config.verify-deps-before-run=false lastcode:pr-gates --pr PR_NUMBER
 
 Each run takes one confirmed GitHub snapshot, rebuilds the same-repository parent chain live down
 to `lastcode/main`, and reports it with the decision; nothing is saved between
-runs. It does not poll, request review, merge, or launch an Action. Compare the
+runs. It does not poll, request review, or merge. Compare the
 reported head, base, and parent chain with the intended snapshot. A mismatch is
 a reason to re-evaluate the changed revision, not to accept new evidence
 silently. Without `--pr`, the check derives the PR from the checked-out branch

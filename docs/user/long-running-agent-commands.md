@@ -10,5 +10,6 @@ For a workflow your team runs often, give agents the command, the condition
 that ends the wait, and what they should do on success or failure. For a pull
 request, ask the agent to [watch the PR](./source-control.md#linked-pull-requests).
 
-You can still run saved Project Actions from the project. If your environment
-uses legacy agent launches, see [the fallback guide](../internals/resumable-project-actions-for-agents.md).
+Agents cannot launch saved Project Actions. Run those yourself from the
+project; each one opens in a terminal. To have an agent run the same workflow,
+ask it to run the Action's command in its checkout.

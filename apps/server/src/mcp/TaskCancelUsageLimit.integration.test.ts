@@ -49,7 +49,6 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
-import * as ActionResume from "../actionResume/ActionResume.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
 const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -180,7 +179,6 @@ const makeLayer = (
         Layer.mergeAll(
           Layer.mock(PeerForwarding.PeerForwarding)({}),
           Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone }),
-          Layer.mock(ActionResume.ActionResume)({ readLatestSummary: () => Effect.succeed(null) }),
           Layer.mock(ThreadReadBroker.ThreadReadBroker)({
             forSession: () => ({ authorize: () => Effect.undefined }),
             inherit: () => Effect.succeed({ authorize: () => Effect.undefined }),

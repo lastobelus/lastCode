@@ -11,7 +11,6 @@ import * as ThreadTags from "./orchestration-v2/ThreadTags.ts";
 import * as EnvironmentPause from "./environment/EnvironmentPause.ts";
 import * as ThreadRecovery from "./orchestration-v2/ThreadRecoveryService.ts";
 import * as ThreadRecoveryRepair from "./orchestration-v2/ThreadRecoveryRepairService.ts";
-import * as ActionResume from "./actionResume/ActionResume.ts";
 import * as UpdateDrainAdmission from "./updateDrain/UpdateDrainAdmission.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -55,7 +54,6 @@ import {
   THREAD_TAG_RPC_METHODS,
   AcpRegistryOperationError,
   AgentToolsListError,
-  ActionResumeError,
   CommandId,
   GitCommandError,
   OrchestrationDispatchCommandError,
@@ -2107,7 +2105,6 @@ const layerCoreWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const actionResume = yield* Effect.serviceOption(ActionResume.ActionResume);
       const updateDrainAdmission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
       const intakeContext = (yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
@@ -3949,12 +3946,6 @@ const layerCoreWsRpc = (
                 createdAt: DateTime.formatIso(now),
               }),
             ),
-            Effect.tap(() =>
-              Option.match(actionResume, {
-                onNone: () => Effect.void,
-                onSome: (service) => service.retryPendingFollowUps,
-              }),
-            ),
           ),
         [WS_METHODS.serverClaimUpdateActivation]: (input) =>
           updateDrainAdmission.claimActivation(input),
@@ -4755,28 +4746,6 @@ const layerCoreWsRpc = (
             (listener, registerCleanup) =>
               terminalManager.resyncStream(input, listener, registerCleanup),
           ),
-        [WS_METHODS.actionResumeResume]: (input) =>
-          Option.match(actionResume, {
-            onNone: () =>
-              Effect.fail(
-                new ActionResumeError({
-                  reason: "internal_error",
-                  message: "Action resume is unavailable in this server runtime.",
-                }),
-              ),
-            onSome: (service) => service.resumeInterrupted(input.threadId),
-          }),
-        [WS_METHODS.actionResumeDiscard]: (input) =>
-          Option.match(actionResume, {
-            onNone: () =>
-              Effect.fail(
-                new ActionResumeError({
-                  reason: "internal_error",
-                  message: "Action resume is unavailable in this server runtime.",
-                }),
-              ),
-            onSome: (service) => service.discardInterrupted(input.threadId),
-          }),
         [WS_METHODS.subscribeTerminalMetadata]: (_input) =>
           Stream.callback<TerminalMetadataStreamEvent>((queue) =>
             Effect.acquireRelease(

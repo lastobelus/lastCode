@@ -25,7 +25,6 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpBridge from "../mcp/AcpMcpStdioBridge.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 
-import { ActionResumeToolkit } from "../mcp/toolkits/actionResume/tools.ts";
 import { preferences } from "../mcp/toolkits/environment/handlers.ts";
 import { EnvironmentToolkit } from "../mcp/toolkits/environment/tools.ts";
 import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
@@ -49,9 +48,6 @@ const decodeEnvironment = Schema.decodeSync(
 );
 const decodeDelegation = Schema.decodeSync(OrchestratorToolkit.tools.delegate_task.successSchema);
 const decodeCreated = Schema.decodeSync(OrchestratorToolkit.tools.create_threads.successSchema);
-const decodeAction = Schema.decodeSync(
-  ActionResumeToolkit.tools.run_project_action_and_resume.successSchema,
-);
 
 it("decodes a server config with a newer capacity mode", () => {
   const config = decodeServerConfig({
@@ -117,7 +113,7 @@ it("accepts launch and environment responses from servers without capacity suppo
   expect(environment.capacity).toBeUndefined();
 });
 
-it("accepts delegation, thread creation and Action results without a capacity block", () => {
+it("accepts delegation and thread creation results without a capacity block", () => {
   const delegation = decodeDelegation({
     taskId: "task-example",
     childThreadId: "child-example",
@@ -143,21 +139,6 @@ it("accepts delegation, thread creation and Action results without a capacity bl
     threads: [],
   });
   expect(created.capacity).toBeUndefined();
-  const action = decodeAction({
-    runId: "run-example",
-    threadId: "thread-example",
-    projectId: "project-example",
-    actionId: "action-example",
-    actionName: "Example Action",
-    terminalId: "terminal-example",
-    outcome: "running",
-    delivery: "armed",
-    startedAt: "2026-01-01T00:00:00.000Z",
-    finishedAt: null,
-    exitCode: null,
-    exitSignal: null,
-  });
-  expect(action.capacity).toBeUndefined();
 });
 
 const snapshot = unknownCapacitySnapshot(10);
