@@ -1,4 +1,4 @@
-import { expect, it } from "@effect/vitest";
+import { expect, it, vi } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
   ChatAttachmentId,
@@ -1346,6 +1346,35 @@ const targetRequests = (...requests: ReturnType<typeof observedRequest>[]) => ({
   threadTitle: "Scheduling research",
   environmentLabel: "Build host",
   requests,
+});
+
+it.effect("requires orchestration to link a local approval but allows an unlinked ask", () => {
+  const readRequests = vi.fn(() =>
+    Effect.succeed(targetRequests(observedRequest(firstApproval, "pending"))),
+  );
+  return Effect.gen(function* () {
+    const mcp = yield* McpServer.McpServer;
+    const call = (input: LastCodeOpenDocketAgentInput, scope: typeof invocation) =>
+      mcp
+        .callTool({ name: "t3_ask", arguments: input })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const attentionOnly = { ...invocation, capabilities: new Set<"orchestration">() };
+    expect((yield* call(baseInput, attentionOnly)).isError).not.toBe(true);
+
+    const input = { ...baseInput, requestThreadId: childId };
+    const denied = yield* call(input, attentionOnly);
+    expect(denied.isError).toBe(true);
+    expect(denied.content[0]).toMatchObject({
+      type: "text",
+      text: "This credential cannot control threads.",
+    });
+    expect(readRequests).not.toHaveBeenCalled();
+    expect((yield* call(input, invocation)).isError).not.toBe(true);
+    expect(readRequests).toHaveBeenCalledOnce();
+  }).pipe(Effect.provide(layerFixture(undefined, { readRequests })));
 });
 
 it.effect(
