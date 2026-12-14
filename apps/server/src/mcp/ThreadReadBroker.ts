@@ -45,6 +45,11 @@ export class ThreadReadBroker extends Context.Service<
       sourceThreadId: ThreadId,
       sourceRunId: RunId | undefined,
     ) => Effect.Effect<Authorization>;
+    readonly initiatingSessions: (
+      threadId: ThreadId,
+      runId: RunId,
+      connectedSessionIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<string>, OrchestratorMcpFailure>;
     readonly connect: (
       sessionId: string,
     ) => Effect.Effect<Stream.Stream<ThreadReadRequest>, never, Scope.Scope>;
@@ -405,7 +410,25 @@ const make = Effect.gen(function* () {
     );
   const readReference: ThreadReadBroker["Service"]["readReference"] = (thread, run, input) =>
     readSelected(thread, run, input, true);
-  return ThreadReadBroker.of({ forSession, inherit, connect, respond, read, readReference });
+  const initiatingSessions = Effect.fn("ThreadReadBroker.initiatingSessions")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    connectedSessionIds: ReadonlyArray<string>,
+  ) {
+    const selected = yield* resolve(threadId, runId);
+    if (selected?.kind !== "grant" || "denialReason" in selected.grant) return [];
+    const check = yield* authority.eligibleConnectedSessions(selected.grant, connectedSessionIds);
+    return check.status === "eligible" ? check.sessionIds : [];
+  }, Effect.mapError(unavailable));
+  return ThreadReadBroker.of({
+    forSession,
+    inherit,
+    initiatingSessions,
+    connect,
+    respond,
+    read,
+    readReference,
+  });
 });
 
 export const layer = Layer.effect(ThreadReadBroker, make);

@@ -1,5 +1,7 @@
 import {
   DefaultThemePreference,
+  ClientThemeId,
+  ClientThemePreviewCss,
   EnvironmentThemeFile,
   EnvironmentThemeId,
   OrchestratorMcpFailure,
@@ -10,6 +12,7 @@ import * as EnvironmentTheme from "../../../environmentTheme.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ClientThemes from "./ClientThemePreview.ts";
 
 const Appearance = Schema.Literals(["light", "dark", "system"]);
 
@@ -21,20 +24,23 @@ const shared = {
     ThreadManagementService.ThreadManagementService,
     EnvironmentTheme.EnvironmentThemeService,
     ThreadCommandExecutor.ThreadCommandExecutor,
+    ClientThemes.ClientThemePreview,
   ],
 };
 
 const ThemeReadTool = Tool.make("t3_theme_read", {
   ...shared,
   description:
-    "Read T3 Code's own themes and the guide to restyle it: color roles and CSS selectors. Call before `t3_theme_set`.",
+    "Read the theme in the client that started this turn, the environment's themes, and the CSS guide. Call before `t3_theme_set`.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(
       EnvironmentThemeId.annotate({ description: "Also return this published theme's file." }),
     ),
   }),
   success: Schema.Struct({
-    current: DefaultThemePreference,
+    current: Schema.NullOr(ClientThemeId),
+    environmentDefault: DefaultThemePreference,
+    previewing: Schema.Boolean,
     builtIn: Schema.Array(Schema.String),
     published: Schema.Array(
       Schema.Struct({
@@ -55,16 +61,18 @@ const ThemeReadTool = Tool.make("t3_theme_read", {
 const ThemeSetTool = Tool.make("t3_theme_set", {
   ...shared,
   description:
-    "Restyle T3 Code itself, only when the user asks. With `theme`, publish it as `themeId` (same id updates it) and switch this server's web app and this machine's desktop app to it, not remote desktop apps. Without `theme`, switch to a built-in or published `themeId`. `appearance` sets light, dark, or system mode. Live full-access or default caller thread only.",
+    "Restyle T3 Code itself when asked. Pass `previewCss` alone to try a style over the client's theme or an empty string to undo. `themeId` (optionally with `theme`) or `appearance` changes the environment default. Full access, default interaction.",
   parameters: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
     theme: Schema.optionalKey(EnvironmentThemeFile),
     appearance: Schema.optionalKey(Appearance),
+    previewCss: Schema.optionalKey(ClientThemePreviewCss),
   }),
   success: Schema.Struct({
     themeId: Schema.optionalKey(EnvironmentThemeId),
     appearance: Schema.optionalKey(Appearance),
     published: Schema.Boolean,
+    previewing: Schema.optionalKey(Schema.Boolean),
   }),
 }).annotate(Tool.Destructive, true);
 

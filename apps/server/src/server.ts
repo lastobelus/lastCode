@@ -147,6 +147,7 @@ import * as McpServerIcons from "./mcp/McpServerIcons.ts";
 import * as McpSignInNotices from "./mcp/McpSignInNotices.ts";
 import * as McpGatewayHttp from "./mcp/McpGatewayHttp.ts";
 import * as ThreadReadBroker from "./mcp/ThreadReadBroker.ts";
+import * as ClientThemePreview from "./mcp/toolkits/theme/ClientThemePreview.ts";
 import * as OrchestratorMcpService from "./mcp/OrchestratorMcpService.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -1198,7 +1199,7 @@ const layerRoutesWithServices = Layer.mergeAll(
       ),
     ),
     Layer.provide(layerServerSettings),
-    Layer.provide(ThreadReadBroker.layer),
+    Layer.provide(ClientThemePreview.layer.pipe(Layer.provideMerge(ThreadReadBroker.layer))),
   )
   .pipe(
     Layer.provide(PreviewAutomationBroker.layer),

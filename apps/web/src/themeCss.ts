@@ -118,21 +118,34 @@ export function subscribeThemeCss(listener: () => void): () => void {
   return () => themeCssListeners.delete(listener);
 }
 
-export function applyThemeCss(css: string | undefined): void {
-  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
-  const next = css ?? "";
-  if (next === appliedCss) return;
+function ensureThemeSheet(): CSSStyleSheet {
   if (!themeSheet) {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
   }
+  return themeSheet;
+}
+
+export function createThemeCssOverlay(css: string): CSSStyleSheet {
+  ensureThemeSheet();
+  const overlay = new CSSStyleSheet();
+  overlay.replaceSync(withoutFetchingShorthands(css));
+  stripFetches(overlay);
+  return overlay;
+}
+
+export function applyThemeCss(css: string | undefined): void {
+  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
+  const next = css ?? "";
+  if (next === appliedCss) return;
+  const sheet = ensureThemeSheet();
   try {
-    themeSheet.replaceSync(withoutFetchingShorthands(next));
-    stripFetches(themeSheet);
+    sheet.replaceSync(withoutFetchingShorthands(next));
+    stripFetches(sheet);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
-    themeSheet.replaceSync("");
+    sheet.replaceSync("");
     appliedCss = "";
     for (const listener of themeCssListeners) listener();
     throw error;

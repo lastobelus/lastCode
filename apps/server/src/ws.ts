@@ -289,6 +289,8 @@ import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
 import * as PreviewManager from "./preview/Manager.ts";
 import * as PreviewHosting from "./preview/Hosting.ts";
 import { makeHostingClientActivity } from "./preview/HostingClientActivity.ts";
+import { CLIENT_THEME_PREVIEW_METHOD } from "@t3tools/contracts";
+import { ClientThemePreview } from "./mcp/toolkits/theme/ClientThemePreview.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
   attachmentRelativePath,
@@ -1255,6 +1257,7 @@ const CoreServerWsRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.threadReadLocal,
   WS_METHODS.threadReadConnect,
   WS_METHODS.threadReadRespond,
+  CLIENT_THEME_PREVIEW_METHOD,
   WS_METHODS.serverEnvironmentPauseStatus,
   WS_METHODS.serverPauseEnvironment,
   WS_METHODS.serverRetryEnvironmentPause,
@@ -5309,6 +5312,13 @@ const layerCoreWsRpc = (
         ServerWsRpcGroup.toLayerHandler(WS_METHODS.threadReadRespond, (input) =>
           threadReadBroker.respond(currentSession.sessionId, input),
         ),
+        ServerWsRpcGroup.toLayerHandler(
+          CLIENT_THEME_PREVIEW_METHOD,
+          Effect.map(
+            ClientThemePreview,
+            (themes) => (input) => themes.watch(currentSession.sessionId, input),
+          ),
+        ),
       ),
     ),
   );
@@ -5328,6 +5338,7 @@ export const layer = Layer.unwrap(
     const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
     const desktopBrowserChannel = yield* DesktopBrowserChannel.DesktopBrowserChannel;
     const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
+    const clientThemePreview = yield* ClientThemePreview;
     const threadReads = yield* OrchestratorMcpService.OrchestratorMcpService;
     const linkedArchivePreview = yield* captureLinkedArchivePreview;
     const linkedArchiveOperations = yield* captureLinkedArchiveOperations;
@@ -5494,6 +5505,7 @@ export const layer = Layer.unwrap(
               ),
             ),
           ),
+          Effect.provideService(ClientThemePreview, clientThemePreview),
         );
         const splitFrames = url.value.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM);
         const framedRpcWebSocketHttpEffect = rpcWebSocketHttpEffect.pipe(
