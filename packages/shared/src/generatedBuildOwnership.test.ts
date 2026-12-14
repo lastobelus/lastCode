@@ -81,7 +81,7 @@ it("reclaims unchanged staged emissions, retains additions/modified files, and r
   );
 });
 
-it.each(["absent", "device", "inode", "birthtime", "path"] as const)(
+it.each(["absent", "inode", "birthtime", "path"] as const)(
   "never claims preexisting matching output or overwrites unknown collisions (prior owner: %s)",
   (identityChange) => {
     const { cwd, metadata, emit } = fixture();
@@ -103,7 +103,7 @@ it.each(["absent", "device", "inode", "birthtime", "path"] as const)(
       const stat = NodeFS.lstatSync(cwd);
       const allocation = [stat.dev, stat.ino, stat.birthtimeMs];
       if (identityChange !== "path") {
-        const index = { device: 0, inode: 1, birthtime: 2 }[identityChange];
+        const index = { inode: 1, birthtime: 2 }[identityChange];
         allocation[index]! += 1;
       }
       record.worktreeIdentity = `${identityChange === "path" ? `${cwd}-prior` : cwd}:${JSON.stringify(allocation)}`;
@@ -151,6 +151,63 @@ it.each(["absent", "device", "inode", "birthtime", "path"] as const)(
     assert.equal(
       NodeFS.readFileSync(NodePath.join(cwd, root, "notes.js"), "utf8"),
       "unknown addition",
+    );
+  },
+);
+
+it.each(["apps/web/dist", "apps/server/dist", "native/resource-monitor/target/debug"])(
+  "rebuilds %s after its volume device number changes and retains unowned collisions",
+  (root) => {
+    const { cwd, metadata, emit } = fixture();
+    const output = NodePath.join(cwd, root);
+    const original = createGeneratedBuildStage(cwd, root)!;
+    for (const file of ["entry", "obsolete", "edited", "recreated", "other-volume"])
+      emit(original.directory, file, `prior ${file}`);
+    original.publish(100);
+    emit(output, "edited", "retained edit");
+    NodeFS.renameSync(NodePath.join(output, "recreated"), NodePath.join(cwd, "original"));
+    emit(output, "recreated", "prior recreated");
+    emit(output, "unowned", "retained addition");
+
+    const recordPath = NodePath.join(
+      metadata,
+      NodeFS.readdirSync(metadata).find((name) => name.endsWith(".json"))!,
+    );
+    const record = JSON.parse(NodeFS.readFileSync(recordPath, "utf8"));
+    const worktree = NodeFS.lstatSync(cwd);
+    const previousDevice = worktree.dev + 1;
+    record.worktreeIdentity = `${cwd}:${JSON.stringify([previousDevice, worktree.ino, worktree.birthtimeMs])}`;
+    for (const file of record.files) {
+      const identity = JSON.parse(file.identity);
+      identity[0] = file.path === "other-volume" ? previousDevice + 1 : previousDevice;
+      file.identity = JSON.stringify(identity);
+    }
+    NodeFS.writeFileSync(recordPath, JSON.stringify(record));
+
+    for (const [file, retained] of [
+      ["edited", "retained edit"],
+      ["recreated", "prior recreated"],
+      ["unowned", "retained addition"],
+      ["other-volume", "prior other-volume"],
+    ] as const) {
+      const collision = createGeneratedBuildStage(cwd, root)!;
+      emit(collision.directory, file, "replacement");
+      assert.throws(() => collision.publish(200), "requires file review");
+      collision.discard();
+      assert.equal(NodeFS.readFileSync(NodePath.join(output, file), "utf8"), retained);
+    }
+
+    const rebuild = createGeneratedBuildStage(cwd, root)!;
+    emit(rebuild.directory, "entry", "new compiler output");
+    rebuild.publish(300);
+    assert.equal(
+      NodeFS.readFileSync(NodePath.join(output, "entry"), "utf8"),
+      "new compiler output",
+    );
+    assert.isFalse(NodeFS.existsSync(NodePath.join(output, "obsolete")));
+    assert.deepEqual(
+      inspectGeneratedBuildOwnership(cwd, root)?.files.map((file) => file.path),
+      ["entry"],
     );
   },
 );

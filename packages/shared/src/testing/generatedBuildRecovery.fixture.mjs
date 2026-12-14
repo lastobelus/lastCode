@@ -23,6 +23,7 @@ const installFault = () => {
   const read = fs.readFileSync;
   const write = fs.writeFileSync;
   const rename = fs.renameSync;
+  const unlink = fs.unlinkSync;
   let copies = 0;
   fs.copyFileSync = (source, destination, flags) => {
     if (prepared(destination) && ++copies === 2 && ["copy", "partial-write"].includes(fault)) {
@@ -62,6 +63,13 @@ const installFault = () => {
       throw Object.assign(new Error("Publication crossed a filesystem boundary"), {
         code: "EXDEV",
       });
+    if (
+      fault === "commit-journal" &&
+      String(destination).endsWith(".json.pending") &&
+      JSON.parse(read(source, "utf8")).phase === "committed" &&
+      hits++ === 0
+    )
+      throw noSpace();
     const result = rename(source, destination);
     if (
       fault === "death" &&
@@ -77,10 +85,24 @@ const installFault = () => {
     }
     return result;
   };
+  fs.unlinkSync = (target) => {
+    if (fault === "remove-journal" && String(target).endsWith(".json.pending") && hits++ === 0)
+      throw noSpace();
+    return unlink(target);
+  };
   NodeModule.syncBuiltinESMExports();
 };
 
 try {
+  if (operation === "recover" && fault === "device-change") {
+    const lstat = fs.lstatSync;
+    fs.lstatSync = (target, ...options) => {
+      const stat = lstat(target, ...options);
+      if (target === cwd || String(target).startsWith(`${cwd}${NodePath.sep}`)) stat.dev += 1;
+      return stat;
+    };
+    NodeModule.syncBuiltinESMExports();
+  }
   stage = createGeneratedBuildStage(cwd, root);
   if (operation === "publish") {
     for (const [relative, contents] of Object.entries(JSON.parse(serializedFiles))) {
