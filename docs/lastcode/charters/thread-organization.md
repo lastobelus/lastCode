@@ -33,7 +33,7 @@ The owner runs dozens of threads at once, many of them started by agents. This a
 ### Sidebar families and conveniences
 
 - Threads that belong together show as one family: a parent with its children nested to any depth, with the family's status and child count visible at the parent.
-- Agents can group threads under a group thread and undo the move. Moving changes only where a thread sits, never its owner or its running work.
+- Agents and the owner can gather related threads into a named group, across projects and machines, and undo it. Grouping changes only where a thread sits, never its owner or its running work. Upstream's thread groups are the intended way to do this: once they are on by default and agents can group and ungroup with them, LastCode's group threads retire in their favour.
 - The LastCode sidebar, with its project tree, annotations and family controls, stays available as a setting, and switching between it and upstream's sidebar loses nothing.
 
 ### Pin, snooze and settle
