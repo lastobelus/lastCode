@@ -194,6 +194,7 @@ function launcherFixture(nativeLauncher = false) {
     "scripts/check-changed-checkpoint-recovery.ts",
     "scripts/check-changed-command.ts",
     "scripts/check-changed-output.ts",
+    "scripts/lastcode-i18n-order.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
