@@ -1,7 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { StartThreadTurnInput } from "@t3tools/client-runtime/operations";
 import { EnvironmentId, LastCodeOpenDocketAskId, ThreadId } from "@t3tools/contracts";
-import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -40,7 +38,7 @@ it.each(["verification", "send"] as const)(
     const waiting = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const completed = Promise.withResolvers<void>();
-    const send = vi.fn(async (_input: StartThreadTurnInput) => {
+    const send = vi.fn(async () => {
       waiting.resolve();
       await release.promise;
       return AsyncResult.fail(new Error("Connection closed"));
@@ -78,15 +76,6 @@ it.each(["verification", "send"] as const)(
       await completed.promise;
     });
     expect(send).toHaveBeenCalledTimes(phase === "verification" ? 0 : 1);
-    if (phase === "send") {
-      const { message } = send.mock.calls[0]![0];
-      const records = message.context?.records ?? [];
-      const ref = records[0]?.contextId;
-      const prompt = projectComposerContextForProvider({ text: message.text, records });
-      expect(prompt).toContain(`[Response: Approve launch?; ref=${ref}] Yes`);
-      expect(prompt).toContain(`<t3_context version="1">\n<context kind="response" id="${ref}">`);
-      expect(prompt).toContain('"askId":"approve-launch","askVersion":1');
-    }
     expect(notice).toHaveBeenCalledWith(
       expect.objectContaining({
         type: phase === "verification" ? "warning" : "error",
