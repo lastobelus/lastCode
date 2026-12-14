@@ -90,7 +90,7 @@ it.each(["observe", "rebuild"] as const)(
     );
     const record = JSON.parse(NodeFS.readFileSync(recordPath, "utf8"));
     const stat = NodeFS.lstatSync(cwd);
-    record.worktreeIdentity = `${cwd}:${JSON.stringify([stat.dev + 1, stat.ino, stat.birthtimeMs])}`;
+    record.worktreeIdentity = `${cwd}:${JSON.stringify([stat.dev, stat.ino + 1, stat.birthtimeMs])}`;
     NodeFS.writeFileSync(recordPath, JSON.stringify(record));
     const observation = observeLegacyBuild(cwd, root, 200)!;
     assert.isFalse(generatedBuildReviewProtection(cwd));
@@ -119,6 +119,50 @@ it.each(["observe", "rebuild"] as const)(
     assert.isFalse(generatedBuildReviewProtection(cwd));
   },
 );
+
+it("preserves legacy review protection when a rebuild recognizes a pre-restart compiler record", async () => {
+  const { cwd, metadata, output, approve } = fixture();
+  const original = createGeneratedBuildStage(cwd, root)!;
+  NodeFS.writeFileSync(NodePath.join(original.directory, "retained.js"), "prior compiler output");
+  original.publish(100);
+  const recordPath = NodePath.join(
+    metadata,
+    NodeFS.readdirSync(metadata).find(
+      (name) => name.startsWith("t3-build-") && name.endsWith(".json"),
+    )!,
+  );
+  const record = JSON.parse(NodeFS.readFileSync(recordPath, "utf8"));
+  const { dev, ino, birthtimeMs } = NodeFS.lstatSync(cwd);
+  record.worktreeIdentity = `${cwd}:${JSON.stringify([dev + 1, ino, birthtimeMs])}`;
+  const identity = JSON.parse(record.files[0].identity);
+  identity[0] = dev + 1;
+  record.files[0].identity = JSON.stringify(identity);
+
+  // A previous version could create a review because it ignored the pre-restart record.
+  NodeFS.renameSync(recordPath, `${recordPath}.previous`);
+  await approve([]);
+  NodeFS.writeFileSync(recordPath, JSON.stringify(record));
+  assert.isTrue(generatedBuildReviewProtection(cwd, root));
+  await rejects(previewLegacyBuild(cwd, root, 250, policy), "compiler provenance");
+
+  const collision = createGeneratedBuildStage(cwd, root)!;
+  NodeFS.writeFileSync(NodePath.join(collision.directory, "retained.js"), "replacement");
+  assert.throws(() => collision.publish(300), "requires file review");
+  collision.discard();
+
+  const rebuild = createGeneratedBuildStage(cwd, root)!;
+  NodeFS.writeFileSync(NodePath.join(rebuild.directory, "fresh.js"), "fresh compiler output");
+  rebuild.publish(400);
+  assert.equal(
+    NodeFS.readFileSync(NodePath.join(output, "retained.js"), "utf8"),
+    "prior compiler output",
+  );
+  assert.deepEqual(
+    inspectGeneratedBuildOwnership(cwd, root)?.files.map(({ path }) => path),
+    ["fresh.js"],
+  );
+  assert.isTrue(generatedBuildReviewProtection(cwd, root));
+});
 
 it("removes only unchanged selected files once and preserves changed, recreated, new and unselected files", async () => {
   const { cwd, emit, output, approve } = fixture();

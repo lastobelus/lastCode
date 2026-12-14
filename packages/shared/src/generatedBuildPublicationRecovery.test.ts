@@ -114,8 +114,8 @@ const failPublication = async (cwd: string, fault: string) => {
   await child.exit;
 };
 
-const recover = async (cwd: string) => {
-  const child = start(cwd, "recover");
+const recover = async (cwd: string, fault = "none") => {
+  const child = start(cwd, "recover", fault);
   const message = await child.next();
   assert.equal(message.kind, "success");
   if (message.kind !== "success") throw new Error("Recovery failed");
@@ -255,7 +255,7 @@ const killAfterFirstInstall = async (state: ReturnType<typeof fixture>) => {
   return milestone.path;
 };
 
-it("a killed publisher recovers in a fresh process before another compiler generation is admitted", async () => {
+it.each(["none", "device-change"])("recovers a killed publisher (%s)", async (fault) => {
   const state = fixture();
   const ledger = NodeFS.readFileSync(state.record);
   const token = inspectGeneratedBuildOwnership(state.cwd, root)!.token;
@@ -266,8 +266,12 @@ it("a killed publisher recovers in a fresh process before another compiler gener
     "chunk needed by prior entrypoint",
   );
   await assertPendingBlocksConsumers(state, token);
-  await recover(state.cwd);
-  assertValid(state.cwd, ["a.js", "b.js"]);
+  const recovered = await recover(state.cwd, fault);
+  assert.deepEqual(recovered?.files.map(({ path, reason }) => [path, reason]).sort(), [
+    ["a.js", null],
+    ["b.js", null],
+  ]);
+  assert.isTrue(recovered!.files.every((file) => file.bytes >= 0));
   assert.isFalse(NodeFS.existsSync(state.pending));
   assert.deepEqual(NodeFS.readdirSync(state.output).sort(), [
     "a.js",
@@ -300,6 +304,23 @@ it("a killed publisher recovers in a fresh process before another compiler gener
   assert.isTrue(copyOwnedGeneratedBuild(state.cwd, root, release));
   assert.deepEqual(NodeFS.readdirSync(release).sort(), ["a.js", "c.js"]);
 });
+
+it.each(["commit-journal", "remove-journal"])(
+  "reads an already-written record after a device change (%s)",
+  async (fault) => {
+    const state = fixture();
+    await failPublication(state.cwd, fault);
+    assert.isTrue(NodeFS.existsSync(state.pending));
+    const record = NodeFS.readFileSync(state.record, "utf8");
+    const recovered = await recover(state.cwd, "device-change");
+    assert.deepEqual(recovered?.files.map(({ path, reason }) => [path, reason]).sort(), [
+      ["a.js", null],
+      ["b.js", null],
+    ]);
+    assert.isFalse(NodeFS.existsSync(state.pending));
+    assert.equal(NodeFS.readFileSync(state.record, "utf8"), record);
+  },
+);
 
 it("a watched compiler retries its failed publication after changing emissions in the same stage", async () => {
   const state = fixture();
