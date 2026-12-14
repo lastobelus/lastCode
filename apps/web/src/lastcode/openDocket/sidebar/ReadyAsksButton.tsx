@@ -18,6 +18,9 @@ import {
   useReadyAsksFilter,
 } from "./readyAsks";
 
+const readyAskBadgeClassName =
+  "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-3xs leading-none font-medium text-primary-foreground tabular-nums";
+
 function ReadyThreadShellSource({ environmentId }: { readonly environmentId: EnvironmentId }) {
   useAtomValue(mountReadyThreadShells(environmentId));
   return null;
@@ -39,6 +42,7 @@ function ReadyAsksControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
   const complete = useAtomValue(readyAsksComplete);
   const active = useReadyAsksFilter((state) => state.active);
   const setActive = useReadyAsksFilter((state) => state.setActive);
+  const onInactiveBackdrop = onBackdrop && !active;
   const label = complete
     ? gt`Ready asks (${{ total }})`
     : gt`Ready asks (at least ${{ total }}, results incomplete)`;
@@ -55,7 +59,7 @@ function ReadyAsksControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
               type="button"
               size="sm"
               isActive={active}
-              className="w-auto shrink-0 [-webkit-app-region:no-drag]"
+              className="w-auto shrink-0 [--sidebar-control-gap:--spacing(0.75)] [--sidebar-row-content-inset:--spacing(1.5)] [-webkit-app-region:no-drag]"
               aria-label={label}
               aria-pressed={active}
               onClick={() => setActive(!active)}
@@ -64,9 +68,19 @@ function ReadyAsksControl({ onBackdrop }: { readonly onBackdrop: boolean }) {
         >
           <MessageCircleQuestionIcon
             aria-hidden
-            className={cn("size-3.5", onBackdrop && !active && "text-white!")}
+            className={cn(
+              "size-3.5 forced-colors:text-inherit!",
+              onInactiveBackdrop ? "text-white!" : "text-primary!",
+            )}
           />
-          <span aria-hidden className={cn("tabular-nums", onBackdrop && !active && "text-white")}>
+          <span
+            aria-hidden
+            className={cn(
+              readyAskBadgeClassName,
+              "forced-colors:bg-transparent forced-colors:text-inherit!",
+              onInactiveBackdrop && "bg-white text-black",
+            )}
+          >
             {total}
             {complete ? "" : "+"}
           </span>
@@ -93,7 +107,7 @@ export function ReadyAskBadge({ thread }: { readonly thread: ScopedThreadRef }) 
   if (!count) return null;
   return (
     <span
-      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-primary px-1 text-3xs leading-none font-medium text-primary-foreground tabular-nums"
+      className={readyAskBadgeClassName}
       role="img"
       aria-label={count === 1 ? gt`1 ask ready for you` : gt`${{ count }} asks ready for you`}
     >
