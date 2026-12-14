@@ -14,7 +14,6 @@ import {
 } from "@t3tools/contracts/settings";
 
 import { cleanGitEnvironment, parseLastCodeInstallableTag } from "./lastcode-nightly.ts";
-import { validateCarryBranchAssignments } from "./lastcode-carry-ci.ts";
 import { lastCodeAction } from "./lib/lastcode-action-kit.ts";
 import {
   acquireLocalCiBudget,
@@ -1355,6 +1354,7 @@ async function executeLocalCi(
             remoteRef !== `refs/heads/${UPSTREAM_BASE_BRANCH}`,
         )
       ) {
+        const { validateCarryBranchAssignments } = await import("./lastcode-carry-ci.ts");
         validateCarryBranchAssignments(repoRoot, baseCommit, commitBefore);
       }
     }
