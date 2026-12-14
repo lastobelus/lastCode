@@ -40,7 +40,7 @@ export {
 export {
   checkpointSmokeEnvironment,
   checkpointSmokeTypecheckCommands,
-  checkpointSmokeStaticCheckCommands,
+  checkpointSmokeStaticChecks,
   worktreeVp,
   checkpointVpPaths,
 } from "./lastcode-checkpoint/validation.ts";

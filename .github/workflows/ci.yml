@@ -148,6 +148,9 @@ jobs:
       - name: Check i18n catalogs
         run: vp run i18n:check
 
+      - name: Check upstream i18n catalog order
+        run: node scripts/lastcode-i18n-order.ts
+
       # Format, lint and type errors in one pass, with the Effect diagnostics.
       - name: Check
         run: vpr check

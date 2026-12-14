@@ -44,6 +44,7 @@ import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import { checkpointReplayTestScope } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { collectCheckOutput, preserveStepOutput } from "./check-changed-output.ts";
+import { catalogOrderMergeBase, isTranslationCatalog } from "./lastcode-i18n-order.ts";
 
 const GiB = 1024 ** 3;
 
@@ -629,7 +630,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ]);
     // Raw bytes of changed files too: .gitattributes normalizes line endings in
     // the diff, but the formatter reads the file as it is on disk.
-    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const trackedFiles = yield* changedFiles;
+    const tracked = yield* hashFiles(trackedFiles, diffBytes);
     const ignored = yield* ignoredCheckInputs(root);
     const byCategory = {
       untracked: [...(yield* untrackedFiles)],
@@ -651,6 +653,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const keyHash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
     keyHash.update(`${process.version}\0${base}\0${repair?.candidate ?? "working-tree"}\0${ci}\0`);
+    const catalogUpstream = [...trackedFiles, ...byCategory.untracked].some(isTranslationCatalog)
+      ? (recoveryOnto ?? (yield* catalogOrderMergeBase(root)))
+      : undefined;
+    if (catalogUpstream) keyHash.update(`catalog-order\0${catalogUpstream}\0`);
     keyHash.update(
       recovery
         ? `checkpoint-recovery\0${recoveryHead}\0${recoveryOnto}\0${recoveryFiles.join("\0")}\0`
@@ -659,7 +665,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
       keyHash.update(`${category}:${categories[category]}\0`);
     }
-    return { key: keyHash.digest("hex"), categories };
+    return { key: keyHash.digest("hex"), categories, catalogUpstream };
   });
   // Output is piped, so keep the colors a terminal would get.
   const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
@@ -919,6 +925,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           ...code.filter((file) => !affectedDirs.some((dir) => file.startsWith(`${dir}/`))),
         ];
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
+  const { catalogUpstream } = snapshot;
 
   const steps: Array<Step<FileSystem.FileSystem | Path.Path>> = [
     ...(runPatchCheck
@@ -956,6 +963,17 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
     ...(runI18n ? [command("i18n", ["run", "i18n:check"])] : []),
+    ...(catalogUpstream
+      ? [
+          command("i18n order", [
+            "exec",
+            "node",
+            "scripts/lastcode-i18n-order.ts",
+            "--upstream",
+            catalogUpstream,
+          ]),
+        ]
+      : []),
     ...(affected.includes("@t3tools/marketing")
       ? [command("astro check", ["run", "--filter", "@t3tools/marketing", "typecheck"])]
       : []),
