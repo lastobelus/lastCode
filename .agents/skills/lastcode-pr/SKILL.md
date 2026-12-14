@@ -8,10 +8,13 @@ description: Deliver a LastCode change through its branch, Quick CI, GitHub CI, 
 Ship LastCode work from the canonical downstream base without contaminating the
 clean upstream mirror.
 
-When `scripts/lastcode-carry-set.json` enables carry replay, prepare source
-commits using the ownership and provenance rules in
-`docs/lastcode/nightly-workflow.md#carry-replay-ownership` before validation
-and review. A PR may contain several groups; each source commit has one owner.
+When carry replay is enabled, give each source commit one `Carry-Group` trailer, following the
+[carry ownership rules](../../../docs/lastcode/nightly-workflow.md#carry-replay-ownership).
+Before the first push and after any regrouping, run
+`pnpm --config.verify-deps-before-run=false lastcode:carry-check`.
+It replays your commits with the carry groups against `origin/lastcode/main`,
+catching regroup conflicts that valid trailers miss, and needs no PR number.
+The pre-push hook checks the source history and its trailers.
 
 ## Keep Upstream References Quiet
 

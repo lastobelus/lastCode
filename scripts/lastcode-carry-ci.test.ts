@@ -323,6 +323,44 @@ describe("LastCode carry CI", () => {
     }
   });
 
+  it("checks a local branch against origin before a PR number exists", () => {
+    const { repo, cleanup } = fixture();
+    try {
+      const { base } = compactFixture(repo);
+      // Serve the fixture as its own origin so the command exercises fetch and base selection.
+      git(repo, ["update-ref", "refs/heads/lastcode/main", base]);
+      git(repo, ["remote", "add", "origin", repo]);
+      git(repo, ["switch", "--quiet", "-c", "lastcode/topic", base]);
+      write(repo, "shared.txt", "topic behavior\n");
+      commit(repo, "extend action behavior", "Carry-Group: tooling");
+      const check = () =>
+        NodeChildProcess.spawnSync(
+          process.execPath,
+          [NodePath.join(import.meta.dirname, "lastcode-carry-ci.ts"), "--local"],
+          { cwd: repo, encoding: "utf8" },
+        );
+      const failure = check();
+      expect(failure.status, failure.stderr).toBe(1);
+      expect(failure.stderr).toMatch(/Likely fix: .*Carry-Group to resumable-actions/u);
+
+      git(repo, [
+        "commit",
+        "--amend",
+        "-m",
+        "extend action behavior",
+        "-m",
+        "Carry-Group: resumable-actions",
+      ]);
+      const before = snapshot(repo);
+      const success = check();
+      expect(success.status, success.stderr).toBe(0);
+      expect(success.stdout).toContain("exact same-base compiled tree");
+      expect(snapshot(repo)).toEqual(before);
+    } finally {
+      cleanup();
+    }
+  });
+
   it("lists carry groups for each conflicted file and ends with replay guidance", () => {
     const { repo, cleanup } = fixture();
     try {

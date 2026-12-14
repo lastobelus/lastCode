@@ -1344,6 +1344,19 @@ async function executeLocalCi(
     if (options.prePush) {
       if (!prePushUpdates) throw new Error("Missing pre-push ref updates.");
       assertPrePushTargetsHead(prePushUpdates, commitBefore);
+      if (
+        quickBase.branch === LASTCODE_BASE_BRANCH &&
+        prePushUpdates.some(
+          ({ localSha, remoteRef }) =>
+            localSha === commitBefore &&
+            remoteRef.startsWith("refs/heads/") &&
+            remoteRef !== `refs/heads/${LASTCODE_BASE_BRANCH}` &&
+            remoteRef !== `refs/heads/${UPSTREAM_BASE_BRANCH}`,
+        )
+      ) {
+        const { validateCarryBranchAssignments } = await import("./lastcode-carry-ci.ts");
+        validateCarryBranchAssignments(repoRoot, baseCommit, commitBefore);
+      }
     }
   }
 

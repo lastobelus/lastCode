@@ -63,6 +63,7 @@
     "clip:whats-new": "node scripts/whats-new-clip.ts",
     "lastcode:checkpoint": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-checkpoint.ts",
     "lastcode:carry-set": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-carry-set.ts",
+    "lastcode:carry-check": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-carry-ci.ts --local",
     "lastcode:checkpoints": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-checkpoints.mjs",
     "lastcode:build": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-build.mjs",
     "lastcode:install": "MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.14.0 -- node scripts/lastcode-install.mjs",
