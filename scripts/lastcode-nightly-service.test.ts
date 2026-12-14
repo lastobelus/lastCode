@@ -15,6 +15,7 @@ import {
   renderLaunchAgentPlist,
   runNowArguments,
   shouldRequestRunNow,
+  redactLaunchctlEnvironment,
   shouldDeferAutomaticRunNow,
   shouldRunNightlyServiceCommand,
 } from "./lastcode-nightly-service.ts";
@@ -423,4 +424,25 @@ it("requests an idle service run without terminating an active checkpoint", () =
   expect(() => shouldRunNightlyServiceCommand("status", false, "win32")).toThrow(
     "requires macOS launchd",
   );
+});
+
+it("status redacts launchctl environment values and keeps service state", () => {
+  const output = [
+    "gui/501/codes.example.checkpoint = {",
+    "\tstate = running",
+    "\tinherited environment = {",
+    "\t\tEXAMPLE_API_KEY => secret-value",
+    "\t}",
+    "\tenvironment = {",
+    "\t\tPATH => /usr/bin",
+    "\t}",
+    "\tlast exit code = 0",
+    "}",
+  ].join("\n");
+  const redacted = redactLaunchctlEnvironment(output);
+  expect(redacted).not.toContain("secret-value");
+  expect(redacted).not.toContain("/usr/bin");
+  expect(redacted).toContain("\t\tEXAMPLE_API_KEY => <redacted>");
+  expect(redacted).toContain("\tstate = running");
+  expect(redacted).toContain("\tlast exit code = 0");
 });
