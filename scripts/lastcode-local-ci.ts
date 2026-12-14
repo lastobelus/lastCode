@@ -63,6 +63,7 @@ interface CommandStep {
   readonly args: ReadonlyArray<string>;
   readonly failureHelp?: string;
   readonly idleTimeoutMs?: number;
+  readonly workspaceTask?: WorkspaceCiTask["task"];
   readonly isolatedGitConfig?: boolean;
   readonly rustToolchainPath?: boolean;
   readonly transferBudgetOutput?: boolean;
@@ -173,6 +174,7 @@ export function formatLocalCiFailureSummary(error: unknown): string {
 const FORMAT_AND_LINT_LABEL = "Format and lint";
 const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
 const WORKSPACE_TESTS_LABEL = "Workspace tests";
+const CHECKPOINT_TEST_TIMEOUT_FLOOR_MS = 10 * 60_000;
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
@@ -687,6 +689,7 @@ function createWorkspaceCiStep(
     ...step,
     command: "vp",
     label: `${step.label} (${name})`,
+    workspaceTask: task,
     args: [
       "run",
       "--filter",
@@ -1571,6 +1574,10 @@ async function executeLocalCi(
           onSpawn: (pid) => lease.recordChild(pid),
           env: {
             ...inheritedEnv,
+            VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS:
+              options.candidate && step.workspaceTask === "test"
+                ? String(CHECKPOINT_TEST_TIMEOUT_FLOOR_MS)
+                : undefined,
             ...(debugStage ? { CARGO_TARGET_DIR: debugStage.directory } : {}),
             GOMAXPROCS: String(policy.compilerThreads),
             PATH: `${NodePath.resolve(repoRoot, "node_modules/.bin")}${NodePath.delimiter}${inheritedEnv.PATH ?? ""}`,

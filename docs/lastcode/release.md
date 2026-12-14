@@ -507,6 +507,11 @@ that need a failed prerequisite are reported as blocked; cancellation and
 process-ownership failures stop the run. Any failed or blocked check prevents a
 passing CI stamp and packaging. Quick CI retains its fast failure behavior.
 
+For unpublished checkpoint candidates, Full CI gives Vitest tests and hooks at
+least ten minutes, including those that specify a shorter deadline. The Full CI
+watchdog fails a workspace test step after fifteen minutes without output or CPU
+progress and records its last process sample in the validation report.
+
 The command output links a retained JSON report and per-check output under the
 repository's common Git directory, in `lastcode-ci-diagnostics/`. The report
 records the candidate commit, validation-tool commit, runtime, commands and
