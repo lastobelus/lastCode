@@ -403,6 +403,25 @@ export function shouldDeferAutomaticRunNow(ifInstalled: boolean, plist: string |
   return ifInstalled && plist !== null && isDailyLaunchAgent(plist);
 }
 
+// launchctl print lists inherited environment values, which can hold credentials.
+export function redactLaunchctlEnvironment(output: string): string {
+  let inEnvironment = false;
+  return output
+    .split("\n")
+    .map((line) => {
+      if (/environment = \{\s*$/u.test(line)) {
+        inEnvironment = true;
+        return line;
+      }
+      if (inEnvironment && /^\s*\}\s*$/u.test(line)) {
+        inEnvironment = false;
+        return line;
+      }
+      return inEnvironment ? line.replace(/ => .*$/u, " => <redacted>") : line;
+    })
+    .join("\n");
+}
+
 function run(
   command: string,
   args: ReadonlyArray<string>,
@@ -498,7 +517,14 @@ function main(argv: ReadonlyArray<string>): void {
   const service = `${domain}/${LABEL}`;
 
   if (command === "status") {
-    run("launchctl", ["print", service]);
+    const result = NodeChildProcess.spawnSync("launchctl", ["print", service], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "inherit"],
+    });
+    if (result.error) throw result.error;
+    process.stdout.write(redactLaunchctlEnvironment(result.stdout));
+    if (result.status !== 0)
+      throw new Error(`launchctl print ${service} failed with ${result.status ?? "unknown"}.`);
     return;
   }
   if (command === "run-now") {
