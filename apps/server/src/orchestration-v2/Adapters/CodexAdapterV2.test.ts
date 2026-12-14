@@ -8,6 +8,8 @@ import {
   CheckpointId,
   CodexSettings,
   EnvironmentId,
+  CommandId,
+  ProjectId,
   MessageId,
   type ModelSelection,
   NodeId,
@@ -57,6 +59,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
+import * as EffectWorker from "../EffectWorker.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   codexRpcError,
@@ -4143,6 +4149,71 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "late native turn",
+      error: { code: -32600, message: "No active turn to steer" },
+      deliveryRejected: undefined,
+    },
+    ...(["review", "compact"] as const).map((turnKind) => ({
+      name: `${turnKind} turn`,
+      error: {
+        code: -32600,
+        message: `cannot steer a ${turnKind} turn`,
+        data: {
+          message: `cannot steer a ${turnKind} turn`,
+          codexErrorInfo: { activeTurnNotSteerable: { turnKind } },
+          additionalDetails: null,
+        },
+      },
+      deliveryRejected: true,
+    })),
+    {
+      name: "transient request failure",
+      error: { code: -32603, message: "Temporarily unavailable" },
+      deliveryRejected: undefined,
+    },
+    {
+      name: "unstructured review error",
+      error: { code: -32600, message: "cannot steer a review turn" },
+      deliveryRejected: undefined,
+    },
+    {
+      name: "unknown turn kind",
+      error: {
+        code: -32600,
+        message: "cannot steer this turn",
+        data: {
+          message: "cannot steer this turn",
+          codexErrorInfo: { activeTurnNotSteerable: { turnKind: "unknown" } },
+        },
+      },
+      deliveryRejected: undefined,
+    },
+  ] as const)("classifies $name steering failure without starting or interrupting", (rejection) =>
+    Effect.gen(function* () {
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "strict-steer-completion-race",
+        client: {
+          onTurnStart: () => Effect.void,
+          onRequest: (method, _params, _controller, fallback) =>
+            method === "turn/steer"
+              ? Effect.fail(codexRpcError(method, rejection.error.code, rejection.error.message,
+                  "data" in rejection.error ? rejection.error.data : undefined))
+              : fallback(),
+        },
+      });
+      const turn = yield* thread.startTurn("Run a command.");
+      yield* turn.awaitStarted();
+      const beforeSteer = controller.requests().length;
+      const error = yield* turn.steer("Pause after the current tool.").pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterSteerRunError);
+      assert.equal(error._tag === "ProviderAdapterSteerRunError" ? error.deliveryRejected : undefined,
+        rejection.deliveryRejected);
+      assert.deepEqual(controller.requests().slice(beforeSteer).map(({ method }) => method), ["turn/steer"]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a completed background wait cleared when a native resume returns", () =>
     Effect.gen(function* () {
       const releaseResume = yield* Deferred.make<void>();
@@ -4612,6 +4683,149 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
         assert.deepEqual(harness.terminals().map((event) => event.status), ["completed"]);
         assert.isEmpty(continuationRequests);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("process exit clears background commands and rejects Stop for the completed run", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-stale-workspace-" });
+      const fake = yield* makeFakeCodexClient({
+        onTurnStart: ({ controller, threadId, turnId }) =>
+          controller.emitCommand({
+            threadId, turnId, id: "stale-command", command: BG_COMMAND,
+            processId: "4242", status: "inProgress",
+          }).pipe(Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" }))),
+        onRequest: (method, _params, _controller, fallback) =>
+          method === "thread/backgroundTerminals/list"
+            ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
+            : fallback(),
+      });
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      for (const args of [
+        ["init", "--quiet"],
+        [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "--allow-empty",
+          "--quiet",
+          "-m",
+          "Initial commit",
+        ],
+      ]) {
+        assert.equal(Number(yield* spawner.exitCode(ChildProcess.make("git", args, { cwd }))), 0);
+      }
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = ThreadId.make("thread:background-stop-untracked");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-background-stop-untracked"),
+          threadId,
+          projectId: ProjectId.make("project:background-stop-untracked"),
+          title: "Background stop untracked",
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const released = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn-item.updated" &&
+              event.payload.type === "command_execution" &&
+              event.payload.status === "interrupted",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        const settled = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "run.updated" && event.payload.status === "completed",
+          ),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("start-background-stop-untracked"),
+          threadId,
+          messageId: MessageId.make("message:background-stop-untracked"),
+          text: BG_PROMPT,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* worker.drain();
+        yield* Fiber.join(settled);
+        yield* fake.controller.crash(codexTransportError("process exited"));
+        yield* Fiber.join(released);
+        yield* worker.drain();
+        // regression: #37290 the command stayed running, and the thread waiting, until Stop.
+        const before = yield* orchestrator.getThreadShell(threadId);
+        assert.deepEqual(
+          before?.pendingBackgroundTasks?.map((task) => task.kind),
+          [],
+          "process exit already retired the background command before Stop",
+        );
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs.at(-1)!;
+        const stop = yield* Effect.exit(
+          orchestrator.dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("stop-background-untracked"),
+            threadId,
+            runId: run.id,
+            holdQueue: true,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(stop));
+        if (Exit.isFailure(stop)) {
+          assert.include(Cause.pretty(stop.cause), "is not interruptible");
+        }
+        yield* worker.drain();
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          projection.turnItems.flatMap((item) =>
+            item.type === "command_execution" ? [item.status] : [],
+          ),
+          ["interrupted"],
+        );
+        assert.equal(projection.runs.at(-1)?.status, "completed");
+        assert.deepEqual(
+          (yield* orchestrator.getThreadShell(threadId))?.pendingBackgroundTasks,
+          [],
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "codex-background-stop-untracked", runtimePolicyOverride: { cwd } },
+            Layer.unwrap(
+              Effect.gen(function* () {
+                const adapter = yield* CodexAdapterV2.makeCodexAdapterV2({
+                  instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+                  settings: DEFAULT_CODEX_SETTINGS,
+                  environment: {},
+                  clientFactory: { open: () => Effect.succeed(fake.client) },
+                  digest: yield* Digest.Digest,
+                  fileSystem: yield* FileSystem.FileSystem,
+                  idAllocator: yield* IdAllocator.IdAllocatorV2,
+                  serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig("codex-bg-untracked"),
+                });
+                return ProviderAdapterRegistry.layerFromAdapters([adapter]);
+              }),
+            ).pipe(Layer.provide(layerAdapterTest)),
+            { runEffectWorker: false },
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   // regression: #37290 process exit with a running background command must fail the event stream
