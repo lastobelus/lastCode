@@ -10,8 +10,11 @@ import {
   type OrchestrationV2StoredEvent,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import type { McpInvocationScope } from "../../McpInvocationContext.ts";
 import { makeClientThemePreview } from "./ClientThemePreview.ts";
@@ -54,10 +57,10 @@ const accepted: OrchestrationV2StoredEvent = {
   },
 };
 
-const makeThemes = () => {
+const makeThemes = (steers: ReadonlyArray<MessageId | null> = []) => {
   let requestNumber = 0;
   return makeClientThemePreview(
-    () => Effect.succeed({ threadId, runId, messageId }),
+    () => Effect.succeed({ threadId, runId, messageId, steers }),
     (_run, sessionId) => Effect.succeed(sessionId === "owner"),
     Effect.sync(() => String(++requestNumber)),
   );
@@ -95,9 +98,66 @@ it.effect("reads and changes only the exact window that sent the accepted input"
         expect(applied).toBe(null);
       }),
     );
+    const read = yield* themes.read(scope).pipe(Effect.forkScoped);
+    const set = yield* Effect.flip(themes.set(scope, css, Effect.void)).pipe(Effect.forkScoped);
+    yield* TestClock.adjust("5 seconds");
+    expect(yield* Fiber.join(read)).toEqual({ current: null, previewing: false });
+    const rejected = yield* Fiber.join(set);
+    expect(rejected.code).toBe("capability_denied");
+  }),
+);
+
+it.effect("withholds the palette and preview after a steer from a second window", () =>
+  Effect.gen(function* () {
+    const steerId = MessageId.make("steer");
+    if (accepted.event.type !== "message.updated") throw new Error("Expected a message fixture");
+    const steer = {
+      ...accepted,
+      event: { ...accepted.event, payload: { ...accepted.event.payload, id: steerId } },
+    };
+    const steers: Array<MessageId> = [];
+    const themes = makeThemes(steers);
+    yield* themes.origin("owner", "sender", messageId)([accepted]);
+    const sender = yield* themes.watch("owner", { threadId, viewId: "sender" });
+    yield* Stream.runForEach(sender, ({ requestId }) =>
+      themes.respond("owner", { requestId, snapshot: { current: "ocean", previewing: false } }),
+    ).pipe(Effect.forkScoped);
+    const sibling = yield* themes.watch("owner", { threadId, viewId: "sibling" });
+    yield* Stream.runForEach(sibling, () => Effect.die("A sibling window received a request")).pipe(
+      Effect.forkScoped,
+    );
+    expect(yield* themes.read(scope)).toEqual({ current: "ocean", previewing: false });
+
+    yield* themes.origin("owner", "sibling", steerId)([steer]);
+    steers.push(steerId);
     expect(yield* themes.read(scope)).toEqual({ current: null, previewing: false });
     const rejected = yield* Effect.flip(themes.set(scope, css, Effect.void));
     expect(rejected.code).toBe("capability_denied");
+  }),
+);
+
+it.effect("waits for the initiating window to show a newly started conversation", () =>
+  Effect.gen(function* () {
+    const themes = makeThemes();
+    yield* themes.origin("owner", "sender", messageId)([accepted]);
+    const applying = yield* Deferred.make<void>();
+    const send = yield* themes
+      .set(scope, css, Deferred.succeed(applying, undefined))
+      .pipe(Effect.forkScoped);
+    yield* Deferred.await(applying);
+    yield* TestClock.adjust("1 second");
+
+    const viewer = yield* themes.watch("owner", { threadId, viewId: "sender" });
+    yield* Stream.runForEach(viewer, ({ requestId, operation }) =>
+      Effect.suspend(() => {
+        expect(operation).toEqual({ _tag: "set", css });
+        return themes.respond("owner", {
+          requestId,
+          snapshot: { current: "ocean", previewing: true },
+        });
+      }),
+    ).pipe(Effect.forkScoped);
+    yield* Fiber.join(send);
   }),
 );
 

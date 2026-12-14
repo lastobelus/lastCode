@@ -36,6 +36,7 @@ interface AcceptedRun {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly messageId: MessageId;
+  readonly steers: ReadonlyArray<MessageId | null>;
 }
 
 interface Viewer extends Origin {
@@ -70,7 +71,7 @@ const previewUnavailable = () =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message:
-      "A theme preview needs this thread open in the web or desktop window that started the turn.",
+      "A theme preview needs exactly one web or desktop window for this turn's input, with the thread still open in that window.",
   });
 
 export class ClientThemePreview extends Context.Reference<ClientThemePreviewService>(
@@ -98,6 +99,7 @@ export function makeClientThemePreview(
 ): ClientThemePreviewService {
   const origins = new Map<string, Origin>();
   const viewers = new Map<string, Viewer>();
+  const viewerWaiters = new Map<string, Set<(viewer: Viewer) => void>>();
   const pending = new Map<
     string,
     {
@@ -132,6 +134,9 @@ export function makeClientThemePreview(
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           viewers.set(key, viewer);
+          const waiters = viewerWaiters.get(key);
+          viewerWaiters.delete(key);
+          for (const ready of waiters ?? []) ready(viewer);
         }),
         () =>
           Effect.gen(function* () {
@@ -154,6 +159,24 @@ export function makeClientThemePreview(
     if (entry?.viewer.sessionId === sessionId) yield* Deferred.succeed(entry.result, snapshot);
   });
 
+  // The initial side-chat turn is accepted before its pane can mount.
+  const awaitViewer = (key: string) =>
+    Effect.callback<Viewer>((resume) => {
+      const existing = viewers.get(key);
+      if (existing !== undefined) {
+        resume(Effect.succeed(existing));
+        return;
+      }
+      const waiters = viewerWaiters.get(key) ?? new Set<(viewer: Viewer) => void>();
+      const ready = (viewer: Viewer) => resume(Effect.succeed(viewer));
+      waiters.add(ready);
+      viewerWaiters.set(key, waiters);
+      return Effect.sync(() => {
+        waiters.delete(ready);
+        if (waiters.size === 0 && viewerWaiters.get(key) === waiters) viewerWaiters.delete(key);
+      });
+    });
+
   const request = Effect.fn("ClientThemePreview.request")(function* <R>(
     scope: McpInvocationScope,
     operation: ClientThemePreviewOperation,
@@ -164,21 +187,31 @@ export function makeClientThemePreview(
       run === undefined ? undefined : origins.get(originKey(run.threadId, run.messageId));
     if (run === undefined || origin === undefined || !(yield* canUseSession(run, origin.sessionId)))
       return null;
+    // An accepted steer can still be waiting for delivery. Only act when every user input
+    // in the run points to the same window, regardless of which input the model saw.
+    if (
+      run.steers.some((messageId) => {
+        const steer =
+          messageId === null ? undefined : origins.get(originKey(run.threadId, messageId));
+        return steer?.viewId !== origin.viewId || steer.sessionId !== origin.sessionId;
+      })
+    )
+      return null;
     yield* check;
-    const viewer = viewers.get(viewerKey(run.threadId, origin));
-    if (viewer === undefined) return null;
-    const id = yield* requestId;
-    const result = yield* Deferred.make<ClientThemeSnapshot | null>();
-    pending.set(id, { viewer, result });
-    return yield* Queue.offer(viewer.queue, { requestId: id, operation }).pipe(
-      Effect.andThen(Deferred.await(result)),
-      Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(null) }),
-      Effect.ensuring(
-        Effect.sync(() => {
-          pending.delete(id);
-        }),
-      ),
-    );
+    return yield* Effect.gen(function* () {
+      const viewer = yield* awaitViewer(viewerKey(run.threadId, origin));
+      const id = yield* requestId;
+      const result = yield* Deferred.make<ClientThemeSnapshot | null>();
+      pending.set(id, { viewer, result });
+      return yield* Queue.offer(viewer.queue, { requestId: id, operation }).pipe(
+        Effect.andThen(Deferred.await(result)),
+        Effect.ensuring(
+          Effect.sync(() => {
+            pending.delete(id);
+          }),
+        ),
+      );
+    }).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(null) }));
   });
 
   const read = Effect.fn("ClientThemePreview.read")(function* (scope: McpInvocationScope) {
@@ -220,7 +253,16 @@ export const layer = Layer.effect(
           const run = caller.invocationRun;
           if (run === undefined || callerLinkOrigin({ scope, caller: caller.thread }))
             return undefined;
-          return { threadId: run.threadId, runId: run.id, messageId: run.userMessageId };
+          const { turnItems } = yield* threads.getThreadRecords(run.threadId, ["turnItems"], {
+            turnItemRunId: run.id,
+            turnItemTypes: ["user_message"],
+          });
+          const steers = turnItems.flatMap<MessageId | null>((item) => {
+            if (item.type !== "user_message" || item.createdBy !== "user") return [];
+            if (item.inputIntent === "promoted_queued_to_steer") return [null];
+            return item.inputIntent === "steer" ? [item.messageId] : [];
+          });
+          return { threadId: run.threadId, runId: run.id, messageId: run.userMessageId, steers };
         },
         Effect.orElseSucceed(() => undefined),
       ),

@@ -48,6 +48,7 @@ type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: stri
  */
 export function useSideChat(input: {
   readonly threadRef: ScopedThreadRef | null;
+  readonly getClientThemeViewId: () => string | undefined;
   readonly readSettings: () => {
     readonly runtimeMode: RuntimeMode;
     readonly modelSelection: ModelSelection | undefined;
@@ -143,6 +144,7 @@ export function useSideChat(input: {
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
       const { titleSeed, ...content } = message;
+      const clientThemeViewId = input.getClientThemeViewId();
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
@@ -153,6 +155,7 @@ export function useSideChat(input: {
           runtimeMode,
           interactionMode: "default",
           createdAt: new Date().toISOString(),
+          ...(clientThemeViewId === undefined ? {} : { clientThemeViewId }),
           // The server confirms a resent command id from its receipt, so a lost reply cannot
           // restore a question it already accepted.
           resendUntilAnswered: true,
