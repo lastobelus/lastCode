@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Local Git orchestration intentionally uses host processes.
 import * as NodePath from "node:path";
-import { PUBLICATION_CHECKS } from "../lib/lastcode-publication-checks.ts";
+import {
+  CATALOG_ORDER_CHECK,
+  PUBLICATION_CHECKS,
+  pinnedCatalogOrderCheck,
+} from "../lib/lastcode-publication-checks.ts";
 import * as NodeFS from "node:fs";
 import { run, git } from "./git.ts";
 import { migrationDependenciesInstalled } from "../lastcode-migration-validation.ts";
@@ -23,8 +27,13 @@ export function checkpointSmokeTypecheckCommands(): ReadonlyArray<ReadonlyArray<
   return [["run", "-r", "--concurrency-limit", "2", "typecheck"]];
 }
 
-export function checkpointSmokeStaticCheckCommands(): ReadonlyArray<ReadonlyArray<string>> {
-  return [["check"], ...PUBLICATION_CHECKS.map(({ args }) => args)];
+export function checkpointSmokeStaticChecks(upstreamCommit: string) {
+  return [
+    { label: "Format and lint", args: ["check"] },
+    ...PUBLICATION_CHECKS.map((step) =>
+      step === CATALOG_ORDER_CHECK ? pinnedCatalogOrderCheck(upstreamCommit) : step,
+    ),
+  ];
 }
 
 export function worktreeVp(worktree: string): string {
@@ -156,10 +165,9 @@ export function runSmokeGate(
   const vp = checkpointVpPaths(repoRoot, worktree);
   const environment = checkpointSmokeEnvironment(worktree);
   try {
-    for (const args of checkpointSmokeStaticCheckCommands()) {
-      const failureStep =
-        PUBLICATION_CHECKS.find((step) => step.args.join("\0") === args.join("\0"))?.label ??
-        "Format and lint";
+    for (const { args, label: failureStep } of checkpointSmokeStaticChecks(
+      candidate.upstreamCommit,
+    )) {
       run(worktree, vp.isolated, args, { environment, failureStep });
     }
     run(

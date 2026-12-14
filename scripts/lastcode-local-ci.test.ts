@@ -564,6 +564,21 @@ describe("lastcode-local-ci", () => {
       ]);
       expect(fullLabels.indexOf(check.label)).toBeLessThan(fullLabels.indexOf("Desktop build"));
     }
+    const upstream = "a".repeat(40);
+    expect(
+      resolveLocalCiSteps("full", undefined, undefined, undefined, upstream).find(
+        ({ label }) => label === "Check upstream i18n catalog order",
+      ),
+    ).toMatchObject({
+      command: "vp",
+      args: [
+        "exec",
+        "node",
+        NodePath.join(import.meta.dirname, "lastcode-i18n-order.ts"),
+        "--upstream",
+        upstream,
+      ],
+    });
     expect(fullSteps.find(({ label }) => label === "Desktop build")?.dependsOn).toEqual([
       "Ensure Electron runtime",
     ]);

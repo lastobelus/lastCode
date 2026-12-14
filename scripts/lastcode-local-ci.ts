@@ -27,7 +27,11 @@ import {
 } from "./lib/lastcode-ci-scope.ts";
 import { CiCommandFailure, runCiProcess } from "./lib/lastcode-ci-process.ts";
 import { runCollectedCiSteps, type CiStepResult } from "./lib/lastcode-ci-collection.ts";
-import { PUBLICATION_CHECKS } from "./lib/lastcode-publication-checks.ts";
+import {
+  CATALOG_ORDER_CHECK,
+  PUBLICATION_CHECKS,
+  pinnedCatalogOrderCheck,
+} from "./lib/lastcode-publication-checks.ts";
 import { pruneCiDiagnostics, writeCiFailingSteps } from "./lib/lastcode-ci-diagnostics.ts";
 import {
   assertBaseIsAncestor,
@@ -435,12 +439,16 @@ export function resolveLocalCiSteps(
   scope?: QuickCiScope,
   policy: LastCodeLocalCiSettings = DEFAULT_LASTCODE_LOCAL_CI_SETTINGS,
   repoRoot = process.cwd(),
+  upstreamCommit?: string,
 ): ReadonlyArray<LocalCiStep> {
   const steps = mode === "quick" ? QUICK_STEPS : FULL_STEPS;
   return steps.flatMap((step): LocalCiStep[] => {
     if (step.kind !== "command") return [step];
     if (step.label === WORKSPACE_TYPECHECK_LABEL) {
       return resolveTypecheckStep(step, mode, scope, policy);
+    }
+    if (step === CATALOG_ORDER_CHECK && upstreamCommit) {
+      return [pinnedCatalogOrderCheck(upstreamCommit)];
     }
     if (mode !== "quick") return [step];
     if (!scope) return [step];
@@ -1449,7 +1457,13 @@ async function executeLocalCi(
     const scope =
       quickBase && baseCommit ? resolveQuickCiScope(repoRoot, baseCommit, commitBefore) : undefined;
     if (scope) console.log(`[lastcode:ci] Typecheck scope: ${scope.kind} (${scope.reason}).`);
-    const plannedSteps = resolveLocalCiSteps(options.mode, scope, policy, repoRoot);
+    const plannedSteps = resolveLocalCiSteps(
+      options.mode,
+      scope,
+      policy,
+      repoRoot,
+      checkpointContext?.upstreamCommit,
+    );
     const steps =
       options.mode === "full" ? resolveCollectedCiSteps(repoRoot, plannedSteps) : plannedSteps;
     await NodeTimersPromises.setImmediate();
@@ -1779,7 +1793,13 @@ async function runLocalCi(options: LocalCiOptions): Promise<void> {
       );
       console.log(`[lastcode:ci] Typecheck scope: ${scope.kind} (${scope.reason}).`);
     }
-    const steps = resolveLocalCiSteps(options.mode, scope, policy, repoRoot);
+    const steps = resolveLocalCiSteps(
+      options.mode,
+      scope,
+      policy,
+      repoRoot,
+      options.candidate?.upstreamCommit,
+    );
     printPlan(
       options.mode,
       options.mode === "full" ? resolveCollectedCiSteps(repoRoot, steps) : steps,

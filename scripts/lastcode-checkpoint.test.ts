@@ -16,7 +16,7 @@ import {
   checkpointPromotionPushArgs,
   checkpointSmokeEnvironment,
   checkpointSmokeTypecheckCommands,
-  checkpointSmokeStaticCheckCommands,
+  checkpointSmokeStaticChecks,
   checkpointSourceCommit,
   checkpointTagPushArgs,
   checkpointVpPaths,
@@ -788,12 +788,27 @@ it("typechecks every workspace before publishing", () => {
 });
 
 it("runs format, unused-code, and generated-code checks before publishing", () => {
-  assert.deepStrictEqual(checkpointSmokeStaticCheckCommands(), [
-    ["check"],
-    ["run", "knip:check"],
-    ["run", "--filter", "@t3tools/source-control-github", "generate", "--check"],
-    ["run", "--filter", "t3", "generate", "--check"],
-  ]);
+  const upstream = "a".repeat(40);
+  const checks = checkpointSmokeStaticChecks(upstream);
+  assert.deepStrictEqual(
+    checks.slice(0, -1).map(({ args }) => args),
+    [
+      ["check"],
+      ["run", "knip:check"],
+      ["run", "--filter", "@t3tools/source-control-github", "generate", "--check"],
+      ["run", "--filter", "t3", "generate", "--check"],
+    ],
+  );
+  expect(checks.at(-1)).toMatchObject({
+    label: "Check upstream i18n catalog order",
+    args: [
+      "exec",
+      "node",
+      NodePath.join(import.meta.dirname, "lastcode-i18n-order.ts"),
+      "--upstream",
+      upstream,
+    ],
+  });
 });
 
 it("bootstraps dependencies with the invoking worktree runner before using the isolated runner", () => {
