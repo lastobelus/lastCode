@@ -1,32 +1,61 @@
 import {
   OrchestratorMcpFailure,
   type ClientThemePreview as PreviewCss,
+  type ClientThemePreviewOperation,
+  type ClientThemePreviewRequest,
+  type ClientThemePreviewResponse,
+  type ClientThemeSnapshot,
+  type MessageId,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { themeCssLoadsRemoteFiles } from "@t3tools/shared/themeCss";
+import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import { callerLinkOrigin } from "../../linkOrigin.ts";
 import { loadMcpCaller } from "../../McpCallerAttribution.ts";
 import type { McpInvocationScope } from "../../McpInvocationContext.ts";
 import * as ThreadReadBroker from "../../ThreadReadBroker.ts";
+import type { RecordClientThemeTurnOrigin } from "./ClientThemeTurnOrigin.ts";
 
-interface Viewer {
+interface Origin {
   readonly sessionId: string;
-  readonly current: string;
-  readonly preview: SubscriptionRef.SubscriptionRef<PreviewCss>;
+  readonly viewId: string;
+}
+
+interface AcceptedRun {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly messageId: MessageId;
+}
+
+interface Viewer extends Origin {
+  readonly queue: Queue.Queue<ClientThemePreviewRequest, Cause.Done>;
 }
 
 interface ClientThemePreviewService {
+  readonly origin: (
+    sessionId: string,
+    viewId: string | undefined,
+    messageId: MessageId | undefined,
+  ) => RecordClientThemeTurnOrigin;
   readonly watch: (
     sessionId: string,
-    input: { threadId: ThreadId; current: string },
-  ) => Stream.Stream<{ css: PreviewCss }>;
+    input: { threadId: ThreadId; viewId: string },
+  ) => Effect.Effect<Stream.Stream<ClientThemePreviewRequest>, never, Scope.Scope>;
+  readonly respond: (
+    sessionId: string,
+    response: ClientThemePreviewResponse,
+  ) => Effect.Effect<void>;
   readonly read: (
     scope: McpInvocationScope,
   ) => Effect.Effect<{ current: string | null; previewing: boolean }>;
@@ -41,75 +70,122 @@ const previewUnavailable = () =>
   new OrchestratorMcpFailure({
     code: "capability_denied",
     message:
-      "A theme preview needs this thread open in one tab of the web or desktop client that started the turn.",
+      "A theme preview needs this thread open in the web or desktop window that started the turn.",
   });
 
 export class ClientThemePreview extends Context.Reference<ClientThemePreviewService>(
   "t3/mcp/toolkits/theme/ClientThemePreview",
   {
     defaultValue: () => ({
-      watch: () => Stream.succeed({ css: null }),
+      origin: () => () => Effect.void,
+      watch: () => Effect.succeed(Stream.empty),
+      respond: () => Effect.void,
       read: () => Effect.succeed({ current: null, previewing: false }),
       set: () => Effect.fail(previewUnavailable()),
     }),
   },
 ) {}
 
+const originKey = (threadId: ThreadId, messageId: MessageId) =>
+  JSON.stringify([threadId, messageId]);
+const viewerKey = (threadId: ThreadId, origin: Origin) =>
+  JSON.stringify([threadId, origin.sessionId, origin.viewId]);
+
 export function makeClientThemePreview(
-  initiatingSessions: (
-    scope: McpInvocationScope,
-    connected: ReadonlyArray<string>,
-  ) => Effect.Effect<ReadonlyArray<string>, OrchestratorMcpFailure>,
+  loadRun: (scope: McpInvocationScope) => Effect.Effect<AcceptedRun | undefined>,
+  canUseSession: (run: AcceptedRun, sessionId: string) => Effect.Effect<boolean>,
+  requestId: Effect.Effect<string>,
 ): ClientThemePreviewService {
-  const viewers = new Map<ThreadId, Set<Viewer>>();
+  const origins = new Map<string, Origin>();
+  const viewers = new Map<string, Viewer>();
+  const pending = new Map<
+    string,
+    {
+      readonly viewer: Viewer;
+      readonly result: Deferred.Deferred<ClientThemeSnapshot | null>;
+    }
+  >();
 
-  const watch: ClientThemePreviewService["watch"] = (sessionId, { threadId, current }) =>
-    Stream.unwrap(
-      Effect.gen(function* () {
-        const preview = yield* SubscriptionRef.make<PreviewCss>(null);
-        const viewer = { sessionId, current, preview };
-        yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const active = viewers.get(threadId) ?? new Set<Viewer>();
-            active.add(viewer);
-            viewers.set(threadId, active);
+  const origin: ClientThemePreviewService["origin"] = (sessionId, viewId, messageId) => (events) =>
+    Effect.sync(() => {
+      if (viewId === undefined || messageId === undefined) return;
+      const message = events.find(
+        ({ event }) =>
+          event.type === "message.updated" &&
+          event.payload.id === messageId &&
+          event.payload.role === "user",
+      );
+      if (message === undefined) return;
+      const key = originKey(message.event.threadId, messageId);
+      if (origins.has(key)) return;
+      // Only recent inputs can have a window still waiting to show their preview.
+      const oldest = origins.keys().next();
+      if (origins.size >= 1024 && !oldest.done) origins.delete(oldest.value);
+      origins.set(key, { sessionId, viewId });
+    });
+
+  const watch: ClientThemePreviewService["watch"] = Effect.fn("ClientThemePreview.watch")(
+    function* (sessionId, { threadId, viewId }) {
+      const queue = yield* Queue.unbounded<ClientThemePreviewRequest, Cause.Done>();
+      const viewer = { sessionId, viewId, queue };
+      const key = viewerKey(threadId, viewer);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          viewers.set(key, viewer);
+        }),
+        () =>
+          Effect.gen(function* () {
+            if (viewers.get(key) === viewer) viewers.delete(key);
+            for (const entry of pending.values()) {
+              if (entry.viewer === viewer) yield* Deferred.succeed(entry.result, null);
+            }
+            yield* Queue.end(queue);
           }),
-          () =>
-            Effect.sync(() => {
-              const active = viewers.get(threadId);
-              active?.delete(viewer);
-              if (active?.size === 0) viewers.delete(threadId);
-            }),
-        );
-        return SubscriptionRef.changes(preview).pipe(Stream.map((css) => ({ css })));
-      }),
-    );
-
-  const find = Effect.fn("ClientThemePreview.find")(
-    function* (scope: McpInvocationScope) {
-      if (scope.thread === undefined || scope.client !== undefined) return undefined;
-      const active = viewers.get(scope.thread.threadId);
-      if (active === undefined || active.size === 0) return undefined;
-      const sessionIds = yield* initiatingSessions(
-        scope,
-        [...active].map((viewer) => viewer.sessionId),
       );
-      const eligible = [...(viewers.get(scope.thread.threadId) ?? [])].filter((viewer) =>
-        sessionIds.includes(viewer.sessionId),
-      );
-      // A session open in multiple tabs needs an unambiguous target.
-      return eligible.length === 1 ? eligible[0] : undefined;
+      return Stream.fromQueue(queue);
     },
-    Effect.orElseSucceed(() => undefined),
   );
 
+  const respond = Effect.fn("ClientThemePreview.respond")(function* (
+    sessionId: string,
+    { requestId, snapshot }: ClientThemePreviewResponse,
+  ) {
+    const entry = pending.get(requestId);
+    if (entry?.viewer.sessionId === sessionId) yield* Deferred.succeed(entry.result, snapshot);
+  });
+
+  const request = Effect.fn("ClientThemePreview.request")(function* <R>(
+    scope: McpInvocationScope,
+    operation: ClientThemePreviewOperation,
+    check: Effect.Effect<unknown, OrchestratorMcpFailure, R>,
+  ) {
+    const run = yield* loadRun(scope);
+    const origin =
+      run === undefined ? undefined : origins.get(originKey(run.threadId, run.messageId));
+    if (run === undefined || origin === undefined || !(yield* canUseSession(run, origin.sessionId)))
+      return null;
+    yield* check;
+    const viewer = viewers.get(viewerKey(run.threadId, origin));
+    if (viewer === undefined) return null;
+    const id = yield* requestId;
+    const result = yield* Deferred.make<ClientThemeSnapshot | null>();
+    pending.set(id, { viewer, result });
+    return yield* Queue.offer(viewer.queue, { requestId: id, operation }).pipe(
+      Effect.andThen(Deferred.await(result)),
+      Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(null) }),
+      Effect.ensuring(
+        Effect.sync(() => {
+          pending.delete(id);
+        }),
+      ),
+    );
+  });
+
   const read = Effect.fn("ClientThemePreview.read")(function* (scope: McpInvocationScope) {
-    const viewer = yield* find(scope);
-    if (viewer === undefined) return { current: null, previewing: false };
-    return {
-      current: viewer.current,
-      previewing: (yield* SubscriptionRef.get(viewer.preview)) !== null,
-    };
+    const snapshot = yield* request(scope, { _tag: "read" }, Effect.void).pipe(
+      Effect.orElseSucceed(() => null),
+    );
+    return snapshot ?? { current: null, previewing: false };
   });
 
   const set = Effect.fn("ClientThemePreview.set")(function* <R>(
@@ -123,19 +199,11 @@ export function makeClientThemePreview(
         message: "Theme preview CSS cannot load remote files.",
       });
     }
-    const viewer = yield* find(scope);
-    yield* check;
-    if (
-      scope.thread === undefined ||
-      viewer === undefined ||
-      !viewers.get(scope.thread.threadId)?.has(viewer)
-    ) {
+    if ((yield* request(scope, { _tag: "set", css }, check)) === null) {
       return yield* previewUnavailable();
     }
-    yield* SubscriptionRef.set(viewer.preview, css);
   });
-
-  return { watch, read, set };
+  return { origin, watch, respond, read, set };
 }
 
 export const layer = Layer.effect(
@@ -143,24 +211,25 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const broker = yield* ThreadReadBroker.ThreadReadBroker;
     const threads = yield* ThreadManagement.ThreadManagementService;
+    const random = yield* SecureRandom.SecureRandom;
     return makeClientThemePreview(
-      Effect.fn("ClientThemePreview.initiatingSessions")(
-        function* (scope, connected) {
-          if (scope.thread === undefined) return [];
+      Effect.fn("ClientThemePreview.loadRun")(
+        function* (scope) {
+          if (scope.thread === undefined || scope.client !== undefined) return undefined;
           const caller = yield* loadMcpCaller(scope.thread, threads.getThreadRecords);
-          if (
-            caller.invocationRun === undefined ||
-            callerLinkOrigin({ scope, caller: caller.thread })
-          )
-            return [];
-          return yield* broker.initiatingSessions(
-            caller.thread.id,
-            caller.invocationRun.id,
-            connected,
-          );
+          const run = caller.invocationRun;
+          if (run === undefined || callerLinkOrigin({ scope, caller: caller.thread }))
+            return undefined;
+          return { threadId: run.threadId, runId: run.id, messageId: run.userMessageId };
         },
-        Effect.orElseSucceed(() => []),
+        Effect.orElseSucceed(() => undefined),
       ),
+      (run, sessionId) =>
+        broker.initiatingSessions(run.threadId, run.runId, [sessionId]).pipe(
+          Effect.map((sessions) => sessions.includes(sessionId)),
+          Effect.orElseSucceed(() => false),
+        ),
+      random.uuidV4(),
     );
   }),
 );

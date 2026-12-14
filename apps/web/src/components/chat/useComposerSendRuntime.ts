@@ -17,6 +17,9 @@ import {
   type OpenDocketQuickReply,
 } from "~/lastcode/openDocket/OpenDocketQuickReply";
 import { createComposerSend } from "./composerSendRequest";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import { themePreviewViewId } from "../../rpc/clientThemePreview";
+import { useServerConfigs } from "../../state/entities";
 
 export function useComposerSendRuntime(input: ComposerSendInput) {
   const {
@@ -33,6 +36,10 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
   const handleNewThread = useNewThreadHandler();
   const navigate = useNavigate();
   const clientSettingsHydrated = useClientSettingsHydrated();
+  const view = useOwnerWindow();
+  const supportsThemePreview =
+    useServerConfigs().get(input.environmentId)?.environment.capabilities.clientThemePreview ===
+    true;
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -74,6 +81,7 @@ export function useComposerSendRuntime(input: ComposerSendInput) {
     navigate,
     clientSettingsHydrated,
     startThreadTurn,
+    getClientThemeViewId: () => (supportsThemePreview ? themePreviewViewId(view) : undefined),
     uploadThreadFeedback,
     refreshProviders,
     refreshLocalStatus,

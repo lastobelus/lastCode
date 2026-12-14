@@ -261,6 +261,7 @@ interface StartThreadBootstrap {
 }
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
+  readonly clientThemeViewId?: string;
   readonly manualContinuationOfRunId?: RunId;
   readonly message: {
     readonly messageId: MessageId;
@@ -1053,6 +1054,8 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
   const resend = input.resendAfterSocketLoss ?? true;
   const maxResends = input.resendUntilAnswered ? Infinity : undefined;
   const bootstrap = input.bootstrap?.createThread;
+  const clientThemeOrigin =
+    input.clientThemeViewId === undefined ? {} : { clientThemeViewId: input.clientThemeViewId };
   const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
@@ -1093,6 +1096,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
             };
     const launch = request(ORCHESTRATION_V2_WS_METHODS.launchThread, {
       commandId,
+      ...clientThemeOrigin,
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,
       ...(bootstrap === undefined ? { reuseExistingThread: true } : {}),
@@ -1120,6 +1124,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       {
         type: "message.dispatch",
         commandId,
+        ...clientThemeOrigin,
         createdBy: "user",
         creationSource: input.creationSource ?? "web",
         threadId: input.threadId,
@@ -1159,6 +1164,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     {
       type: "message.dispatch",
       commandId,
+      ...clientThemeOrigin,
       createdBy: "user",
       creationSource: input.creationSource ?? "web",
       threadId: input.threadId,

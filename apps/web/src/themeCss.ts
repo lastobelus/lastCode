@@ -127,12 +127,23 @@ function ensureThemeSheet(): CSSStyleSheet {
   return themeSheet;
 }
 
-export function createThemeCssOverlay(css: string): CSSStyleSheet {
-  ensureThemeSheet();
+function replaceSafeThemeCss(sheet: CSSStyleSheet, css: string): void {
+  sheet.replaceSync(withoutFetchingShorthands(css));
+  stripFetches(sheet);
+}
+
+export function createThemeCssOverlay(css: string, target: Document): CSSStyleSheet {
   const overlay = new CSSStyleSheet();
-  overlay.replaceSync(withoutFetchingShorthands(css));
-  stripFetches(overlay);
-  return overlay;
+  replaceSafeThemeCss(overlay, css);
+  if (target === document) {
+    ensureThemeSheet();
+    return overlay;
+  }
+  const targetWindow = target.defaultView;
+  if (targetWindow === null) throw new Error("Theme preview window is closed.");
+  const copy = new targetWindow.CSSStyleSheet();
+  copy.replaceSync(Array.from(overlay.cssRules, (rule) => rule.cssText).join("\n"));
+  return copy;
 }
 
 export function applyThemeCss(css: string | undefined): void {
@@ -141,8 +152,7 @@ export function applyThemeCss(css: string | undefined): void {
   if (next === appliedCss) return;
   const sheet = ensureThemeSheet();
   try {
-    sheet.replaceSync(withoutFetchingShorthands(next));
-    stripFetches(sheet);
+    replaceSafeThemeCss(sheet, next);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     sheet.replaceSync("");

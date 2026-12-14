@@ -1,5 +1,5 @@
 import { OPEN_DOCKET_RPCS } from "./lastcodeOpenDocket.ts";
-import { ClientThemePreviewRpc } from "./clientThemePreview.ts";
+import { ClientThemePreviewResponseRpc, ClientThemePreviewRpc } from "./clientThemePreview.ts";
 import {
   THREAD_TAG_RPC_METHODS,
   ThreadTagVocabularyInput,
@@ -3164,6 +3164,7 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 
 export const WsRpcGroup = RpcGroup.make(
   ClientThemePreviewRpc,
+  ClientThemePreviewResponseRpc,
   ...OPEN_DOCKET_RPCS,
   WsIssuesListRpc,
   WsIssuesSummariesRpc,
