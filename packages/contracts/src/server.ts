@@ -42,6 +42,7 @@ import {
   SparseServerSettings,
   decodeSparseServerSettings,
 } from "./settings.ts";
+import { OrchestrationV2ThreadCapabilities } from "./orchestrationV2.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
@@ -283,6 +284,7 @@ export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
+  threadCapabilities: Schema.optional(OrchestrationV2ThreadCapabilities),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,

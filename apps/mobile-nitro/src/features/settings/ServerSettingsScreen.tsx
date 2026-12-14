@@ -735,6 +735,51 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+                <View layout={{ padding: 14, gap: 8 }}>
+                  <Text fontSize={16} color={theme.foreground}>
+                    {m(msg("Assumed usage pace"))}
+                  </Text>
+                  <Text fontSize={13} color={theme.secondary} numberOfLines={0}>
+                    {m(
+                      msg(
+                        "For agent quota checks, assume usage can run up to this multiple of an even pace through each window. Higher values check with the provider sooner.",
+                      ),
+                    )}
+                  </Text>
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}>
+                    <Button
+                      label="−"
+                      tone="text"
+                      disabled={
+                        disabledFor("usageLimitPaceMultiplier") ||
+                        autoSettleRef.settings.usageLimitPaceMultiplier <= 1
+                      }
+                      onPress={() =>
+                        write({
+                          usageLimitPaceMultiplier:
+                            autoSettleRef.settings.usageLimitPaceMultiplier - 1,
+                        })
+                      }
+                    />
+                    <Text fontSize={16} color={theme.foreground}>
+                      {`${autoSettleRef.settings.usageLimitPaceMultiplier}×`}
+                    </Text>
+                    <Button
+                      label="+"
+                      tone="text"
+                      disabled={
+                        disabledFor("usageLimitPaceMultiplier") ||
+                        autoSettleRef.settings.usageLimitPaceMultiplier >= 20
+                      }
+                      onPress={() =>
+                        write({
+                          usageLimitPaceMultiplier:
+                            autoSettleRef.settings.usageLimitPaceMultiplier + 1,
+                        })
+                      }
+                    />
+                  </View>
+                </View>
               </GroupedSection>
             ) : null}
             {autoSettleRef !== null ? (

@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as NetService from "@t3tools/shared/Net";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -119,6 +120,7 @@ it.live(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("Unexpected HTTP readiness probe")),
         ),
+        Effect.provide(Layer.mock(NetService.NetService, {})),
         Effect.forkScoped,
       );
 

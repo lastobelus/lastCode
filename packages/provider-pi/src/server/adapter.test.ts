@@ -2749,7 +2749,8 @@ describe("PiAdapterV2", () => {
         );
         const resolved = yield* harness.awaitEventOf(
           "runtime_request.updated",
-          ({ runtimeRequest }) => runtimeRequest.id === once.id && runtimeRequest.status === "resolved",
+          ({ runtimeRequest }) =>
+            runtimeRequest.id === once.id && runtimeRequest.status === "resolved",
         );
         assert.equal(resolved.runtimeRequest.decision, decision);
       }

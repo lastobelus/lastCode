@@ -170,7 +170,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Se produjo un error desconocido. Vuelve a intentarlo más tarde.",
   "21f3082feec7a4a3": "Actualizaciones no disponibles",
   "f50c240922fc42a6": "Las actualizaciones automáticas no están disponibles ahora mismo.",
   "461d2709ee66419a": ["Acerca de ", ["appName"]],
@@ -237,5 +236,7 @@
   "4188ef53a7b02ef1": "Imágenes",
   "c38ec1ad5100c82e": "Se requiere una actualización manual",
   "50423d47fe8e463f": "Esta copia no puede instalar actualizaciones. Ejecuta la AppImage directamente o instala el paquete .deb en Ubuntu o Debian.",
-  "9836bb67559ddebc": "Abrir descargas"
+  "9836bb67559ddebc": "Abrir descargas",
+  "306ea3173e15bcfd": "Se solicitó un punto de control. Vuelve a buscar actualizaciones más tarde para obtener el resultado.",
+  "525c6569f66b8f04": "Guía del producto"
 }

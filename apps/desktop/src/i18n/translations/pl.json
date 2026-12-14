@@ -166,7 +166,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Wystąpił nieznany błąd. Spróbuj ponownie później.",
   "21f3082feec7a4a3": "Aktualizacje niedostępne",
   "f50c240922fc42a6": "Automatyczne aktualizacje są obecnie niedostępne.",
   "461d2709ee66419a": ["O aplikacji ", ["appName"]],
@@ -233,5 +232,7 @@
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "9836bb67559ddebc": "Otwórz stronę pobierania"
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
+  "306ea3173e15bcfd": "Checkpoint requested. Check again later to pick up the result.",
+  "525c6569f66b8f04": "Product Guide"
 }

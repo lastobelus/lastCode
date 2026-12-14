@@ -6,12 +6,45 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("waits on a PR only with the watch, never with a poll loop", () => {
+    const instructions = buildRuntimeInstructions({ harness: "Codex" });
+
+    assert.notInclude(instructions, "Creation, pending checks, or a merge ask alone is not enough");
+    assert.include(instructions, "Links and watches persist across pushes.");
+    // The wake message itself carries the do-not-re-watch rule.
+    assert.notInclude(instructions, "On a wake");
+    assert.include(
+      instructions,
+      "Call watch_pull_request when asked to monitor or babysit, or when work you were asked to do, such as a merge, still waits on checks or reviews, even after an earlier unwatch",
+    );
+    assert.notInclude(instructions, "merge it now");
+    assert.include(instructions, "Otherwise act now or hand back.");
+    assert.include(
+      instructions,
+      "then watch, run any required project gate check once, and end your turn while gates are pending.",
+    );
+    assert.include(
+      instructions,
+      "An app-owned delegated child may watch if its brief assigns the watch. The parent checks that destination features.appOwnedPullRequestWatchContinuationVersion is 1 before assigning it.",
+    );
+    assert.notInclude(instructions, "#482 Phase 4 acceptance");
+    assert.include(
+      instructions,
+      "After PR work, a child's last line is: PR <full URL>, head <SHA>, checks and reviews <state>.",
+    );
+    assert.include(
+      instructions,
+      "For PR waits, no sleep, loops, gh --watch, Monitor or ScheduleWakeup.",
+    );
+    assert.include(instructions, "call unwatch_pull_request");
+  });
+
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });
     assert.equal(
-      single,
-      `${buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false })}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`,
+      single.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, ""),
+      buildRuntimeInstructions({ harness: "Codex", pullRequestLinking: false }),
     );
     assert.equal(
       buildRuntimeInstructions({ harness: "Codex", runtimePolicy: { ...base, cwd: "/work/app" } }),

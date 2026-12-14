@@ -168,7 +168,6 @@
     ["saved"],
     " erneut zu versuchen."
   ],
-  "1f5f812f6dfbddce": "Ein unbekannter Fehler ist aufgetreten. Bitte versuche es später erneut.",
   "21f3082feec7a4a3": "Updates nicht verfügbar",
   "f50c240922fc42a6": "Automatische Updates sind derzeit nicht verfügbar.",
   "461d2709ee66419a": ["Über ", ["appName"]],
@@ -235,5 +234,7 @@
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuelles Update erforderlich",
   "50423d47fe8e463f": "Diese Kopie kann keine Updates installieren. Starte das AppImage direkt oder installiere unter Ubuntu oder Debian das .deb-Paket.",
-  "9836bb67559ddebc": "Downloads öffnen"
+  "9836bb67559ddebc": "Downloads öffnen",
+  "306ea3173e15bcfd": "Checkpoint angefordert. Suche später erneut nach Updates, um das Ergebnis abzurufen.",
+  "525c6569f66b8f04": "Produktleitfaden"
 }

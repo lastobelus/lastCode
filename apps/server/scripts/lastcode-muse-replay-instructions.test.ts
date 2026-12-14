@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses a recorded fixture as the preservation oracle.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses a recorded fixture as the preservation oracle.
 import * as NodeFS from "node:fs";
 import { expect, it } from "@effect/vitest";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";

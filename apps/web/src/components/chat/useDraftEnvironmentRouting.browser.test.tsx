@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { evaluateLoadBalancedEnvironments } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -47,10 +47,8 @@ vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: (
     ids: readonly EnvironmentId[],
     weights: Readonly<Record<string, number>>,
-  ) => ({
-    pending: false,
-    failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
+  ) => {
+    const decision = evaluateLoadBalancedEnvironments(
       ids.map((environmentId) => ({
         environmentId,
         weight: weights[environmentId] ?? 50,
@@ -63,10 +61,16 @@ vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
         },
       })),
       100_000,
-    ),
-    refresh: () => {},
-    refreshSelection: resources.refreshSelection,
-  }),
+    );
+    return {
+      decision,
+      pending: false,
+      failed: false,
+      environmentId: decision.selectedEnvironmentId,
+      refresh: () => {},
+      refreshSelection: resources.refreshSelection,
+    };
+  },
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => resources.projects,

@@ -173,7 +173,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Une erreur inconnue s’est produite. Veuillez réessayer plus tard.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f50c240922fc42a6": "Les mises à jour automatiques ne sont pas disponibles pour le moment.",
   "461d2709ee66419a": ["À propos de ", ["appName"]],
@@ -240,5 +239,7 @@
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Mise à jour manuelle requise",
   "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Voir les téléchargements"
+  "9836bb67559ddebc": "Voir les téléchargements",
+  "306ea3173e15bcfd": "Point de contrôle demandé. Relancez la recherche de mises à jour plus tard pour récupérer le résultat.",
+  "525c6569f66b8f04": "Guide du produit"
 }

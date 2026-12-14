@@ -55,9 +55,7 @@ export function useStartTriage() {
       readEnvironment(environmentId)?.serverConfig?.triageCliCommand ?? TRIAGE_CLI_COMMAND;
     const hint = command === TRIAGE_CLI_COMMAND ? ` ${LASTCODE_TRIAGE_CUSTOM_HOME_HINT}` : "";
     const details =
-      m(
-        msg`${{ description }} Run ${{ command }} in a terminal on that machine instead.`,
-      ) + hint;
+      m(msg`${{ description }} Run ${{ command }} in a terminal on that machine instead.`) + hint;
     return toastManager.add(
       stackedThreadToast({
         type: "error",

@@ -35,7 +35,8 @@ import * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
-import * as UpdateDrainAdmission from "../../updateDrain/UpdateDrainAdmission.ts";
+import type * as UpdateDrainAdmission from "../../updateDrain/UpdateDrainAdmission.ts";
+import * as UpdateDrainAdmissionTestkit from "../../updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
@@ -388,11 +389,7 @@ export function layerWithRegistry<Error, SettingsError = never>(
     ).pipe(Layer.provide(layerProvidedRegistry), Layer.orDie);
   const layerLeaves = Layer.mergeAll(
     layerProvidedRegistry,
-    options.admissionLayer ??
-      Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
-        admit: (_kind, effect) => effect,
-        admitOrElse: (_kind, effect) => effect,
-      }),
+    options.admissionLayer ?? UpdateDrainAdmissionTestkit.layerOpen,
     layerContinuationRequests,
     RuntimePolicy.layerEnforcingCeiling.pipe(
       Layer.provide(

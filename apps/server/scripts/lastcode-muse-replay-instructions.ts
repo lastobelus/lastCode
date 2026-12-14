@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Completed-tree fixture regeneration.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Completed-tree fixture regeneration.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";

@@ -80,6 +80,8 @@ import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.t
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitManager from "./GitManager.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 
 /** A change request the fake host reports. Omitted fields read as an open, undated request. */
 type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt"> & {
@@ -302,6 +304,9 @@ function createTextGeneration(
   overrides: Partial<FakeGitTextGeneration> = {},
 ): TextGeneration.TextGeneration["Service"] {
   const implementation: FakeGitTextGeneration = {
+    generatePromptSnippets: () => Effect.die("Snippet generation is not used by GitManager"),
+    generateIncomingMessageSummary: () =>
+      Effect.die("Preview generation is not used by GitManager"),
     generateCommitMessage: (input) =>
       Effect.succeed({
         subject: "Implement stacked git actions",
@@ -373,6 +378,8 @@ function createTextGeneration(
         ),
       ),
     generateReviewGuide: (input) => implementation.generateReviewGuide(input),
+    generatePromptSnippets: (input) => implementation.generatePromptSnippets(input),
+    generateIncomingMessageSummary: (input) => implementation.generateIncomingMessageSummary(input),
     generateTranscriptionPostProcessing: (input) =>
       implementation.generateTranscriptionPostProcessing(input),
   };
@@ -793,7 +800,7 @@ function makeManager(input?: {
       yield* input.seed.pipe(Effect.provideContext(stores), Effect.orDie);
     }
     const manager = yield* GitManager.make.pipe(
-      Effect.provide(layerManager),
+      Effect.provide(Layer.merge(layerManager, WorkspaceAcquisitionTestkit.layer)),
       Effect.provideContext(stores),
     );
     return { manager, providerCalls };
@@ -2644,7 +2651,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const { manager } = yield* makeManager({ gitSpawnGate: gate });
         const workflow = yield* GitWorkflowService.make.pipe(
           Effect.provideService(GitManager.GitManager, manager),
-          Effect.provide(VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer))),
+          Effect.provide(
+            Layer.mergeAll(
+              VcsDriverRegistry.layer.pipe(Layer.provide(VcsProjectConfig.layer)),
+              WorkspaceAcquisitionTestkit.layer,
+              SuspensionRegistryTestkit.layer,
+            ),
+          ),
         );
 
         const events: string[] = [];
@@ -4858,6 +4871,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const events: string[] = [];
         const workflows = yield* Effect.forEach([0, 1], () =>
           GitWorkflowService.make.pipe(
+            Effect.provide(
+              Layer.merge(WorkspaceAcquisitionTestkit.layer, SuspensionRegistryTestkit.layer),
+            ),
             // Cache the real filesystem result so startImmediately reaches lease acquisition.
             Effect.provideService(FileSystem.FileSystem, {
               ...fileSystem,

@@ -1,6 +1,10 @@
-import { act, useEffect, type ComponentProps, type ReactNode } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts/settings";
+import { act, render, type Screen } from "../../../test/render";
+import { useEffect, type ComponentProps, type ReactNode } from "react";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
+import { showTemporaryProjectsAtom } from "@t3tools/client-runtime/state/temporary-projects";
+import { describe, expect, it, vi } from "vite-plus/test";
 import type { DndContext } from "@dnd-kit/core";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import {
@@ -15,7 +19,12 @@ import { useLastCodeProjectThreads } from "./useLastCodeProjectThreads";
 import { indexLastCodeSidebarThreads } from "./lastcodeSidebarProjects";
 import { useLastCodeSidebarFamiliesStore } from "../lastcodeSidebarFamilies.store";
 import { makeThreadFixture } from "../../test-fixtures";
-import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
+import type { Project, SidebarThreadSummary } from "../../types";
+import {
+  buildSidebarProjectPickerEntries,
+  type SidebarProjectSnapshot,
+} from "../../sidebarProjectGrouping";
+import { SidebarProvider } from "../ui/sidebar";
 const mocks = vi.hoisted(() => ({
   manual: true,
   drag: null as ComponentProps<typeof DndContext> | null,
@@ -30,6 +39,8 @@ const settings = {
   legacySidebarScale: "normal",
 };
 vi.mock("~/hooks/useSettings", () => ({
+  useClientSettings: (select?: (settings: ClientSettings) => unknown) =>
+    select ? select(DEFAULT_CLIENT_SETTINGS) : DEFAULT_CLIENT_SETTINGS,
   useClientSetting: (key: string) => {
     useUiStateStore((s) => s.projectOrder);
     return key === "sidebarProjectSortOrder"
@@ -75,22 +86,44 @@ vi.mock("./LastCodeSidebarProject", () => ({
       props.activeThreadKey,
       true,
       props.listExpanded,
+      props.threadIndex,
     );
     return (
       <section data-project={props.project.projectKey}>
-        <input aria-label={props.project.projectKey} defaultValue="original" />
+        {!props.threadsOnly && (
+          <input aria-label={props.project.projectKey} defaultValue="original" />
+        )}
         <button
           onClick={() => props.onListExpandedChange(props.project.projectKey, !props.listExpanded)}
         >
           {props.listExpanded ? "Show less" : "Show more"}
         </button>
         <output>{rendering.familyProjection.orderedThreadKeys.join(",")}</output>
+        {rendering.familyProjection.renderedItems.map((item) =>
+          item.type === "owner" ? (
+            <span key={item.key} data-owner-group>
+              {item.count}
+            </span>
+          ) : null,
+        )}
         <span data-active>{props.activeThreadKey}</span>
       </section>
     );
   },
 }));
-vi.mock("./LastCodeSidebarSearch", () => ({ LastCodeSidebarSearch: () => null }));
+vi.mock("./LastCodeSidebarSearch", () => ({
+  LastCodeSidebarSearch: ({ projects }: { projects: readonly SidebarProjectSnapshot[] }) => {
+    const entries = buildSidebarProjectPickerEntries({
+      groups: projects,
+      preferredProjectRef: null,
+    });
+    return (
+      <output data-picker-projects>
+        {entries.map(({ targetProject }) => targetProject.title).join(",")}
+      </output>
+    );
+  },
+}));
 vi.mock("./LastCodeSidebarProjectToolbar", () => ({ LastCodeSidebarProjectToolbar: () => null }));
 vi.mock("./ProjectSidebarDraftList", () => ({
   ProjectSidebarDraftList: () => <input aria-label="unsent draft" defaultValue="draft" />,
@@ -101,7 +134,13 @@ vi.mock("./LastCodeSidebarConnectionNotice", () => ({
 }));
 vi.mock("../../lib/openPullRequestLink", () => ({ useOpenPrLink: () => () => true }));
 const environmentMetadata = {
-  grouping: {},
+  grouping: {
+    primaryEnvironmentId: null,
+    scratchWorkspaceRootsByEnvironmentId: new Map(),
+    environmentLabelById: new Map(),
+    desktopLocalEnvironmentIds: new Set(),
+    wslEnvironmentIds: new Set(),
+  },
   presentation: {
     projectEnvironments: {
       desktopLocalEnvironmentIds: new Set(),
@@ -159,24 +198,36 @@ vi.mock("../../state/olderSettledShelf", () => ({
   }),
 }));
 vi.mock("../../state/entities", () => ({
+  useProjects: () => fixture.physicalProjects ?? [],
+  useThreadShells: () => fixture.threadShells,
   useThreadShellsForProjectRefs: (
     refs: readonly { environmentId: EnvironmentId; projectId: ProjectId }[],
   ) =>
-    threads.filter((t) =>
+    fixture.threadShells.filter((t) =>
       refs.some((ref) => ref.environmentId === t.environmentId && ref.projectId === t.projectId),
     ),
 }));
-vi.mock("./useLastCodeSidebarProjects", () => ({
-  useLastCodeSidebarProjects: () => {
-    useUiStateStore((s) => s.projectOrder);
-    return {
-      sortedProjects: fixture.projects,
-      orderedProjectKeys: orderedKeys,
-      resolveProjectKey,
-      index,
-    };
-  },
-}));
+vi.mock("./useLastCodeHiddenThreadKeys", () => ({ useLastCodeHiddenThreadKeys: () => new Set() }));
+vi.mock("./useLastCodeSidebarProjects", async (importOriginal) => {
+  const source = await importOriginal<typeof import("./useLastCodeSidebarProjects")>();
+  return {
+    useLastCodeSidebarProjects: (
+      ...input: Parameters<typeof source.useLastCodeSidebarProjects>
+    ) => {
+      const actual = source.useLastCodeSidebarProjects(...input);
+      return fixture.physicalProjects
+        ? actual
+        : {
+            sortedProjects: fixture.projects,
+            pickerProjects: fixture.projects,
+            temporarySection: null,
+            orderedProjectKeys: orderedKeys,
+            resolveProjectKey,
+            index,
+          };
+    },
+  };
+});
 function project(key: string, members: string[]): SidebarProjectSnapshot {
   const memberProjects = members.map((key, i) => ({
     id: ProjectId.make("collision"),
@@ -229,31 +280,159 @@ const resolveProjectKey = (ref: { environmentId: EnvironmentId; projectId: Proje
 const index = indexLastCodeSidebarThreads(threads, resolveProjectKey);
 const fixture = {
   projects: defaultProjects,
+  physicalProjects: null as Project[] | null,
+  threadShells: threads as SidebarThreadSummary[],
   route: null as string | null,
   navigation: [] as readonly string[],
   prewarm: new Set<string>(),
   newThread: async () => null,
 };
-async function render() {
-  await act(() => root.render(<LastCodeSidebarContent />));
+async function show(screen: Screen) {
+  await act(() => screen.rerender(<LastCodeSidebarContent />));
 }
-function section(key: string) {
+function section(container: HTMLElement, key: string) {
   return container.querySelector<HTMLElement>(`[data-project="${key}"]`)!;
 }
-function renderedKeys() {
+function renderedKeys(container: HTMLElement) {
   return [...container.querySelectorAll("section output")].flatMap((o) =>
     o.textContent!.split(",").filter(Boolean),
   );
 }
-let container: HTMLDivElement, root: Root;
-const descriptor = Object.getOwnPropertyDescriptor(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-beforeEach(() => {
+
+describe("content-owned expansion and navigation", () => {
+  it("uses one expansion owner for real rendered order and root navigation without exceeding three prewarms", async () => {
+    setup();
+    await using screen = await render(null);
+
+    await show(screen);
+    expect(renderedKeys(screen.container)).toHaveLength(2);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+    expect(fixture.prewarm.size).toBe(2);
+    await act(() =>
+      section(screen.container, "group").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(renderedKeys(screen.container)).toHaveLength(4);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+    expect(
+      section(screen.container, "other").querySelector("output")!.textContent!.split(","),
+    ).toHaveLength(1);
+    expect(fixture.prewarm.size).toBe(3);
+    expect([...fixture.prewarm]).toEqual(fixture.navigation.slice(0, 3));
+    await act(() =>
+      section(screen.container, "group").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(renderedKeys(screen.container)).toHaveLength(2);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+    expect(fixture.prewarm.size).toBe(2);
+  });
+  it("keeps expansion and the draft across real sort-mode remounts while project editor probes reset", async () => {
+    setup();
+    await using screen = await render(null);
+    const { container } = screen;
+
+    await show(screen);
+    const editor = section(screen.container, "group").querySelector<HTMLInputElement>("input")!;
+    const draft = container.querySelector<HTMLInputElement>('input[aria-label="unsent draft"]')!;
+    editor.value = "editing";
+    draft.value = "unsent";
+    await act(() =>
+      section(screen.container, "group").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    expect(section(screen.container, "group").querySelector("input")).toBe(editor);
+    mocks.manual = false;
+    // The mocked transport publishes a refresh; Content itself remains mounted with no props.
+    await act(() => useUiStateStore.setState({ projectOrder: [] }));
+    expect(section(screen.container, "group").querySelector("button")!.textContent).toBe(
+      "Show less",
+    );
+    expect(section(screen.container, "group").querySelector("input")).not.toBe(editor);
+    expect(container.querySelector('input[aria-label="unsent draft"]')).toBe(draft);
+    expect(draft.value).toBe("unsent");
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+    expect(renderedKeys(screen.container)).toHaveLength(4);
+  });
+  it("hides temporary threads until requested and renders shared owners in one section", async () => {
+    setup();
+    const owner = threads[0]!;
+    const temporary = [other, project("another", ["four"])].map((entry) => ({
+      ...entry.memberProjects[0]!,
+      temporary: true as const,
+    }));
+    fixture.physicalProjects = [grouped.memberProjects[0]!, ...temporary];
+    const children = temporary.map((entry) =>
+      makeThreadFixture({
+        environmentId: entry.environmentId,
+        projectId: entry.id,
+        id: ThreadId.make("child"),
+        creatorOrigin: {
+          kind: "thread_launch",
+          environmentId: owner.environmentId,
+          threadId: owner.id,
+          owned: true,
+        },
+      }),
+    );
+    fixture.threadShells = [owner, ...children];
+    const registry = AtomRegistry.make();
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <SidebarProvider>
+          <LastCodeSidebarContent />
+        </SidebarProvider>
+      </RegistryContext.Provider>,
+    );
+    const ownerKey = scopedThreadKey(scopeThreadRef(owner.environmentId, owner.id));
+    const toggle = screen.getByRole("button", { name: "Temporary projects" });
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+    const picker = screen.container.querySelector("[data-picker-projects]")!;
+    expect(picker.textContent).toBe("one");
+    expect(screen.container.querySelectorAll("[data-owner-group]")).toHaveLength(0);
+    expect(renderedKeys(screen.container)).toEqual([ownerKey]);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+
+    await act(() => registry.set(showTemporaryProjectsAtom, true));
+    await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(picker.textContent).toBe("one,three,four");
+    expect(screen.container.querySelectorAll("section")).toHaveLength(2);
+    expect(
+      [...screen.container.querySelectorAll("[data-owner-group]")].map((row) => row.textContent),
+    ).toEqual(["2"]);
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+
+    await toggle.click();
+    expect(registry.get(showTemporaryProjectsAtom)).toBe(false);
+    expect(picker.textContent).toBe("one");
+    expect(renderedKeys(screen.container)).toEqual([ownerKey]);
+    expect(fixture.navigation).toEqual([ownerKey]);
+  });
+  it("retains expansion through scoped route and collection refreshes", async () => {
+    setup();
+    await using screen = await render(null);
+
+    await show(screen);
+    await act(() =>
+      section(screen.container, "group").querySelector<HTMLButtonElement>("button")!.click(),
+    );
+    const target = threads[4]!;
+    fixture.route = scopedThreadKey(scopeThreadRef(target.environmentId, target.id));
+    fixture.projects = [other, grouped];
+    await act(() => useUiStateStore.setState({ projectOrder: [] }));
+    expect(section(screen.container, "other").querySelector("[data-active]")!.textContent).toBe(
+      fixture.route,
+    );
+    expect(section(screen.container, "group").querySelector("[data-active]")!.textContent).toBe("");
+    expect(section(screen.container, "group").querySelector("button")!.textContent).toBe(
+      "Show less",
+    );
+    expect(fixture.navigation).toEqual(renderedKeys(screen.container));
+    await screen.unmount();
+    expect(fixture.prewarm.size).toBe(0);
+  });
+});
+
+function setup() {
   vi.clearAllMocks();
   mocks.manual = true;
-  Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", {
-    configurable: true,
-    value: true,
-  });
   useUiStateStore.setState({
     projectOrder: [],
     projectExpandedById: {},
@@ -261,68 +440,9 @@ beforeEach(() => {
   });
   useLastCodeSidebarFamiliesStore.setState({ collapsedByKey: {} });
   fixture.projects = defaultProjects;
+  fixture.physicalProjects = null;
+  fixture.threadShells = threads;
   fixture.route = null;
   fixture.navigation = [];
   fixture.prewarm.clear();
-  container = document.createElement("div");
-  document.body.append(container);
-  root = createRoot(container);
-});
-afterEach(async () => {
-  await act(() => root.unmount());
-  container.remove();
-  useUiStateStore.setState({ projectOrder: [] });
-  if (descriptor) Object.defineProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT", descriptor);
-  else Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
-});
-describe("content-owned expansion and navigation", () => {
-  it("uses one expansion owner for real rendered order and root navigation without exceeding three prewarms", async () => {
-    await render();
-    expect(renderedKeys()).toHaveLength(2);
-    expect(fixture.navigation).toEqual(renderedKeys());
-    expect(fixture.prewarm.size).toBe(2);
-    await act(() => section("group").querySelector<HTMLButtonElement>("button")!.click());
-    expect(renderedKeys()).toHaveLength(4);
-    expect(fixture.navigation).toEqual(renderedKeys());
-    expect(section("other").querySelector("output")!.textContent!.split(",")).toHaveLength(1);
-    expect(fixture.prewarm.size).toBe(3);
-    expect([...fixture.prewarm]).toEqual(fixture.navigation.slice(0, 3));
-    await act(() => section("group").querySelector<HTMLButtonElement>("button")!.click());
-    expect(renderedKeys()).toHaveLength(2);
-    expect(fixture.navigation).toEqual(renderedKeys());
-    expect(fixture.prewarm.size).toBe(2);
-  });
-  it("keeps expansion and the draft across real sort-mode remounts while project editor probes reset", async () => {
-    await render();
-    const editor = section("group").querySelector<HTMLInputElement>("input")!;
-    const draft = container.querySelector<HTMLInputElement>('input[aria-label="unsent draft"]')!;
-    editor.value = "editing";
-    draft.value = "unsent";
-    await act(() => section("group").querySelector<HTMLButtonElement>("button")!.click());
-    expect(section("group").querySelector("input")).toBe(editor);
-    mocks.manual = false;
-    // The mocked transport publishes a refresh; Content itself remains mounted with no props.
-    await act(() => useUiStateStore.setState({ projectOrder: [] }));
-    expect(section("group").querySelector("button")!.textContent).toBe("Show less");
-    expect(section("group").querySelector("input")).not.toBe(editor);
-    expect(container.querySelector('input[aria-label="unsent draft"]')).toBe(draft);
-    expect(draft.value).toBe("unsent");
-    expect(fixture.navigation).toEqual(renderedKeys());
-    expect(renderedKeys()).toHaveLength(4);
-  });
-  it("retains expansion through scoped route and collection refreshes", async () => {
-    await render();
-    await act(() => section("group").querySelector<HTMLButtonElement>("button")!.click());
-    const target = threads[4]!;
-    fixture.route = scopedThreadKey(scopeThreadRef(target.environmentId, target.id));
-    fixture.projects = [other, grouped];
-    await act(() => useUiStateStore.setState({ projectOrder: [] }));
-    expect(section("other").querySelector("[data-active]")!.textContent).toBe(fixture.route);
-    expect(section("group").querySelector("[data-active]")!.textContent).toBe("");
-    expect(section("group").querySelector("button")!.textContent).toBe("Show less");
-    expect(fixture.navigation).toEqual(renderedKeys());
-    await act(() => root.unmount());
-    expect(fixture.prewarm.size).toBe(0);
-    root = createRoot(container);
-  });
-});
+}

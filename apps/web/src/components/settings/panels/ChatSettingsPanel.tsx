@@ -1,0 +1,156 @@
+import { isMacPlatform } from "../../../lib/utils";
+import { T, useGT } from "gt-react";
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { useScopedSettings, useUpdateScopedSettings } from "../useScopedSettings";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../../ui/select";
+import {
+  SettingResetButton,
+  SettingsPageContainer,
+  SettingsRow,
+  SettingsSection,
+} from "../settingsLayout";
+import { useSearchableSetting } from "../settingsSearch";
+import { ComposerSection } from "./ComposerSection";
+import { ToolCallVisibilityRow } from "./ToolCallVisibilityRow";
+import { ScreenReaderSection } from "./ScreenReaderSection";
+
+export function ChatSettingsPanel() {
+  const modifierLabel = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
+  return (
+    <SettingsPageContainer>
+      <ComposerSection modifierLabel={modifierLabel} />
+      <FollowUpsSection modifierLabel={modifierLabel} />
+      <SideThreadsSection modifierLabel={modifierLabel} />
+      <ActivitySection />
+      <ScreenReaderSection />
+    </SettingsPageContainer>
+  );
+}
+
+function FollowUpsSection({ modifierLabel }: { modifierLabel: string }) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsSection id="follow-ups" title={gt`Follow-ups`}>
+      <SettingsRow
+        {...setting("follow-up-behavior")}
+        description={
+          settings.sendShortcut === "mod-enter-multiline"
+            ? gt`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier: modifierLabel }} + Enter for single-line prompts or ${{ modifier: modifierLabel }} + Shift + Enter for multiline prompts to do the opposite for one message.`
+            : settings.sendShortcut === "mod-enter"
+              ? gt`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier: modifierLabel }} + Shift + Enter to do the opposite for one message.`
+              : gt`Queue follow-ups while the agent runs or steer the current run. Press ${{ modifier: modifierLabel }} + Enter to do the opposite for one message.`
+        }
+        resetAction={
+          settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset follow-up behavior to default`}
+              onClick={() =>
+                updateSettings({
+                  followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={settings.followUpBehavior}
+            onValueChange={(value) => {
+              if (value === "queue" || value === "steer") {
+                updateSettings({ followUpBehavior: value });
+              }
+            }}
+          >
+            <SelectTrigger size="sm" className="w-auto min-w-0" aria-label={gt`Follow-up behavior`}>
+              <SelectValue>
+                {settings.followUpBehavior === "queue" ? gt`Queue` : gt`Steer`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="queue">
+                <T>Queue</T>
+              </SelectItem>
+              <SelectItem value="steer">
+                <T>Steer</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+function SideThreadsSection({ modifierLabel }: { modifierLabel: string }) {
+  const gt = useGT();
+  const setting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+
+  return (
+    <SettingsSection id="side-threads" title={gt`Subagents and side chats`}>
+      <SettingsRow
+        {...setting("side-thread-open-target")}
+        description={
+          settings.sideThreadOpenTarget === "panel"
+            ? gt`Where a click opens a subagent, a side chat, or a thread on a linked environment. ${{ modifier: modifierLabel }}-click or middle-click opens it in the main view instead.`
+            : gt`Where a click opens a subagent, a side chat, or a thread on a linked environment. ${{ modifier: modifierLabel }}-click or middle-click opens it in the side panel instead.`
+        }
+        resetAction={
+          settings.sideThreadOpenTarget !== DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget ? (
+            <SettingResetButton
+              ariaLabel={gt`Reset where subagents and side chats open to default`}
+              onClick={() =>
+                updateSettings({
+                  sideThreadOpenTarget: DEFAULT_UNIFIED_SETTINGS.sideThreadOpenTarget,
+                })
+              }
+            />
+          ) : null
+        }
+        control={
+          <Select
+            value={settings.sideThreadOpenTarget}
+            onValueChange={(value) => {
+              if (value === "panel" || value === "main") {
+                updateSettings({ sideThreadOpenTarget: value });
+              }
+            }}
+          >
+            <SelectTrigger
+              size="sm"
+              className="w-auto min-w-0"
+              aria-label={gt`Open subagents and side chats in`}
+            >
+              <SelectValue>
+                {settings.sideThreadOpenTarget === "panel" ? gt`Side panel` : gt`Main view`}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectPopup align="end" alignItemWithTrigger={false}>
+              <SelectItem value="panel">
+                <T>Side panel</T>
+              </SelectItem>
+              <SelectItem value="main">
+                <T>Main view</T>
+              </SelectItem>
+            </SelectPopup>
+          </Select>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
+function ActivitySection() {
+  const gt = useGT();
+
+  return (
+    <SettingsSection id="activity" title={gt`Activity`}>
+      <ToolCallVisibilityRow />
+    </SettingsSection>
+  );
+}

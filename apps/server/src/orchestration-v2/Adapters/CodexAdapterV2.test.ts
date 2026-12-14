@@ -1,3 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Layer from "effect/Layer";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { recordCodexSteers } from "./CodexSteerReceipts.ts";
 import {
@@ -1779,12 +1782,13 @@ describe("CodexAdapterV2 model, approvals, MCP & steering", () => {
         assert.deepEqual(requests[0]?.responseCapability, { type: "message" });
         const events = harness.events();
         const requestIndex = events.findIndex(
-          (event) => event.type === "runtime_request.updated" && event.runtimeRequest.id === requests[0]?.id,
+          (event) =>
+            event.type === "runtime_request.updated" && event.runtimeRequest.id === requests[0]?.id,
         );
         assert.isAtLeast(requestIndex, 0);
         const questionItem = events
           .slice(0, requestIndex)
-          .flatMap((event) => event.type === "turn_item.updated" ? [event.turnItem] : [])
+          .flatMap((event) => (event.type === "turn_item.updated" ? [event.turnItem] : []))
           .find((item) => item.type === "user_input_request");
         assert.equal(questionItem?.type, "user_input_request");
         if (questionItem?.type === "user_input_request") {
@@ -3983,10 +3987,12 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
     count: number,
     afterIndex: number,
   ) =>
-    harness.awaitEventOf("provider_thread.updated", (event) =>
-      event.providerThread.id === thread.currentProviderThread().id &&
-      event.providerThread.pendingBackgroundTasks?.length === count &&
-      harness.events().indexOf(event) >= afterIndex,
+    harness.awaitEventOf(
+      "provider_thread.updated",
+      (event) =>
+        event.providerThread.id === thread.currentProviderThread().id &&
+        event.providerThread.pendingBackgroundTasks?.length === count &&
+        harness.events().indexOf(event) >= afterIndex,
     );
 
   const setWait = (
@@ -4012,72 +4018,86 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       const nextStartEntered = yield* Deferred.make<void>();
       const commandPublished = yield* Deferred.make<void>();
       let starts = 0;
-      const { harness, thread, controller, continuationRequests, continuationSignal, hasPendingBackgroundWork } =
-        yield* openCodexHarness({
-          scenario: "codex-bg-wake",
-          client: {
-            onTurnStart: ({ threadId, turnId, controller }) =>
-              Effect.gen(function* () {
-                if (turnId === "fake-codex-turn-1") {
-                  yield* controller.emitCommand({
-                    threadId,
-                    turnId,
-                    id: "bg-cmd",
-                    command: BG_COMMAND,
-                    processId: "4242",
-                    status: "inProgress",
-                  });
-                  yield* Deferred.await(rootCanSettle);
-                  yield* controller.schedule(
-                    Deferred.await(releaseCommand).pipe(
-                      Effect.andThen(
-                        controller.emitCommand({
-                          threadId,
-                          turnId,
-                          id: "bg-cmd",
-                          command: BG_COMMAND,
-                          processId: "4242",
-                          status: "completed",
-                          aggregatedOutput: "CODEX_BG_WAKE_DONE\n",
-                        }),
-                      ),
+      const {
+        harness,
+        thread,
+        controller,
+        continuationRequests,
+        continuationSignal,
+        hasPendingBackgroundWork,
+      } = yield* openCodexHarness({
+        scenario: "codex-bg-wake",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (turnId === "fake-codex-turn-1") {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "inProgress",
+                });
+                yield* Deferred.await(rootCanSettle);
+                yield* controller.schedule(
+                  Deferred.await(releaseCommand).pipe(
+                    Effect.andThen(
+                      controller.emitCommand({
+                        threadId,
+                        turnId,
+                        id: "bg-cmd",
+                        command: BG_COMMAND,
+                        processId: "4242",
+                        status: "completed",
+                        aggregatedOutput: "CODEX_BG_WAKE_DONE\n",
+                      }),
                     ),
-                  );
-                }
-                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-              }),
-            onRequest: (method, _params, _ctrl, fallback) => {
-              if (method === "thread/backgroundTerminals/list") {
-                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
-              }
-              if (method === "turn/start" && ++starts === 2) {
-                return Deferred.succeed(nextStartEntered, undefined).pipe(
-                  Effect.andThen(Deferred.await(commandPublished)),
-                  Effect.andThen(fallback()),
+                  ),
                 );
               }
-              return fallback();
-            },
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/backgroundTerminals/list") {
+              return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+            }
+            if (method === "turn/start" && ++starts === 2) {
+              return Deferred.succeed(nextStartEntered, undefined).pipe(
+                Effect.andThen(Deferred.await(commandPublished)),
+                Effect.andThen(fallback()),
+              );
+            }
+            return fallback();
           },
-        });
+        },
+      });
       const turn = yield* thread.startTurn("Start bg.");
       yield* harness.awaitEventOf(
         "turn_item.updated",
-        (event) => event.turnItem.type === "command_execution" && event.turnItem.status === "running",
+        (event) =>
+          event.turnItem.type === "command_execution" && event.turnItem.status === "running",
       );
       const wait = harness.session.awaitBackgroundTasks;
       assert.isDefined(wait);
       assert.deepEqual(thread.currentProviderThread().pendingBackgroundTasks ?? [], []);
       assert.deepEqual(
         yield* wait!({
-          providerThread: { ...thread.currentProviderThread(), id: ProviderThreadId.make("foreign-thread") },
+          providerThread: {
+            ...thread.currentProviderThread(),
+            id: ProviderThreadId.make("foreign-thread"),
+          },
           taskIds: ["4242"],
           awaited: true,
         }),
         { matched: [] },
       );
       assert.deepEqual(
-        yield* wait!({ providerThread: thread.currentProviderThread(), taskIds: ["unknown"], awaited: true }),
+        yield* wait!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: ["unknown"],
+          awaited: true,
+        }),
         { matched: [] },
       );
       const beforeWait = harness.events().length;
@@ -4091,7 +4111,13 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       );
       const awaited = yield* awaitTaskUpdate(harness, thread, 1, beforeWait);
       assert.deepEqual(awaited.providerThread.pendingBackgroundTasks, [
-        { taskId: "bg-cmd", kind: "command", description: BG_COMMAND, awaited: true },
+        {
+          taskId: "bg-cmd",
+          kind: "command",
+          description: BG_COMMAND,
+          awaited: true,
+          runId: turn.runId,
+        },
       ]);
       yield* Deferred.succeed(rootCanSettle, undefined);
       yield* turn.awaitTerminal();
@@ -4107,20 +4133,33 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       const cleared = yield* awaitTaskUpdate(harness, thread, 0, beforeFinish);
       const completed = yield* harness.awaitEventOf(
         "turn_item.updated",
-        (event) => event.turnItem.type === "command_execution" && event.turnItem.status === "completed",
+        (event) =>
+          event.turnItem.type === "command_execution" && event.turnItem.status === "completed",
       );
+      // The adapter-only harness records the barrier without running its durable callback.
+      const barrier = yield* harness.awaitEventOf("events.barrier");
+      yield* barrier.after;
       yield* Queue.take(continuationSignal);
-      const commands = harness.eventsOf("turn_item.updated").flatMap((event) =>
-        event.turnItem.type === "command_execution"
-          ? [[event.turnItem.status, event.turnItem.completionWake]]
-          : [],
-      );
-      assert.deepEqual(commands, [["running", "always"], ["completed", "always"]]);
+      const commands = harness
+        .eventsOf("turn_item.updated")
+        .flatMap((event) =>
+          event.turnItem.type === "command_execution"
+            ? [[event.turnItem.status, event.turnItem.completionWake]]
+            : [],
+        );
+      assert.deepEqual(commands, [
+        ["running", "always"],
+        ["completed", "always"],
+      ]);
       assert.lengthOf(continuationRequests, 1);
       assert.include(continuationRequests[0]?.detail, "CODEX_BG_WAKE_DONE");
       assert.isBelow(harness.events().indexOf(cleared), harness.events().indexOf(completed));
       assert.deepEqual(
-        yield* wait!({ providerThread: thread.currentProviderThread(), taskIds: ["4242"], awaited: true }),
+        yield* wait!({
+          providerThread: thread.currentProviderThread(),
+          taskIds: ["4242"],
+          awaited: true,
+        }),
         { matched: [] },
       );
       yield* Deferred.succeed(commandPublished, undefined);
@@ -4198,8 +4237,14 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
           onTurnStart: () => Effect.void,
           onRequest: (method, _params, _controller, fallback) =>
             method === "turn/steer"
-              ? Effect.fail(codexRpcError(method, rejection.error.code, rejection.error.message,
-                  "data" in rejection.error ? rejection.error.data : undefined))
+              ? Effect.fail(
+                  codexRpcError(
+                    method,
+                    rejection.error.code,
+                    rejection.error.message,
+                    "data" in rejection.error ? rejection.error.data : undefined,
+                  ),
+                )
               : fallback(),
         },
       });
@@ -4208,9 +4253,17 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       const beforeSteer = controller.requests().length;
       const error = yield* turn.steer("Pause after the current tool.").pipe(Effect.flip);
       assert.instanceOf(error, ProviderAdapter.ProviderAdapterSteerRunError);
-      assert.equal(error._tag === "ProviderAdapterSteerRunError" ? error.deliveryRejected : undefined,
-        rejection.deliveryRejected);
-      assert.deepEqual(controller.requests().slice(beforeSteer).map(({ method }) => method), ["turn/steer"]);
+      assert.equal(
+        error._tag === "ProviderAdapterSteerRunError" ? error.deliveryRejected : undefined,
+        rejection.deliveryRejected,
+      );
+      assert.deepEqual(
+        controller
+          .requests()
+          .slice(beforeSteer)
+          .map(({ method }) => method),
+        ["turn/steer"],
+      );
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -4222,14 +4275,18 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
         scenario: "codex-bg-resume",
         client: {
           onTurnStart: ({ threadId, turnId, controller }) =>
-            controller.emitCommand({
-              threadId,
-              turnId,
-              id: "bg-cmd",
-              command: BG_COMMAND,
-              processId: "4242",
-              status: "inProgress",
-            }).pipe(Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" }))),
+            controller
+              .emitCommand({
+                threadId,
+                turnId,
+                id: "bg-cmd",
+                command: BG_COMMAND,
+                processId: "4242",
+                status: "inProgress",
+              })
+              .pipe(
+                Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+              ),
           onRequest: (method, _params, _ctrl, fallback) => {
             if (method === "thread/backgroundTerminals/list") {
               return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
@@ -4260,7 +4317,8 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       yield* awaitTaskUpdate(harness, thread, 0, beforeFinish);
       yield* harness.awaitEventOf(
         "turn_item.updated",
-        (event) => event.turnItem.type === "command_execution" && event.turnItem.status === "completed",
+        (event) =>
+          event.turnItem.type === "command_execution" && event.turnItem.status === "completed",
       );
       yield* Deferred.succeed(releaseResume, undefined);
       const resumed = yield* Fiber.join(resume);
@@ -4494,7 +4552,9 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
   );
 
   it.effect.each(
-    [false, true].flatMap((archive) => [false, true].map((retainContext) => ({ archive, retainContext }))),
+    [false, true].flatMap((archive) =>
+      [false, true].map((retainContext) => ({ archive, retainContext })),
+    ),
   )(
     "clears an awaited command only on native close (archive: $archive, monitor: $retainContext)",
     ({ archive, retainContext }) =>
@@ -4508,37 +4568,49 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
           status,
           arguments: { persistent: true, command: "tail -f" },
         });
-        const { harness, thread, controller, hasPendingBackgroundWork, nativeThreadId, continuationRequests } =
-          yield* openCodexHarness({
-            scenario: `codex-bg-closure-${archive}-${retainContext}`,
-            client: {
-              onTurnStart: ({ threadId, turnId, controller }) =>
-                Effect.gen(function* () {
-                  yield* controller.emitCommand({
+        const {
+          harness,
+          thread,
+          controller,
+          hasPendingBackgroundWork,
+          nativeThreadId,
+          continuationRequests,
+        } = yield* openCodexHarness({
+          scenario: `codex-bg-closure-${archive}-${retainContext}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                yield* controller.emitCommand({
+                  threadId,
+                  turnId,
+                  id: "bg-cmd",
+                  command: BG_COMMAND,
+                  processId: "4242",
+                  status: "inProgress",
+                });
+                if (retainContext) {
+                  yield* controller.emitItem({
+                    phase: "started",
                     threadId,
                     turnId,
-                    id: "bg-cmd",
-                    command: BG_COMMAND,
-                    processId: "4242",
-                    status: "inProgress",
+                    item: monitor("inProgress"),
                   });
-                  if (retainContext) {
-                    yield* controller.emitItem({ phase: "started", threadId, turnId, item: monitor("inProgress") });
-                  }
-                  yield* controller.completeTurn({ threadId, turnId, status: "completed" });
-                }),
-              onRequest: (method, _params, _ctrl, fallback) => {
-                if (method === "thread/backgroundTerminals/list") {
-                  return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
                 }
-                if (method === "thread/unsubscribe") return Effect.succeed({ status: "notSubscribed" });
-                if (method === "thread/archive" && ++archiveCalls === 1) {
-                  return Effect.fail(codexRpcError(method, -32603, "Archive failed"));
-                }
-                return fallback();
-              },
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "thread/backgroundTerminals/list") {
+                return Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null });
+              }
+              if (method === "thread/unsubscribe")
+                return Effect.succeed({ status: "notSubscribed" });
+              if (method === "thread/archive" && ++archiveCalls === 1) {
+                return Effect.fail(codexRpcError(method, -32603, "Archive failed"));
+              }
+              return fallback();
             },
-          });
+          },
+        });
         const { terminal } = yield* thread.turn("Start bg.");
         const providerThread = yield* setWait(harness, thread, true);
         const unload = harness.session.unloadThread!({ providerThread, archive });
@@ -4559,7 +4631,8 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
         yield* awaitTaskUpdate(harness, thread, 0, beforeClose);
         yield* harness.awaitEventOf(
           "turn_item.updated",
-          (event) => event.turnItem.type === "command_execution" && event.turnItem.status === "interrupted",
+          (event) =>
+            event.turnItem.type === "command_execution" && event.turnItem.status === "interrupted",
         );
         assert.equal(yield* hasPendingBackgroundWork, retainContext);
         yield* unload;
@@ -4574,7 +4647,12 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
           status: "completed",
         });
         if (retainContext) {
-          yield* controller.emitItem({ phase: "completed", threadId, turnId, item: monitor("completed") });
+          yield* controller.emitItem({
+            phase: "completed",
+            threadId,
+            turnId,
+            item: monitor("completed"),
+          });
           yield* harness.awaitEventOf(
             "turn_item.updated",
             (event) =>
@@ -4584,19 +4662,26 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
           );
         }
         assert.deepEqual(
-          harness.eventsOf("turn_item.updated").flatMap(({ turnItem }) =>
-            turnItem.nativeItemRef?.nativeId === "bg-cmd" ? [turnItem.status] : [],
-          ),
+          harness
+            .eventsOf("turn_item.updated")
+            .flatMap(({ turnItem }) =>
+              turnItem.nativeItemRef?.nativeId === "bg-cmd" ? [turnItem.status] : [],
+            ),
           ["running", "interrupted"],
         );
         assert.deepEqual(
-          harness.eventsOf("node.updated").flatMap(({ node }) =>
-            node.nativeItemRef?.nativeId === "bg-cmd" ? [node.status] : [],
-          ),
+          harness
+            .eventsOf("node.updated")
+            .flatMap(({ node }) =>
+              node.nativeItemRef?.nativeId === "bg-cmd" ? [node.status] : [],
+            ),
           ["running", "interrupted"],
         );
         assert.equal(terminal.status, "completed");
-        assert.deepEqual(harness.terminals().map((event) => event.status), ["completed"]);
+        assert.deepEqual(
+          harness.terminals().map((event) => event.status),
+          ["completed"],
+        );
         assert.isEmpty(continuationRequests);
         assert.isFalse(yield* hasPendingBackgroundWork);
         assert.isFalse(yield* harness.session.hasPendingBackgroundWorkForThread!(providerThread));
@@ -4652,10 +4737,12 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
         assert.equal(terminal.status, "completed");
         assert.isTrue(yield* hasPendingBackgroundWork);
         yield* setWait(harness, thread, true);
-        assert.isFalse(yield* harness.session.hasPendingBackgroundWorkForThread!({
-          ...thread.currentProviderThread(),
-          id: ProviderThreadId.make("unrelated-provider-thread"),
-        }));
+        assert.isFalse(
+          yield* harness.session.hasPendingBackgroundWorkForThread!({
+            ...thread.currentProviderThread(),
+            id: ProviderThreadId.make("unrelated-provider-thread"),
+          }),
+        );
         if (mode === "still_running") {
           const failed = yield* harness.session
             .interruptTurn({
@@ -4680,7 +4767,10 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
         );
         yield* awaitTaskUpdate(harness, thread, 0, beforeStop);
         assert.isFalse(yield* hasPendingBackgroundWork);
-        assert.deepEqual(harness.terminals().map((event) => event.status), ["completed"]);
+        assert.deepEqual(
+          harness.terminals().map((event) => event.status),
+          ["completed"],
+        );
         assert.isEmpty(continuationRequests);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
@@ -4691,10 +4781,18 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-bg-stale-workspace-" });
       const fake = yield* makeFakeCodexClient({
         onTurnStart: ({ controller, threadId, turnId }) =>
-          controller.emitCommand({
-            threadId, turnId, id: "stale-command", command: BG_COMMAND,
-            processId: "4242", status: "inProgress",
-          }).pipe(Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" }))),
+          controller
+            .emitCommand({
+              threadId,
+              turnId,
+              id: "stale-command",
+              command: BG_COMMAND,
+              processId: "4242",
+              status: "inProgress",
+            })
+            .pipe(
+              Effect.andThen(controller.completeTurn({ threadId, turnId, status: "completed" })),
+            ),
         onRequest: (method, _params, _controller, fallback) =>
           method === "thread/backgroundTerminals/list"
             ? Effect.succeed({ data: [{ processId: "4242" }], nextCursor: null })
@@ -4757,7 +4855,7 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
           commandId: CommandId.make("start-background-stop-untracked"),
           threadId,
           messageId: MessageId.make("message:background-stop-untracked"),
-          text: BG_PROMPT,
+          text: "Start the sleep in the background and reply STARTED.",
           attachments: [],
           createdBy: "user",
           creationSource: "web",
@@ -4816,7 +4914,8 @@ describe("CodexAdapterV2 background commands, Stop containment & MCP apps", () =
                   digest: yield* Digest.Digest,
                   fileSystem: yield* FileSystem.FileSystem,
                   idAllocator: yield* IdAllocator.IdAllocatorV2,
-                  serverConfig: yield* ProviderReplayHarness.makeReplayServerConfig("codex-bg-untracked"),
+                  serverConfig:
+                    yield* ProviderReplayHarness.makeReplayServerConfig("codex-bg-untracked"),
                 });
                 return ProviderAdapterRegistry.layerFromAdapters([adapter]);
               }),
@@ -6759,6 +6858,7 @@ describe("CodexAdapterV2 file-change approval paths", () => {
       Effect.gen(function* () {
         const { harness, thread } = yield* openCodexHarness({
           scenario: "file-approval-paths",
+          runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
@@ -6807,7 +6907,10 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         const turn = yield* thread.startTurn("Edit files.");
         const seen: Array<OrchestrationV2RuntimeRequest> = [];
         for (let i = 0; i < 3; i++) {
-          const req = yield* turn.awaitRequest((r) => !seen.some((s) => s.id === r.id));
+          const req = yield* harness.awaitRequest(
+            (request) =>
+              request.status === "pending" && !seen.some((prior) => prior.id === request.id),
+          );
           seen.push(req);
           yield* turn.respond({ requestId: req.id, decision: "accept" });
         }
@@ -6907,6 +7010,7 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         }));
         const { harness, thread } = yield* openCodexHarness({
           scenario: "approval-scope-and-entries",
+          runtimePolicy: { runtimeMode: "approval-required" },
           client: {
             onTurnStart: ({ threadId, turnId, controller }) =>
               Effect.gen(function* () {
@@ -6975,7 +7079,10 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         const turn = yield* thread.startTurn("Approve.");
         const seen: Array<OrchestrationV2RuntimeRequest> = [];
         for (let i = 0; i < 5; i++) {
-          const req = yield* turn.awaitRequest((r) => !seen.some((s) => s.id === r.id));
+          const req = yield* harness.awaitRequest(
+            (request) =>
+              request.status === "pending" && !seen.some((prior) => prior.id === request.id),
+          );
           seen.push(req);
           yield* turn.respond({ requestId: req.id, decision: "accept" });
         }

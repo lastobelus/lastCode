@@ -1,12 +1,91 @@
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
+const registeredRoots = new Map<string, string>();
+const platformLayer = Layer.merge(NodePath.layer, NodeFileSystem.layer);
+
+export const registerWorkspaceLeaseRoot = Effect.fn("registerWorkspaceLeaseRoot")(function* (
+  root: string,
+  aliases: ReadonlyArray<string> = [],
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const canonicalRoot = yield* fs
+    .realPath(root)
+    .pipe(Effect.orElseSucceed(() => path.resolve(root)));
+  for (const alias of [root, canonicalRoot, ...aliases])
+    registeredRoots.set(path.resolve(alias), canonicalRoot);
+}, Effect.provide(platformLayer));
+
+export const retireWorkspaceLeaseAliases = Effect.fn("retireWorkspaceLeaseAliases")(function* (
+  root: string,
+  aliases: ReadonlyArray<string>,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const lexicalRoot = path.resolve(root);
+  const canonicalRoot = yield* fs.realPath(root).pipe(Effect.orElseSucceed(() => lexicalRoot));
+  for (const alias of aliases) {
+    const resolvedAlias = path.resolve(alias);
+    if (
+      resolvedAlias !== lexicalRoot &&
+      resolvedAlias !== canonicalRoot &&
+      registeredRoots.get(resolvedAlias) === canonicalRoot
+    )
+      registeredRoots.delete(resolvedAlias);
+  }
+}, Effect.provide(platformLayer));
+
+export const resolveWorkspaceLeaseRoot = Effect.fn("resolveWorkspaceLeaseRoot")(function* (
+  cwd: string,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const lexical = path.resolve(cwd);
+  const registered = (candidate: string) => {
+    let match: { alias: string; root: string } | undefined;
+    for (const [alias, root] of registeredRoots) {
+      const relative = path.relative(alias, candidate);
+      if (
+        (relative === "" ||
+          (!path.isAbsolute(relative) &&
+            relative !== ".." &&
+            !relative.startsWith(`..${path.sep}`))) &&
+        (match === undefined || alias.length > match.alias.length)
+      )
+        match = { alias, root };
+    }
+    return match?.root;
+  };
+  const known = registered(lexical);
+  if (known !== undefined) return known;
+  const canonical = yield* fs.realPath(lexical).pipe(Effect.orElseSucceed(() => lexical));
+  const canonicalKnown = registered(canonical);
+  if (canonicalKnown !== undefined) return canonicalKnown;
+  for (let candidate = canonical; ; candidate = path.dirname(candidate)) {
+    const gitPath = path.join(candidate, ".git");
+    const linked = yield* fs.readLink(gitPath).pipe(Effect.isSuccess);
+    if (
+      !linked &&
+      (yield* fs.stat(gitPath).pipe(
+        Effect.map((stat) => stat.type === "File" || stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ))
+    ) {
+      registeredRoots.set(candidate, candidate);
+      return candidate;
+    }
+    if (path.dirname(candidate) === candidate) return canonical;
+  }
+}, Effect.provide(platformLayer));
 
 const makeKeyedLease = () => {
   const leases = new Map<
@@ -58,22 +137,21 @@ const checkoutLease = makeKeyedLease();
 const terminalLease = makeKeyedLease();
 const turnStartLease = makeKeyedLease();
 
-const withResolvedWorkspacePath = <A, E, R>(
-  cwd: string,
-  use: (workspacePath: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  Path.Path.pipe(
-    Effect.map((path) => path.resolve(cwd)),
-    Effect.provide(NodePath.layer),
-    Effect.flatMap(use),
-  );
-
 /** Exclusive over the folder: for work that removes, recreates or rewrites it. */
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withResolvedWorkspacePath(cwd, (workspacePath) => workspaceLease(workspacePath, EXCLUSIVE, effect));
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
+    workspaceLease(workspacePath, EXCLUSIVE, effect),
+  );
+
+/** Keep the resolved workspace protected while allowing other shared users. */
+export const withSharedWorkspaceLease = <A, E, R>(
+  cwd: string,
+  use: (workspaceRoot: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (root) => workspaceLease(root, 1, use(root)));
 
 // Each operation takes the workspace before its specialized lease so an
 // exclusive workspace holder can nest operations on the same path.
@@ -83,7 +161,7 @@ export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withResolvedWorkspacePath(cwd, (workspacePath) =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
     workspaceLease(workspacePath, 1, turnStartLease(workspacePath, EXCLUSIVE, effect)),
   );
 
@@ -94,7 +172,7 @@ export const withGitActionLease = <A, E, R>(
   cwd: string,
   run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withResolvedWorkspacePath(cwd, (workspacePath) =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
     workspaceLease(
       workspacePath,
       1,
@@ -112,7 +190,7 @@ export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withResolvedWorkspacePath(cwd, (workspacePath) =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
     workspaceLease(
       workspacePath,
       1,
@@ -125,7 +203,7 @@ export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withResolvedWorkspacePath(cwd, (workspacePath) =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
     workspaceLease(
       workspacePath,
       1,

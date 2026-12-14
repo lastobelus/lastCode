@@ -1,9 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
+import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { makeMissingLimitsRefresh } from "@t3tools/client-runtime/state/usage";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
+  nativeQuotaRefreshTargets,
   remainingPercent,
   usageLimitDisplayPercent,
 } from "@t3tools/shared/usageLimits";
@@ -23,6 +25,10 @@ import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitLedger } from "./UsageLimitLedger";
+
+import { serverEnvironment } from "../../state/server";
+
+const missingLimitsAtom = makeMissingLimitsRefresh(serverEnvironment);
 
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
@@ -60,6 +66,7 @@ export function UsageLimitsSection({
 }) {
   const now = Math.max(refreshedAt, Date.parse(`${useNowMinute()}:00Z`));
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  useAtomMount(missingLimitsAtom(nativeQuotaRefreshTargets(presentations, null)));
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();

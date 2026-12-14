@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -384,6 +384,7 @@ describe("lastcode-local-ci", () => {
       prePush: false,
       requireLocal: true,
     });
+    expect(parseLocalCiOptions(["--full", "--quick"]).mode).toBe("quick");
     expect(() => parseLocalCiOptions(["--require-local"])).toThrow("only supported with --quick");
     expect(() => parseLocalCiOptions(["--full", "--pre-push"])).toThrow(
       "only supported with --quick",
@@ -535,6 +536,10 @@ describe("lastcode-local-ci", () => {
     expect(quickSteps.find(({ label }) => label === "Diff whitespace")).toMatchObject({
       kind: "diff-whitespace",
     });
+    expect(quickSteps.find(({ label }) => label === "Format and lint")).toMatchObject({
+      command: "vp",
+      args: ["exec", "effect-tsgo", "vp", "check"],
+    });
     expect(fullLabels.slice(0, 4)).toEqual([
       "Ensure Electron runtime",
       "Format and lint",
@@ -588,6 +593,9 @@ describe("lastcode-local-ci", () => {
           label: "Format and lint",
           command: "vp",
           args: [
+            "exec",
+            "effect-tsgo",
+            "vp",
             "check",
             "--no-error-on-unmatched-pattern",
             "./src/file.ts",

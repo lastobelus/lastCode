@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { purgeThreadHandoffs } from "../handoffs/handoffsStore";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
@@ -99,6 +100,11 @@ export function ThreadRouteView({
   // One view per thread: its own window has the chat, so this one offers the way back.
   const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
   const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- removes deleted server threads from the external draft-handoff registry when their tombstone arrives
+  useEffect(() => {
+    if (serverThreadRef && serverThreadShell?.deletedAt != null)
+      purgeThreadHandoffs(serverThreadRef);
+  }, [serverThreadRef, serverThreadShell?.deletedAt]);
   const environmentUnreachable = useAtomValue(
     environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
   );

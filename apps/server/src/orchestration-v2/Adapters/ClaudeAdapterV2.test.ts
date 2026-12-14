@@ -896,8 +896,9 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
   });
 
   it("redacts MCP credentials and --settings values in logged query options", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp"));
     const overrides = ClaudeAdapterV2.claudeMcpQueryOverrides({
-      mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
+      mcpSession,
       readOnlySandbox: false,
       allowedTools: ["Read"],
     });
@@ -908,6 +909,7 @@ describe("ClaudeAdapterV2 query policy, launch args, MCP config & redaction", ()
       cwd: "/workspace",
       allowedTools: overrides.allowedTools ?? [],
       mcpServers: overrides.mcpServers ?? {},
+      browserToolsAvailable: mcpSession.browserToolsAvailable,
       sdkSettings: { env: { ANTHROPIC_API_KEY: "secret-settings-key" } },
       environment: {},
     });
@@ -9244,9 +9246,14 @@ describe("ClaudeAdapterV2 subagents, workflows & native goals", () => {
       yield* h.claude.emitAndWait(subagentStarted({ taskId, toolUseId }));
       yield* h.finishTurn("Review started.");
       assert.isTrue(yield* h.hasPendingBackgroundWork);
-      yield* h.claude.emitAndWait(F.taskNotification({
-        taskId, toolUseId, status: "stopped", summary: "Review stopped.",
-      }));
+      yield* h.claude.emitAndWait(
+        F.taskNotification({
+          taskId,
+          toolUseId,
+          status: "stopped",
+          summary: "Review stopped.",
+        }),
+      );
       yield* h.awaitContinuation(1);
       yield* h.claude.emit(F.result({ result: "The review stopped." }));
       yield* h.startWakeTurn("Background task stopped.", { providerTurnOrdinal: 2 });

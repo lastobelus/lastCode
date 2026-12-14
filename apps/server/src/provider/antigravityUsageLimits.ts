@@ -23,6 +23,10 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import {
+  recordLocalUsageProbe,
+  usageAccountKey,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 
 import {
   antigravityUsageEnvironment,
@@ -63,7 +67,7 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
+const decodeSignInIdentity = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
 );
 
@@ -245,16 +249,29 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     ]);
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (hasToken || !limits.windows.length) return limits;
+      if (limits.unavailable || !limits.windows.length) return limits;
 
       // A shared Keychain login can change outside T3 during the quota read. Only merge
       // windows when both checks agree, and never let the last check time out the quota.
       const elapsed = DateTime.toEpochMillis(yield* DateTime.now) - DateTime.toEpochMillis(started);
       cliEmail =
-        before && elapsed + STATUS_TIMEOUT_MS < PROBE_TIMEOUT_MS && (yield* statusEmail) === before
+        !hasToken &&
+        before &&
+        elapsed + STATUS_TIMEOUT_MS < PROBE_TIMEOUT_MS &&
+        (yield* statusEmail) === before
           ? before
           : undefined;
-      return { ...limits, cliEmail };
+      const email = hasToken
+        ? yield* fs.readFileString(usageTokenPath).pipe(
+            Effect.map(
+              (contents) => Option.getOrUndefined(decodeSignInIdentity(contents))?.id_token_email,
+            ),
+            Effect.orElseSucceed(() => undefined),
+          )
+        : cliEmail;
+      const accountKey = email && usageAccountKey(`antigravity:${input.authMethod}`, { email });
+      const identified = { ...limits, cliEmail };
+      return accountKey ? recordLocalUsageProbe(identified, accountKey) : identified;
     }
     if (/please sign in/i.test(stderr.text)) {
       cliEmail = undefined;
@@ -301,7 +318,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ? fs.readFileString(tokenPath).pipe(
             Effect.map(
               (text) =>
-                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+                Option.getOrUndefined(decodeSignInIdentity(text))?.id_token_email?.trim() ||
+                undefined,
             ),
             Effect.orElseSucceed((error) =>
               error.reason._tag === "NotFound" ? cliEmail : undefined,

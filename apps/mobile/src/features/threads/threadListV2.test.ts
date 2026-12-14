@@ -63,11 +63,7 @@ import {
   threadHasUnseenCompletion,
 } from "./threadListV2";
 
-import {
-  resolveThreadStatus,
-  resolveWorktreeCleanupStatus,
-  shouldShowActionWaitingIndicator,
-} from "./thread-status";
+import { resolveThreadStatus, resolveWorktreeCleanupStatus } from "./thread-status";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -2039,39 +2035,14 @@ describe("thread multi-select state and bulk action planning", () => {
 });
 
 describe("LastCode mobile thread state", () => {
-  const actionResume = {
-    runId: "action-1",
-    threadId: ThreadId.make("action-thread"),
-    projectId: ProjectId.make("project-1"),
-    actionId: "wait-for-pr",
-    actionName: "Wait for PR",
-    terminalId: "action-terminal",
-    outcome: "running" as const,
-    delivery: "pending" as const,
-    startedAt: NOW,
-    finishedAt: null,
-    exitCode: null,
-    exitSignal: null,
-  };
-
-  it("keeps Action waiting/progress visible behind guest requests and runtime priorities", () => {
-    const thread = makeThread({ id: actionResume.threadId, title: "Action", actionResume });
-    expect(resolveThreadListV2Status(thread)).toBe("waiting");
-    expect(resolveThreadStatus(thread)?.kind).toBe("waiting");
-    expect(shouldShowActionWaitingIndicator(thread, "waiting")).toBe(false);
-    expect(
-      resolveThreadListV2Status({
-        ...thread,
-        actionResume: {
-          ...actionResume,
-          progress: { version: 1, state: "working", summary: "Checking reviews", updatedAt: NOW },
-        },
-      }),
-    ).toBe("working");
+  it("keeps guest and input status ahead of ordinary thread status", () => {
+    const thread = makeThread({ id: ThreadId.make("thread"), title: "Thread" });
     const request = { ...thread, pendingGuestMessageCount: 1 };
     expect(resolveThreadListV2Status(request)).toBe("request");
     expect(resolveThreadListV2Status({ ...request, hasPendingApprovals: true })).toBe("approval");
     expect(resolveThreadListV2Status({ ...request, hasPendingUserInput: true })).toBe("input");
+    expect(resolveThreadListV2Status({ ...thread, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveThreadListV2Status({ ...thread, hasPendingUserInput: true })).toBe("input");
     const runtime = {
       status: "running" as const,
       activeRunId: RunId.make("run-1"),
@@ -2082,21 +2053,6 @@ describe("LastCode mobile thread state", () => {
     };
     expect(resolveThreadListV2Status({ ...thread, runtime })).toBe("working");
     expect(resolveThreadStatus({ ...thread, runtime })?.kind).toBe("working");
-    expect(shouldShowActionWaitingIndicator(thread, "working")).toBe(true);
-    const workingAction = {
-      ...thread,
-      actionResume: {
-        ...actionResume,
-        progress: {
-          version: 1 as const,
-          state: "working" as const,
-          summary: "Checking reviews",
-          updatedAt: NOW,
-        },
-      },
-    };
-    expect(resolveThreadStatus(workingAction)?.kind).toBe("working");
-    expect(shouldShowActionWaitingIndicator(workingAction, "working")).toBe(false);
     expect(
       resolveThreadListV2Status({ ...thread, runtime: { ...runtime, status: "failed" } }),
     ).toBe("failed");

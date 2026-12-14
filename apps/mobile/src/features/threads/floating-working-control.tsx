@@ -1,3 +1,4 @@
+import type { LastUserMessageDirection } from "@t3tools/client-runtime/state/last-user-message";
 import { GlassContainer, GlassView } from "expo-glass-effect";
 import { useGT, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
@@ -23,6 +24,7 @@ import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
+import { LastUserMessageButton, LAST_USER_MESSAGE_SLOT_WIDTH } from "./LastUserMessageButton";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
 const CONTROL_HEIGHT = 44;
@@ -67,6 +69,8 @@ export function FloatingWorkingControl(props: {
   readonly browserPreview: { readonly count: number; readonly onPress: () => void } | null;
   readonly showScrollToEnd: boolean;
   readonly onScrollToEnd: () => void;
+  readonly lastUserMessageDirection?: LastUserMessageDirection | null;
+  readonly onLastUserMessagePress?: () => void;
   readonly queuedCount: number;
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
@@ -90,11 +94,15 @@ export function FloatingWorkingControl(props: {
   const hasQueue = props.queuedCount > 0;
   const hasPreview = props.devicePreview !== null || props.browserPreview !== null;
   const [previewWidth, setPreviewWidth] = useState(0);
+  const jumpDirection = props.lastUserMessageDirection ?? null;
+  const jumpSlot = jumpDirection === null ? 0 : LAST_USER_MESSAGE_SLOT_WIDTH;
+  const laneWidth = Math.max(0, Math.min(overlayWidth, windowWidth) - jumpSlot);
+  const capsuleMaxWidth = jumpSlot > 0 ? Math.max(0, laneWidth - 60) : undefined;
   // Only reserve the scroll button's slot while it is visible; otherwise match the composer's side inset.
   const reservedWidth = props.showScrollToEnd ? SCROLL_BUTTON_WIDTH + CONTROL_ROW_GAP + 24 : 24;
   const availableLabelWidth = Math.max(
     0,
-    Math.min(overlayWidth, windowWidth) -
+    laneWidth -
       reservedWidth -
       (actions.length > 0 ? actionWidth : 0) -
       (hasQueue ? queueWidth : 0) -
@@ -152,7 +160,7 @@ export function FloatingWorkingControl(props: {
 
   // Pressing "Scroll to end" hides it, so it must act on release, not press-in: React Native's
   // responder stays on a view removed mid-touch, and the next tap (often Send) is lost.
-  if (!hasCapsule && !props.showScrollToEnd) {
+  if (!hasCapsule && !props.showScrollToEnd && jumpDirection === null) {
     return null;
   }
 
@@ -260,7 +268,7 @@ export function FloatingWorkingControl(props: {
           accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
           onPress={props.onOpenQueue}
           onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
-          style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
+          style={{ maxWidth: laneWidth * 0.45 }}
           className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
         >
           {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
@@ -282,7 +290,17 @@ export function FloatingWorkingControl(props: {
     <Animated.View
       pointerEvents="box-none"
       className="absolute left-0 right-0 z-20 items-center"
-      style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
+      style={[
+        jumpSlot === 0
+          ? { top: -CONTROL_OVERLAY_OFFSET }
+          : {
+              top: -FLOATING_WORKING_CONTROL_COVERAGE,
+              minHeight: FLOATING_WORKING_CONTROL_COVERAGE,
+              paddingTop: CONTROL_GAP,
+              paddingEnd: jumpSlot,
+            },
+        liftStyle,
+      ]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
       entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
       exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
@@ -300,7 +318,7 @@ export function FloatingWorkingControl(props: {
             isInteractive={capsuleInteractive}
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
             className="h-11 items-center justify-center rounded-full"
-            style={capsuleStyle}
+            style={[capsuleStyle, { maxWidth: capsuleMaxWidth }]}
           >
             {capsuleContent}
           </AnimatedGlassView>
@@ -325,7 +343,7 @@ export function FloatingWorkingControl(props: {
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
             className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
-            style={capsuleStyle}
+            style={[capsuleStyle, { maxWidth: capsuleMaxWidth }]}
           >
             {capsuleContent}
           </Animated.View>
@@ -345,7 +363,7 @@ export function FloatingWorkingControl(props: {
             />
           </Animated.View>
         </View>
-      ) : NATIVE_LIQUID_GLASS_SUPPORTED ? (
+      ) : props.showScrollToEnd && NATIVE_LIQUID_GLASS_SUPPORTED ? (
         <UniwindGlassView
           colorScheme={props.colorScheme}
           glassEffectStyle="regular"
@@ -354,14 +372,22 @@ export function FloatingWorkingControl(props: {
         >
           <ScrollToEndButton onPress={props.onScrollToEnd} />
         </UniwindGlassView>
-      ) : (
+      ) : props.showScrollToEnd ? (
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
           className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />
-      )}
+      ) : null}
+      {jumpDirection !== null && props.onLastUserMessagePress ? (
+        <LastUserMessageButton
+          direction={jumpDirection}
+          onPress={props.onLastUserMessagePress}
+          glass={useGlass}
+          colorScheme={props.colorScheme}
+        />
+      ) : null}
     </Animated.View>
   );
 }

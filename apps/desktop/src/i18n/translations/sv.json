@@ -170,7 +170,6 @@
     ["saved"],
     " igen."
   ],
-  "1f5f812f6dfbddce": "Ett okänt fel inträffade. Försök igen senare.",
   "21f3082feec7a4a3": "Uppdateringar är inte tillgängliga",
   "f50c240922fc42a6": "Automatiska uppdateringar är inte tillgängliga just nu.",
   "461d2709ee66419a": ["Om ", ["appName"]],
@@ -237,5 +236,7 @@
   "4188ef53a7b02ef1": "Bilder",
   "c38ec1ad5100c82e": "Manuell uppdatering krävs",
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
-  "9836bb67559ddebc": "Öppna nedladdningssidan"
+  "9836bb67559ddebc": "Öppna nedladdningssidan",
+  "306ea3173e15bcfd": "En kontrollpunkt har begärts. Sök efter uppdateringar igen senare för att hämta resultatet.",
+  "525c6569f66b8f04": "Produktguide"
 }

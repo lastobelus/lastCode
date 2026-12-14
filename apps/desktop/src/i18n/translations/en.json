@@ -165,7 +165,6 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Updates unavailable",
   "f50c240922fc42a6": "Automatic updates are not available right now.",
   "461d2709ee66419a": ["About ", ["appName"]],
@@ -232,5 +231,7 @@
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Manual update required",
   "50423d47fe8e463f": "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
-  "9836bb67559ddebc": "Open downloads"
+  "9836bb67559ddebc": "Open downloads",
+  "306ea3173e15bcfd": "Checkpoint requested. Check again later to pick up the result.",
+  "525c6569f66b8f04": "Product Guide"
 }

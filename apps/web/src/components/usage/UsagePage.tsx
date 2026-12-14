@@ -1,5 +1,9 @@
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
-import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
+import {
+  externalQuotaRefreshEnvironmentIds,
+  nativeQuotaRefreshTargets,
+  usesChatGptSharing,
+} from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { useAtomValue } from "@effect/atom-react";
 import type { Dialog as DialogPrimitive } from "@base-ui/react/dialog";
@@ -13,10 +17,6 @@ import {
 import { CircleAlertIcon, ChevronDownIcon, InfoIcon, SlidersHorizontalIcon } from "lucide-react";
 import { T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react";
 import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -229,7 +229,6 @@ export function UsagePage() {
   const shownHourly = shownWindow.resolution === "hour";
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -267,28 +266,35 @@ export function UsagePage() {
     if (nextMetric === "limits") setLimitsNow(Date.now());
     updatePreferences({ metric: nextMetric });
   };
-  const refreshLimits = (automatic = false) =>
-    // Settled so the timestamp still advances when a refresh throws.
-    settlePromise(() =>
-      Promise.all(
-        Array.from(presentations, ([environmentId, presentation]) => {
-          if (presentation.connection.phase === "connected" && presentation.serverConfig !== null) {
-            return refreshUsageLimits(
-              environmentId,
-              () =>
-                refreshProviders({
-                  environmentId,
-                  input: { limitsOnly: true, fresh: !automatic },
-                }),
-              automatic,
-            );
-          }
-        }),
-      ),
-    ).then((result) => {
+  const quotaTargets = nativeQuotaRefreshTargets(
+    presentationsWithProviders,
+    selectedEnvironmentIds,
+  );
+  const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
+    presentationsWithProviders,
+    selectedEnvironmentIds,
+  );
+  const refreshLimits = (target?: (typeof quotaTargets)[number]) => {
+    if (refreshingRef.current) return;
+    refreshingRef.current = true;
+    setIsRefreshing(true);
+    void (
+      target
+        ? refreshProviders({
+            environmentId: target.environmentId,
+            input: { limitsOnly: true, instanceId: target.instanceId },
+          })
+        : Promise.all(
+            externalEnvironmentIds.map((environmentId) =>
+              refreshProviders({ environmentId, input: { limitsOnly: true, fresh: true } }),
+            ),
+          )
+    ).finally(() => {
       setLimitsNow(Date.now());
-      if (!AsyncResult.isSuccess(result)) throw Cause.squash(result.cause);
+      refreshingRef.current = false;
+      setIsRefreshing(false);
     });
+  };
   const onUsageKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (
       event.defaultPrevented ||
@@ -325,15 +331,6 @@ export function UsagePage() {
   const refreshWindow = () => {
     if (refreshingRef.current) return;
 
-    if (showingLimits) {
-      refreshingRef.current = true;
-      setIsRefreshing(true);
-      void refreshLimits().finally(() => {
-        refreshingRef.current = false;
-        setIsRefreshing(false);
-      });
-      return;
-    }
     const nextWindow = makeWindow(windowDays, undefined, isPast24Hours ? "hour" : "day");
     if (
       nextWindow.sinceDay !== window.sinceDay ||
@@ -350,22 +347,6 @@ export function UsagePage() {
       setIsRefreshing(false);
     });
   };
-  const connectedLimitsEnvironments = environmentIdsKey(
-    [...presentations]
-      .filter(
-        ([, presentation]) =>
-          presentation.connection.phase === "connected" && presentation.serverConfig !== null,
-      )
-      .map(([environmentId]) => environmentId),
-  );
-  const autoRefreshLimits = useEffectEvent(() => {
-    void refreshLimits(true);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes provider limits from the server when the connected environment set changes
-  useEffect(() => {
-    if (showingLimits && connectedLimitsEnvironments) autoRefreshLimits();
-  }, [showingLimits, connectedLimitsEnvironments]);
-
   const days = enumerateDays(shownWindow.sinceDay, shownWindow.untilDay);
   const hours =
     shownWindow.sinceTime === undefined || shownWindow.untilTime === undefined
@@ -384,6 +365,41 @@ export function UsagePage() {
       ? gt`${{ start: formatDateTimeShort(shownWindow.sinceTime, shownWindow.timeZone, hour12, locale) }} to ${{ end: formatDateTimeShort(shownWindow.untilTime, shownWindow.timeZone, hour12, locale) }}`
       : gt`${{ start: formatDayShort(shownWindow.sinceDay, locale) }} to ${{ end: formatDayShort(shownWindow.untilDay, locale) }}`;
   const windowOptionLabel = WINDOW_OPTIONS.find((option) => option.days === windowDays)?.label;
+  const refreshControl = showingLimits ? (
+    <Menu>
+      <MenuTrigger
+        render={<Button size="icon-sm" variant="ghost" />}
+        aria-label={gt`Refresh limits`}
+        aria-busy={isRefreshing}
+        disabled={
+          isRefreshing || (quotaTargets.length === 0 && externalEnvironmentIds.length === 0)
+        }
+      >
+        <RefreshIcon size="sm" refreshing={isRefreshing} />
+      </MenuTrigger>
+      <MenuPopup align="end">
+        {quotaTargets.map((target) => (
+          <MenuItem key={target.id} onClick={() => refreshLimits(target)}>
+            {target.label} · {target.environmentLabel}
+          </MenuItem>
+        ))}
+        {externalEnvironmentIds.length > 0 && (
+          <MenuItem onClick={() => refreshLimits()}>{gt`Refresh external sources`}</MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
+  ) : (
+    <Button
+      onClick={refreshWindow}
+      aria-label={gt`Refresh usage`}
+      aria-busy={isRefreshing}
+      disabled={isRefreshing || !canReadDiagnostics}
+      size="icon-sm"
+      variant="ghost"
+    >
+      <RefreshIcon size="sm" refreshing={isRefreshing} />
+    </Button>
+  );
   const topbarContent = (
     <>
       <h1 className="shrink-0 text-sm font-medium @max-xs/usage-header:sr-only">
@@ -477,16 +493,7 @@ export function UsagePage() {
         ))}
       </nav>
       <div className="flex shrink-0 items-center gap-1">
-        <Button
-          onClick={refreshWindow}
-          aria-label={showingLimits ? gt`Refresh limits` : gt`Refresh usage`}
-          aria-busy={isRefreshing}
-          disabled={isRefreshing || (!showingLimits && !canReadDiagnostics)}
-          size="icon-sm"
-          variant="ghost"
-        >
-          <RefreshIcon size="sm" refreshing={isRefreshing} />
-        </Button>
+        {refreshControl}
         <AppRouteModalClose />
       </div>
     </>
