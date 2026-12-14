@@ -38,6 +38,7 @@ import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { ThreadReadAuthorization } from "./ThreadReadAuthorization.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -93,6 +94,67 @@ const makeLayer = (options?: {
   );
   return options?.agentScope === undefined ? base : base.pipe(Layer.provide(options.agentScope));
 };
+
+it.effect("binds a forwarded queued message's read authority before committing its run", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const projectId = ProjectId.make("forwarded-project");
+    const threadId = ThreadId.make("forwarded-thread");
+    const messageId = MessageId.make("forwarded-message");
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-forwarded-thread"),
+      threadId,
+      projectId,
+      title: "Forwarded thread",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* threads.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("start-forwarded-thread"),
+      threadId,
+      messageId: MessageId.make("initial-message"),
+      text: "Start",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    let authorized: { threadId: ThreadId; messageId: MessageId } | undefined;
+    const sent = yield* threads
+      .sendToThread({
+        projectId,
+        threadId,
+        messageId,
+        commandId: CommandId.make("forward-message"),
+        text: "Continue the investigation",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      })
+      .pipe(
+        Effect.provideService(ThreadReadAuthorization, {
+          authorize: (threadId, messageId) =>
+            Effect.gen(function* () {
+              const { runs } = yield* threads.getThreadRecords(threadId, ["runs"]);
+              expect(runs.some((run) => run.userMessageId === messageId)).toBe(false);
+              authorized = { threadId, messageId };
+            }).pipe(Effect.orDie),
+        }),
+      );
+    expect(authorized).toEqual({ threadId, messageId });
+    expect(sent.run.userMessageId).toBe(messageId);
+    expect(sent.run.status).toBe("queued");
+    expect(sent.delivery).toBe("queued");
+  }).pipe(Effect.provide(makeLayer())),
+);
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {
   const command: OrchestrationV2Command = {

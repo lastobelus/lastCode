@@ -2700,14 +2700,22 @@ describe("PiAdapterV2", () => {
     "handles session-start dialogs and remembers approvals only for identical confirmation content",
     Effect.gen(function* () {
       const { fake, harness } = yield* openPi();
-      yield* fake.emit(pi.confirm("ui-once", "Trust workspace?", "Workspace .pi config."));
-      const once = yield* harness.awaitRequest();
-      yield* harness.session.respondToRuntimeRequest({ requestId: once.id, decision: "accept" });
-      const onceRes = yield* fake.takeRequest("extension_ui_response");
-      assert.deepEqual(
-        { id: onceRes["id"], confirmed: onceRes["confirmed"] },
-        { id: "ui-once", confirmed: true },
-      );
+      for (const decision of ["accept", "decline"] as const) {
+        const nativeId = `ui-once-${decision}`;
+        yield* fake.emit(pi.confirm(nativeId, "Trust workspace?", "Workspace .pi config."));
+        const once = yield* harness.awaitRequest((r) => r.nativeRequestRef?.nativeId === nativeId);
+        yield* harness.session.respondToRuntimeRequest({ requestId: once.id, decision });
+        const onceRes = yield* fake.takeRequest("extension_ui_response");
+        assert.deepEqual(
+          { id: onceRes["id"], confirmed: onceRes["confirmed"] },
+          { id: nativeId, confirmed: decision === "accept" },
+        );
+        const resolved = yield* harness.awaitEventOf(
+          "runtime_request.updated",
+          ({ runtimeRequest }) => runtimeRequest.id === once.id && runtimeRequest.status === "resolved",
+        );
+        assert.equal(resolved.runtimeRequest.decision, decision);
+      }
 
       yield* fake.emit(
         pi.confirm("ui-trust", "Run project extensions?", "This project has .pi/extensions."),

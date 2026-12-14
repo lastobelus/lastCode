@@ -1680,6 +1680,41 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect.each([200, 404] as const)(
+    "reports the result of an OpenCode form reply with status %i",
+    (status) =>
+      Effect.gen(function* () {
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq(),
+            ev("form.created", { form: colorForm }),
+            ...req(
+              "session.form.reply",
+              { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+              status === 200
+                ? null
+                : {
+                    status,
+                    body: {
+                      _tag: "FormNotFoundError",
+                      id: colorForm.id,
+                      message: "Form not found",
+                    },
+                  },
+            ),
+          ],
+          { supervised: true },
+        );
+        const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+        const request = yield* turn.awaitRequest();
+        const response = yield* turn
+          .respond({ requestId: request.id, answers: { q0: "Red" } })
+          .pipe(Effect.result);
+        assert.equal(response._tag, status === 200 ? "Success" : "Failure");
+        assert.isEmpty(harness.terminals());
+      }),
+  );
+
   it.effect(
     "cancels unsupported forms, routes subagent approvals, and keeps session-scoped allows in rules",
     () =>

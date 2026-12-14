@@ -6,6 +6,7 @@ import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
 import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { derivePhysicalProjectKeyFromPath } from "@t3tools/client-runtime/state/project-grouping";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
 import {
@@ -102,7 +103,11 @@ export function ArchivedThreadsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const { scope, groups: projectGroups, environments } = useSettingsScope();
+  const { scope, groups: projectGroups, environments, isReady: isScopeReady } = useSettingsScope();
+  // Archive reads need a connection, not the server config required by settings writes.
+  const environmentIds = environments
+    .filter((environment) => environment.connection.phase === "connected")
+    .map((environment) => environment.environmentId);
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -111,14 +116,15 @@ export function ArchivedThreadsPanel() {
   const {
     snapshots: archivedSnapshots,
     error: archiveError,
-    isLoading: isLoadingArchive,
+    isLoading: isLoadingSnapshots,
     refresh: refreshArchivedThreads,
-  } = useArchivedThreadSnapshots(scope.environmentIds);
+  } = useArchivedThreadSnapshots(environmentIds);
+  const isLoadingArchive = !isScopeReady || isLoadingSnapshots;
 
   const { groups: archivedGroups, hasMultipleEnvironments } = (() => {
     const selectedProjectKeys =
       scope.kind === "project" || scope.kind === "checkout"
-        ? new Set(scope.members.map((member) => `${member.environmentId}:${member.id}`))
+        ? new Set(scope.members.map((member) => member.physicalProjectKey))
         : null;
     const projectsByEnvironmentAndId = new Map(
       archivedSnapshots.flatMap(({ environmentId, snapshot }) =>
@@ -126,7 +132,9 @@ export function ArchivedThreadsPanel() {
           .filter(
             (project) =>
               selectedProjectKeys === null ||
-              selectedProjectKeys.has(`${environmentId}:${project.id}`),
+              selectedProjectKeys.has(
+                derivePhysicalProjectKeyFromPath(environmentId, project.workspaceRoot),
+              ),
           )
           .map(
             (project) =>
@@ -169,6 +177,14 @@ export function ArchivedThreadsPanel() {
       ),
     );
 
+    const threadsByProject = new Map<string, Array<(typeof threads)[number]>>();
+    for (const thread of threads) {
+      const key = `${thread.environmentId}:${thread.projectId}`;
+      const projectThreads = threadsByProject.get(key);
+      if (projectThreads) projectThreads.push(thread);
+      else threadsByProject.set(key, [thread]);
+    }
+
     const archivedProjects = Array.from(projectsByEnvironmentAndId.values());
     const groups = new Map<
       string,
@@ -179,8 +195,8 @@ export function ArchivedThreadsPanel() {
       }
     >();
     for (const project of archivedProjects) {
-      const projectThreads = threads.filter((thread) => thread.project === project);
-      if (projectThreads.length > 0) {
+      const projectThreads = threadsByProject.get(`${project.environmentId}:${project.id}`);
+      if (projectThreads && projectThreads.length > 0) {
         const physicalProjectKey = `${project.environmentId}:${project.id}` as const;
         const logicalGroup = hasMultipleEnvironments
           ? logicalGroupsByProjectKey.get(physicalProjectKey)
@@ -293,7 +309,15 @@ export function ArchivedThreadsPanel() {
     const result = await settlePromise(async () => {
       const result = await (action === "unarchive"
         ? unarchiveThread(target)
-        : confirmAndDeleteThread(target, thread.title));
+        : confirmAndDeleteThread(target, {
+            archivedThreads: archivedSnapshots
+              .filter((entry) => entry.environmentId === thread.environmentId)
+              .flatMap(({ environmentId, snapshot }) =>
+                snapshot.threads.map((archivedThread) =>
+                  presentThreadShell(environmentId, archivedThread),
+                ),
+              ),
+          }));
       if (result._tag === "Success") refreshArchivedThreads();
       return result;
     }).finally(() => {
@@ -385,7 +409,8 @@ export function ArchivedThreadsPanel() {
     );
   };
 
-  const empty = archivedGroups.length === 0 && !isLoadingArchive && !archiveError;
+  const empty =
+    archivedGroups.length === 0 && !isLoadingArchive && !archiveError && environmentIds.length > 0;
   return (
     <SettingsPageContainer className={empty ? "min-h-full" : ""}>
       {empty ? (
@@ -430,10 +455,17 @@ export function ArchivedThreadsPanel() {
                 )}
                 {isLoadingArchive
                   ? gt`Loading archived threads`
-                  : gt`Could not load archived threads`}
+                  : archiveError
+                    ? gt`Could not load archived threads`
+                    : gt`No connected environments`}
               </span>
             }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
+            description={
+              isLoadingArchive
+                ? gt`Checking connected environments.`
+                : (archiveError ??
+                  gt`Connect an environment in this scope to view archived threads.`)
+            }
           />
         </SettingsSection>
       ) : (
