@@ -11,10 +11,15 @@ import {
   validateHistoricalBootstrapSourceTag,
   type CarryBootstrap,
 } from "./lastcode-carry-checkpoint.ts";
-import { cleanGitEnvironment } from "./lib/lastcode-git.ts";
+import {
+  cleanGitEnvironment,
+  LASTCODE_BASE_BRANCH,
+  LASTCODE_ORIGIN_REMOTE,
+} from "./lib/lastcode-git.ts";
 import { parseLastCodeInstallableTag } from "./lib/lastcode-installable-tag.ts";
 
 import {
+  assertCarrySourceRange,
   carrySquashBody,
   shouldRetainCarrySources,
   validateCarrySourceRange,
@@ -31,9 +36,12 @@ import {
 
 const CARRY_MANIFEST_PATH = "scripts/lastcode-carry-set.json";
 
-export interface CarryCiPullRequest {
+interface CarryCandidate {
   readonly base: string;
   readonly head: string;
+}
+
+export interface CarryCiPullRequest extends CarryCandidate {
   readonly number: number;
 }
 
@@ -96,6 +104,20 @@ function manifestAt(repoRoot: string, treeish: string): CarryReplayManifest | un
     throw new Error(`${CARRY_MANIFEST_PATH} at ${treeish} must contain a JSON object.`);
   }
   return manifest as CarryReplayManifest;
+}
+
+// Quick CI already verifies the base is an ancestor. Inspect committed messages even when
+// local build checks are deferred, without fetching retained sources or compiling the groups.
+export function validateCarryBranchAssignments(repoRoot: string, base: string, head: string): void {
+  if (base === head) return;
+  if (
+    [base, head].some((commit) => {
+      const manifest = manifestAt(repoRoot, commit);
+      return manifest !== undefined && shouldRetainCarrySources(manifest);
+    })
+  ) {
+    assertCarrySourceRange(repoRoot, base, head);
+  }
 }
 
 // The squash GitHub publishes for a PR behind its base: the PR's changes since its fork point,
@@ -321,11 +343,20 @@ export function validateCarryPullRequest(
   repoRoot: string,
   pullRequest: CarryCiPullRequest,
 ): CarryCiResult {
-  const target = exactCommit(pullRequest.base, "base");
-  const head = exactCommit(pullRequest.head, "head");
   if (!Number.isSafeInteger(pullRequest.number) || pullRequest.number <= 0) {
     throw new Error("Carry CI requires a positive pull-request number.");
   }
+  return validateCarryCandidate(repoRoot, pullRequest, pullRequest.number);
+}
+
+function validateCarryCandidate(
+  repoRoot: string,
+  candidate: CarryCandidate,
+  number?: number,
+): CarryCiResult {
+  const target = exactCommit(candidate.base, "base");
+  const head = exactCommit(candidate.head, "head");
+  const subject = number === undefined ? "Local branch" : `PR #${number}`;
   assertCommitAvailable(repoRoot, target);
   assertCommitAvailable(repoRoot, head);
   // A PR may be behind its base; its own source range starts where it forked.
@@ -338,7 +369,7 @@ export function validateCarryPullRequest(
       : undefined;
   if (landed) {
     throw new Error(
-      `PR #${pullRequest.number} still contains commits through ${landed} that already landed in base ${target} through a merged parent PR. Restack only its own commits with \`git rebase --onto ${target} ${landed}\` and push.`,
+      `${subject} still contains commits through ${landed} that already landed in base ${target} through a merged parent PR. Restack only its own commits with \`git rebase --onto ${target} ${landed}\` and push.`,
     );
   }
   if (base !== target) {
@@ -351,7 +382,7 @@ export function validateCarryPullRequest(
         parseManifestReplayConfiguration(carryManifest)?.bootstrap?.source;
       if (stop && topicBase(repoRoot, target, stop) !== target) {
         throw new Error(
-          `PR #${pullRequest.number} forked from ${base}, behind its topic base ${target}, whose parent commits have not squash-merged yet. Rebase onto the topic base with \`git rebase --onto ${target} ${base}\` and push.`,
+          `${subject} forked from ${base}, behind its topic base ${target}, whose parent commits have not squash-merged yet. Rebase onto the topic base with \`git rebase --onto ${target} ${base}\` and push.`,
         );
       }
     }
@@ -367,11 +398,11 @@ export function validateCarryPullRequest(
 
   let source: CarrySourceDelivery;
   try {
-    source = validateCarrySourceRange(repoRoot, pullRequest.number, base, head);
+    source = validateCarrySourceRange(repoRoot, number, base, head);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `PR #${pullRequest.number} carry validation failed for exact range ${base}..${head}: ${detail} Add exactly one Carry-Group trailer to every commit using one of: ${CARRY_REPLAY_GROUPS.join(", ")}. Keep the PR history linear, then push the corrected head.`,
+      `${subject} carry validation failed for exact range ${base}..${head}: ${detail} Add exactly one Carry-Group trailer to every commit using one of: ${CARRY_REPLAY_GROUPS.join(", ")}. Keep the PR history linear, then push the corrected head.`,
       { cause: error },
     );
   }
@@ -391,9 +422,31 @@ export function validateCarryPullRequest(
         ? `Git output:\n${error.gitOutput}\n\n${error.fileHistory}\n${error.diagnosis}\n${error.advice}\nPush the corrected head and rerun carry validation before merging.`
         : `${error instanceof Error ? error.message : String(error)} Reconcile the source contributions with their owning groups and rerun carry validation before merging.`;
     throw new Error(
-      `PR #${pullRequest.number} same-base carry compilation failed for ${base}..${head}: ${detail}`,
+      `${subject} same-base carry compilation failed for ${base}..${head}: ${detail}`,
       { cause: error },
     );
+  }
+}
+
+function validateLocalCarryBranch(repoRoot: string): void {
+  const baseRef = `refs/remotes/${LASTCODE_ORIGIN_REMOTE}/${LASTCODE_BASE_BRANCH}`;
+  const head = git(repoRoot, ["rev-parse", "HEAD"])!;
+  git(repoRoot, [
+    "fetch",
+    "--no-tags",
+    "--no-write-fetch-head",
+    LASTCODE_ORIGIN_REMOTE,
+    `+refs/heads/${LASTCODE_BASE_BRANCH}:${baseRef}`,
+    "refs/lastcode/carry-sources/*:refs/lastcode/carry-sources/*",
+  ]);
+  const base = git(repoRoot, ["rev-parse", baseRef])!;
+  const result = validateCarryCandidate(repoRoot, { base, head });
+  if (result.active) {
+    console.log(
+      `[lastcode:carry-check] Validated Carry-Group assignments and exact same-base compiled tree at ${base}..${head}.`,
+    );
+  } else {
+    console.log("[lastcode:carry-check] Carry replay is inactive on both base and head.");
   }
 }
 
@@ -413,18 +466,24 @@ export function pullRequestFromEnvironment(): CarryCiPullRequest {
 }
 
 if (import.meta.main) {
+  const local = process.argv[2] === "--local";
   try {
-    const pullRequest = pullRequestFromEnvironment();
-    const result = validateCarryPullRequest(process.cwd(), pullRequest);
-    if (result.active) {
-      console.log(
-        `[lastcode:carry-ci] Validated Carry-Group assignments and exact same-base compiled tree for PR #${pullRequest.number} at ${pullRequest.base}..${pullRequest.head}.`,
-      );
+    if (local) {
+      validateLocalCarryBranch(process.cwd());
     } else {
-      console.log("[lastcode:carry-ci] Carry replay is inactive on both PR base and head.");
+      const pullRequest = pullRequestFromEnvironment();
+      const result = validateCarryPullRequest(process.cwd(), pullRequest);
+      if (result.active) {
+        console.log(
+          `[lastcode:carry-ci] Validated Carry-Group assignments and exact same-base compiled tree for PR #${pullRequest.number} at ${pullRequest.base}..${pullRequest.head}.`,
+        );
+      } else {
+        console.log("[lastcode:carry-ci] Carry replay is inactive on both PR base and head.");
+      }
     }
   } catch (error) {
-    console.error(`[lastcode:carry-ci] ${error instanceof Error ? error.message : String(error)}`);
+    const command = local ? "lastcode:carry-check" : "lastcode:carry-ci";
+    console.error(`[${command}] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
   }
 }

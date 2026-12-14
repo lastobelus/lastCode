@@ -321,7 +321,7 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
             },
             timeout: 60_000,
             input: prePush
-              ? `refs/heads/lastcode/fixture-docs ${git("rev-parse", "HEAD")} refs/heads/lastcode/fixture-docs ${"0".repeat(40)}\n`
+              ? `${git("symbolic-ref", "HEAD")} ${git("rev-parse", "HEAD")} ${git("symbolic-ref", "HEAD")} ${"0".repeat(40)}\n`
               : undefined,
           },
         );
@@ -445,6 +445,22 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
       expect(changedDuringFetch.status).toBe(1);
       expect(changedDuringFetch.stderr).toContain("Working tree must be clean");
       expect(changedDuringFetch.stdout).not.toContain("Reusing Quick CI receipt");
+
+      if (context === "standalone") {
+        git("restore", "README.md");
+        git("switch", "-c", "lastcode/fixture-carry", "lastcode/main");
+        write("scripts/lastcode-carry-set.json", '{"replay":{"mode":"carry"}}\n');
+        git("add", "scripts/lastcode-carry-set.json");
+        git("commit", "-m", "enable carry replay");
+        const missing = git("rev-parse", "HEAD");
+        git("commit", "--allow-empty", "-m", "later change", "-m", "Carry-Group: tooling");
+        const invalidCarry = command(true);
+        expect(invalidCarry.status, invalidCarry.stdout).toBe(1);
+        expect(invalidCarry.stderr).toContain(
+          `Commit ${missing} must have exactly one Carry-Group trailer`,
+        );
+        expect(invalidCarry.stderr).toContain("git rebase -i");
+      }
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }
