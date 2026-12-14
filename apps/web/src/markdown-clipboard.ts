@@ -1225,6 +1225,34 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   }
 }
 
+// A partially cloned descriptive label has the whole link's source attribute but only part of
+// its visible content. Copy that fragment as selected prose and retain the source for full links.
+function removePartialFileLinkSources(range: Range, container: Element) {
+  const selector = "[data-markdown-copy-file-label]";
+  const closestLabel = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest(selector);
+  const copiedLabels = container.querySelectorAll(selector);
+  const start = closestLabel(range.startContainer);
+  const end = closestLabel(range.endContainer);
+  if (start === end) return;
+
+  const omittedContent = range.cloneRange();
+  if (start && copiedLabels[0]) {
+    omittedContent.selectNodeContents(start);
+    omittedContent.setEnd(range.startContainer, range.startOffset);
+    if (omittedContent.toString() || omittedContent.cloneContents().querySelector("img, br")) {
+      copiedLabels[0].removeAttribute("data-markdown-copy");
+    }
+  }
+  if (end && copiedLabels.length > 0) {
+    omittedContent.selectNodeContents(end);
+    omittedContent.setStart(range.endContainer, range.endOffset);
+    if (omittedContent.toString() || omittedContent.cloneContents().querySelector("img, br")) {
+      copiedLabels[copiedLabels.length - 1]!.removeAttribute("data-markdown-copy");
+    }
+  }
+}
+
 export function chatMarkdownClipboardPayload(
   selection: Selection,
 ): MarkdownClipboardPayload | null {
@@ -1235,6 +1263,7 @@ export function chatMarkdownClipboardPayload(
     if (range.collapsed) continue;
     const container = document.createElement("div");
     cloneWithListMarkers(range, container);
+    removePartialFileLinkSources(range, container);
     // The indentation typed at a line start only shows; pasted, it would turn lines into code.
     for (const indentation of container.querySelectorAll("[data-leading-whitespace]")) {
       indentation.remove();

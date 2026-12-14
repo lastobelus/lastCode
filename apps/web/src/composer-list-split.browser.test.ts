@@ -5,14 +5,14 @@ import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  buildDocJson,
-  buildTiptapContent,
+  structuredBuildDocJson as buildDocJson,
+  structuredBuildTiptapContent as buildTiptapContent,
   ComposerBlockExtensions,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   ComposerTaskItemExtension,
-  serializeEditorDoc,
   splitOrLiftListItem,
+  structuredSerializeEditorDoc as serializeEditorDoc,
 } from "./composer-rich-text-doc";
 
 // ProseMirror's DOM observer can flush on a timer after a test ends, which

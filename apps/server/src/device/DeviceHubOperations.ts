@@ -288,7 +288,8 @@ const waitForEmulatorListed = Effect.fn("DeviceHubOperations.waitForEmulatorList
   const deadlineMs =
     (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_SPAWN_REGISTER_TIMEOUT);
   while (true) {
-    if (yield* adbListsSerial(run, serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT))) return true;
+    if (yield* adbListsSerial(run, serial, Duration.toMillis(ANDROID_EXIT_PROBE_TIMEOUT)))
+      return true;
     if ((yield* Clock.currentTimeMillis) >= deadlineMs) return false;
     yield* Effect.sleep(ANDROID_BOOT_POLL_INTERVAL);
   }
@@ -792,7 +793,8 @@ export const makeDeviceHubOperations = (options: {
   const list: DeviceOperations["list"] = listHubDevices(listing, true);
   const listCurrent: DeviceOperations["list"] = listHubDevices(listing, false);
 
-  const boot: DeviceOperations["boot"] = (device) => bootHubDevice(hub, hostId, run, device, shutdown);
+  const boot: DeviceOperations["boot"] = (device) =>
+    bootHubDevice(hub, hostId, run, device, shutdown);
 
   const attach: DeviceOperations["attach"] = (device) =>
     device.platform === "ios"

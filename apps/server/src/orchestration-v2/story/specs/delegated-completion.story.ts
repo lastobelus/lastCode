@@ -171,12 +171,18 @@ describe("Spec: Delegated Completion Delivery", () => {
       Story.emit(Provider.turnCompleted(parent)),
 
       // Child queues a follow-up on its own thread before finishing step 1.
-      Story.when(Thread.queue(child, "step 2")),
+      Story.when(
+        Thread.queue(child, "step 2", {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: child,
+        }),
+      ),
       Story.emit(Provider.assistantMessage(child, "INTERMEDIATE_STEP_1")),
       Story.emit(Provider.turnCompleted(child)),
 
       // Step 2 starts on child; parent's delegated task is still running (not settled on step 1).
-      Story.turnStarts(child, "step 2"),
+      Story.turnStarts(child, /\n\nstep 2$/),
       Story.projection(parent, (p) => {
         assert.notEqual(p.subagents[0]?.status, "completed");
       }),

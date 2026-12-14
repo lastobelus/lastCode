@@ -44,6 +44,8 @@ import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
 import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
+import { isTemporaryProject } from "@t3tools/client-runtime/state/temporary-projects";
+import { TemporaryProjectsToggle } from "../TemporaryProjectsToggle";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
 import { useVirtualizedCombobox, VirtualizedComboboxList } from "../VirtualizedComboboxList";
 import {
@@ -105,8 +107,8 @@ export function DraftHeroHeadline({
   const environmentLabelById = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const projectGroups = useSortedProjectGroups(environmentLabelById);
-  const pickableGroups = pickableProjectGroups(projectGroups);
+  const { projectGroups, pickerGroups } = useSortedProjectGroups(environmentLabelById);
+  const pickableGroups = pickableProjectGroups(pickerGroups);
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -130,7 +132,7 @@ export function DraftHeroHeadline({
   const canChooseProject = pickableGroups.some((group) =>
     group.memberProjects.some(isPickableProjectMember),
   );
-  const shouldShowProjectMenu = canChooseProject;
+  const shouldShowProjectMenu = canChooseProject || projects.some(isTemporaryProject);
   const activeProject =
     activeProjectRef === null
       ? null
@@ -518,6 +520,7 @@ function DraftHeroProjectPicker({
             );
           }}
         />
+        <TemporaryProjectsToggle />
       </ComboboxPopup>
     </Combobox>
   );

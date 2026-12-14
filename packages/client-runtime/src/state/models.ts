@@ -172,12 +172,12 @@ export function resolveThreadConnectionStatus(
   }
 }
 
-export function threadRuntimeCanArchive(runtime: ThreadRuntimeSummary | null | undefined): boolean {
-  if (runtime?.status === "queued") return runtime.activeRunId === null;
+export function threadRuntimeBlocksMarkUnread(runtime: ThreadRuntimeSummary | null): boolean {
   return (
-    runtime?.status !== "preparing" &&
-    runtime?.status !== "starting" &&
-    runtime?.status !== "running"
+    runtime?.status === "preparing" ||
+    runtime?.status === "starting" ||
+    runtime?.status === "running" ||
+    (runtime?.status === "queued" && runtime.activeRunId !== null)
   );
 }
 
@@ -193,7 +193,9 @@ function threadRunStatusIsActive(status: ThreadRuntimeSummary["status"]): boolea
 
 export interface EnvironmentThreadShell {
   readonly creatorThreadId?: ThreadId;
+  readonly creatorOrigin?: OrchestrationV2ThreadShell["creatorOrigin"];
   readonly creatorGrouping?: "grouped" | "independent";
+  readonly groupedUnderThreadId?: ThreadId | null;
   readonly environmentId: EnvironmentId;
   /** Set only while `threadFollowsConnection`, so a phase change leaves idle rows as they are. */
   readonly connectionPhase?: EnvironmentConnectionPhase | undefined;
@@ -223,6 +225,7 @@ export interface EnvironmentThreadShell {
   readonly blockedOnThreadWait?: boolean;
   readonly latestUserMessageAt: string | null;
   readonly latestUserAuthoredMessageAt?: string | null;
+  readonly createdBy?: OrchestrationV2ThreadShell["createdBy"];
   readonly hasPendingApprovals: boolean;
   readonly hasPendingUserInput: boolean;
   readonly pendingUserInputAt?: string | null;
@@ -248,7 +251,6 @@ export interface EnvironmentThreadShell {
   readonly unsettledAt: string | null;
   readonly snoozedUntil: string | null;
   readonly snoozedAt: string | null;
-  readonly subagentPromotion?: import("@t3tools/contracts").OrchestrationV2SubagentPromotion | null;
   readonly recovery?: import("@t3tools/contracts").OrchestrationV2ThreadRecovery | null;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecovery | null;
   readonly pinnedAt: string | null;
@@ -272,11 +274,9 @@ export interface EnvironmentThreadShell {
   readonly opens?: import("@t3tools/contracts").OrchestrationV2ThreadOpens | null;
   readonly titleRegeneration?: { readonly requestId: string; readonly startedAt: string } | null;
   readonly deletedAt: string | null;
+  readonly groupThread?: true;
   readonly persistent?: boolean;
   readonly annotation?: import("@t3tools/contracts").ThreadAnnotation | null;
-  readonly attention?: import("@t3tools/contracts").ThreadAttention | null;
-  readonly dashboardItems?: ReadonlyArray<import("@t3tools/contracts").ThreadDashboardItem>;
-  readonly actionResume?: import("@t3tools/contracts").ActionResumeState | null;
   readonly worktreeCleanup?: import("@t3tools/contracts").ThreadWorktreeCleanup | null;
   readonly source: OrchestrationV2ThreadShell;
 }
@@ -404,7 +404,11 @@ export function presentThreadShell(
   const branchPullRequest = thread.branchPullRequest ?? null;
   return {
     ...(thread.creatorThreadId === undefined ? {} : { creatorThreadId: thread.creatorThreadId }),
+    ...(thread.creatorOrigin === undefined ? {} : { creatorOrigin: thread.creatorOrigin }),
     ...(thread.creatorGrouping === undefined ? {} : { creatorGrouping: thread.creatorGrouping }),
+    ...(thread.groupedUnderThreadId === undefined
+      ? {}
+      : { groupedUnderThreadId: thread.groupedUnderThreadId }),
     environmentId,
     id: thread.id,
     projectId: thread.projectId,
@@ -439,6 +443,7 @@ export function presentThreadShell(
     ...(thread.latestUserAuthoredMessageAt === undefined
       ? {}
       : { latestUserAuthoredMessageAt: nullableIso(thread.latestUserAuthoredMessageAt) }),
+    createdBy: thread.createdBy,
     hasPendingApprovals:
       thread.pendingRuntimeRequest !== null &&
       thread.pendingRuntimeRequest.kind !== "user_input" &&
@@ -468,7 +473,6 @@ export function presentThreadShell(
     unsettledAt: nullableIso(thread.unsettledAt ?? null),
     snoozedUntil: nullableIso(thread.snoozedUntil ?? null),
     snoozedAt: nullableIso(thread.snoozedAt ?? null),
-    subagentPromotion: thread.subagentPromotion ?? null,
     recovery:
       thread.activeRunId !== null && thread.activeRunId !== thread.recovery?.runId
         ? null
@@ -494,12 +498,10 @@ export function presentThreadShell(
             startedAt: iso(thread.titleRegeneration.startedAt),
           },
     deletedAt: nullableIso(thread.deletedAt),
+    ...(thread.groupThread ? { groupThread: true } : {}),
     ...(thread.persistent === undefined ? {} : { persistent: thread.persistent }),
     annotation: threadAnnotationOf(thread),
-    attention: thread.attention ?? null,
-    dashboardItems: thread.dashboardItems ?? [],
     // Cached shells and retained events can still carry a parent's Action.
-    actionResume: thread.actionResume?.threadId === thread.id ? thread.actionResume : null,
     worktreeCleanup: thread.worktreeCleanup ?? null,
     source: thread,
   };

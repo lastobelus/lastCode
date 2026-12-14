@@ -310,12 +310,20 @@ it.effect("delivers a background command's wake result to the parent exactly onc
       calls: Calls.make(yield* Quiescence),
       turns: new Map(),
     });
+    // Read the actual offers here. The replay worker shares the queue but must not race this test.
+    const continuationRequests = Layer.effect(
+      ProviderContinuationRequests.ProviderContinuationRequests,
+      Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (requests) => ({
+        ...requests,
+        takeTracked: Effect.never,
+      })),
+    ).pipe(Layer.provide(ProviderContinuationRequests.layer));
     const layerDatabase = SqlitePersistence.layerMemory;
     const layer = Layer.merge(
       ProviderReplayHarness.layerWithRegistry(
         { name: "delegated-background-wake" },
         ProviderAdapterRegistry.layerSingle(adapter),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        { databaseLayer: layerDatabase, runEffectWorker: false, continuationRequests },
       ),
       ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
     );
@@ -359,7 +367,9 @@ it.effect("delivers a background command's wake result to the parent exactly onc
         (run) => run.id === parentRunId,
       )!;
       yield* eventSink.write({
-        commandId: CommandId.make("command:runtime-reconcile:background-wake-parent-finished-active"),
+        commandId: CommandId.make(
+          "command:runtime-reconcile:background-wake-parent-finished-active",
+        ),
         events: [
           {
             id: EventId.make("event:background-wake-parent-finished-active"),
@@ -464,15 +474,11 @@ it.effect("delivers a background command's wake result to the parent exactly onc
       yield* orchestrator.recoverDelegatedTasks;
       yield* orchestrator.recoverDelegatedTasks;
       const recovered = yield* orchestrator.getThreadProjection(parentThreadId);
-      assert.equal(
-        recovered.subagents.filter((task) => task.id === run.delegatedTaskId).length,
-        1,
-      );
+      assert.equal(recovered.subagents.filter((task) => task.id === run.delegatedTaskId).length, 1);
       assert.equal(
         recovered.contextTransfers.filter(
           (transfer) =>
-            transfer.type === "subagent_result" &&
-            transfer.sourceThreadId === child.childThreadId,
+            transfer.type === "subagent_result" && transfer.sourceThreadId === child.childThreadId,
         ).length,
         2,
       );

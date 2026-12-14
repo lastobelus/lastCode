@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { LASTCODE_DESKTOP_DISTRIBUTION } from "./desktopDistribution.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
 describe("provider auth return destinations", () => {
-  it.each(["t3code"])("returns to %s Welcome and the selected settings instance", (scheme) => {
+  it.each([
+    "t3code",
+    LASTCODE_DESKTOP_DISTRIBUTION.productionScheme,
+    LASTCODE_DESKTOP_DISTRIBUTION.developmentScheme,
+  ])("returns to %s Welcome and the selected settings instance", (scheme) => {
     expect(providerAuthReturnUrl(`${scheme}://app/welcome?code=secret#agents:machine-id`)).toBe(
       `${scheme}://app/welcome#agents:machine-id`,
     );

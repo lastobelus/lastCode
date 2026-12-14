@@ -23,6 +23,10 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import {
+  recordLocalUsageProbe,
+  usageAccountKey,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 
 import {
   antigravityUsageEnvironment,
@@ -60,7 +64,7 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
+const decodeSignInIdentity = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
 );
 
@@ -205,7 +209,18 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       ],
       { concurrency: "unbounded" },
     );
-    if (Number(exitCode) === 0) return antigravityUsageOutputToLimits(stdout.text, checkedAt);
+    if (Number(exitCode) === 0) {
+      const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
+      if (limits.unavailable) return limits;
+      const email = yield* fs.readFileString(usageTokenPath).pipe(
+        Effect.map(
+          (contents) => Option.getOrUndefined(decodeSignInIdentity(contents))?.id_token_email,
+        ),
+        Effect.orElseSucceed(() => undefined),
+      );
+      const accountKey = email && usageAccountKey(`antigravity:${input.authMethod}`, { email });
+      return accountKey ? recordLocalUsageProbe(limits, accountKey) : limits;
+    }
     if (/please sign in/i.test(stderr.text)) {
       return makeUnavailableUsageLimits({
         checkedAt,
@@ -250,7 +265,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         ? fs.readFileString(tokenPath).pipe(
             Effect.map(
               (text) =>
-                Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined,
+                Option.getOrUndefined(decodeSignInIdentity(text))?.id_token_email?.trim() ||
+                undefined,
             ),
             Effect.orElseSucceed(() => undefined),
           )

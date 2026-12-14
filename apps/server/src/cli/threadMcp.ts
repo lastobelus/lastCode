@@ -1,6 +1,9 @@
 import {
+  EnvironmentId,
   ModelSelection,
   NonNegativeInt,
+  OptionalCapacitySnapshot,
+  OptionalEnvironmentCapacitySnapshot,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
@@ -17,6 +20,8 @@ import {
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import { unknownCapacitySnapshot } from "../capacity/logic.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -40,6 +45,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveThreadInspectionConfig } from "./config.ts";
+import * as ThreadCliAuth from "./threadCliAuth.ts";
 
 /**
  * Short enough that a run which stops to ask the user something is noticed
@@ -190,6 +196,7 @@ const ProjectListResult = Schema.Struct({
 });
 
 const ThreadLaunchResult = Schema.Struct({
+  capacity: OptionalCapacitySnapshot,
   threadId: ThreadId,
   projectId: ProjectId,
   runId: Schema.NullOr(RunId),
@@ -254,57 +261,65 @@ export type ThreadTools = ReturnType<typeof makeThreadTools>;
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
  */
-export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
-  flags: {
-    readonly baseDir: Option.Option<string>;
-    readonly stateDir?: Option.Option<string>;
-    readonly json: boolean;
-    readonly clientLabel?: string;
-  },
-  run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
-) {
-  const logLevel = yield* GlobalFlag.LogLevel;
-  const resolveConfig = resolveThreadInspectionConfig(flags, logLevel);
-  const config = yield* flags.json
-    ? resolveConfig.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
-    : resolveConfig;
-  const minimumLogLevel = flags.json ? "Error" : config.logLevel;
-  return yield* Effect.gen(function* () {
-    const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
-    if (Option.isNone(runtimeState)) {
-      return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
-    }
-    const origin = runtimeState.value.origin;
-    const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
-    const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
-      (session) =>
-        environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+const makeWithThreadTools = (verifyOnly: boolean) =>
+  Effect.fn("cli.thread.withThreadTools")(function* <A, E, R>(
+    flags: {
+      readonly baseDir: Option.Option<string>;
+      readonly stateDir?: Option.Option<string>;
+      readonly json: boolean;
+      readonly clientLabel?: string;
+    },
+    run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
+  ) {
+    const logLevel = yield* GlobalFlag.LogLevel;
+    const resolveConfig = resolveThreadInspectionConfig(flags, logLevel);
+    const config = yield* flags.json
+      ? resolveConfig.pipe(Effect.provideService(References.MinimumLogLevel, "Error"))
+      : resolveConfig;
+    const minimumLogLevel = flags.json ? "Error" : config.logLevel;
+    const readOrigin = Effect.gen(function* () {
+      const runtimeState = yield* readLiveServerRuntimeState(config.serverRuntimeStatePath);
+      if (Option.isNone(runtimeState)) {
+        return yield* new ThreadServerNotRunningError({ baseDir: config.baseDir });
+      }
+      return runtimeState.value.origin;
+    }).pipe(Effect.provideService(References.MinimumLogLevel, minimumLogLevel));
+    const precheckedOrigin = verifyOnly ? yield* readOrigin : undefined;
+    const runWithSession = Effect.gen(function* () {
+      const origin = precheckedOrigin ?? (yield* readOrigin);
+      const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+      const issued = yield* Effect.acquireRelease(
+        environmentAuth.issueMcpClientSession({
+          label: flags.clientLabel ?? "t3 thread cli",
+          // The CLI runs as the machine's owner. New threads still start at
+          // the project's default mode, never at this ceiling by default.
+          access: "full-access",
+          peerLink: false,
+          client: { deviceType: "bot" },
+        }),
+        (session) =>
+          environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
+      );
+      const session = yield* mcpToolSession({
+        endpoint: new URL("/mcp", origin).href,
+        authorization: `Bearer ${issued.token}`,
+        clientName: "t3-thread-cli",
+      }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
+      return yield* run(makeThreadTools(session, origin));
+    }).pipe(Effect.scoped, Effect.provideService(References.MinimumLogLevel, minimumLogLevel));
+    const dependencies = Layer.mergeAll(
+      ServerConfig.layer(config),
+      Layer.succeed(References.MinimumLogLevel, minimumLogLevel),
     );
-    const session = yield* mcpToolSession({
-      endpoint: new URL("/mcp", origin).href,
-      authorization: `Bearer ${issued.token}`,
-      clientName: "t3-thread-cli",
-    }).pipe(Effect.mapError((cause) => new ThreadServerUnreachableError({ origin, cause })));
-    return yield* run(makeThreadTools(session, origin));
-  }).pipe(
-    Effect.scoped,
-    Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
-    Effect.provide(
-      EnvironmentAuth.layerRuntime.pipe(
-        Layer.provide(ServerConfig.layer(config)),
-        Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-      ),
-    ),
-  );
-});
+    return yield* verifyOnly
+      ? runWithSession.pipe(Effect.provide(ThreadCliAuth.layer.pipe(Layer.provide(dependencies))))
+      : runWithSession.pipe(
+          Effect.provide(EnvironmentAuth.layerRuntime.pipe(Layer.provide(dependencies))),
+        );
+  });
+
+export const withThreadTools = makeWithThreadTools(false);
+export const withThreadToolsWithoutMigrations = makeWithThreadTools(true);
 
 const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argument: string) {
   const text =
@@ -994,38 +1009,39 @@ const decodeThreadId = (value: string) =>
     ),
   );
 
-export const listProjectThreads = Effect.fn("cli.thread.listProjectThreads")((flags: {
-  readonly baseDir: Option.Option<string>;
-  readonly stateDir?: Option.Option<string>;
-  readonly project: string;
-  readonly json: boolean;
-}) =>
-  withThreadTools(
-    flags,
-    Effect.fn("cli.thread.list")(function* (tools) {
-      const project = yield* resolveProject(tools, flags.project);
-      const threads: Array<OrchestratorMcpThreadListItem> = [];
-      let cursor: number | null = 0;
-      while (cursor !== null) {
-        const page: OrchestratorMcpThreadListResult = yield* tools.call(
-          "t3_thread_list",
-          { projectId: project.id, includeSubagents: true, limit: 100, cursor },
-          OrchestratorMcpThreadListResult,
-        );
-        for (const thread of page.threads) {
-          if (thread.relationshipToParent !== "subagent") threads.push(thread);
+export const listProjectThreads = Effect.fn("cli.thread.listProjectThreads")(
+  (flags: {
+    readonly baseDir: Option.Option<string>;
+    readonly stateDir?: Option.Option<string>;
+    readonly project: string;
+    readonly json: boolean;
+  }) =>
+    withThreadToolsWithoutMigrations(
+      flags,
+      Effect.fn("cli.thread.list")(function* (tools) {
+        const project = yield* resolveProject(tools, flags.project);
+        const threads: Array<OrchestratorMcpThreadListItem> = [];
+        let cursor: number | null = 0;
+        while (cursor !== null) {
+          const page: OrchestratorMcpThreadListResult = yield* tools.call(
+            "t3_thread_list",
+            { projectId: project.id, includeSubagents: true, limit: 100, cursor },
+            OrchestratorMcpThreadListResult,
+          );
+          threads.push(
+            ...page.threads.filter((thread) => thread.relationshipToParent !== "subagent"),
+          );
+          cursor = page.nextCursor;
         }
-        cursor = page.nextCursor;
-      }
-      if (flags.json) {
-        return yield* printJson(threads);
-      }
-      for (const thread of threads) {
-        const status = thread.waitingForInput === true ? "needs input" : thread.status;
-        yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
-      }
-    }),
-  ).pipe(reportThreadErrors),
+        if (flags.json) {
+          return yield* printJson(threads);
+        }
+        for (const thread of threads) {
+          const status = thread.waitingForInput === true ? "needs input" : thread.status;
+          yield* Console.log(`${thread.threadId}  ${status.padEnd(11)}  ${thread.title}`);
+        }
+      }),
+    ).pipe(reportThreadErrors),
 );
 
 export const threadStartCommand = Command.make("start", {
@@ -1075,7 +1091,7 @@ export const threadStartCommand = Command.make("start", {
       const title = yield* decodeTitle(launch.title).pipe(
         Effect.mapError((cause) => new ThreadUsageError({ detail: "The title is empty.", cause })),
       );
-      yield* withThreadTools(
+      yield* withThreadToolsWithoutMigrations(
         flags,
         Effect.fn("cli.thread.start")(function* (tools) {
           const project = yield* resolveProject(tools, flags.project);
@@ -1171,7 +1187,7 @@ export const sendMcpThreadMessage = Effect.fn("cli.thread.sendMessage")(function
   const threadId = yield* decodeThreadId(flags.thread);
   const message = yield* readMessageArgument(flags.message);
   const output = yield* readOutputSchema(flags.outputSchema);
-  yield* withThreadTools(
+  yield* withThreadToolsWithoutMigrations(
     flags,
     Effect.fn("cli.thread.send")(function* (tools) {
       // Work already running when this is sent is not this message's to wait for.
@@ -1227,7 +1243,7 @@ export const threadShowCommand = Command.make("show", {
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
-      yield* withThreadTools(
+      yield* withThreadToolsWithoutMigrations(
         flags,
         Effect.fn("cli.thread.show")(function* (tools) {
           const { thread, messages: latest } = yield* readLatestMessages(
@@ -1298,7 +1314,7 @@ export const threadConfigureCommand = Command.make("configure", {
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
       const modelSelection = yield* launchModelSelection(flags);
-      yield* withThreadTools(
+      yield* withThreadToolsWithoutMigrations(
         flags,
         Effect.fn("cli.thread.configure")(function* (tools) {
           if (modelSelection !== undefined) {
@@ -1326,5 +1342,44 @@ export const threadConfigureCommand = Command.make("configure", {
         }),
       );
     }).pipe(reportThreadErrors),
+  ),
+);
+
+export const threadCapacityCommand = Command.make("capacity", {
+  ...projectLocationFlags,
+  environment: Flag.String("environment").pipe(
+    Flag.withDescription("Environment id to forward the read to. Defaults to this environment."),
+    Flag.optional,
+  ),
+}).pipe(
+  Command.withDescription(
+    "Print this environment's capacity as JSON: mode, per-class verdicts, sampled metrics and reasons. Reports only; never holds work.",
+  ),
+  Command.withHandler((flags) =>
+    withThreadToolsWithoutMigrations({ ...flags, json: true }, (tools) =>
+      tools
+        .call(
+          "t3_environment_read",
+          Option.isSome(flags.environment)
+            ? { environmentId: EnvironmentId.make(flags.environment.value), includeLinked: true }
+            : { includeLinked: true },
+          Schema.Struct({
+            environmentId: EnvironmentId,
+            capacity: OptionalEnvironmentCapacitySnapshot,
+          }),
+        )
+        .pipe(
+          Effect.flatMap((result) =>
+            Effect.gen(function* () {
+              const capacity = result.capacity ?? {
+                ...unknownCapacitySnapshot(yield* Clock.currentTimeMillis),
+                linkedObservation: "unknown",
+                linked: [],
+              };
+              return yield* printJson({ ...result, capacity });
+            }),
+          ),
+        ),
+    ).pipe(reportThreadErrors),
   ),
 );

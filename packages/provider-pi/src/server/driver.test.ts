@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  type ResolvedProviderInstanceEnvironment,
+} from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -120,12 +124,18 @@ const makePiSpawner = Effect.fnUntraced(function* (
   return { spawner, launches, pendingCommand };
 });
 
-const create = (config: Partial<PiSettings> = {}, enabled = true) =>
+const create = (
+  config: Partial<PiSettings> = {},
+  enabled = true,
+  environment: ResolvedProviderInstanceEnvironment = [
+    { name: "PI_CODING_AGENT_DIR", value: "/isolated-pi", sensitive: false },
+  ],
+) =>
   PiDriver.create({
     instanceId: ProviderInstanceId.make("pi-workspace-test"),
     displayName: "My Pi",
     accentColor: "#abcdef",
-    environment: [{ name: "PI_CODING_AGENT_DIR", value: "/isolated-pi", sensitive: false }],
+    environment,
     enabled,
     config: { ...PiDriver.defaultConfig(), binaryPath: "custom-pi", ...config },
   });
@@ -257,9 +267,11 @@ it.layer(layerTest)("PiDriver maintenance", (it) => {
         );
         yield* fileSystem.chmod(wrapper, 0o755);
         const { spawner } = yield* makePiSpawner();
-        const instance = yield* create({ binaryPath: wrapper }).pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
+        const instance = yield* create({ binaryPath: wrapper }, true, [
+          { name: "PATH", value: path.dirname(wrapper), sensitive: false },
+          { name: "PI_CODING_AGENT_DIR", value: path.join(root, "agent"), sensitive: false },
+          { name: "PI_SELF_UPDATE_COMMAND", value: "", sensitive: false },
+        ]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 
         const capabilities = yield* instance.snapshot.resolveMaintenance();
 

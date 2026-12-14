@@ -267,10 +267,39 @@ function UsageScreen(props: {
     ],
   };
 
+  const quotaMenu = {
+    title: gt`Refresh limits`,
+    icon: "arrow.clockwise" as const,
+    items: [
+      ...limits.quotaTargets.map((target) => ({
+        id: target.id,
+        title: target.label,
+        subtitle: target.environmentLabel,
+        disabled: limits.refreshing,
+        onPress: () => void limits.refresh(target),
+      })),
+      ...(limits.hasExternalSources
+        ? [
+            {
+              id: "external-sources",
+              title: gt`Refresh external sources`,
+              disabled: limits.refreshing,
+              onPress: () => void limits.refresh(),
+            },
+          ]
+        : []),
+    ],
+  };
+  const menus = [
+    ...(showEnvironmentFilter ? [environmentMenu] : []),
+    ...(showingLimits && quotaMenu.items.length > 0 ? [quotaMenu] : []),
+  ];
+  const canPullToRefresh = showingLimits ? limits.canPullToRefresh : canReadDiagnostics;
+
   return (
     <SettingsScreen
       title={gt({ context: "screen title" })`Usage`}
-      menus={showEnvironmentFilter ? [environmentMenu] : undefined}
+      menus={menus.length ? menus : undefined}
       trailing={props.headerTrailing}
       workspaceRoot={props.workspace}
     >
@@ -283,10 +312,10 @@ function UsageScreen(props: {
           contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
           onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
           refreshControl={
-            showingLimits || canReadDiagnostics ? (
+            canPullToRefresh ? (
               <RefreshControl
                 refreshing={showingLimits ? limits.refreshing : refreshingUsage}
-                onRefresh={showingLimits ? () => void limits.refresh() : refreshWindow}
+                onRefresh={showingLimits ? () => limits.refreshOnPull() : refreshWindow}
               />
             ) : undefined
           }

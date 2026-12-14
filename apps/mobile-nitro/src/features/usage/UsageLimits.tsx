@@ -8,6 +8,8 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  externalQuotaRefreshEnvironmentIds,
+  nativeQuotaRefreshTargets,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -19,7 +21,6 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -58,8 +59,6 @@ const PACE_LABEL = {
   under: msg("Under pace"),
 } as const;
 
-const IDLE_ATOM = Atom.make(undefined);
-
 /** Epoch ms floored to the minute, advancing each wall-clock minute. */
 export function useNowMinuteMs(): number {
   const minute = useSyncExternalStore(minuteTick.subscribe, minuteTick.getSnapshot);
@@ -75,21 +74,25 @@ export function selectPresentations<Value>(
     : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
 }
 
-/** While `active`, refreshes the selected environments' limits on a throttle; `refresh` forces it. */
+/** While `active`, refreshes the selected environments' limits on a throttle. */
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
   active: boolean,
 ) {
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const providers = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
+  const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
+    providers,
+    selectedEnvironmentIds,
+  );
+  const hasExternalSources = externalEnvironmentIds.length > 0;
+  const pullTarget = !hasExternalSources && quotaTargets.length === 1 ? quotaTargets[0] : undefined;
   const now = useNowMinuteMs();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const selected = [...selectPresentations(presentations, selectedEnvironmentIds)];
-  const connectedIds = selected
-    .filter(([, presentation]) => presentation.connection.phase === "connected")
-    .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  useAtomMount(limitsAutoRefreshSetAtom(active ? quotaTargets : []));
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
@@ -97,18 +100,35 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = async () => {
+  const refresh = async (target?: (typeof quotaTargets)[number]) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(appAtomRegistry, environmentId)),
+    await (
+      target
+        ? refreshEnvironmentLimits(appAtomRegistry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            externalEnvironmentIds.map((environmentId) =>
+              refreshEnvironmentLimits(appAtomRegistry, environmentId),
+            ),
+          )
     ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
   };
-  return { now, refreshing, failedLabels, refresh };
+  return {
+    now,
+    refreshing,
+    failedLabels,
+    quotaTargets,
+    hasExternalSources,
+    refresh,
+    canPullToRefresh: hasExternalSources || pullTarget !== undefined,
+    refreshOnPull: () => void refresh(pullTarget),
+  };
 }
 
 export function accountName(account: LimitAccount, resolve: MessageResolver): string {

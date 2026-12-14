@@ -2,7 +2,6 @@ import { closeHistory, history, redo, redoDepth, undo, undoDepth } from "@tiptap
 import type { Schema } from "@tiptap/pm/model";
 import { EditorState, type Plugin, Selection } from "@tiptap/pm/state";
 
-import { collapseDetachedMarkdownSource } from "../../composer-markdown-source";
 import { COMPOSER_UNDO_GROUP_DELAY } from "../../composer-undo-grouping";
 
 export type ComposerEditorMode = "rich" | "plain" | "literal";
@@ -82,10 +81,9 @@ function rehydrateEditorState(
   targetSchema: Schema,
   targetPlugins: readonly Plugin[],
 ): EditorState | null {
-  const collapsed = collapseDetachedMarkdownSource(savedState);
   // Tiptap's appendTransaction hooks crash once the saved state's editor is destroyed.
-  const cleanState = collapsed.reconfigure({
-    plugins: collapsed.plugins.filter((plugin) => !plugin.spec.appendTransaction),
+  const cleanState = savedState.reconfigure({
+    plugins: savedState.plugins.filter((plugin) => !plugin.spec.appendTransaction),
   });
   const past: HistorySnapshot[] = [];
   const future: HistorySnapshot[] = [];
@@ -140,8 +138,7 @@ function rehydrateEditorState(
       replayed = applySnapshotSelection(replayed, entry);
     }
 
-    // Undo through the editor's own plugins, so state such as the markdown source's
-    // detached mode comes back as a live undo leaves it, and normalizing keeps redo.
+    // Undo through the current editor’s plugins to restore its state alongside the document.
     replayed = replayed.reconfigure({ plugins: targetPlugins });
     for (let step = 0; step < replayedFutureSteps; step += 1) {
       let next: EditorState | null = null;

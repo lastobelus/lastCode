@@ -55,6 +55,7 @@ export function ThreadSubagentGroup(props: {
     const live = liveAgents?.find((agent) => agent.id === item.subagentId);
     return {
       ...item,
+      remoteChild: item.remoteChild ?? live?.remoteChild,
       status: live?.status ?? item.status,
       startedAt: live?.startedAt ?? item.startedAt,
       completedAt: live?.completedAt ?? item.completedAt,

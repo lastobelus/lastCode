@@ -41,6 +41,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { AgentScope, AgentScopeThreadId } from "@t3tools/shared/AgentScope";
 import { parseGrepOutput } from "@t3tools/shared/grepOutput";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LASTCODE_AGENT_STATE_DIR_ENV } from "@t3tools/shared/lastcodeAgentEnvironment";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import { modelSelectionsEqual, trimMessageText } from "@t3tools/shared/model";
 import { looksLikeInterimNarration } from "@t3tools/shared/orchestrationV2Timeline";
@@ -1197,13 +1198,14 @@ function isCompactCommand(message: ProviderAdapter.ProviderAdapterV2TurnMessage)
   return /^\/compact(?:\s|$)/.test(message.text.trim()) && message.attachments.length === 0;
 }
 
-function negotiatedCapabilities(
-  base: OrchestrationV2ProviderCapabilities,
-  started: AcpSessionRuntime.AcpSessionRuntimeStartResult,
-  modelOptionArrivesLate: boolean,
-  forksFromTurn: boolean,
-  steersWithPrompt: boolean,
-): OrchestrationV2ProviderCapabilities {
+function negotiatedCapabilities(input: {
+  readonly base: OrchestrationV2ProviderCapabilities;
+  readonly started: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly modelOptionArrivesLate: boolean;
+  readonly forksFromTurn: boolean;
+  readonly steersWithPrompt: boolean;
+}): OrchestrationV2ProviderCapabilities {
+  const { base, started, modelOptionArrivesLate, forksFromTurn, steersWithPrompt } = input;
   const agent = started.initializeResult.agentCapabilities ?? {};
   const session = agent.sessionCapabilities;
   const setup = started.sessionSetupResult;
@@ -1329,6 +1331,7 @@ export function acpMcpContext(
   mcpOverHttp: boolean | undefined,
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
+  agentStateDir: string,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
 ): AcpMcpContext {
   if (session === undefined) {
@@ -1408,6 +1411,7 @@ export function acpMcpContext(
       // the same variable (PortScanner.AGENT_THREAD_ENV; a string literal here
       // because this package cannot reach apps/server).
       T3CODE_THREAD_ID: session.threadId,
+      [LASTCODE_AGENT_STATE_DIR_ENV]: agentStateDir,
       T3_ACP_MCP_ENDPOINT: session.endpoint,
       T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
       T3_ACP_MCP_NODE: self.command,
@@ -2784,7 +2788,14 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+          acpMcpContext(
+            undefined,
+            self,
+            flavor.mcpOverHttp,
+            flavor.deferMcpTools,
+            callLauncher,
+            host.paths.stateDir,
+          ),
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
@@ -2795,6 +2806,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.mcpOverHttp,
             flavor.deferMcpTools,
             callLauncher,
+            host.paths.stateDir,
             (server, command) => commands.get(server) ?? command,
           );
         });
@@ -10377,13 +10389,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         rememberTerminalEnvironment(started.sessionId, yield* readMcpContext(input.threadId));
         yield* runtime.drainEvents;
         const steersWithPrompt = flavor.steersWithPrompt?.(started.initializeResult) === true;
-        const capabilities = negotiatedCapabilities(
-          yield* readCapabilities,
+        const capabilities = negotiatedCapabilities({
+          base: yield* readCapabilities,
           started,
-          flavor.modelOptionArrivesLate === true,
-          flavor.forkFromTurn?.supported(started.initializeResult) === true,
+          modelOptionArrivesLate: flavor.modelOptionArrivesLate === true,
+          forksFromTurn: flavor.forkFromTurn?.supported(started.initializeResult) === true,
           steersWithPrompt,
-        );
+        });
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;

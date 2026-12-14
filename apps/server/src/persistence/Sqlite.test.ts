@@ -19,6 +19,8 @@ import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
+import { runDatabaseMigrations } from "./DatabaseMigrations.ts";
+import { lastcodeMigrationManifest, runLastCodeMigrations } from "./LastCodeMigrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 
 const workerData = vi.hoisted((): Array<unknown> => []);
@@ -96,6 +98,10 @@ const ownT3Home = Effect.fn(function* () {
 const migrateTo = (toMigrationInclusive?: number) =>
   Effect.gen(function* () {
     const { dbPath } = yield* ServerConfig.ServerConfig;
+    if (toMigrationInclusive === undefined)
+      return yield* runDatabaseMigrations().pipe(
+        Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
+      );
     yield* runMigrations({ toMigrationInclusive }).pipe(
       Effect.provide(NodeSqliteClient.layer({ filename: dbPath })),
     );
@@ -131,6 +137,32 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig",
       if (opened._tag === "Failure") {
         assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
       }
+    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+  );
+
+  it.effect("does not advance just the LastCode ledger while the server owns the database", () =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      const lastCodeHead = lastcodeMigrationManifest.at(-1)![0];
+      const lastCodeLedger = Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        return yield* sql`SELECT migration_id, name FROM lastcode_sql_migrations ORDER BY migration_id`;
+      });
+      const database = NodeSqliteClient.layer({ filename: dbPath });
+      const before = yield* Effect.gen(function* () {
+        yield* runMigrations();
+        yield* runLastCodeMigrations({ toMigrationInclusive: lastCodeHead - 1 });
+        return yield* lastCodeLedger;
+      }).pipe(Effect.provide(database));
+      yield* ownT3Home();
+
+      const failure = yield* Effect.void.pipe(
+        Effect.provide(SqlitePersistence.layerCliConfig),
+        Effect.flip,
+      );
+
+      assert.instanceOf(failure, SqlitePersistence.ServerOwnsDatabaseError);
+      assert.deepEqual(yield* lastCodeLedger.pipe(Effect.provide(database)), before);
     }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 

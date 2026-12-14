@@ -48,6 +48,7 @@ import {
   subscriptionRetryDelay,
 } from "../rpc/client.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
+import { createLastUserMessageTargetAtoms } from "./lastUserMessageTarget.ts";
 import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
@@ -251,6 +252,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         ? value.status
         : statusWithoutLiveData(value.data),
     error: Option.none(),
+    authorization: value.authorization === "denied" ? "denied" : undefined,
     history: { ...value.history, loading: false, error: null },
   };
 }
@@ -384,7 +386,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot =
+        retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -502,7 +505,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
   });
-  const setStreamError = (message: string) =>
+  const setStreamError = (message: string, authorizationDenied = false) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
@@ -510,6 +513,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           status:
             current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
           error: Option.some(message),
+          authorization: authorizationDenied ? "denied" : current.authorization,
         })),
       ),
     );
@@ -525,6 +529,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
+      readonly authorizedSnapshot?: true;
       readonly resetHistory?: boolean;
       readonly history?: ThreadHistoryMeta;
     },
@@ -554,6 +559,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? ("synchronizing" as const)
             : ("live" as const),
         error: previous.error,
+        authorization:
+          options?.authorizedSnapshot === true ? ("allowed" as const) : previous.authorization,
         history,
         sequence,
       };
@@ -715,6 +722,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ...current,
         data: Option.some(next),
         error: Option.none(),
+        authorization: waiting ? current.authorization : "allowed",
         history,
       };
       return [{ _tag: "applied" }, updated];
@@ -803,6 +811,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              authorization: completeCatchUp ? ("allowed" as const) : current.authorization,
               sequence: committedSequence,
             },
           ];
@@ -890,9 +899,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
-        Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+        (current.authorization !== "allowed" ||
+          (current.status !== "live" && Option.isNone(current.error)))
+          ? Option.some({
+              ...current,
+              status: "live" as const,
+              error: Option.none(),
+              authorization: "allowed" as const,
+            })
           : Option.none(),
       );
       return;
@@ -909,8 +923,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setThread(
         projection,
         hasProgressiveHistory
-          ? { history: historyMetaFromSnapshot({ ...item, projection }) }
-          : { resetHistory: true },
+          ? { authorizedSnapshot: true, history: historyMetaFromSnapshot({ ...item, projection }) }
+          : { authorizedSnapshot: true, resetHistory: true },
       );
       return;
     }
@@ -1013,7 +1027,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Every row the timeline lacks is older than its lowest gap, so a jump asks from there.
     const gap =
       gapSeamItemId === undefined
-        ? detach
+        ? detach && range?.fromTop !== true
           ? gaps.at(-1)
           : undefined
         : gaps.find((candidate) => candidate.seamItemId === gapSeamItemId);
@@ -1590,7 +1604,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     httpResult.history !== undefined
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
+                  yield* setThread(httpResult.snapshot.projection, {
+                    authorizedSnapshot: true,
+                    history,
+                  });
                   yield* remember();
                 }),
               );
@@ -1667,8 +1684,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
-          const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
-          if (!retryOverHttp) yield* setStreamError(formatThreadError(cause));
+          if (isAuthorizationFailure(cause)) {
+            yield* setStreamError(formatThreadError(cause), true);
+            yield* remember();
+          } else if (!(yield* failedSocketOnlyOpen)) {
+            yield* setStreamError(formatThreadError(cause));
+          }
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
@@ -1788,9 +1809,13 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const stateAtom = (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+    family(threadKey({ environmentId, threadId }));
   return {
-    stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
-      family(threadKey({ environmentId, threadId })),
+    stateAtom,
+    lastUserMessageTargetAtom: createLastUserMessageTargetAtoms(runtime, (ref) =>
+      stateAtom(ref.environmentId, ref.threadId),
+    ),
   };
 }
 
@@ -1804,6 +1829,7 @@ export * from "./threadHistoryMerge.ts";
 export * from "./threadSnapshotHttp.ts";
 export * from "./composerPathSearch.ts";
 export * from "./threadCommands.ts";
+export type { RepairThreadNotLoadedError } from "./threadShellAvailability.ts";
 export * from "./threadFeedback.ts";
 export * from "./threadDetail.ts";
 export * from "./threadFamilies.ts";

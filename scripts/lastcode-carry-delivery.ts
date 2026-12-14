@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Guarded merge intentionally invokes host Git processes.
+// oxlint-disable effecttsgo/node-builtin-import -- Guarded merge intentionally invokes host Git processes.
 import * as NodeChildProcess from "node:child_process";
 
 import {

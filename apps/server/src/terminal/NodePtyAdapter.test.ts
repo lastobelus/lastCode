@@ -8,6 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
@@ -126,6 +127,66 @@ it.effect.each(["exit"] as const)("fails Windows startup on %s and cleans up", (
     assert.equal(nativeProcess.events.listenerCount("exit"), 0);
     assert.equal(nativeProcess._agent.kill.mock.calls.length, 1);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["win32", "linux", "darwin"] as const)(
+  "confirms exit only on the native event and replays it to late subscribers on %s",
+  (platform) =>
+    Effect.gen(function* () {
+      const adapter = yield* PtyAdapter.PtyAdapter;
+      const process = yield* adapter.spawn(spawnInput);
+      const nativeProcess = spawn.mock.results.at(-1)!.value;
+      const exits: PtyAdapter.PtyExitEvent[] = [];
+      const unsubscribedExits: PtyAdapter.PtyExitEvent[] = [];
+      const unsubscribe = process.onExit((event) => {
+        unsubscribedExits.push(event);
+      });
+      unsubscribe();
+      const unsubscribeExit = process.onExit((event) => {
+        exits.push(event);
+      });
+
+      process.kill("SIGKILL");
+      assert.deepEqual(exits, []);
+      assert.equal(nativeProcess.events.listenerCount("exit"), 1);
+
+      nativeProcess.events.emit("exit", { exitCode: 0, signal: 9 });
+      assert.deepEqual(exits, [{ exitCode: 0, signal: 9 }]);
+      assert.deepEqual(unsubscribedExits, []);
+      assert.equal(nativeProcess.events.listenerCount("exit"), 0);
+      unsubscribeExit();
+      const lateExits: PtyAdapter.PtyExitEvent[] = [];
+      const unsubscribeLate = process.onExit((event) => {
+        lateExits.push(event);
+      });
+      assert.deepEqual(lateExits, [{ exitCode: 0, signal: 9 }]);
+      unsubscribeLate();
+      assert.equal(nativeProcess.events.listenerCount("exit"), 0);
+    }).pipe(Effect.provide(layerTestFor(platform))),
+);
+
+it.effect.each([2048, 8])(
+  "preserves an exit during readiness handoff with scheduler budget %s",
+  (budget) =>
+    Effect.gen(function* () {
+      const { nativeProcess, subscribed } = preparePendingProcess();
+      const adapter = yield* PtyAdapter.PtyAdapter;
+      const exits: PtyAdapter.PtyExitEvent[] = [];
+      const fiber = yield* Effect.gen(function* () {
+        const process = yield* adapter.spawn(spawnInput);
+        process.onExit((event) => exits.push(event));
+      }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, budget),
+        Effect.provideService(Scheduler.PreventSchedulerYield, false),
+        Effect.forkChild,
+      );
+      yield* subscribed;
+      nativeProcess.pid = 12345;
+      nativeProcess._socket.emit("ready_datapipe");
+      nativeProcess.events.emit("exit", { exitCode: 0 });
+      yield* Fiber.join(fiber);
+      assert.equal(exits.length, 1);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("replays an exit to late subscribers and respects unsubscription", () =>

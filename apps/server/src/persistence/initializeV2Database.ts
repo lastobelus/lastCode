@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { missingDatabaseError } from "./databaseMigrationHead.ts";
-import { checkDatabaseFile } from "./Migrations.ts";
+import { checkDatabaseFile } from "./DatabaseMigrations.ts";
 
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",

@@ -39,6 +39,7 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
 import * as McpHttpServer from "../../mcp/McpHttpServer.ts";
+import * as ThreadReadBroker from "../../mcp/ThreadReadBroker.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -173,12 +174,17 @@ const layerTestHost = Layer.mergeAll(NodeHttpServer.layerTest, VcsProcess.layer)
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 
+interface TestTurnOptions {
+  readonly holdTurn?: Effect.Effect<void>;
+  readonly runContinuationWorker?: boolean;
+}
+
 /** A real orchestrator on an in-memory database, with a capturing provider. */
 const layerOrchestration = (
   name: string,
   workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  holdTurn?: Effect.Effect<void>,
+  turnOptions?: TestTurnOptions,
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -199,10 +205,15 @@ const layerOrchestration = (
       makeCapturingCodexAdapter(captured, {
         response: `${name} replied.`,
         modelSelection,
-        ...(holdTurn === undefined ? {} : { holdTurn }),
+        ...(turnOptions?.holdTurn === undefined ? {} : { holdTurn: turnOptions.holdTurn }),
       }),
     ),
-    { databaseLayer: layerDatabase },
+    {
+      databaseLayer: layerDatabase,
+      ...(turnOptions?.runContinuationWorker === undefined
+        ? {}
+        : { runContinuationWorker: turnOptions.runContinuationWorker }),
+    },
   );
   return ThreadManagement.layer.pipe(
     Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -213,6 +224,11 @@ const layerOrchestration = (
 };
 
 const unusedServices = Layer.mergeAll(
+  Layer.mock(ThreadReadBroker.ThreadReadBroker)({
+    forSession: () => ({
+      authorize: () => Effect.die("Handoff fixture does not read attachments"),
+    }),
+  }),
   Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
   Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({ list: () => Effect.succeed([]) }),
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -299,7 +315,7 @@ const serveBox = (
 const makeLaptop = (
   laptopRepo: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
-  holdTurn?: Effect.Effect<void>,
+  turnOptions?: TestTurnOptions,
   lostImportReplies?: Ref.Ref<number>,
   pauseFirstPack?: Effect.Effect<void>,
   laptopProjects: ReadonlyArray<Project> = [projectAt("project:laptop", laptopRepo)],
@@ -309,7 +325,7 @@ const makeLaptop = (
 ) =>
   Effect.gen(function* () {
     const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-    const core = yield* layerOrchestration("laptop", laptopRepo, captured, holdTurn).pipe(
+    const core = yield* layerOrchestration("laptop", laptopRepo, captured, turnOptions).pipe(
       Layer.provideMerge(
         ServerSecretStore.layer.pipe(
           Layer.provideMerge(
@@ -668,7 +684,11 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+      // Leave the stop note pending so the test can dispose it before moving the thread.
+      const a = yield* makeLaptop(laptopRepo, turns, {
+        holdTurn: Queue.take(releases),
+        runContinuationWorker: false,
+      });
       yield* linkTo(a.links, b, "full-access");
       const seeding = yield* seedThread(a, laptopRepo).pipe(Effect.forkScoped);
       const asked = (yield* until(a.orchestrator, threadId, (projection) =>
@@ -1216,7 +1236,7 @@ it.live("a stalled upload does not block another thread's accepted move", () =>
           healthy,
         ).pipe(Effect.provideContext(secondServer));
         const releases = yield* Queue.unbounded<void>();
-        const a = yield* makeLaptop(laptopRepo, turns, Queue.take(releases));
+        const a = yield* makeLaptop(laptopRepo, turns, { holdTurn: Queue.take(releases) });
         yield* linkTo(a.links, b, "full-access");
         yield* linkTo(a.links, c, "full-access");
         yield* a.handoff.start_();
@@ -1296,7 +1316,7 @@ it.live(
         const releases = yield* Queue.unbounded<void>();
         const hold = Queue.take(releases);
         const releaseTurn = Queue.offer(releases, undefined);
-        const a = yield* makeLaptop(laptopRepo, turns, hold);
+        const a = yield* makeLaptop(laptopRepo, turns, { holdTurn: hold });
         yield* linkTo(a.links, b, "full-access");
         yield* a.handoff.start_();
         yield* createThread(a, laptopRepo);
@@ -1534,7 +1554,7 @@ it.live("a move accepted while startup recovery runs departs when its turn ends"
       const a = yield* makeLaptop(
         laptopRepo,
         turns,
-        Deferred.await(turnEnds),
+        { holdTurn: Deferred.await(turnEnds) },
         undefined,
         undefined,
         undefined,
@@ -1636,7 +1656,7 @@ it.live("an agent's accepted move that then fails does not read as accepted", ()
       const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
       const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
       const releases = yield* Queue.unbounded<void>();
-      const a = yield* makeLaptop(laptopFolder, turns, Queue.take(releases));
+      const a = yield* makeLaptop(laptopFolder, turns, { holdTurn: Queue.take(releases) });
       yield* linkTo(a.links, b, "full-access");
       yield* a.handoff.start_();
       yield* createThread(a, laptopFolder);

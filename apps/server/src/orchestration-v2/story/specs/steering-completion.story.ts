@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RuntimeRequestId } from "@t3tools/contracts";
+import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import { Provider, Story, Thread } from "../Story.ts";
@@ -63,6 +63,37 @@ describe("Spec: Steering & Completion Races", () => {
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "second"),
         Story.runs(t1, ["completed", "running"]),
+      );
+    },
+  );
+
+  it.effect.each(["pinned", "following"] as const)(
+    "preserves the %s model choice after a promoted steer is declined",
+    (selection) => {
+      const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const picked = { ...original, model: "gpt-5.5" };
+      const selectionStory = Story.make({
+        name: "declined-promoted-steer",
+        defaultModel: original,
+      });
+      const t1 = Thread.ref(`promoted-steer-${selection}`);
+      return selectionStory(
+        Story.runningTurn(t1, "first"),
+        Story.when(
+          Thread.queue(t1, "follow-up", selection === "pinned" ? { modelSelection: original } : {}),
+        ),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.runs(t1, ["running", "cancelled", "queued"]),
+
+        Story.when(Thread.setModel(t1, picked)),
+        Story.call(Provider.applyModelSelection, { threadId: t1, model: picked.model }),
+        Story.succeed(Provider.applyModelSelection),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "follow-up", {
+          model: selection === "pinned" ? original.model : picked.model,
+        }),
       );
     },
   );

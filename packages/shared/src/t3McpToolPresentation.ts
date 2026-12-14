@@ -24,6 +24,7 @@ export type T3McpToolSummaryAction =
   | "workflow-stop"
   | "background-wait"
   | "thread-configuration"
+  | "thread-archive-family"
   | "thread-configure"
   | "thread-fork"
   | "thread-merge"
@@ -31,6 +32,8 @@ export type T3McpToolSummaryAction =
   | "thread-transfers"
   | "thread-organize"
   | "thread-update"
+  | "thread-recover"
+  | "thread-repair"
   | "queue-list"
   | "queue-read"
   | "queue-edit"
@@ -60,6 +63,10 @@ export type T3McpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "environment-pause-status"
+  | "environment-pause-start"
+  | "environment-pause-retry"
+  | "environment-pause-resume"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -225,6 +232,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Get", "Getting", "Got", "orchestration capabilities"],
     "capabilities",
   ),
+  usage_check: tool(["Check", "Checking", "Checked", "provider quota"], "capabilities"),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
@@ -246,6 +254,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
+  t3_thread_recover: tool(
+    ["Recover", "Recovering", "Requested recovery of", "a T3 thread"],
+    "thread-recover",
+  ),
+  t3_thread_repair: tool(
+    ["Open", "Opening", "Opened", "a thread repair conversation"],
+    "thread-repair",
+  ),
   t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
   t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
   t3_workflow_stop: tool(
@@ -265,7 +281,14 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  preview_host: tool(["Host", "Hosting", "Hosted", "a preview server"], "browser", "browser"),
+  preview_stop_thread: tool(
+    ["Stop", "Stopping", "Stopped", "thread previews and processes"],
+    "browser",
+    "browser",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
+  preview_profiles: tool(["List", "Listing", "Listed", "browser profiles"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
     "browser",
@@ -402,6 +425,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
+  t3_thread_archive_family: tool(
+    ["Inspect", "Inspecting", "Inspected", "thread archive choices"],
+    "thread-archive-family",
+  ),
   t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
   t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
   t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
@@ -446,6 +473,22 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_mcp_server_update: tool(
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
+  ),
+  t3_environment_pause_status: tool(
+    ["Check", "Checking", "Checked", "environment pause status"],
+    "environment-pause-status",
+  ),
+  t3_environment_pause_start: tool(
+    ["Pause", "Pausing", "Requested a pause of", "this environment"],
+    "environment-pause-start",
+  ),
+  t3_environment_pause_retry: tool(
+    ["Retry", "Retrying", "Retried", "environment pause deliveries"],
+    "environment-pause-retry",
+  ),
+  t3_environment_pause_resume: tool(
+    ["Resume", "Resuming", "Requested Resume for", "this environment"],
+    "environment-pause-resume",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_thread_import: tool(

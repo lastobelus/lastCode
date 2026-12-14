@@ -88,9 +88,11 @@ export const TimelinePendingApprovalRow = memo(function TimelinePendingApprovalR
           <ApprovalText
             text={approval.detail || m(presentation.label)}
             label={m(presentation.detailLabel)}
-            {...(approval.requestKind === "command"
-              ? {}
-              : { className: "font-sans text-muted-foreground" })}
+            className={
+              approval.requestKind === "command"
+                ? "[scrollbar-width:var(--app-native-scrollbar-width)]"
+                : "font-sans text-muted-foreground [scrollbar-width:var(--app-native-scrollbar-width)]"
+            }
           />
         )}
       </div>

@@ -54,6 +54,27 @@ const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
 
 const { logError: logMenuError } = makeComponentLogger("desktop-menu");
 
+const openProductGuideFromMenu = Effect.fn("desktop.menu.openProductGuide")(function* (
+  guidePath: string,
+) {
+  const electronShell = yield* ElectronShell.ElectronShell;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
+  yield* electronShell.openPath(guidePath).pipe(
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        yield* logMenuError(error.message, { error });
+        yield* electronDialog.showMessageBox({
+          type: "warning",
+          title: "Product guide unavailable",
+          message: "Could not open the local product guide.",
+          detail: guidePath,
+          buttons: ["OK"],
+        });
+      }),
+    ),
+  );
+});
+
 const dispatchMenuAction = Effect.fn("desktop.menu.dispatchMenuAction")(function* (
   action: string,
 ): Effect.fn.Return<void, DesktopWindow.DesktopWindowError, DesktopWindow.DesktopWindow> {
@@ -94,13 +115,6 @@ const checkForUpdatesFromMenu = Effect.gen(function* () {
       title: m(msg("Update check failed")),
       message: m(msg("Could not check for updates.")),
       detail: result.error,
-      buttons: [m(msg("OK"))],
-    });
-  } else if (result.checkpointRequested) {
-    yield* electronDialog.showMessageBox({
-      type: "info",
-      title: m(msg("Checkpoint requested")),
-      message: m(DesktopUpdates.checkpointRequestedMessage),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "up-to-date") {
@@ -200,6 +214,12 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const clientSettings = yield* Effect.serviceOption(DesktopClientSettings.DesktopClientSettings);
+  const productGuidePath = environment.path.join(
+    environment.baseDir,
+    "local-docs",
+    "eli5-product-guide",
+    "index.html",
+  );
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -230,6 +250,9 @@ export const make = Effect.gen(function* () {
       frontend.choose,
     );
 
+    const productGuideClick = () => {
+      runMenuEffect("open-product-guide", openProductGuideFromMenu(productGuidePath));
+    };
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesMenuClick);
     };
@@ -459,6 +482,11 @@ export const make = Effect.gen(function* () {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
+          {
+            label: m(msg("Product Guide")),
+            click: productGuideClick,
+          },
+          { type: "separator" },
           {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,

@@ -104,6 +104,12 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
     command: "thread.stop",
     when: "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && composerEmpty))",
   },
+  { key: "ctrl+.", command: "composer.promptSnippets", when: "!terminalFocus && !previewFocus" },
+  {
+    key: "ctrl+,",
+    command: "composer.editPromptSnippets",
+    when: "!terminalFocus && !previewFocus",
+  },
   { key: "mod+shift+enter", command: "thread.steerQueuedMessage", when: "!terminalFocus" },
   { key: "alt+arrowup", command: "thread.editQueuedMessage", when: "composerFocus" },
   { key: "mod+enter", command: "composer.sendAlternate", when: "composerFocus && turnRunning" },
