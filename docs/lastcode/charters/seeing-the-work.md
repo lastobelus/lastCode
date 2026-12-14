@@ -26,9 +26,9 @@ An agent can check its own work in a real browser or simulator without taking ov
 
 ### Background browser for agent QA
 
-- An agent's QA runs in its own background tab against isolated state; it never needs a permission prompt, steals focus, or repurposes a tab the user is looking at.
-- Automation acts on the page the user would see: clicks, screenshots and popups stay bound to the displayed page, and an ambiguous or timed-out click says why.
-- An agent can choose where the browser runs (the environment or a connected desktop) and which profile it uses, and the tool reports the host and profile it actually got.
+- An agent can choose where its browser runs, the environment or a connected desktop, and the tool reports the host and profile it actually got.
+- An agent can open a page in front of the user as the user's own tab, while the agent's own QA stays in a separate background tab.
+- Everything else about agent browsing follows upstream: background tabs, reusing or opening a tab, when an agent may act on a tab a person is driving, clicks, typing, frames, recordings, and the reasons a click or a tab fails. Our code adds the two behaviours above through fork-owned modules, rather than replacing upstream's.
 
 ### Preview hosting and handoff links
 
