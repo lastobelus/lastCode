@@ -10,6 +10,7 @@ import {
   type OrchestrationV2ThreadStreamItem,
   type OrchestrationV2ThreadTextDelta,
   type OrchestrationV2TurnItem,
+  type ScopedThreadRef,
   type ThreadId as ThreadIdType,
 } from "@t3tools/contracts";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
@@ -355,6 +356,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   if (resumeCache?.owner === owner) resumeCache.snapshot = committed;
   const awaitingCompletion = yield* Ref.make(false);
   const applyLock = yield* Semaphore.make(1);
+  let retainSnapshot = true;
   // Save only completed data/cursor updates. A canceled scope must not cache
   // a cursor whose event has not reached the data yet.
   const announceRequests = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
@@ -382,7 +384,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot = retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -556,6 +558,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         sequence,
       };
     });
+    retainSnapshot = true;
     // Active projections can update many times per second and retain large tool
     // payloads. Persist once the run settles so cache encoding stays off the
     // streaming path. Progressive meta rides along when the window is incomplete.
@@ -1493,7 +1496,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A subagent can settle on the server without an event a replay would carry, so a cached
   // live subagent opens with a snapshot rather than resuming from the saved cursor.
   const forceSnapshot = yield* Ref.make(
-    Option.exists(cachedThread, (thread) =>
+    Option.exists(initialState.data, (thread) =>
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
     ),
   );
@@ -1595,8 +1598,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             }
             case "missing": {
               if (recheckDeletion) return yield* Effect.never;
+              // A lookup can precede creation. Only a deletion event is a durable tombstone.
+              retainSnapshot = false;
               if (current.status !== "deleted") yield* setDeleted();
-              // A 404 also means "not created yet". Only a delete event may outlive this mount.
               if (resumeCache?.owner === owner) resumeCache.snapshot = undefined;
               yield* Effect.sleep(
                 subscriptionRetryDelay(THREAD_SUBSCRIPTION_RETRY_DELAY, httpMisses++),
@@ -1748,6 +1752,7 @@ export function createEnvironmentThreadStateAtoms<R, E>(
     | R,
     E
   >,
+  threadExistsAtom: (ref: ScopedThreadRef) => Atom.Atom<boolean>,
 ) {
   // Cache definitions must outlive collectible live-atom definitions. The
   // registry retains these nodes without retaining environment or RPC scopes.
@@ -1763,9 +1768,12 @@ export function createEnvironmentThreadStateAtoms<R, E>(
   const family = Atom.family((key: string) => {
     const { environmentId, threadId } = parseThreadKey(key);
     const resumeAtom = resumeFamily(key);
+    const existsAtom = threadExistsAtom({ environmentId, threadId });
     return runtime
       .atom(
         (get) => {
+          // Creation in the shell retries an earlier miss, without polling a nonexistent id.
+          get(existsAtom);
           get.mount(resumeAtom);
           const resume = get.once(resumeAtom);
           const live = threadStateChanges(environmentId, threadId, resume);
