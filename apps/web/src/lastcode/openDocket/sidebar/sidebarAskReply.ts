@@ -14,6 +14,7 @@ import {
   type LastCodeOpenDocketListing,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { msg, useMessages } from "gt-react";
 import { useState } from "react";
 import { create } from "zustand";
@@ -56,6 +57,7 @@ export function verifySidebarAskReply(
   if (current?.version !== displayed.version || current.requestLink || current.replyPending) {
     return { kind: "changed" };
   }
+  const record = openDocketReply(thread, displayed);
   const modelOverride = quickReplyModelOverride(shell.modelSelection, driver);
   return {
     kind: "send",
@@ -68,9 +70,9 @@ export function verifySidebarAskReply(
       message: {
         messageId: newMessageId(),
         role: "user",
-        text: answer,
+        text: `${formatComposerContextReference(record)} ${answer}`,
         attachments: [],
-        context: { version: 1, records: [openDocketReply(thread, displayed)] },
+        context: { version: 1, records: [record] },
       },
     },
   };

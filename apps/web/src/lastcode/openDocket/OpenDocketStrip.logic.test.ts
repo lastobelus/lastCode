@@ -12,6 +12,10 @@ import {
   type LastCodeOpenDocketSummary,
   type OrchestrationV2ThreadFamily,
 } from "@t3tools/contracts";
+import {
+  formatComposerContextReference,
+  projectComposerContextForProvider,
+} from "@t3tools/shared/composerContextReferences";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 import type { SendContext } from "~/components/chat/composerSendTypes";
@@ -219,20 +223,28 @@ it("queues the displayed ask version without needing or consuming a composer", (
   drafts.setPrompt(thread, "Work in progress");
   drafts.setReplyTo(thread, reply);
   try {
+    const record = openDocketReply(thread, displayed);
     const result = verifySidebarAskReply(thread, displayed, "Yes", listing, shell, true);
-    expect(result).toMatchObject({
-      kind: "send",
-      input: {
-        dispatchMode: "queue",
-        threadId: thread.threadId,
-        message: {
-          text: "Yes",
-          attachments: [],
-          context: { records: [openDocketReply(thread, displayed)] },
-        },
+    if (result.kind !== "send") throw new Error(`Expected a queued reply, got ${result.kind}`);
+    expect(result.input).toMatchObject({
+      dispatchMode: "queue",
+      threadId: thread.threadId,
+      message: {
+        attachments: [],
+        context: { records: [record] },
       },
     });
-    expect(result.kind === "send" && result.input.modelSelection).toBeUndefined();
+    const { message } = result.input;
+    const prompt = projectComposerContextForProvider({
+      text: message.text,
+      records: message.context?.records ?? [],
+    });
+    expect(prompt).toContain(`[Response: launch; ref=${record.contextId}] Yes`);
+    expect(prompt).toContain(
+      `<t3_context version="1">\n<context kind="response" id="${record.contextId}">`,
+    );
+    expect(prompt).toContain('"askId":"launch","askVersion":3');
+    expect(result.input.modelSelection).toBeUndefined();
     const claude = {
       ...shell,
       modelSelection: {
@@ -258,7 +270,7 @@ it("queues the displayed ask version without needing or consuming a composer", (
       kind: "send",
       input: {
         modelSelection: { ...claude.modelSelection, options: [{ id: "thinking", value: true }] },
-        message: { text: "No" },
+        message: { text: `${formatComposerContextReference(record)} No` },
       },
     });
     const other = verifySidebarAskReply(
