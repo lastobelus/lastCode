@@ -271,7 +271,6 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
-import { themePreviewViewId } from "~/rpc/clientThemePreview";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -3502,10 +3501,6 @@ export default function ChatView(props: ChatViewProps) {
     serverConfig?.environment.capabilities.sideChats === true;
   const sideChat = useSideChat({
     threadRef: sideChatsOffered && isServerThread ? activeThreadRef : null,
-    getClientThemeViewId: () =>
-      serverConfig?.environment.capabilities.clientThemePreview === true
-        ? themePreviewViewId(view)
-        : undefined,
     readSettings: () => ({
       runtimeMode,
       modelSelection: composerRef.current?.getSendContext().selectedModelSelection,

@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentAuthorizationError } from "./auth.ts";
 import { ThreadId } from "./baseSchemas.ts";
-import { ClientThemeViewId } from "./clientThemeTurn.ts";
 import { THEME_CSS_MAX_LENGTH } from "./server.ts";
 
 export const ClientThemeId = Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(128));
@@ -31,6 +30,7 @@ export type ClientThemePreviewRequest = typeof ClientThemePreviewRequest.Type;
 
 export const CLIENT_THEME_PREVIEW_METHOD = "clientTheme.preview";
 export const CLIENT_THEME_PREVIEW_RESPONSE_METHOD = "clientTheme.respond";
+const ClientThemeViewId = Schema.String.check(Schema.isUUID(4));
 
 export const ClientThemePreviewRpc = Rpc.make(CLIENT_THEME_PREVIEW_METHOD, {
   payload: { threadId: ThreadId, viewId: ClientThemeViewId },

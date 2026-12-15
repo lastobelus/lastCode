@@ -146,6 +146,29 @@ export function createThemeCssOverlay(css: string, target: Document): CSSStyleSh
   return copy;
 }
 
+const activePreviews = new WeakMap<Document, CSSStyleSheet>();
+
+/** A document shows one preview even when it hosts several conversations. */
+export function openThemeCssPreview(target: Document) {
+  let ownedSheet: CSSStyleSheet | undefined;
+  const set = (css: string | null) => {
+    const next = css === null ? undefined : createThemeCssOverlay(css, target);
+    const previous = activePreviews.get(target);
+    const base = target.adoptedStyleSheets.filter((sheet) => sheet !== previous);
+    target.adoptedStyleSheets = next === undefined ? base : [...base, next];
+    if (next === undefined) activePreviews.delete(target);
+    else activePreviews.set(target, next);
+    ownedSheet = next;
+  };
+  return {
+    set,
+    isActive: () => activePreviews.has(target),
+    dispose: () => {
+      if (ownedSheet !== undefined && activePreviews.get(target) === ownedSheet) set(null);
+    },
+  };
+}
+
 export function applyThemeCss(css: string | undefined): void {
   if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
   const next = css ?? "";

@@ -294,7 +294,6 @@ import {
   CLIENT_THEME_PREVIEW_RESPONSE_METHOD,
 } from "@t3tools/contracts";
 import { ClientThemePreview } from "./mcp/toolkits/theme/ClientThemePreview.ts";
-import { ClientThemeTurnOrigin } from "./mcp/toolkits/theme/ClientThemeTurnOrigin.ts";
 import { issueAssetUrl } from "./assets/AssetAccess.ts";
 import {
   attachmentRelativePath,
@@ -2143,7 +2142,6 @@ const layerCoreWsRpc = (
   Layer.unwrap(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
-      const clientThemes = yield* ClientThemePreview;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const updateDrainAdmission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
@@ -2902,21 +2900,7 @@ const layerCoreWsRpc = (
                           },
                         ),
                       )
-                  ).pipe(
-                    Effect.provide(
-                      command.type === "message.dispatch"
-                        ? Context.add(
-                            intakeContext,
-                            ClientThemeTurnOrigin,
-                            clientThemes.origin(
-                              currentSessionId,
-                              command.clientThemeViewId,
-                              command.messageId,
-                            ),
-                          )
-                        : intakeContext,
-                    ),
-                  ),
+                  ).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -3323,19 +3307,7 @@ const layerCoreWsRpc = (
                       createdBy: "user",
                       creationSource: input.creationSource ?? "web",
                     });
-                  }).pipe(
-                    Effect.provide(
-                      Context.add(
-                        intakeContext,
-                        ClientThemeTurnOrigin,
-                        clientThemes.origin(
-                          currentSessionId,
-                          input.clientThemeViewId,
-                          input.initialMessage?.messageId,
-                        ),
-                      ),
-                    ),
-                  ),
+                  }).pipe(Effect.provide(intakeContext)),
                 )
                 .pipe(
                   // A resumed launch is a retry of one already counted.

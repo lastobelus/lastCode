@@ -1,5 +1,4 @@
 import { LegacyActionReadObligation } from "./actionResume.ts";
-import { ClientThemeViewId } from "./clientThemeTurn.ts";
 import {
   LinkedArchiveOperation,
   LinkedArchivePreview,
@@ -4231,7 +4230,6 @@ export const OrchestrationV2Command = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("message.dispatch"),
-    clientThemeViewId: Schema.optionalKey(ClientThemeViewId),
     backgroundResultContinuation: Schema.optional(BackgroundResultContinuation),
     notification: Schema.optional(OrchestrationV2Notification),
     /** Sends this pending guest message; the server uses the guest's text, not `text`. */
@@ -5060,7 +5058,6 @@ export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2Archive
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   commandId: CommandId,
-  clientThemeViewId: Schema.optionalKey(ClientThemeViewId),
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),
   reuseExistingThread: Schema.optional(Schema.Boolean),

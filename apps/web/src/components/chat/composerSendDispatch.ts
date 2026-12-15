@@ -267,13 +267,9 @@ function startPreparedComposerTurn(
     runtime.isCurrentRouteThread()
       ? runtime.input.beginWorktreeSetup({ environmentId, threadId: turn.activeThread.id }, true)
       : undefined;
-  const clientThemeViewId = runtime.getClientThemeViewId();
   const launch = startThreadTurn({
     environmentId,
-    input: {
-      ...buildComposerTurnInput(turn, runtimeMode, request, bootstrap),
-      ...(clientThemeViewId === undefined ? {} : { clientThemeViewId }),
-    },
+    input: buildComposerTurnInput(turn, runtimeMode, request, bootstrap),
   });
   const startPromise = finishProjectCheck ? launch.finally(finishProjectCheck) : launch;
   return { startPromise, backgroundThreadRef, checkoutPullRequestUrl };

@@ -14,13 +14,13 @@ import * as Effect from "effect/Effect";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { getThemeSnapshot } from "../hooks/useTheme";
 import { randomUUID } from "../lib/utils";
-import { createThemeCssOverlay } from "../themeCss";
+import { openThemeCssPreview } from "../themeCss";
 import { getThemeDefinition, resolveThemeHalf } from "../themePalette";
 import { appAtomRegistry } from "./atomRegistry";
 
 const viewIds = new WeakMap<Window, string>();
 
-export function themePreviewViewId(view: Window): string {
+function themePreviewViewId(view: Window): string {
   const existing = viewIds.get(view);
   if (existing !== undefined) return existing;
   const id = randomUUID();
@@ -61,35 +61,21 @@ export function mountClientThemePreview(
   { environmentId, threadId }: ScopedThreadRef,
   view: Window,
 ) {
-  const document = view.document;
   const input = { threadId, viewId: themePreviewViewId(view) };
   const key = sessionKey(environmentId, input);
-  let overlay: CSSStyleSheet | undefined;
-
-  const removeOverlay = () => {
-    if (!overlay) return;
-    document.adoptedStyleSheets = document.adoptedStyleSheets.filter((sheet) => sheet !== overlay);
-    overlay = undefined;
-  };
+  const preview = openThemeCssPreview(view.document);
   const apply: PreviewSession = (operation) => {
     if (operation._tag === "set") {
-      if (operation.css === null) {
-        removeOverlay();
-      } else {
-        try {
-          const next = createThemeCssOverlay(operation.css, document);
-          removeOverlay();
-          document.adoptedStyleSheets = [...document.adoptedStyleSheets, next];
-          overlay = next;
-        } catch {
-          return null;
-        }
+      try {
+        preview.set(operation.css);
+      } catch {
+        return null;
       }
     }
     const { theme, themeHalves, resolvedTheme } = getThemeSnapshot();
     const current =
       getThemeDefinition(resolveThemeHalf(theme, themeHalves, resolvedTheme))?.id ?? "t3-code";
-    return { current, previewing: overlay !== undefined };
+    return { current, previewing: preview.isActive() };
   };
 
   sessions.set(key, apply);
@@ -97,6 +83,6 @@ export function mountClientThemePreview(
   return () => {
     if (sessions.get(key) === apply) sessions.delete(key);
     unmount();
-    removeOverlay();
+    preview.dispose();
   };
 }

@@ -1,5 +1,4 @@
 import { admitAcceptedInput } from "../threadReadAuthority/Admission.ts";
-import { ClientThemeTurnOrigin } from "../mcp/toolkits/theme/ClientThemeTurnOrigin.ts";
 import type { ThreadReadIntakeIntent } from "../threadReadAuthority/Types.ts";
 import {
   CommandId,
@@ -1362,7 +1361,6 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
-      const recordClientThemeOrigin = yield* ClientThemeTurnOrigin;
       const candidate = yield* OwnerRestartCommit;
       const restart =
         input.commandType === "thread.create" &&
@@ -1504,7 +1502,6 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           Effect.gen(function* () {
-            if (result.committed) yield* recordClientThemeOrigin(result.storedEvents);
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
