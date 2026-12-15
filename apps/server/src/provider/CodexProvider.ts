@@ -108,12 +108,12 @@ function codexRouteBaseUrl(config: unknown): string | null | undefined {
   return provider ? (provider.base_url ?? null) : undefined;
 }
 
-function routesToNativeOpenai(config: unknown): boolean {
+function routesToNativeOpenai(config: unknown): boolean | undefined {
   const baseUrl = codexRouteBaseUrl(config);
-  if (baseUrl === undefined) return false;
+  if (baseUrl === undefined) return undefined;
   if (baseUrl === null) return true;
-  if (!URL.canParse(baseUrl)) return false;
-  const url = new URL(baseUrl);
+  const url = URL.parse(baseUrl);
+  if (!url) return undefined;
   return (
     url.protocol === "https:" &&
     (url.hostname === "api.openai.com" || url.hostname === "chatgpt.com")
@@ -133,7 +133,7 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
   config: unknown,
-): boolean =>
+): boolean | undefined =>
   account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
 
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
@@ -157,7 +157,7 @@ const CODEX_PRESENTATION = {
 export interface CodexAppServerProviderSnapshot {
   readonly account: CodexSchema.V2GetAccountResponse;
   readonly endpoint?: string | undefined;
-  readonly nativeUsage?: boolean;
+  readonly nativeUsage?: boolean | undefined;
   readonly rateLimits?: CodexRateLimitsProbe;
   readonly version: string | undefined;
   readonly models: ReadonlyArray<ServerProviderModel> | undefined;
@@ -798,9 +798,7 @@ const probeCodexAppServerProvider = Effect.fn("probeCodexAppServerProvider")(fun
         Effect.flatMap((config) => {
           // Only a confirmed native route may probe or publish the login's quota.
           const nativeUsage =
-            !input.skipNativeUsage &&
-            config !== undefined &&
-            codexRoutesSpendNativeQuota(accountResponse, config.config);
+            !input.skipNativeUsage && codexRoutesSpendNativeQuota(accountResponse, config?.config);
           const readUsage: Effect.Effect<CodexRateLimitsProbe | undefined> =
             nativeUsage && !input.deferNativeUsage
               ? readCodexRateLimits(client, deadlineMs)
@@ -1025,9 +1023,13 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             ...(baseAuth ? { auth: baseAuth } : {}),
           };
         }
-        if (!codexRoutesSpendNativeQuota(accountResponse, configResponse.config)) {
+        const nativeUsage = codexRoutesSpendNativeQuota(accountResponse, configResponse.config);
+        if (nativeUsage !== true) {
           return {
-            usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
+            usageLimits: makeUnavailableUsageLimits({
+              checkedAt,
+              reason: nativeUsage === false ? "unsupported" : "probeFailed",
+            }),
             ...(baseAuth ? { auth: baseAuth } : {}),
           };
         }
@@ -1310,9 +1312,8 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
           ? expandHomePath(codexSettings.homePath, yield* HostProcess.HomeDirectory)
           : undefined,
       );
-  // Sign-in guidance still applies when Codex itself says it needs an OpenAI login.
   const usageLimits =
-    !snapshot.nativeUsage && !accountStatus.message
+    snapshot.nativeUsage === false && !accountStatus.message
       ? makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" })
       : snapshot.nativeUsage && deferNativeUsage
         ? undefined

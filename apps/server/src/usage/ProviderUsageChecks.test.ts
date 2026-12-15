@@ -5,6 +5,7 @@ import {
   type ServerProvider,
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -62,7 +63,7 @@ const provider = (
 });
 
 describe("provider usage checks", () => {
-  it.effect("refreshes a partial Codex reading immediately and respects the account cooldown", () =>
+  it.effect("retries a failed Codex quota read after the account cooldown", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse(checkedAt));
       const id = ProviderInstanceId.make("codex");
@@ -77,23 +78,36 @@ describe("provider usage checks", () => {
         driver: ProviderDriverKind.make("codex"),
         usageLimits: { checkedAt, windows: [weekly], unavailable: { reason: "probeFailed" } },
       };
+      const snapshot = yield* Ref.make(partial);
       const hits = yield* Ref.make<readonly (ProviderInstanceId | undefined)[]>([]);
       const registry = Layer.effect(
         ProviderRegistry.ProviderRegistry,
         Effect.map(ProviderRegistry.ProviderRegistry, (mock) => ({
           ...mock,
-          refreshUsageLimits: (target?: ProviderInstanceId) =>
-            Ref.update(hits, (current) => [...current, target]),
+          getProviders: Ref.get(snapshot).pipe(Effect.map((current) => [current])),
+          refreshUsageLimits: Effect.fnUntraced(function* (target?: ProviderInstanceId) {
+            const probes = yield* Ref.updateAndGet(hits, (current) => [...current, target]);
+            const probedAt = DateTime.formatIso(yield* DateTime.now);
+            yield* Ref.set(snapshot, {
+              ...partial,
+              usageLimits:
+                probes.length === 1
+                  ? { checkedAt: probedAt, windows: [], unavailable: { reason: "probeFailed" } }
+                  : { checkedAt: probedAt, windows: [weekly] },
+            });
+          }),
         })),
       ).pipe(Layer.provide(ProviderRegistryMock.layer([partial])));
       yield* Effect.gen(function* () {
         const quota = yield* ProviderUsageChecks.ProviderUsageChecks;
         yield* quota.refresh(id);
+        assert.strictEqual((yield* quota.cached(id))?.usage.state, "unavailable");
         yield* quota.refresh(id);
         assert.deepStrictEqual(yield* Ref.get(hits), [id]);
         yield* TestClock.adjust("5 minutes");
         yield* quota.refresh(id);
         assert.deepStrictEqual(yield* Ref.get(hits), [id, id]);
+        assert.strictEqual((yield* quota.cached(id))?.usage.state, "fresh");
       }).pipe(
         Effect.provide(
           ProviderUsageChecks.layer.pipe(

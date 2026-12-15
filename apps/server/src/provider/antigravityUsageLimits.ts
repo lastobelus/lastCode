@@ -201,7 +201,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       if (input.authMethod !== "oauth-personal") {
         return makeUnavailableUsageLimits({
           checkedAt,
-          reason: "unsupported",
+          reason: "probeFailed",
           message: SIGN_IN_MESSAGE,
         });
       }
@@ -277,7 +277,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       cliEmail = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
-        reason: "unsupported",
+        reason: "probeFailed",
         message: SIGN_IN_MESSAGE,
       });
     }

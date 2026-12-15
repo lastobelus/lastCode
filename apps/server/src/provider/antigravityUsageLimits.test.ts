@@ -58,8 +58,9 @@ const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
-  readonly version?: string | null;
-  readonly signedIn?: boolean;
+  readonly version?: string | null | undefined;
+  readonly authMethod?: "oauth-personal" | "oauth-business" | undefined;
+  readonly signedIn?: boolean | undefined;
   readonly signInFile?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -78,7 +79,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   return yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
@@ -227,9 +228,16 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("1.5.22") },
       },
       {
-        name: "a signed-out CLI",
+        name: "a usage command that asks for sign-in",
         script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
-        expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
+        expected: { reason: "probeFailed", message: expect.stringContaining("Sign in") },
+      },
+      {
+        name: "an Enterprise sign-in without its profile token",
+        authMethod: "oauth-business" as const,
+        signedIn: false,
+        script: "exit 9",
+        expected: { reason: "probeFailed", message: expect.stringContaining("Sign in") },
       },
       {
         name: "a failed read",
@@ -241,10 +249,10 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ authMethod, script, signedIn, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const usage = yield* probeWith({ authMethod, script, signedIn, version });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
