@@ -1,4 +1,5 @@
 export * from "./capacity.ts";
+export * from "./clientThemePreview.ts";
 export * from "./promptSnippets.ts";
 export * from "./baseSchemas.ts";
 export * from "./canonicalDigest.ts";

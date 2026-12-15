@@ -8,6 +8,7 @@ import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadHtmlPreviewTheme } from "../../hooks/useHtmlRenderTheme";
+import { useClientThemePreview } from "../../hooks/useClientThemePreview";
 import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { useUiStateStore } from "../../uiStateStore";
@@ -65,5 +66,6 @@ function threadVisitTrackerFor(view: Window) {
 export function ThreadVisitWatermark(props: { readonly threadRef: ScopedThreadRef }) {
   useAtomMount(threadVisitTrackerFor(useOwnerWindow())(props.threadRef));
   useThreadHtmlPreviewTheme(props.threadRef);
+  useClientThemePreview(props.threadRef);
   return null;
 }

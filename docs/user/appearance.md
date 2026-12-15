@@ -43,7 +43,9 @@ Open **Custom CSS** in the theme editor for styling beyond palette colors. Custo
 
 ### Ask an agent
 
-An agent running on the same machine as the server in **Full access** mode can restyle T3 Code for you (for example, "give T3 Code a solarized theme"). It publishes an [environment theme](#environment-themes) and switches connected web and desktop clients to it. Ask the agent to switch back to a built-in theme to undo.
+To try a change before saving it, ask a **Full access** agent for a temporary preview in your web or desktop app. Each window in the session that started the turn shows the preview over its current theme while the thread is open there. Ask the agent to clear the preview or leave the thread to see your original styles again.
+
+For a lasting change, ask the agent to publish an [environment theme](#environment-themes) or switch to one that already exists.
 
 ## Environment themes
 

@@ -45,6 +45,11 @@ export class ThreadReadBroker extends Context.Service<
       sourceThreadId: ThreadId,
       sourceRunId: RunId | undefined,
     ) => Effect.Effect<Authorization>;
+    readonly initiatingSession: (
+      threadId: ThreadId,
+      runId: RunId,
+      connectedSessionIds: ReadonlyArray<string>,
+    ) => Effect.Effect<string | undefined, OrchestratorMcpFailure>;
     readonly connect: (
       sessionId: string,
     ) => Effect.Effect<Stream.Stream<ThreadReadRequest>, never, Scope.Scope>;
@@ -405,7 +410,29 @@ const make = Effect.gen(function* () {
     );
   const readReference: ThreadReadBroker["Service"]["readReference"] = (thread, run, input) =>
     readSelected(thread, run, input, true);
-  return ThreadReadBroker.of({ forSession, inherit, connect, respond, read, readReference });
+  const initiatingSession = Effect.fn("ThreadReadBroker.initiatingSession")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    connectedSessionIds: ReadonlyArray<string>,
+  ) {
+    const selected = yield* resolve(threadId, runId);
+    if (selected?.kind !== "grant" || "denialReason" in selected.grant) return undefined;
+    // Theme previews act in the original browser session. A credential that can
+    // continue a thread read on another device does not make it a preview target.
+    const { sessionId } = selected.grant;
+    if (!connectedSessionIds.includes(sessionId)) return undefined;
+    const check = yield* authority.eligibleConnectedSessions(selected.grant, [sessionId]);
+    return check.status === "eligible" ? sessionId : undefined;
+  }, Effect.mapError(unavailable));
+  return ThreadReadBroker.of({
+    forSession,
+    inherit,
+    initiatingSession,
+    connect,
+    respond,
+    read,
+    readReference,
+  });
 });
 
 export const layer = Layer.effect(ThreadReadBroker, make);

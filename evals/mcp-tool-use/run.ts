@@ -52,7 +52,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import { THEME_GUIDE } from "@t3tools/shared/themeCss";
+import { CLIENT_THEME_GUIDE } from "../../apps/server/src/mcp/toolkits/theme/clientThemeGuide.ts";
+import { themeSetInputProblem } from "../../apps/server/src/mcp/toolkits/theme/themeSetInput.ts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { codexDelegatedTaskContext } from "../../apps/server/src/provider/LastCodeCodexDelegation.ts";
@@ -2115,7 +2116,7 @@ const providerSubagentParent = (sample: Sample, threadId: string): string | unde
 const withProductFields = (name: string, value: unknown, child: boolean): unknown => {
   if (!isRecord(value)) return value;
   // The guide is the checkout's text, so a case's mock cannot go stale.
-  if (name === "t3_theme_read") return { ...value, guide: THEME_GUIDE };
+  if (name === "t3_theme_read") return { ...value, guide: CLIENT_THEME_GUIDE };
   const linked = (thread: unknown, idKey = "threadId") => {
     if (!isRecord(thread) || thread.link !== undefined) return thread;
     const id = thread[idKey] ?? thread.id;
@@ -2646,13 +2647,9 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
     );
   }
-  // T3 refuses a theme without an id, and a call that sets nothing, before any mocked result.
-  if (
-    name === "t3_theme_set" &&
-    input.themeId === undefined &&
-    (input.theme !== undefined || input.appearance === undefined)
-  ) {
-    return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
+  if (name === "t3_theme_set") {
+    const problem = themeSetInputProblem(input);
+    if (problem !== undefined) return failed(problem);
   }
   const inputMock = testCase.setup.toolMocks?.find(
     (mock) => mock.tool === name && matches(mock.args ?? {}, input),

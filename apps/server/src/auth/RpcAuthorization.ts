@@ -2,6 +2,8 @@ import { OPEN_DOCKET_RPC_READ_SCOPES } from "@t3tools/contracts";
 import { THREAD_TAG_RPC_METHODS } from "@t3tools/contracts";
 import {
   CLIENT_GUARDED_RPC_SCOPES,
+  CLIENT_THEME_PREVIEW_METHOD,
+  CLIENT_THEME_PREVIEW_RESPONSE_METHOD,
   type DeviceListInput,
   clientRpcRequiredScopes,
   containsSecretReference,
@@ -49,6 +51,8 @@ type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 export const RPC_REQUIRED_SCOPES = {
   ...OPEN_DOCKET_RPC_READ_SCOPES,
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [CLIENT_THEME_PREVIEW_METHOD]: AuthOrchestrationReadScope,
+  [CLIENT_THEME_PREVIEW_RESPONSE_METHOD]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadLocal]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadConnect]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadRespond]: AuthOrchestrationReadScope,
