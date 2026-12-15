@@ -596,6 +596,9 @@ const harness = (
         const index = projects.findIndex((entry) => entry.projectId === id);
         if (index >= 0) projects.splice(index, 1);
       },
+      moveProjectRoot: (workspaceRoot: string) => {
+        projects[0] = { ...project, workspaceRoot };
+      },
       registerProjectRoot: (workspaceRoot: string) => {
         projects.push({
           ...project,
@@ -783,6 +786,89 @@ it.effect.each([
             "The recreated checkout belongs to another repository.",
           );
       }
+    }),
+  ),
+);
+
+it.effect.each([
+  "same owners",
+  "new sharing owner",
+  "old path reused",
+  "old path symlinked",
+  "unrelated project",
+  "copied repository",
+] as const)("revalidates an active checkout after a repository rename with %s", (change) =>
+  realGit((f) =>
+    Effect.gen(function* () {
+      const h = yield* harness(f);
+      yield* h.service.previewSuspend({ threadId: firstId });
+      h.previewLeases.push({ threadId: firstId, workspacePath: f.workspace });
+      const use = { path: f.workspace, threadId: firstId, purpose: "provider" } as const;
+      yield* h.acquisition.acquire(use);
+      const [original] = yield* h.registry.list;
+      const head = yield* Effect.promise(() => git(f.workspace, "rev-parse", "HEAD"));
+      const renamed = NodePath.join(f.root, "renamed");
+      yield* Effect.promise(async () => {
+        if (change === "copied repository") {
+          // Keep the old Git directories allocated so the copy has distinct inodes.
+          const originalRepository = NodePath.join(f.root, "original");
+          await NodeFSP.rename(f.repository, originalRepository);
+          await NodeFSP.cp(originalRepository, renamed, { recursive: true });
+        } else {
+          await NodeFSP.rename(f.repository, renamed);
+        }
+        await git(renamed, "worktree", "repair", f.workspace);
+        if (change === "old path reused" || change === "unrelated project") {
+          await NodeFSP.mkdir(f.repository);
+          await git(f.repository, "init");
+        }
+        if (change === "old path symlinked") await NodeFSP.symlink(renamed, f.repository, "dir");
+      });
+      if (change === "new sharing owner") {
+        const thirdId = ThreadId.make("fixture:third");
+        h.threads.set(thirdId, shell(thirdId, f.workspace));
+      }
+      h.moveProjectRoot(change === "unrelated project" ? f.repository : renamed);
+
+      const acquired = yield* h.acquisition
+        .withAcquiredWorkspace(use, (workspace) => Effect.succeed(workspace))
+        .pipe(Effect.result);
+      const [current] = yield* h.registry.list;
+      if (change === "unrelated project" || change === "copied repository") {
+        expect(acquired).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            _tag: "WorkspaceUnavailableError",
+            detail: "The rebound project belongs to another repository.",
+          },
+        });
+        expect(current).toEqual(original);
+        return;
+      }
+
+      const workspace = { path: f.workspace, branch: "topic", restored: false };
+      expect(acquired).toMatchObject({ _tag: "Success", success: workspace });
+      expect(yield* h.acquisition.acquire({ ...use, purpose: "preview" })).toEqual(workspace);
+      expect(current).toMatchObject({
+        checkoutId: original!.checkoutId,
+        path: f.workspace,
+        repositoryRoot: renamed,
+        summary: original!.summary,
+        history: original!.history,
+        nativeIdentity: {
+          ...original!.nativeIdentity,
+          commonDirectory: NodePath.join(renamed, ".git"),
+          gitDirectory: NodePath.join(renamed, ".git", "worktrees", "topic"),
+        },
+      });
+      expect(h.previewReleases).toEqual([]);
+      expect(yield* Effect.promise(() => git(f.workspace, "rev-parse", "HEAD"))).toBe(head);
+      expect(yield* Effect.promise(() => git(f.workspace, "show", ":tracked"))).toBe("staged");
+      expect(
+        yield* Effect.promise(() =>
+          NodeFSP.readFile(NodePath.join(f.workspace, "notes", "private"), "utf8"),
+        ),
+      ).toBe("ignored note\n");
     }),
   ),
 );
