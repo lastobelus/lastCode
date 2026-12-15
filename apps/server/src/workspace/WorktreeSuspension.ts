@@ -1170,28 +1170,51 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
           record.owners.find((owner) => owner.threadId === thread.id)?.projectId !==
           thread.projectId,
       );
-      if (nativeChanged || actualDestination !== record.path || projectsChanged) {
+      const expected =
+        record.nativeIdentity !== undefined && "commonDirectory" in record.nativeIdentity
+          ? record.nativeIdentity
+          : undefined;
+      // A repository rename can leave the checkout path and its owners unchanged.
+      const commonDirectoryMissing =
+        expected !== undefined && !(yield* fs.exists(expected.commonDirectory));
+      if (
+        nativeChanged ||
+        actualDestination !== record.path ||
+        projectsChanged ||
+        commonDirectoryMissing
+      ) {
         if (readOnly) return null;
         const projectRows = yield* Effect.forEach(attached, (thread) =>
           projects.get(thread.projectId),
         );
         if (projectRows.some(Option.isNone))
           return yield* failure("protected", "A rebound checkout project is unavailable.");
+        const inspected = Option.isSome(info)
+          ? yield* native(() => store.inspectActiveSource(actualDestination))
+          : undefined;
+        // Accept the new Git paths only if all three original directories survived the move.
+        const relocatedCommonDirectory =
+          expected !== undefined &&
+          inspected !== undefined &&
+          actualDestination === record.path &&
+          inspected.commonDirectory !== expected.commonDirectory &&
+          inspected.sourceIdentity.dev === expected.sourceIdentity.dev &&
+          inspected.sourceIdentity.ino === expected.sourceIdentity.ino &&
+          inspected.gitDirectoryIdentity.dev === expected.gitDirectoryIdentity.dev &&
+          inspected.gitDirectoryIdentity.ino === expected.gitDirectoryIdentity.ino &&
+          inspected.commonIdentity.dev === expected.commonIdentity.dev &&
+          inspected.commonIdentity.ino === expected.commonIdentity.ino
+            ? inspected.commonDirectory
+            : undefined;
         for (const project of projectRows)
           if (
             Option.isSome(project) &&
-            record.nativeIdentity !== undefined &&
-            "commonDirectory" in record.nativeIdentity &&
+            expected !== undefined &&
             (yield* commonDirectory(project.value.workspaceRoot)) !==
-              record.nativeIdentity.commonDirectory
+              (relocatedCommonDirectory ?? expected.commonDirectory)
           )
             return yield* failure("changed", "The rebound project belongs to another repository.");
-        if (Option.isSome(info)) {
-          const inspected = yield* native(() => store.inspectActiveSource(actualDestination));
-          const expected =
-            record.nativeIdentity !== undefined && "commonDirectory" in record.nativeIdentity
-              ? record.nativeIdentity
-              : undefined;
+        if (inspected !== undefined) {
           const unchangedCheckout =
             expected !== undefined &&
             inspected.sourceIdentity.ino === expected.sourceIdentity.ino &&
@@ -1218,7 +1241,8 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
             inspected.gitDirectoryIdentity.dev === inspected.commonIdentity.dev;
           if (
             expected !== undefined &&
-            (inspected.commonDirectory !== expected.commonDirectory ||
+            ((inspected.commonDirectory !== expected.commonDirectory &&
+              relocatedCommonDirectory === undefined) ||
               (inspected.commonIdentity.dev !== expected.commonIdentity.dev && !deviceRenumbered) ||
               inspected.commonIdentity.ino !== expected.commonIdentity.ino)
           )
