@@ -430,6 +430,22 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
     });
     return yield* fs.realPath(path.resolve(cwd, result.stdout.trim()));
   });
+  // Active acquisition already traces this check. Only a mismatch needs Git inspection.
+  const commonDirectoryMatches = Effect.fnUntraced(function* (
+    directory: string,
+    identity: { readonly dev: number; readonly ino: number },
+  ) {
+    const info = yield* fs.stat(directory).pipe(Effect.option);
+    if (
+      Option.isNone(info) ||
+      Number(info.value.dev) !== identity.dev ||
+      Option.isNone(info.value.ino) ||
+      Number(info.value.ino.value) !== identity.ino
+    )
+      return false;
+    const actual = yield* fs.realPath(directory).pipe(Effect.option);
+    return Option.getOrUndefined(actual) === directory;
+  });
   const survivingOwners = Effect.fn("WorktreeSuspension.survivingOwners")(function* (
     record: CheckoutAuthority,
   ) {
@@ -1174,14 +1190,13 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
         record.nativeIdentity !== undefined && "commonDirectory" in record.nativeIdentity
           ? record.nativeIdentity
           : undefined;
-      // A repository rename can leave the checkout path and its owners unchanged.
-      const commonDirectoryMissing =
-        expected !== undefined && !(yield* fs.exists(expected.commonDirectory));
       if (
         nativeChanged ||
         actualDestination !== record.path ||
         projectsChanged ||
-        commonDirectoryMissing
+        // A repository rename can leave the checkout path and its owners unchanged.
+        (expected !== undefined &&
+          !(yield* commonDirectoryMatches(expected.commonDirectory, expected.commonIdentity)))
       ) {
         if (readOnly) return null;
         const projectRows = yield* Effect.forEach(attached, (thread) =>

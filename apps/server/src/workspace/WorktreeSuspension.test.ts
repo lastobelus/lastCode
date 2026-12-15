@@ -793,6 +793,8 @@ it.effect.each([
 it.effect.each([
   "same owners",
   "new sharing owner",
+  "old path reused",
+  "old path symlinked",
   "unrelated project",
   "copied repository",
 ] as const)("revalidates an active checkout after a repository rename with %s", (change) =>
@@ -816,21 +818,17 @@ it.effect.each([
           await NodeFSP.rename(f.repository, renamed);
         }
         await git(renamed, "worktree", "repair", f.workspace);
+        if (change === "old path reused" || change === "unrelated project") {
+          await NodeFSP.mkdir(f.repository);
+          await git(f.repository, "init");
+        }
+        if (change === "old path symlinked") await NodeFSP.symlink(renamed, f.repository, "dir");
       });
       if (change === "new sharing owner") {
         const thirdId = ThreadId.make("fixture:third");
         h.threads.set(thirdId, shell(thirdId, f.workspace));
       }
-      if (change === "unrelated project") {
-        const unrelated = NodePath.join(f.root, "unrelated");
-        yield* Effect.promise(async () => {
-          await NodeFSP.mkdir(unrelated);
-          await git(unrelated, "init");
-        });
-        h.moveProjectRoot(unrelated);
-      } else {
-        h.moveProjectRoot(renamed);
-      }
+      h.moveProjectRoot(change === "unrelated project" ? f.repository : renamed);
 
       const acquired = yield* h.acquisition
         .withAcquiredWorkspace(use, (workspace) => Effect.succeed(workspace))
