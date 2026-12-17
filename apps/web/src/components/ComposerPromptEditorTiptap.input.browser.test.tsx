@@ -1545,10 +1545,10 @@ describe("Backspace at the start of a nested item", () => {
 });
 
 it("moves the caret to the line start and end with Home and End in a thread pop-out", async () => {
-  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   const popoutWindow = window.open("about:blank", "", "popup,width=480,height=320");
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
+  using _platform = vi.spyOn(popoutWindow.navigator, "platform", "get").mockReturnValue("MacIntel");
   const editorRef = createRef<ComposerPromptEditorHandle>();
   await using _screen = await render(
     createPortal(
