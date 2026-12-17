@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   presentThreadShell,
   scopeProject,
@@ -55,9 +56,7 @@ export function readArchivedThreadShells(
   environmentId: EnvironmentId,
 ): ReadonlyArray<EnvironmentThreadShell> {
   const snapshot = readArchivedSnapshot(environmentId);
-  return snapshot
-    ? snapshot.threads.map((thread) => presentThreadShell(environmentId, thread))
-    : [];
+  return snapshot ? snapshot.threads.map((thread) => presentThreadShell(environmentId, thread)) : [];
 }
 
 export function readArchivedProject(ref: ScopedProjectRef): EnvironmentProject | null {
@@ -71,6 +70,18 @@ export function readArchivedProjects(
 ): ReadonlyArray<EnvironmentProject> {
   const snapshot = readArchivedSnapshot(environmentId);
   return snapshot ? snapshot.projects.map((project) => scopeProject(environmentId, project)) : [];
+}
+
+/** Refresh and read the archived shells before destructive ownership checks. */
+export async function loadArchivedThreadsForEnvironment(
+  environmentId: EnvironmentId,
+): Promise<ReadonlyArray<EnvironmentThreadShell>> {
+  const result = await executeAtomQuery(appAtomRegistry, archivedSnapshotAtom(environmentId), {
+    reportFailure: false,
+    refresh: true,
+  });
+  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+  return result.value.threads.map((thread) => presentThreadShell(environmentId, thread));
 }
 
 export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {

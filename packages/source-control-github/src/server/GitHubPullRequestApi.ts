@@ -875,6 +875,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
+      readonly runId?: number;
+      readonly jobId?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitHubPullRequestApiError>;
     readonly runPullRequestAction: (input: {
       readonly cwd: string;
@@ -2574,6 +2576,8 @@ export const make = Effect.gen(function* () {
         let commits: ReadonlyArray<PullRequestCommit> = [];
         let nonMergeCommitIds: ReadonlyArray<string> = [];
         const remarks: PullRequestComment[] = [];
+        let totalCount = 0;
+        let rawCount = 0;
         let commentsAfter: string | null = null;
         let reviewsAfter: string | null = null;
         let withComments = true;
@@ -2602,8 +2606,10 @@ export const make = Effect.gen(function* () {
             author = read.author ?? null;
             commits = read.commits ?? [];
             nonMergeCommitIds = read.nonMergeCommitIds;
+            totalCount = read.totalCount;
           }
           remarks.push(...read.remarks);
+          rawCount += read.rawCount;
           commentsAfter = read.nextCommentsCursor;
           reviewsAfter = read.nextReviewsCursor;
           withComments = withComments && commentsAfter !== null;
@@ -2635,8 +2641,9 @@ export const make = Effect.gen(function* () {
           comments: remarks.toSorted((left, right) =>
             left.createdAt.localeCompare(right.createdAt),
           ),
+          commentCount: remarks.length + Math.max(0, totalCount - rawCount),
+          truncated: withComments || withReviews,
           commits: commits.map((commit) => ({ ...commit, ...commitStats.get(commit.oid) })),
-          truncated: commentsAfter !== null || reviewsAfter !== null,
         } satisfies GitHubPullRequestActivity;
       },
     ),
@@ -3441,6 +3448,23 @@ export const make = Effect.gen(function* () {
     rerunChecks: Effect.fn("GitHubPullRequestApi.rerunChecks")(function* (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
       const root = `repos/${owner}/${name}/actions`;
+      if (input.runId !== undefined || input.jobId !== undefined) {
+        const path =
+          input.runId !== undefined
+            ? `${root}/runs/${input.runId}/rerun-failed-jobs`
+            : `${root}/jobs/${input.jobId}/rerun`;
+        return yield* api
+          .rest({ host: input.host, operation: "rerunChecks", method: "POST", path })
+          .pipe(
+            Effect.as([
+              {
+                name: input.runId !== undefined ? `Run ${input.runId}` : `Job ${input.jobId}`,
+                rerun: true,
+                detail: null,
+              },
+            ]),
+          );
+      }
       const located = yield* Effect.forEach(
         input.checks,
         (check): Effect.Effect<LocatedCheckJob, GitHubPullRequestApiError> => {
