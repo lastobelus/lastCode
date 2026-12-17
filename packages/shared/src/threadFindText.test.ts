@@ -328,3 +328,14 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
 });
+
+it("indexes visible file-link prose and line breaks without image alt text", () => {
+  expect(assistantSegments("[![diagram](https://example.com/a.png)](/tmp/file.ts)")).toEqual([
+    "file.ts",
+  ]);
+  expect(
+    assistantSegments("[See ![hidden alt](https://example.com/a.png) now](/tmp/file.ts)"),
+  ).toEqual(["See  now"]);
+  expect(assistantSegments("[first\nsecond](/tmp/file.ts)")).toEqual(["first second"]);
+  expect(assistantSegments("[first<br>second](/tmp/file.ts)")).toEqual(["first", "second"]);
+});

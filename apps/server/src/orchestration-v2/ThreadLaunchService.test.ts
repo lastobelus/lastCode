@@ -1,4 +1,6 @@
-import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it, vi } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
@@ -6,17 +8,20 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -35,13 +40,19 @@ import {
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ThreadReadAuthorization } from "./ThreadReadAuthorization.ts";
 
+const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
+const isThreadLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -60,6 +71,7 @@ interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
+  readonly managedFolders?: Layer.Layer<ManagedProjectFolders.ManagedProjectFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
 }
@@ -127,21 +139,25 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
         trackedFolders: [],
         thread: null,
       }).pipe(Layer.orDie),
-    Layer.effect(
-      ManagedProjectFolders.ManagedProjectFolders,
-      Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
-        ManagedProjectFolders.ManagedProjectFolders.of({
-          ...service,
-          scratchRoot: Effect.succeedNone,
-          settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
-          namedProjectsRoot: "/projects",
-        }),
+    options.managedFolders ??
+      Layer.effect(
+        ManagedProjectFolders.ManagedProjectFolders,
+        Effect.map(ManagedProjectFolders.ManagedProjectFolders, (service) =>
+          ManagedProjectFolders.ManagedProjectFolders.of({
+            ...service,
+            scratchRoot: Effect.succeedNone,
+            settledScratchRoot: Effect.succeedNone,
+            isScratchProject: () => Effect.succeed(false),
+            folderForThread: () => Effect.succeedNone,
+            namedProjectsRoot: "/projects",
+          }),
+        ),
       ),
-    ),
   ).pipe(Layer.provideMerge(base));
-  const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
+  const layerLaunch = Layer.merge(
+    Layer.fresh(ThreadLaunch.layer),
+    RuntimeLayer.layerEventSink,
+  ).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
@@ -697,4 +713,693 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       }).pipe(Effect.provide(fixture.layer));
     }),
   ),
+);
+
+function useSeparateInitialMessage(threads: ThreadManagement.ThreadManagementService["Service"]) {
+  const dispatchLaunch = threads.dispatchLaunch;
+  return vi.spyOn(threads, "dispatchLaunch").mockImplementation((input) => {
+    if (input.claim.type !== "thread.create") return dispatchLaunch(input);
+    const { initialMessage: _initialMessage, ...claim } = input.claim;
+    return dispatchLaunch({ ...input, claim });
+  });
+}
+
+it.effect.each([false, true])(
+  "rejects an archived launch sender before claiming a target (reuse: %s)",
+  (reuseExistingThread) => {
+    const harness = makeLaunchFixture({ workspaceRoot: "/tmp", runSetup: () => Effect.never });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const senderThreadId = ThreadId.make("thread:launch-sender");
+      yield* launches.launch(launchInput({ command: "create-sender", thread: senderThreadId }));
+      yield* threads.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("archive-sender"),
+        threadId: senderThreadId,
+      });
+      const original = reuseExistingThread
+        ? (yield* launches.launch(
+            launchInput({ command: "create-target", thread: "thread:launch-target" }),
+          )).projection
+        : null;
+      const input = {
+        ...launchInput({ command: "launch-from-sender", thread: "thread:launch-target" }),
+        reuseExistingThread,
+        initialMessage: {
+          messageId: MessageId.make("message:launch-from-sender"),
+          text: "Start the delegated work",
+          attachments: [],
+          senderThreadId,
+        },
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+      };
+      const failed = yield* launches.launch(input).pipe(Effect.flip);
+      assert.ok(isThreadLaunchError(failed));
+      assert.equal(failed.operation, "dispatch-message");
+      assert.ok(isDispatchError(failed.cause));
+      assert.include(String(failed.cause.cause), "not active");
+      if (original === null) {
+        assert.isNull(yield* threads.getThreadShell(input.threadId));
+      } else {
+        assert.deepEqual(yield* threads.getThreadProjection(input.threadId), original);
+      }
+      for (const commandId of [
+        input.commandId,
+        CommandId.make(`${input.commandId}:initial-message`),
+      ]) {
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(commandId)));
+        assert.isEmpty(yield* outbox.listByCommandId(commandId));
+      }
+      yield* threads.dispatch({
+        type: "thread.unarchive",
+        commandId: CommandId.make("unarchive-sender"),
+        threadId: senderThreadId,
+      });
+      const retried = yield* launches.launch(input);
+      assert.lengthOf(retried.projection.messages, 1);
+      assert.equal(retried.projection.messages[0]?.senderThreadId, senderThreadId);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["archive", "delete"] as const)(
+  "rejects a reused launch target that changes after preflight (%s)",
+  (change) => {
+    const harness = makeLaunchFixture({ workspaceRoot: "/tmp", runSetup: () => Effect.never });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const input = {
+        ...launchInput({
+          command: "launch-reused-target-race",
+          thread: "thread:reused-target-race",
+          message: "Start work",
+        }),
+        reuseExistingThread: true,
+      };
+      yield* launches.launch(
+        launchInput({ command: "create-reused-target-race", thread: input.threadId }),
+      );
+      const preflightDone = yield* Deferred.make<void>();
+      const allowDispatch = yield* Deferred.make<void>();
+      const dispatchLaunch = threads.dispatchLaunch;
+      const dispatchSpy = vi
+        .spyOn(threads, "dispatchLaunch")
+        .mockImplementation((command) =>
+          Deferred.succeed(preflightDone, undefined).pipe(
+            Effect.andThen(Deferred.await(allowDispatch)),
+            Effect.andThen(dispatchLaunch(command)),
+          ),
+        );
+      yield* Effect.gen(function* () {
+        const launchFiber = yield* launches.launch(input).pipe(Effect.forkChild());
+        yield* Deferred.await(preflightDone);
+        yield* threads.dispatch({
+          type: change === "archive" ? "thread.archive" : "thread.delete",
+          commandId: CommandId.make("change-reused-target-race"),
+          threadId: input.threadId,
+        });
+        yield* Deferred.succeed(allowDispatch, undefined);
+        const failed = yield* Fiber.join(launchFiber).pipe(Effect.flip);
+        assert.ok(isThreadLaunchError(failed));
+        assert.equal(failed.operation, "dispatch-message");
+        assert.ok(isDispatchError(failed.cause));
+        assert.include(String(failed.cause.cause), "not active");
+        for (const commandId of [
+          input.commandId,
+          CommandId.make(`${input.commandId}:initial-message`),
+        ]) {
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(commandId)));
+          assert.isEmpty(yield* outbox.listByCommandId(commandId));
+        }
+        if (change === "archive") {
+          yield* threads.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make("unarchive-reused-target-race"),
+            threadId: input.threadId,
+          });
+          const retried = yield* launches.launch(input);
+          assert.lengthOf(retried.projection.messages, 1);
+          yield* threads.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-reused-target-race"),
+            threadId: input.threadId,
+          });
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const archiveCommandId = CommandId.make("rearchive-reused-target-race");
+          yield* orchestrator.dispatch({
+            type: "thread.archive",
+            commandId: archiveCommandId,
+            threadId: input.threadId,
+          });
+          assert.equal(
+            (yield* threads.getThreadProjection(input.threadId)).thread.archivePending?.status,
+            "stopping",
+          );
+          const pendingReplay = yield* launches.launch(input);
+          assert.isTrue(pendingReplay.resumed);
+          assert.lengthOf(pendingReplay.projection.messages, 1);
+          // This harness disables the effect worker, so finish the archive's
+          // provider teardown explicitly before checking the archived replay.
+          yield* threads.executeArchive({ threadId: input.threadId, requestId: archiveCommandId });
+          assert.isNotNull((yield* threads.getThreadProjection(input.threadId)).thread.archivedAt);
+          const replayed = yield* launches.launch(input);
+          assert.isTrue(replayed.resumed);
+          assert.lengthOf(replayed.projection.messages, 1);
+        }
+      }).pipe(
+        Effect.ensuring(Deferred.succeed(allowDispatch, undefined)),
+        Effect.ensuring(Effect.sync(() => dispatchSpy.mockRestore())),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect.each(["target", "sender"] as const)(
+  "preserves an interrupted launch's initial message retry while its %s is archived",
+  (inactive) => {
+    const harness = makeLaunchFixture({ workspaceRoot: "/tmp", runSetup: () => Effect.never });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const senderThreadId =
+        inactive === "sender" ? ThreadId.make("thread:interrupted-launch-sender") : undefined;
+      if (senderThreadId !== undefined) {
+        yield* launches.launch(
+          launchInput({
+            command: "create-interrupted-launch-sender",
+            thread: senderThreadId,
+            workspace: { type: "existing_worktree", worktreePath: "/existing-worktree" },
+          }),
+        );
+      }
+      const { threadId: _unusedThreadId, ...baseInput } = launchInput({
+        command: "launch-interrupted-after-create",
+        thread: "unused",
+        message: "Deliver after reopening",
+      });
+      const input = {
+        ...baseInput,
+        initialMessage: {
+          ...baseInput.initialMessage!,
+          ...(senderThreadId === undefined ? {} : { senderThreadId }),
+        },
+      };
+      const created = yield* Deferred.make<void>();
+      const commitCommand = eventSink.commitCommand;
+      const dispatchSpy = useSeparateInitialMessage(threads);
+      const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((command) =>
+        command.commandId === input.commandId
+          ? commitCommand(command).pipe(
+              Effect.tap(() => Deferred.succeed(created, undefined)),
+              // Interrupt the synthetic gap after the claim, before any message commits.
+              Effect.andThen(Effect.interruptible(Effect.never)),
+            )
+          : commitCommand(command),
+      );
+      yield* Effect.gen(function* () {
+        const launchFiber = yield* launches.launch(input).pipe(Effect.forkChild());
+        yield* Deferred.await(created);
+        yield* Fiber.interrupt(launchFiber);
+        const claimReceipt = Option.getOrThrow(yield* receipts.getByCommandId(input.commandId));
+        assert.equal(claimReceipt.status, "accepted");
+        const threadId = claimReceipt.threadId;
+        assert.isEmpty((yield* threads.getThreadProjection(threadId)).messages);
+        yield* threads.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive-interrupted-launch"),
+          threadId: senderThreadId ?? threadId,
+        });
+        const failed = yield* launches.launch(input).pipe(Effect.flip);
+        assert.ok(isThreadLaunchError(failed));
+        assert.equal(failed.operation, "dispatch-message");
+        assert.ok(isDispatchError(failed.cause));
+        assert.include(String(failed.cause.cause), "not active");
+        const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
+        assert.isEmpty(yield* outbox.listByCommandId(messageCommandId));
+        yield* threads.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("unarchive-interrupted-launch"),
+          threadId: senderThreadId ?? threadId,
+        });
+        const retried = yield* launches.launch(input);
+        assert.equal(retried.threadId, threadId);
+        assert.isTrue(retried.resumed);
+        assert.lengthOf(retried.projection.messages, 1);
+        assert.lengthOf(retried.projection.runs, 1);
+        assert.equal(
+          Option.getOrThrow(yield* receipts.getByCommandId(messageCommandId)).status,
+          "accepted",
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            commitSpy.mockRestore();
+            dispatchSpy.mockRestore();
+          }),
+        ),
+      );
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
+
+it.effect("holds the sender through launch acceptance and replays after it archives", () => {
+  const setupEntered = Deferred.makeUnsafe<void>();
+  const harness = makeLaunchFixture({
+    workspaceRoot: "/tmp",
+    runSetup: () => Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+  });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+    const senderThreadId = ThreadId.make("thread:z-launch-sender");
+    yield* launches.launch(launchInput({ command: "create-race-sender", thread: senderThreadId }));
+    // Finish the sender's background workspace update before observing its locks.
+    yield* Deferred.await(setupEntered);
+    const input = {
+      ...launchInput({ command: "launch-race", thread: "thread:a-launch-target" }),
+      initialMessage: {
+        messageId: MessageId.make("message:launch-race"),
+        text: "Start the delegated work",
+        attachments: [],
+        senderThreadId,
+      },
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+    };
+    const created = yield* Deferred.make<void>();
+    const allowMessage = yield* Deferred.make<void>();
+    const archiveQueued = yield* Deferred.make<void>();
+    const commitCommand = eventSink.commitCommand;
+    const withLock = executor.withLock;
+    let archiveStarted = false;
+    const dispatchSpy = useSeparateInitialMessage(threads);
+    const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((command) =>
+      command.commandId === input.commandId
+        ? commitCommand(command).pipe(
+            Effect.tap(() => Deferred.succeed(created, undefined)),
+            Effect.tap(() => Deferred.await(allowMessage)),
+          )
+        : commitCommand(command),
+    );
+    const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
+      key,
+      effect,
+    ) =>
+      key === senderThreadId && archiveStarted
+        ? Deferred.succeed(archiveQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
+        : withLock(key, effect);
+    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+    yield* Effect.gen(function* () {
+      const launchFiber = yield* launches
+        .launch(input)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.raceFirst(
+        Deferred.await(created),
+        Fiber.join(launchFiber).pipe(
+          Effect.andThen(Effect.die("Launch missed the creation barrier.")),
+        ),
+      );
+      archiveStarted = true;
+      const archiveFiber = yield* threads
+        .dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("archive-race-sender"),
+          threadId: senderThreadId,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.raceFirst(
+        Deferred.await(archiveQueued),
+        Fiber.join(archiveFiber).pipe(
+          Effect.andThen(Effect.die("Archive bypassed launch acceptance.")),
+        ),
+      );
+      assert.isNull((yield* threads.getThreadProjection(senderThreadId)).thread.archivedAt);
+      assert.isEmpty((yield* threads.getThreadProjection(input.threadId)).messages);
+      yield* Deferred.succeed(allowMessage, undefined);
+      const launched = yield* Fiber.join(launchFiber);
+      yield* Fiber.join(archiveFiber);
+      assert.isNotNull((yield* threads.getThreadProjection(senderThreadId)).thread.archivedAt);
+      assert.lengthOf(launched.projection.messages, 1);
+      assert.equal(launched.projection.messages[0]?.senderThreadId, senderThreadId);
+      const replayed = yield* launches.launch(input);
+      assert.isTrue(replayed.resumed);
+      assert.equal(replayed.threadId, launched.threadId);
+      assert.lengthOf(replayed.projection.messages, 1);
+    }).pipe(
+      Effect.ensuring(Deferred.succeed(allowMessage, undefined)),
+      Effect.ensuring(
+        Effect.sync(() => {
+          commitSpy.mockRestore();
+          lockSpy.mockRestore();
+          dispatchSpy.mockRestore();
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("authorizes an allocated first message before its run is committed", () => {
+  const harness = makeLaunchFixture({ workspaceRoot: "/tmp" });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const { threadId: suppliedThreadId, ...input } = launchInput({
+      command: "authorize-generated-first-message",
+      thread: "unused-supplied-thread",
+    });
+    let authorized: { threadId: ThreadId; messageId: MessageId } | undefined;
+    const launched = yield* launches
+      .launch({
+        ...input,
+        initialMessage: { text: "First message", attachments: [] },
+      })
+      .pipe(
+        Effect.provideService(ThreadReadAuthorization, {
+          authorize: (threadId, messageId) =>
+            Effect.gen(function* () {
+              const shell = yield* threads.getThreadShell(threadId);
+              const before =
+                shell === null ? { runs: [] } : yield* threads.getThreadRecords(threadId, ["runs"]);
+              assert.isFalse(before.runs.some((run) => run.userMessageId === messageId));
+              authorized = { threadId, messageId };
+            }).pipe(Effect.orDie),
+        }),
+      );
+    assert.isDefined(authorized);
+    assert.notEqual(launched.threadId, suppliedThreadId);
+    assert.equal(authorized?.threadId, launched.threadId);
+    assert.equal(launched.projection.runs[0]?.userMessageId, authorized?.messageId);
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect.each(["archive", "delete", "missing", "stopping"] as const)(
+  "does not allocate a Scratch folder for an inactive sender (%s)",
+  (inactive) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const scratchRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-launch-scratch-" });
+      let folderCount = 0;
+      const harness = makeLaunchFixture({
+        workspaceRoot: scratchRoot,
+        runSetup: () => Effect.never,
+        managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+          namedProjectsRoot: scratchRoot,
+          folderForThread: () =>
+            Effect.gen(function* () {
+              const path = `${scratchRoot}/folder-${++folderCount}`;
+              yield* fs.makeDirectory(path).pipe(Effect.orDie);
+              return Option.some(path);
+            }),
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const senderThreadId = ThreadId.make("thread:scratch-sender");
+        if (inactive !== "missing") {
+          yield* launches.launch(
+            launchInput({
+              command: "create-scratch-sender",
+              thread: senderThreadId,
+              ...(inactive === "stopping" ? { message: "Start sender" } : {}),
+              workspace: { type: "existing_worktree", worktreePath: "/existing-worktree" },
+            }),
+          );
+          if (inactive === "stopping") {
+            yield* threads.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make("stop-scratch-sender"),
+              threadId: senderThreadId,
+            });
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            yield* orchestrator.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make("deactivate-scratch-sender"),
+              threadId: senderThreadId,
+            });
+            assert.equal(
+              (yield* threads.getThreadShell(senderThreadId))?.archivePending?.status,
+              "stopping",
+            );
+          } else {
+            yield* threads.dispatch({
+              type: inactive === "archive" ? "thread.archive" : "thread.delete",
+              commandId: CommandId.make("deactivate-scratch-sender"),
+              threadId: senderThreadId,
+            });
+          }
+        }
+        const input = {
+          ...launchInput({ command: "scratch-from-sender", thread: "thread:scratch-target" }),
+          initialMessage: { text: "Start work", attachments: [], senderThreadId },
+          createdBy: "agent" as const,
+          creationSource: "mcp" as const,
+        };
+        const failed = yield* launches.launch(input).pipe(Effect.flip);
+        assert.ok(isThreadLaunchError(failed));
+        assert.equal(failed.operation, "dispatch-message");
+        assert.isEmpty(yield* fs.readDirectory(scratchRoot));
+        assert.ok(isDispatchError(failed.cause));
+        assert.include(String(failed.cause.cause), "not active");
+        assert.isNull(yield* threads.getThreadShell(input.threadId));
+        for (const commandId of [
+          input.commandId,
+          CommandId.make(`${input.commandId}:initial-message`),
+        ]) {
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(commandId)));
+        }
+        if (inactive === "archive") {
+          yield* threads.dispatch({
+            type: "thread.unarchive",
+            commandId: CommandId.make("reopen-scratch-sender"),
+            threadId: senderThreadId,
+          });
+          const launched = yield* launches.launch(input);
+          assert.lengthOf(launched.projection.messages, 1);
+          assert.deepEqual(yield* fs.readDirectory(scratchRoot), ["folder-1"]);
+          yield* threads.dispatch({
+            type: "thread.archive",
+            commandId: CommandId.make("rearchive-scratch-sender"),
+            threadId: senderThreadId,
+          });
+          const replayed = yield* launches.launch(input);
+          assert.isTrue(replayed.resumed);
+          assert.lengthOf(replayed.projection.messages, 1);
+          assert.equal(
+            replayed.projection.thread.worktreePath,
+            launched.projection.thread.worktreePath,
+          );
+          assert.deepEqual(yield* fs.readDirectory(scratchRoot), ["folder-1"]);
+        }
+      }).pipe(Effect.provide(harness.layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("keeps a losing allocated launch from rejecting the winner's initial message", () => {
+  const harness = makeLaunchFixture({ workspaceRoot: "/tmp", runSetup: () => Effect.never });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const { threadId: _unusedThreadId, ...input } = launchInput({
+      command: "command:launch:claim-race",
+      thread: "unused",
+      message: "Race the initial message",
+    });
+    const firstClaimPlanned = yield* Deferred.make<void>();
+    const secondClaimPlanned = yield* Deferred.make<void>();
+    const winnerCommitted = yield* Deferred.make<void>();
+    const allowWinnerMessage = yield* Deferred.make<void>();
+    const commitCommand = eventSink.commitCommand;
+    let claimCount = 0;
+    const dispatchSpy = useSeparateInitialMessage(threads);
+    const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((command) =>
+      command.commandId !== input.commandId
+        ? commitCommand(command)
+        : Effect.gen(function* () {
+            if (++claimCount === 1) {
+              yield* Deferred.succeed(firstClaimPlanned, undefined);
+              yield* Deferred.await(secondClaimPlanned);
+              const committed = yield* commitCommand(command);
+              yield* Deferred.succeed(winnerCommitted, undefined);
+              yield* Deferred.await(allowWinnerMessage);
+              return committed;
+            }
+            yield* Deferred.succeed(secondClaimPlanned, undefined);
+            yield* Deferred.await(winnerCommitted);
+            return yield* commitCommand(command);
+          }),
+    );
+    yield* Effect.gen(function* () {
+      const winner = yield* launches.launch(input).pipe(Effect.forkChild());
+      yield* Deferred.await(firstClaimPlanned);
+      const loser = yield* launches.launch(input).pipe(Effect.flip);
+      assert.ok(isThreadLaunchError(loser));
+      assert.equal(loser.operation, "create-thread");
+      assert.include(String(loser.cause), "cannot be replayed");
+      const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
+      yield* Deferred.succeed(allowWinnerMessage, undefined);
+      const launched = yield* Fiber.join(winner);
+      assert.lengthOf(launched.projection.messages, 1);
+      const replayed = yield* launches.launch(input);
+      assert.equal(replayed.threadId, launched.threadId);
+      assert.isTrue(replayed.resumed);
+      assert.lengthOf(replayed.projection.messages, 1);
+      assert.lengthOf(replayed.projection.runs, 1);
+      assert.lengthOf(yield* threads.listProjectThreads({ projectId, includeSubagents: false }), 1);
+      assert.equal(
+        Option.getOrThrow(yield* receipts.getByCommandId(messageCommandId)).status,
+        "accepted",
+      );
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          commitSpy.mockRestore();
+          dispatchSpy.mockRestore();
+        }),
+      ),
+    );
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.live("prepares a launch whose caller goes away after its first message commits", () =>
+  withGitRepo("launch-caller-gone-", ({ repo }) =>
+    Effect.gen(function* () {
+      const messageCommitted = yield* Deferred.make<void>();
+      const finishDispatch = yield* Deferred.make<void>();
+      const setupEntered = yield* Deferred.make<void>();
+      const harness = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: () =>
+          Deferred.succeed(setupEntered, undefined).pipe(
+            Effect.as({ status: "no-script" as const }),
+          ),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const dispatchLaunch = threads.dispatchLaunch;
+        const dispatchSpy = vi
+          .spyOn(threads, "dispatchLaunch")
+          .mockImplementation((input) =>
+            dispatchLaunch(input).pipe(
+              Effect.tap(({ initialMessage }) =>
+                initialMessage.storedEvents.some((stored) => stored.event.type === "run.created")
+                  ? Deferred.succeed(messageCommitted, undefined).pipe(
+                      Effect.andThen(Deferred.await(finishDispatch)),
+                    )
+                  : Effect.void,
+              ),
+            ),
+          );
+        yield* Effect.gen(function* () {
+          const launch = yield* Effect.forkChild(
+            launches.launch(
+              launchInput({
+                command: "command:launch:caller-gone",
+                thread: "thread:launch:caller-gone",
+                message: "Prepare without the caller",
+                workspace: { type: "worktree", baseRef: "main" },
+              }),
+            ),
+          );
+          yield* Deferred.await(messageCommitted);
+          yield* Effect.sync(() => launch.interruptUnsafe());
+          yield* Deferred.succeed(finishDispatch, undefined);
+          yield* Fiber.await(launch);
+          yield* Deferred.await(setupEntered);
+        }).pipe(
+          Effect.ensuring(
+            Deferred.succeed(finishDispatch, undefined).pipe(
+              Effect.andThen(Effect.sync(() => dispatchSpy.mockRestore())),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
+);
+
+it.live("retains automation and sender attribution while a message waits in the queue", () =>
+  withGitRepo("launch-attribution-", ({ repo }) => {
+    const harness = makeLaunchFixture({ workspaceRoot: repo, runSetup: () => Effect.never });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "command:automation:queue",
+          thread: "thread:automation:queue",
+          message: "First message",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      const scheduledTaskId = ScheduledTaskId.make("scheduled-task:queued");
+      const senderThreadId = ThreadId.make("thread:agent-sender");
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:agent-sender"),
+        threadId: senderThreadId,
+        projectId,
+        title: "Agent sender",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const queued = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("command:automation:queued"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:automation:queued"),
+        scheduledTaskId,
+        senderThreadId,
+        text: "Run the audit",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(queued.delivery, "queued");
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      const message = projection.messages.find((item) => item.id === queued.message.id);
+      assert.equal(message?.scheduledTaskId, scheduledTaskId);
+      assert.equal(message?.senderThreadId, senderThreadId);
+      assert.equal(message?.text, "Run the audit");
+      // A fresh send queues instead of steering, so it needs no steerable run.
+      const fresh = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("command:automation:queued-fresh"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:automation:queued-fresh"),
+        text: "Start over",
+        attachments: [],
+        mode: "steer",
+        freshContext: true,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(fresh.delivery, "queued");
+      assert.isTrue(fresh.run.freshContext);
+    }).pipe(Effect.provide(harness.layer));
+  }),
 );

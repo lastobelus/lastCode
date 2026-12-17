@@ -24,16 +24,19 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { ThreadReadAuthorization } from "../orchestration-v2/ThreadReadAuthorization.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const environmentDescriptor = descriptorOf(environmentId, "MCP activity test");
@@ -76,6 +79,7 @@ const layerService = (
   threads: Partial<ThreadManagementService.ThreadManagementService["Service"]>,
 ) =>
   OrchestratorMcpService.layer.pipe(
+    Layer.provideMerge(ThreadReadBroker.layer),
     Layer.provide(
       Layer.effect(
         ThreadManagementService.ThreadManagementService,
@@ -945,6 +949,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       let parentShell: OrchestrationV2ThreadShell | null = null;
       let parentRuns: ReadonlyArray<OrchestrationV2Run> = [
         makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
+        makeRun({ id: RunId.make("run-parent-queued"), ordinal: 2, status: "queued" }),
       ];
       const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
       const foreignThreadId = ThreadId.make("thread-mcp-orchestrator-foreign");
@@ -998,7 +1003,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                   threadId: input.threadId,
                 }),
               ),
-        sendToThread: (input) => Effect.succeed(makeSendResult(input, RunId.make("run-foreign"))),
+        sendToThread: (input) =>
+          Effect.gen(function* () {
+            const authorization = yield* ThreadReadAuthorization;
+            yield* authorization.authorize(input.threadId, input.messageId);
+            return makeSendResult(input, RunId.make("run-foreign"));
+          }),
       });
 
       yield* Effect.gen(function* () {
@@ -1021,11 +1031,75 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(foreign.thread.projectId).toBe(foreignProjectId);
         expect(foreign.items.map((item) => item.text)).toEqual(["Foreign thread said hello"]);
 
+        const broker = yield* ThreadReadBroker.ThreadReadBroker;
+        yield* broker.authorize({
+          threadId: parentThreadId,
+          messageId: MessageId.make("msg:run-parent-live"),
+          sessionId: "client-session",
+          alreadyStored: false,
+        });
+        yield* broker.authorize({
+          threadId: parentThreadId,
+          messageId: MessageId.make("msg:run-parent-queued"),
+          sessionId: "other-client-session",
+          alreadyStored: false,
+        });
+        let unrelatedForwarded = 0;
+        yield* (yield* broker.connect("other-client-session")).pipe(
+          Stream.runForEach(() =>
+            Effect.sync(() => {
+              unrelatedForwarded++;
+            }),
+          ),
+          Effect.forkScoped,
+        );
+        const remoteThreadId = ThreadId.make("thread-remote-read-example");
+        const remoteEnvironmentId = EnvironmentId.make("remote-read-environment");
+        const remote = {
+          ...foreign,
+          thread: {
+            ...foreign.thread,
+            threadId: remoteThreadId,
+            environmentId: remoteEnvironmentId,
+            link: "[Remote](t3-thread://v2/remote-read-environment/remote-read-environment/thread-remote-read-example)",
+          },
+        };
+        const remoteInput = { threadId: remoteThreadId, afterPosition: 5, maxCharsPerItem: 30 };
+        let forwarded = 0;
+        yield* (yield* broker.connect("client-session")).pipe(
+          Stream.runForEach((request) => {
+            forwarded++;
+            expect(request.input).toEqual(remoteInput);
+            return broker.respond("client-session", {
+              connectionId: request.connectionId,
+              requestId: request.requestId,
+              result: remote,
+              unavailableEnvironmentIds: [],
+            });
+          }),
+          Effect.forkScoped,
+        );
+        expect(yield* service.readThread(makeScope(), remoteInput)).toEqual(remote);
+        expect(forwarded).toBe(1);
+        expect(unrelatedForwarded).toBe(0);
+        expect(
+          yield* service.readThreadLocal(makeScope(), remoteInput).pipe(Effect.flip),
+        ).toMatchObject({ code: "thread_not_found" });
+        expect(
+          yield* service
+            .readThread({ ...makeScope(), thread: undefined }, remoteInput)
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "thread_not_found" });
+        expect(forwarded).toBe(1);
+
         const sent = yield* service.sendToThread(makeScope(), {
           threadId: foreignThreadId,
           message: "hi",
         });
         expect(sent.threadId).toBe(foreignThreadId);
+        expect(yield* broker.authorizedSession(foreignThreadId, sent.messageId)).toBe(
+          "client-session",
+        );
 
         parentRuns = [];
         yield* service.readThread(makeScope(), { threadId: foreignThreadId });
