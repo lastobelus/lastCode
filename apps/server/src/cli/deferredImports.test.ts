@@ -28,7 +28,7 @@ NodeModule.registerHooks({
   },
 });
 
-const [NodeServices, NetService, Effect, Layer, FetchHttpClient, { Command }, { cli }] =
+const [NodeServices, NetService, Effect, Layer, FetchHttpClient, { Command }, { cli }, ManagedPolicy] =
   await Promise.all([
     import("@effect/platform-node/NodeServices"),
     import("@t3tools/shared/Net"),
@@ -37,9 +37,12 @@ const [NodeServices, NetService, Effect, Layer, FetchHttpClient, { Command }, { 
     import("effect/http/FetchHttpClient"),
     import("effect/cli"),
     import("./src/binCli.ts"),
+    import("./src/policy/ManagedPolicy.ts"),
   ]);
 
-const layer = Layer.mergeAll(NodeServices.layer, NetService.layer, FetchHttpClient.layer);
+const layer = Layer.mergeAll(
+  NodeServices.layer, NetService.layer, FetchHttpClient.layer, ManagedPolicy.layerTest(),
+);
 for (const args of [["--version"], ["--help"], ["project", "--help"], ["thread", "--help"]]) {
   await Effect.runPromise(
     Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layer)),

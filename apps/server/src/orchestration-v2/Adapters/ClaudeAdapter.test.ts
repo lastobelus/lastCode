@@ -9451,6 +9451,28 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("wakes once and clears the idle pin after a native child reports it stopped", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const taskId = "task-stopped-idle";
+      const toolUseId = "toolu-stopped-idle";
+      yield* h.startTurn("Start a background review.");
+      yield* h.claude.emitAndWait(subagentStarted({ taskId, toolUseId }));
+      yield* h.finishTurn("Review started.");
+      assert.isTrue(yield* h.hasPendingBackgroundWork);
+      yield* h.claude.emitAndWait(F.taskNotification({
+        taskId, toolUseId, status: "stopped", summary: "Review stopped.",
+      }));
+      yield* h.awaitContinuation(1);
+      yield* h.claude.emit(F.result({ result: "The review stopped." }));
+      yield* h.startWakeTurn("Background task stopped.", { providerTurnOrdinal: 2 });
+      yield* h.awaitTerminal(2);
+      assert.equal(h.harness.eventsOf("subagent.updated").at(-1)?.subagent.status, "cancelled");
+      assert.lengthOf(h.continuationRequests, 1);
+      assert.isFalse(yield* h.hasPendingBackgroundWork);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "refuses a thinking change that would kill a running background subagent, and allows it after Stop",
     () =>
