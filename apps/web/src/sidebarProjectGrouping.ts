@@ -3,13 +3,16 @@ import type {
   ScopedProjectRef,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   buildProjectGroups,
+  deriveLogicalProjectKeyFromSettings,
   derivePhysicalProjectKey,
   isPickableProjectMember,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
   selectGroupDefaultProject,
+  type ProjectGroup,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { msg, mSource, type Msg } from "gt-react";
@@ -35,6 +38,7 @@ export function withProjectGroupingOverride(
 }
 
 export type EnvironmentPresence = "local-only" | "remote-only" | "mixed";
+export const NO_PROJECT_GROUP_KEY = "builtin:no-project";
 
 export interface SidebarProjectGroupMember extends Project {
   physicalProjectKey: string;
@@ -150,30 +154,110 @@ const projectKeyMaps = new WeakMap<
   ReadonlyArray<Project>,
   ProjectGroupingSettings & {
     readonly primaryEnvironmentId: EnvironmentId | null;
+    readonly groupScratchProjects: boolean | undefined;
+    readonly scratchWorkspaceRootsByEnvironmentId: ReadonlyMap<EnvironmentId, string> | undefined;
     readonly mapping: ReadonlyMap<string, string>;
   }
 >();
 
-export function buildPhysicalToLogicalProjectKeyMap(input: {
+export function resolveSidebarProjectSettingsKey(input: {
+  sidebarProjectKey: string;
+  targetProject: Project;
+  settings: ProjectGroupingSettings;
+}): string {
+  return input.sidebarProjectKey === NO_PROJECT_GROUP_KEY
+    ? deriveLogicalProjectKeyFromSettings(input.targetProject, input.settings)
+    : input.sidebarProjectKey;
+}
+
+interface SidebarProjectGroupingInput {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;
   primaryEnvironmentId: EnvironmentId | null;
-}): ReadonlyMap<string, string> {
+  groupScratchProjects?: boolean;
+  scratchWorkspaceRootsByEnvironmentId?: ReadonlyMap<EnvironmentId, string>;
+}
+
+function buildSidebarProjectGroups(
+  input: SidebarProjectGroupingInput,
+  resolve: MessageResolver = mSource,
+): ReadonlyArray<ProjectGroup<Project>> {
+  // The LastCode sidebar supplies roots to build its persistent "No project" row.
+  // An explicit scratch-grouping choice still controls filter/settings callers.
+  if (
+    input.groupScratchProjects !== undefined ||
+    input.scratchWorkspaceRootsByEnvironmentId === undefined
+  ) {
+    return buildProjectGroups(
+      {
+        projects: input.projects,
+        settings: input.settings,
+        preferredEnvironmentId: input.primaryEnvironmentId,
+        groupScratchProjects: input.groupScratchProjects ?? false,
+      },
+      resolve,
+    );
+  }
+
+  const scratchProjects: Project[] = [];
+  const ordinaryProjects: Project[] = [];
+  const projectOrder = new Map<string, number>();
+  for (const [index, project] of input.projects.entries()) {
+    const physicalKey = derivePhysicalProjectKey(project);
+    if (!projectOrder.has(physicalKey)) projectOrder.set(physicalKey, index);
+    const scratchRoot = input.scratchWorkspaceRootsByEnvironmentId?.get(project.environmentId);
+    (project.isScratch || isScratchProject(project, scratchRoot)
+      ? scratchProjects
+      : ordinaryProjects
+    ).push(project);
+  }
+  const grouping = {
+    settings: input.settings,
+    preferredEnvironmentId: input.primaryEnvironmentId,
+  };
+  const groups = buildProjectGroups({ ...grouping, projects: ordinaryProjects }, resolve);
+  if (scratchProjects.length === 0) return groups;
+
+  // Only the sidebar shares this group. Physical project refs and draft keys
+  // stay environment-local, so creating or opening a thread keeps its machine.
+  const scratchGroups = buildProjectGroups({ ...grouping, projects: scratchProjects }, resolve);
+  const members = scratchGroups.flatMap((group) => group.members);
+  const representative =
+    members.find((member) => member.project.environmentId === input.primaryEnvironmentId)
+      ?.project ?? members[0]!.project;
+  const noProjectGroup: ProjectGroup<Project> = {
+    key: NO_PROJECT_GROUP_KEY,
+    label: resolve(msg("No project")),
+    representative,
+    members,
+    memberProjectRefs: scratchGroups.flatMap((group) => group.memberProjectRefs),
+    pinned: members.some((member) => member.project.pinnedAt != null),
+    archived: members.every((member) => member.project.archivedAt != null),
+  };
+  const scratchOrder = projectOrder.get(derivePhysicalProjectKey(scratchProjects[0]!))!;
+  const insertionIndex = groups.findIndex(
+    (group) => projectOrder.get(group.members[0]!.physicalProjectKey)! > scratchOrder,
+  );
+  const index = insertionIndex === -1 ? groups.length : insertionIndex;
+  return [...groups.slice(0, index), noProjectGroup, ...groups.slice(index)];
+}
+
+export function buildPhysicalToLogicalProjectKeyMap(
+  input: SidebarProjectGroupingInput,
+): ReadonlyMap<string, string> {
   const cached = projectKeyMaps.get(input.projects);
   if (
     cached &&
     cached.primaryEnvironmentId === input.primaryEnvironmentId &&
     cached.sidebarProjectGroupingMode === input.settings.sidebarProjectGroupingMode &&
-    cached.sidebarProjectGroupingOverrides === input.settings.sidebarProjectGroupingOverrides
+    cached.sidebarProjectGroupingOverrides === input.settings.sidebarProjectGroupingOverrides &&
+    cached.groupScratchProjects === input.groupScratchProjects &&
+    cached.scratchWorkspaceRootsByEnvironmentId === input.scratchWorkspaceRootsByEnvironmentId
   ) {
     return cached.mapping;
   }
   const mapping = new Map<string, string>();
-  const groups = buildProjectGroups({
-    projects: input.projects,
-    settings: input.settings,
-    preferredEnvironmentId: input.primaryEnvironmentId,
-  });
+  const groups = buildSidebarProjectGroups(input);
   for (const group of groups) {
     for (const member of group.members) {
       mapping.set(member.physicalProjectKey, group.key);
@@ -183,32 +267,26 @@ export function buildPhysicalToLogicalProjectKeyMap(input: {
     sidebarProjectGroupingMode: input.settings.sidebarProjectGroupingMode,
     sidebarProjectGroupingOverrides: input.settings.sidebarProjectGroupingOverrides,
     primaryEnvironmentId: input.primaryEnvironmentId,
+    groupScratchProjects: input.groupScratchProjects,
+    scratchWorkspaceRootsByEnvironmentId: input.scratchWorkspaceRootsByEnvironmentId,
     mapping,
   });
   return mapping;
 }
 
 export function buildSidebarProjectSnapshots(
-  input: {
-    projects: ReadonlyArray<Project>;
-    settings: ProjectGroupingSettings;
-    groupScratchProjects?: boolean;
-    primaryEnvironmentId: EnvironmentId | null;
+  input: SidebarProjectGroupingInput & {
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
+    // Returns true when an env id maps to a desktop-local saved-env
+    // record. Defaults to "false for every
+    // env" so callers that don't care about the distinction get the
+    // legacy behavior.
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
     isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
   },
   resolve: MessageResolver = mSource,
 ): SidebarProjectSnapshot[] {
-  return buildProjectGroups(
-    {
-      projects: input.projects,
-      groupScratchProjects: input.groupScratchProjects ?? false,
-      settings: input.settings,
-      preferredEnvironmentId: input.primaryEnvironmentId,
-    },
-    resolve,
-  ).map((group): SidebarProjectSnapshot => {
+  return buildSidebarProjectGroups(input, resolve).map((group): SidebarProjectSnapshot => {
     const members = group.members.map(
       ({ physicalProjectKey, project }): SidebarProjectGroupMember => ({
         ...project,
