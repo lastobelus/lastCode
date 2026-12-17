@@ -40,6 +40,7 @@ import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
+import * as UpdateDrainAdmissionTestkit from "../src/updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
@@ -133,6 +134,7 @@ const makeIsolatedSupport = (prefix: string) => {
         IdAllocator.layer,
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerEventSink)),
         ThreadCommandExecutor.layer,
+        UpdateDrainAdmissionTestkit.layerOpen,
         layerWorkspacePaths,
         layerProjectEnrichment,
       ),

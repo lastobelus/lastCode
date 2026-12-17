@@ -4,6 +4,7 @@ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as Effect from "effect/Effect";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -72,6 +73,11 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
+import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
+import * as ThreadWait from "../threadTools/ThreadWait.ts";
+import * as UpdateDrainRepositoryPersistence from "../persistence/UpdateDrainRepository.ts";
+import * as WorktreeCleanupService from "./WorktreeCleanupService.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -107,9 +113,16 @@ const layerStores = Layer.mergeAll(
 export const layerEventSink = EventSink.layerFromStores.pipe(
   Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
 );
+const layerCommandOutputHubProvided = CommandOutputHub.layer.pipe(
+  Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer)),
+);
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
 );
+const layerThreadWaitProvided = ThreadWait.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, layerEventSink)),
+);
+
 const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
   Layer.provide(layerEventSink),
 );
@@ -121,6 +134,7 @@ export const layerProjectService = ProjectService.layer.pipe(
       ProjectionStore.layer,
       layerEventSink,
       IdAllocator.layer,
+      ThreadCommandExecutor.layer,
       layerLegacyV1ThreadImporterProvided,
     ),
   ),
@@ -158,6 +172,19 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
   ),
 );
 
+// Share the admission lock between orchestration and maintenance RPCs.
+export const layerUpdateDrainAdmission = UpdateDrainAdmission.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      EffectOutbox.layer,
+      ProjectionStore.layer,
+      layerProviderSessionManagerProvided,
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+      layerCommandOutputHubProvided,
+      UpdateDrain.layer.pipe(Layer.provide(UpdateDrainRepositoryPersistence.layer)),
+    ),
+  ),
+);
 const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
   Layer.provide(layerProviderSessionManagerProvided),
 );
@@ -279,10 +306,26 @@ const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImp
     ),
   ),
 );
+const layerWorktreeCleanupProvided = WorktreeCleanupService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      ProjectionStore.layer,
+      ProjectStore.layer,
+      layerProviderSessionManagerProvided,
+      layerLegacyV1ThreadImporterProvided,
+      layerEventInfrastructure,
+    ),
+  ),
+);
+const layerWorktreeCleanupWorkerProvided = Layer.effectDiscard(
+  Effect.flatMap(WorktreeCleanupService.WorktreeCleanupService, (service) => service.start()),
+).pipe(Layer.provideMerge(layerWorktreeCleanupProvided));
 export const layerProjectSetupScriptRunner = ProjectSetupScriptRunner.layer.pipe(
   Layer.provide(layerProjectService),
   // Whether a thread came from a linked environment, which skips setup.
   Layer.provide(ProjectionStore.layer),
+  Layer.provide(layerUpdateDrainAdmission),
 );
 const layerManagedProjectFoldersProvided = ManagedProjectFolders.layer.pipe(
   Layer.provide(layerProjectService),
@@ -409,6 +452,7 @@ export const layerCore = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
+  layerCommandReceiptStoreProvided,
   layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
 );
@@ -419,7 +463,7 @@ const layerLeaves = Layer.mergeAll(
   ProviderContinuationRequests.layer,
   layerRuntimePolicyProvided,
   ProjectionStore.layer,
-  CommandOutputHub.layer.pipe(Layer.provide(Layer.merge(layerEventSink, ProjectionStore.layer))),
+  layerCommandOutputHubProvided,
   TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
@@ -431,6 +475,8 @@ export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+  layerWorktreeCleanupWorkerProvided,
+  layerThreadWaitProvided,
   layerCore,
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
@@ -451,6 +497,7 @@ export const layerProduction = Layer.mergeAll(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
+  Layer.provideMerge(layerUpdateDrainAdmission),
   Layer.provide(Scheduler.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

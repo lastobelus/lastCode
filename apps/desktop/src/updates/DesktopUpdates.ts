@@ -3,10 +3,13 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DesktopUpdateChannelSchema,
+  type DesktopLocalBuildFailure,
+  type DesktopLastCodeSettingsState,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
+  type DesktopUpdateReleaseNote,
   type DesktopUpdateState,
 } from "@t3tools/contracts";
 import { errorTag } from "@t3tools/shared/observability";
@@ -25,8 +28,8 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
@@ -36,6 +39,7 @@ import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
@@ -44,6 +48,7 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import * as LastCodeLocalUpdates from "./LastCodeLocalUpdates.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -60,6 +65,9 @@ import {
   reduceDesktopUpdateStateOnDownloadProgress,
   reduceDesktopUpdateStateOnDownloadStart,
   reduceDesktopUpdateStateOnInstallFailure,
+  reduceDesktopUpdateStateOnLocalBuildFailure,
+  reduceDesktopUpdateStateOnLocalBuildProgress,
+  reduceDesktopUpdateStateOnLocalBuildStart,
   reduceDesktopUpdateStateOnNoUpdate,
   reduceDesktopUpdateStateOnUpdateAvailable,
   resolveNotAppliedInstallVersion,
@@ -112,6 +120,70 @@ const decodeUpdateInfo = Schema.decodeUnknownEffect(UpdateInfo);
 const decodeDownloadProgressInfo = Schema.decodeUnknownEffect(DownloadProgressInfo);
 
 const currentIsoTimestamp = DateTime.now.pipe(Effect.map(DateTime.formatIso));
+
+export function mapLastCodeLocalReleaseNotes(
+  inspection: Extract<
+    LastCodeLocalUpdates.LastCodeLocalUpdateInspection,
+    { readonly status: "available" }
+  >,
+): ReadonlyArray<DesktopUpdateReleaseNote> {
+  const groups: DesktopUpdateReleaseNote[] = [];
+  const lastCode = inspection.releaseNotes.lastCode;
+  if (lastCode.status === "unavailable") {
+    groups.push({
+      version: inspection.availableVersion,
+      heading: "LastCode changes",
+      items: [],
+      totalItems: 0,
+      summaries: ["Couldn’t determine changes from this installed build."],
+    });
+  } else if (lastCode.items.length > 0) {
+    groups.push({
+      version: inspection.availableVersion,
+      heading: "LastCode changes",
+      items: lastCode.items,
+      totalItems: lastCode.items.length + lastCode.omittedItems,
+      ...(lastCode.omittedItems > 0
+        ? {
+            summaries: [
+              `…and ${lastCode.omittedItems} more LastCode ${lastCode.omittedItems === 1 ? "change" : "changes"}`,
+            ],
+          }
+        : {}),
+    });
+  }
+
+  const upstreamGroups = inspection.releaseNotes.upstream.groups.map(
+    (group): DesktopUpdateReleaseNote => ({
+      version: group.version,
+      heading: group.isTarget ? "Upstream changes" : `Upstream changes in ${group.version}`,
+      items: group.items,
+      totalItems: group.items.length + group.omittedItems,
+      ...(group.omittedItems > 0
+        ? {
+            summaries: [
+              `…and ${group.omittedItems} more ${group.omittedItems === 1 ? "change" : "changes"}`,
+            ],
+          }
+        : {}),
+    }),
+  );
+  const omittedGroups = inspection.releaseNotes.upstream.omittedGroups;
+  if (omittedGroups > 0 && upstreamGroups.length > 0) {
+    const index = upstreamGroups.length - 1;
+    const oldest = upstreamGroups[index];
+    if (oldest) {
+      upstreamGroups[index] = {
+        ...oldest,
+        summaries: [
+          ...(oldest.summaries ?? []),
+          `${omittedGroups} older ${omittedGroups === 1 ? "nightly" : "nightlies"} not shown`,
+        ],
+      };
+    }
+  }
+  return [...groups, ...upstreamGroups];
+}
 
 export class DesktopUpdateActionInProgressError extends Schema.TaggedError<DesktopUpdateActionInProgressError>()(
   "DesktopUpdateActionInProgressError",
@@ -218,6 +290,10 @@ export class DesktopUpdates extends Context.Service<
       never,
       Scope.Scope
     >;
+    readonly getLastCodeSettings: Effect.Effect<DesktopLastCodeSettingsState>;
+    readonly setShowAndInstallLocalNightlies: (
+      enabled: boolean,
+    ) => Effect.Effect<DesktopLastCodeSettingsState, DesktopAppSettings.DesktopSettingsWriteError>;
     readonly emitState: Effect.Effect<void>;
     readonly disabledReason: Effect.Effect<Option.Option<string>>;
     readonly configure: Effect.Effect<void, never, Scope.Scope>;
@@ -323,11 +399,13 @@ function createBaseUpdateState(
   disabledReason: Option.Option<string>,
   manualInstall: boolean,
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
+  source: DesktopUpdateState["source"] = "hosted",
 ): DesktopUpdateState {
   const canCheck = Option.isNone(disabledReason);
   return {
     ...createInitialDesktopUpdateState(environment.appVersion, environment.runtimeInfo, channel),
     enabled: canCheck && !manualInstall,
+    source,
     status: canCheck ? "idle" : "disabled",
     message: Option.getOrNull(disabledReason),
   };
@@ -404,12 +482,16 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
 
+export const checkpointRequestedMessage =
+  "Checkpoint requested. Check again later to pick up the result.";
+
 /** @public */
 export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
   const desktopState = yield* DesktopState.DesktopState;
+  const electronApp = yield* ElectronApp.ElectronApp;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
@@ -419,6 +501,12 @@ export const make = Effect.gen(function* () {
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
+  const localUpdates = yield* LastCodeLocalUpdates.LastCodeLocalUpdates;
+  const localNightliesSupported =
+    localUpdates.supported &&
+    policy.mode !== "off" &&
+    policy.allowNightly &&
+    policy.feedUrl === undefined;
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -435,6 +523,14 @@ export const make = Effect.gen(function* () {
   // through such a switch, and never below that release: version order alone cannot tell whether
   // a Stable knows a Nightly's migrations.
   const releaseFloorRef = yield* Ref.make(Option.none<string>());
+  const localCheckpointTagRef = yield* Ref.make<Option.Option<string>>(Option.none());
+  const localBuildRef = yield* Ref.make<
+    Option.Option<{
+      readonly build: LastCodeLocalUpdates.LastCodeLocalUpdateBuild;
+      readonly version: string;
+    }>
+  >(Option.none());
+  const checkTransitionMutex = yield* Semaphore.make(1);
   const updateStateRef = yield* Ref.make<DesktopUpdateState>(
     createInitialDesktopUpdateState(
       environment.appVersion,
@@ -512,6 +608,29 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     ));
 
+  const applyHostedFeed = Effect.gen(function* () {
+    if (mockUpdates) {
+      yield* electronUpdater.setFeedURL({
+        provider: "generic",
+        url: `http://localhost:${config.mockUpdateServerPort}`,
+      } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      return;
+    }
+    if (policy.feedUrl !== undefined) {
+      // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
+      yield* electronUpdater.setFeedURL({
+        provider: "generic",
+        url: policy.feedUrl,
+      } as ElectronUpdater.ElectronUpdaterFeedUrl);
+      return;
+    }
+    if (Option.isSome(appUpdateYmlConfig)) {
+      yield* electronUpdater.setFeedURL(
+        appUpdateYmlConfig.value as ElectronUpdater.ElectronUpdaterFeedUrl,
+      );
+    }
+  });
+
   const resolveDisabledReason = Effect.sync(() => {
     return Option.fromNullishOr(
       getAutoUpdateDisabledReason({
@@ -571,8 +690,17 @@ export const make = Effect.gen(function* () {
       );
     });
 
-  const resolveStateDisabledReason = (channel: DesktopUpdateChannel) =>
-    resolveDisabledReason.pipe(Effect.map(Option.orElse(() => channelBlockedReason(channel))));
+  const resolveStateDisabledReason = Effect.fn("desktop.updates.resolveStateDisabledReason")(
+    function* (channel: DesktopUpdateChannel, source: DesktopUpdateState["source"] = "hosted") {
+      if (
+        source === "lastcode-local" &&
+        localNightliesSupported &&
+        (yield* desktopSettings.get).showAndInstallLocalNightlies
+      )
+        return Option.none<string>();
+      return Option.orElse(yield* resolveDisabledReason, () => channelBlockedReason(channel));
+    },
+  );
 
   const activeUpdateAction = Ref.get(activeUpdateActionRef);
 
@@ -645,29 +773,161 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(function* (
+  const shouldEnableAutoUpdates = resolveDisabledReason.pipe(Effect.map(Option.isNone));
+
+  const localNightliesUnsupportedMessage =
+    "Local LastCode nightlies require a packaged macOS build running on Apple Silicon.";
+
+  const makeLastCodeSettingsState = Effect.gen(function* () {
+    const settings = yield* desktopSettings.get;
+    const updateState = yield* Ref.get(updateStateRef);
+    return {
+      supported: localNightliesSupported,
+      showAndInstallLocalNightlies: settings.showAndInstallLocalNightlies,
+      message: !localNightliesSupported
+        ? (policy.message ?? localNightliesUnsupportedMessage)
+        : updateState.source === "lastcode-local" && updateState.status === "error"
+          ? updateState.message
+          : null,
+    } satisfies DesktopLastCodeSettingsState;
+  });
+
+  const checkForLocalUpdate = Effect.fn("desktop.updates.checkForLocalUpdate")(function* (
+    reason: string,
+  ) {
+    yield* Effect.annotateCurrentSpan({ reason });
+    const state = yield* Ref.get(updateStateRef);
+    const checkedAt = yield* currentIsoTimestamp;
+    yield* setState(reduceDesktopUpdateStateOnCheckStart(state, checkedAt));
+    const requestCheckpoint = reason === "web-ui" || reason === "menu";
+    return yield* localUpdates.inspect(environment.appVersion, requestCheckpoint).pipe(
+      Effect.flatMap((inspection) => {
+        const checkpointRequested =
+          inspection.status === "checkpoint-requested" || inspection.checkpointRequested;
+        const result = { checked: true, checkpointRequested, error: null };
+        const preserveFailure =
+          state.canRetry &&
+          ((state.status === "error" && state.errorContext === "download") ||
+            (state.downloadedVersion !== null && state.errorContext === "install"));
+        const applyRequest = (next: DesktopUpdateState): DesktopUpdateState =>
+          checkpointRequested && next.status !== "error" && next.errorContext !== "install"
+            ? {
+                ...next,
+                status: next.status === "up-to-date" ? "idle" : next.status,
+                message: checkpointRequestedMessage,
+              }
+            : next;
+        if (inspection.status === "checkpoint-requested") {
+          const pending =
+            state.status === "error" && !preserveFailure
+              ? {
+                  ...state,
+                  status: "idle" as const,
+                  checkedAt,
+                  message: null,
+                  errorContext: null,
+                  canRetry: false,
+                }
+              : { ...state, checkedAt };
+          return setState(applyRequest(pending)).pipe(Effect.as(result));
+        }
+        if (inspection.status === "up-to-date") {
+          return Ref.set(localCheckpointTagRef, Option.none()).pipe(
+            Effect.andThen(
+              setState(applyRequest(reduceDesktopUpdateStateOnNoUpdate(state, checkedAt))),
+            ),
+            Effect.as(result),
+          );
+        }
+        const build =
+          inspection.build?.checkpointTag === inspection.checkpointTag
+            ? inspection.build
+            : undefined;
+        // A verified external build clears a build failure, but an install failure
+        // still needs its retry action even when the same package is rediscovered.
+        if (
+          preserveFailure &&
+          state.availableVersion === inspection.availableVersion &&
+          (state.errorContext === "install" || !build)
+        ) {
+          return setState({ ...state, checkedAt }).pipe(Effect.as(result));
+        }
+        const releaseNotes = mapLastCodeLocalReleaseNotes(inspection);
+        const available = reduceDesktopUpdateStateOnUpdateAvailable(
+          { ...state, downloadedVersion: null },
+          inspection.availableVersion,
+          checkedAt,
+          releaseNotes,
+        );
+        return Ref.set(localCheckpointTagRef, Option.some(inspection.checkpointTag)).pipe(
+          Effect.andThen(
+            Ref.set(
+              localBuildRef,
+              build ? Option.some({ build, version: inspection.availableVersion }) : Option.none(),
+            ),
+          ),
+          Effect.andThen(
+            setState(
+              applyRequest(
+                build
+                  ? reduceDesktopUpdateStateOnDownloadComplete(
+                      available,
+                      inspection.availableVersion,
+                    )
+                  : available,
+              ),
+            ),
+          ),
+          Effect.as(result),
+        );
+      }),
+      Effect.catchTag("LastCodeLocalUpdateError", (error) =>
+        setState(
+          state.status === "available" ||
+            state.downloadedVersion !== null ||
+            (state.status === "error" && state.errorContext === "download" && state.canRetry)
+            ? { ...state, checkedAt }
+            : reduceDesktopUpdateStateOnCheckFailure(state, error.message, checkedAt),
+        ).pipe(Effect.as({ checked: true, checkpointRequested: false, error: error.message })),
+      ),
+    );
+  });
+
+  const checkForUpdatesUnlocked = Effect.fn("desktop.updates.checkForUpdatesUnlocked")(function* (
     reason: string,
     actionReservation: "acquire" | "held" = "acquire",
     allowDowngrade = false,
   ) {
     yield* Effect.annotateCurrentSpan({ reason });
-    if (yield* Ref.get(desktopState.quitting)) return false;
-    if (!(yield* Ref.get(updaterConfiguredRef))) return false;
+    if (yield* Ref.get(desktopState.quitting))
+      return { checked: false, checkpointRequested: false, error: null };
+    if (!(yield* Ref.get(updaterConfiguredRef)))
+      return { checked: false, checkpointRequested: false, error: null };
 
     const state = yield* Ref.get(updateStateRef);
-    // A configured updater is disabled only by a channel the managed policy blocks.
-    if (state.status === "disabled") return false;
+    if (state.status === "disabled")
+      return { checked: false, checkpointRequested: false, error: null };
     if (state.status === "downloading") {
       yield* logUpdaterInfo("skipping update check while update is active", {
         reason,
         status: state.status,
       });
-      return false;
+      return { checked: false, checkpointRequested: false, error: null };
     }
 
+    if (state.source === "lastcode-local" && (!state.enabled || !localUpdates.supported)) {
+      return { checked: false, checkpointRequested: false, error: null };
+    }
     if (actionReservation === "acquire" && !(yield* tryStartUpdateAction("check"))) {
       yield* logUpdaterInfo("skipping update check while another update action runs", { reason });
-      return false;
+      return { checked: false, checkpointRequested: false, error: null };
+    }
+
+    if (state.source === "lastcode-local") {
+      const check = checkForLocalUpdate(reason);
+      return yield* actionReservation === "held"
+        ? check
+        : check.pipe(Effect.ensuring(finishUpdateAction("check")));
     }
 
     const check = Effect.gen(function* () {
@@ -679,7 +939,7 @@ export const make = Effect.gen(function* () {
 
       return yield* runUpdaterCheck(allowDowngrade).pipe(
         Effect.andThen(Ref.set(lastCheckFailedRef, false)),
-        Effect.as(true),
+        Effect.as({ checked: true, checkpointRequested: false, error: null }),
         Effect.catchTags({
           ElectronUpdaterCheckForUpdatesError: Effect.fn(
             "desktop.updates.handleCheckForUpdatesFailure",
@@ -697,7 +957,7 @@ export const make = Effect.gen(function* () {
               cause: describeUpdateErrorCause(error.cause),
               channel: error.channel,
             });
-            return true;
+            return { checked: true, checkpointRequested: false, error: error.message };
           }),
         }),
       );
@@ -716,19 +976,35 @@ export const make = Effect.gen(function* () {
     yield* logUpdaterWarning(message);
   });
 
+  const checkForUpdates = Effect.fn("desktop.updates.checkForUpdates")(
+    (reason: string, actionReservation: "acquire" | "held" = "acquire", allowDowngrade = false) =>
+      checkTransitionMutex.withPermit(
+        checkForUpdatesUnlocked(reason, actionReservation, allowDowngrade),
+      ),
+  );
+
   // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
     minimumVersion?: string,
   ) {
+    const isExplicitDownload = refresh && minimumVersion === undefined;
     const admission = yield* Effect.scoped(
       admitAfterCheck(
         Effect.gen(function* () {
           const state = yield* Ref.get(updateStateRef);
+          const canRetryLocalBuild =
+            state.source === "lastcode-local" &&
+            state.status === "error" &&
+            state.errorContext === "download" &&
+            state.canRetry &&
+            state.availableVersion !== null &&
+            state.localBuildFailure !== null;
           if (
             !state.enabled ||
             !(yield* Ref.get(updaterConfiguredRef)) ||
-            state.status !== "available"
+            (!isExplicitDownload && state.source !== "hosted") ||
+            (state.status !== "available" && !canRetryLocalBuild)
           ) {
             return "refused" as const;
           }
@@ -751,6 +1027,47 @@ export const make = Effect.gen(function* () {
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
     return yield* Effect.gen(function* () {
+      if (state.source === "lastcode-local") {
+        const checkpointTag = yield* Ref.get(localCheckpointTagRef).pipe(
+          Effect.flatMap(
+            Option.match({
+              onNone: () =>
+                Effect.fail(
+                  new LastCodeLocalUpdates.LastCodeLocalUpdateError({
+                    operation: "build",
+                    message: "The available LastCode update is no longer selected. Check again.",
+                  }),
+                ),
+              onSome: Effect.succeed,
+            }),
+          ),
+        );
+        yield* setState(
+          reduceDesktopUpdateStateOnLocalBuildStart(state, {
+            checkpointTag,
+            ...LastCodeLocalUpdates.initialLocalBuildProgress(),
+          }),
+        );
+        yield* logUpdaterInfo("building local LastCode nightly", { checkpointTag });
+        const build = yield* localUpdates.build(checkpointTag, (progress) =>
+          updateState((current) =>
+            reduceDesktopUpdateStateOnLocalBuildProgress(current, {
+              checkpointTag,
+              ...progress,
+            }),
+          ).pipe(Effect.asVoid),
+        );
+        const version = state.availableVersion;
+        if (!version) {
+          return yield* new LastCodeLocalUpdates.LastCodeLocalUpdateError({
+            operation: "build",
+            message: "The built LastCode update no longer has a selected version. Check again.",
+          });
+        }
+        yield* Ref.set(localBuildRef, Option.some({ build, version }));
+        yield* setState(reduceDesktopUpdateStateOnDownloadComplete(state, version));
+        return { accepted: true, completed: true };
+      }
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
@@ -795,6 +1112,30 @@ export const make = Effect.gen(function* () {
       return { accepted: true, completed: true };
     }).pipe(
       Effect.catchTags({
+        LastCodeLocalUpdateError: Effect.fn("desktop.updates.handleLocalBuildFailure")(
+          function* (error) {
+            yield* updateState((current) => {
+              const checkpointTag = current.localBuildProgress?.checkpointTag ?? "unavailable";
+              const progress = current.localBuildProgress ?? {
+                checkpointTag,
+                ...LastCodeLocalUpdates.initialLocalBuildProgress(),
+              };
+              const failure = {
+                ...progress,
+                currentVersion: current.currentVersion,
+                targetVersion: current.availableVersion ?? current.currentVersion,
+                logPath: localUpdates.buildLogPath,
+                error: error.message.replaceAll("\0", "").slice(0, 32_000),
+              } satisfies DesktopLocalBuildFailure;
+              return reduceDesktopUpdateStateOnLocalBuildFailure(current, failure);
+            });
+            yield* logUpdaterError(error.message, {
+              errorTag: error._tag,
+              operation: error.operation,
+            });
+            return { accepted: true, completed: false };
+          },
+        ),
         ElectronUpdaterDownloadUpdateError: Effect.fn("desktop.updates.handleDownloadFailure")(
           function* (error) {
             const cause = describeUpdateErrorCause(error.cause);
@@ -821,9 +1162,23 @@ export const make = Effect.gen(function* () {
         }
         const error = new DesktopUpdateUnexpectedActionError({ action: "download", cause });
         return Effect.gen(function* () {
-          yield* updateState((current) =>
-            reduceDesktopUpdateStateOnDownloadFailure(current, error.message),
-          );
+          yield* updateState((current) => {
+            if (state.source !== "lastcode-local") {
+              return reduceDesktopUpdateStateOnDownloadFailure(current, error.message);
+            }
+            const checkpointTag = current.localBuildProgress?.checkpointTag ?? "unavailable";
+            const progress = current.localBuildProgress ?? {
+              checkpointTag,
+              ...LastCodeLocalUpdates.initialLocalBuildProgress(),
+            };
+            return reduceDesktopUpdateStateOnLocalBuildFailure(current, {
+              ...progress,
+              currentVersion: current.currentVersion,
+              targetVersion: current.availableVersion ?? current.currentVersion,
+              logPath: localUpdates.buildLogPath,
+              error: error.message,
+            });
+          });
           yield* logUpdaterError(error.message, {
             errorTag: error._tag,
             cause: describeUpdateErrorCause(error.cause),
@@ -934,10 +1289,14 @@ export const make = Effect.gen(function* () {
       ),
     );
 
-  const baseUpdateState = (channel: DesktopUpdateChannel, disabledReason: Option.Option<string>) =>
+  const baseUpdateState = (
+    channel: DesktopUpdateChannel,
+    disabledReason: Option.Option<string>,
+    source: DesktopUpdateState["source"] = "hosted",
+  ) =>
     Ref.get(notAppliedVersionRef).pipe(
       Effect.map((notAppliedVersion) => ({
-        ...createBaseUpdateState(channel, disabledReason, manualInstall, environment),
+        ...createBaseUpdateState(channel, disabledReason, manualInstall, environment, source),
         // Callers fall back to the channel's reason only when nothing else turns updates off.
         ...(Option.isSome(disabledReason) &&
         disabledReason.value === Option.getOrUndefined(channelBlockedReason(channel))
@@ -1035,13 +1394,13 @@ export const make = Effect.gen(function* () {
           return { accepted: false, completed: false, failed: false };
         }
 
+        const state = yield* Ref.get(updateStateRef);
         yield* Ref.set(desktopState.quitting, true);
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
           yield* writeUpdateRestartMarker;
           yield* writeUpdateInProgressMarker;
-          const state = yield* Ref.get(updateStateRef);
           if (state.downloadedVersion !== null) {
             if (state.message !== null || state.errorContext !== null) {
               yield* setState(
@@ -1050,6 +1409,90 @@ export const make = Effect.gen(function* () {
             }
             yield* writeInstallRecord(state.downloadedVersion);
           }
+          if (state.source === "lastcode-local") {
+            const selected = yield* Ref.get(localBuildRef).pipe(
+              Effect.flatMap(
+                Option.match({
+                  onNone: () =>
+                    Effect.fail(
+                      new LastCodeLocalUpdates.LastCodeLocalUpdateError({
+                        operation: "install",
+                        message: "The built LastCode DMG is no longer selected. Build it again.",
+                      }),
+                    ),
+                  onSome: Effect.succeed,
+                }),
+              ),
+            );
+            if (selected.version !== state.downloadedVersion) {
+              return yield* new LastCodeLocalUpdates.LastCodeLocalUpdateError({
+                operation: "install",
+                message: "The selected LastCode DMG does not match the downloaded version.",
+              });
+            }
+            return yield* Effect.acquireUseRelease(
+              localUpdates.prepareInstall({
+                dmgPath: selected.build.dmgPath,
+                dmgSha256: selected.build.dmgSha256,
+                expectedVersion: selected.version,
+              }),
+              (acceptedHandoff) =>
+                Effect.gen(function* () {
+                  const instances = yield* pool.list;
+                  const instanceSnapshots = yield* Effect.forEach(
+                    instances,
+                    (instance) =>
+                      instance.snapshot.pipe(Effect.map((snapshot) => ({ instance, snapshot }))),
+                    { concurrency: "unbounded" },
+                  );
+                  const previouslyRunningInstances = instanceSnapshots
+                    .filter(({ snapshot }) => snapshot.desiredRunning)
+                    .map(({ instance }) => instance);
+                  yield* Effect.gen(function* () {
+                    yield* Effect.all(
+                      [
+                        Effect.forEach(
+                          instances,
+                          (instance) =>
+                            instance.stop({
+                              timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT,
+                            }),
+                          { concurrency: "unbounded" },
+                        ),
+                        sshEnvironment.closeAllTunnels,
+                      ],
+                      { concurrency: "unbounded" },
+                    );
+                    yield* acceptedHandoff.commit;
+                  }).pipe(
+                    Effect.catchCause((cause) =>
+                      acceptedHandoff.cancel.pipe(
+                        Effect.andThen(
+                          Effect.forEach(previouslyRunningInstances, (instance) => instance.start, {
+                            concurrency: "unbounded",
+                            discard: true,
+                          }),
+                        ),
+                        Effect.andThen(
+                          Effect.fail(
+                            new LastCodeLocalUpdates.LastCodeLocalUpdateError({
+                              operation: "install",
+                              message: Cause.pretty(cause),
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                  yield* electronWindow.destroyAll;
+                  yield* Ref.set(desktopState.installQuitCommitted, true);
+                  yield* electronApp.quit;
+                  return { accepted: true, completed: false, failed: false };
+                }),
+              (acceptedHandoff) => acceptedHandoff.cancel,
+            );
+          }
+
           // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
           const instances = yield* pool.list;
           // stop clears desiredRunning, so retain the recovery set beforehand.
@@ -1091,6 +1534,19 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            LastCodeLocalUpdateError: Effect.fn("desktop.updates.handleLocalInstallFailure")(
+              function* (error) {
+                yield* resetInstallAction;
+                yield* updateState((current) =>
+                  reduceDesktopUpdateStateOnInstallFailure(current, error.message),
+                );
+                yield* logUpdaterError(error.message, {
+                  errorTag: error._tag,
+                  operation: error.operation,
+                });
+                return { accepted: true, completed: false, failed: true };
+              },
+            ),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);
@@ -1151,11 +1607,13 @@ export const make = Effect.gen(function* () {
     }
     const retained = yield* Ref.get(updateStateRef);
     const retainedVersion = retained.downloadedVersion;
-    const retainsExpectedDownload =
+    const canRecoverHostedDownload =
+      retained.source === "hosted" &&
       retainedVersion !== null &&
-      (expectedVersion === undefined || retainedVersion === expectedVersion);
+      (expectedVersion === undefined || retainedVersion === expectedVersion) &&
+      Option.isNone(yield* activeUpdateAction);
     // A cache cleaner can delete the archive; Squirrel.Mac would then fail every install attempt.
-    if (retainsExpectedDownload && (yield* downloadedFileMissing)) {
+    if (canRecoverHostedDownload && (yield* downloadedFileMissing)) {
       yield* logUpdaterWarning("the downloaded update file is gone; downloading it again", {
         version: retainedVersion,
       });
@@ -1183,15 +1641,23 @@ export const make = Effect.gen(function* () {
   const pollForUpdates = Effect.fn("desktop.updates.pollForUpdates")(function* (
     poller: DesktopUpdatePollerError["poller"],
   ) {
-    if (!(yield* checkForUpdates(poller))) return;
+    if (!(yield* checkForUpdates(poller)).checked) return;
+    if ((yield* Ref.get(updateStateRef)).source !== "hosted") return;
     if (yield* Ref.get(lastCheckFailedRef)) {
       yield* Effect.sleep(AUTO_UPDATE_RETRY_DELAY);
       if (!(yield* Ref.get(lastCheckFailedRef))) return;
-      if (!(yield* checkForUpdates(`${poller}-retry`)) || (yield* Ref.get(lastCheckFailedRef)))
+      if (
+        !(yield* checkForUpdates(`${poller}-retry`)).checked ||
+        (yield* Ref.get(lastCheckFailedRef))
+      )
         return;
     }
     const state = yield* Ref.get(updateStateRef);
-    if (state.status === "available" && state.availableVersion !== previousInstallTarget) {
+    if (
+      state.source === "hosted" &&
+      state.status === "available" &&
+      state.availableVersion !== previousInstallTarget
+    ) {
       yield* downloadAvailableUpdate(false);
     }
   });
@@ -1271,13 +1737,32 @@ export const make = Effect.gen(function* () {
             });
             return;
           }
-          const { releaseNotes, omittedReleaseCount } = normalizeDesktopUpdateReleaseNotes(
-            // A mirror's notes come from the offered version's own manifest, not a GitHub feed entry.
-            policy.feedUrl !== undefined ? info.releaseNotes : releaseNotesOfOfferedVersion(info),
-            info.version,
-            state.channel,
-            info.releaseDate,
-          );
+          const { releaseNotes, omittedReleaseCount } =
+            state.source === "lastcode-local"
+              ? {
+                  releaseNotes: state.releaseNotes,
+                  omittedReleaseCount: state.omittedReleaseCount,
+                }
+              : normalizeDesktopUpdateReleaseNotes(
+                  // A mirror uses the offered version’s manifest for its notes.
+                  policy.feedUrl !== undefined
+                    ? info.releaseNotes
+                    : releaseNotesOfOfferedVersion(info),
+                  info.version,
+                  state.channel,
+                  info.releaseDate,
+                );
+          const activeAction = yield* activeUpdateAction;
+          if (
+            state.source === "lastcode-local" &&
+            Option.isSome(activeAction) &&
+            activeAction.value === "download"
+          ) {
+            yield* logUpdaterInfo("locally built update staged for download", {
+              version: info.version,
+            });
+            return;
+          }
           yield* setState(
             reduceDesktopUpdateStateOnUpdateAvailable(
               state,
@@ -1444,9 +1929,50 @@ export const make = Effect.gen(function* () {
         return { latest, changes: Stream.fromSubscription(subscription) };
       }),
     ),
+    getLastCodeSettings: makeLastCodeSettingsState,
+    setShowAndInstallLocalNightlies: Effect.fn("desktop.updates.setShowAndInstallLocalNightlies")(
+      (requestedEnabled: boolean) =>
+        checkTransitionMutex.withPermit(
+          Effect.gen(function* () {
+            if (Option.isSome(yield* activeUpdateAction)) {
+              return yield* makeLastCodeSettingsState;
+            }
+            const localEnabled = requestedEnabled && localNightliesSupported;
+            const settings = (yield* desktopSettings.setShowAndInstallLocalNightlies(localEnabled))
+              .settings;
+            const hostedEnabled = yield* shouldEnableAutoUpdates;
+            const source =
+              localEnabled || (!hostedEnabled && policy.message === null)
+                ? "lastcode-local"
+                : "hosted";
+            const enabled = source === "lastcode-local" ? localEnabled : hostedEnabled;
+            const channel = source === "lastcode-local" ? "nightly" : settings.updateChannel;
+            yield* Ref.set(localCheckpointTagRef, Option.none());
+            const disabledReason = yield* resolveStateDisabledReason(channel, source);
+            yield* setState(yield* baseUpdateState(channel, disabledReason, source));
+            if (yield* Ref.get(updaterConfiguredRef)) {
+              if (source === "hosted") {
+                yield* applyHostedFeed;
+              }
+              yield* applyAutoUpdaterChannel(channel);
+              yield* electronUpdater.setDisableDifferentialDownload(
+                isArm64HostRunningIntelBuild(environment.runtimeInfo),
+              );
+            }
+            if (
+              enabled &&
+              Option.isNone(disabledReason) &&
+              (yield* Ref.get(updaterConfiguredRef))
+            ) {
+              yield* checkForUpdatesUnlocked("local-nightlies-setting-change");
+            }
+            return yield* makeLastCodeSettingsState;
+          }),
+        ),
+    ),
     emitState,
     disabledReason: Ref.get(updateStateRef).pipe(
-      Effect.flatMap((state) => resolveStateDisabledReason(state.channel)),
+      Effect.flatMap((state) => resolveStateDisabledReason(state.channel, state.source)),
     ),
     configure: Effect.gen(function* () {
       const context = yield* Effect.context<never>();
@@ -1480,33 +2006,30 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: `http://localhost:${config.mockUpdateServerPort}`,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      } else if (policy.feedUrl !== undefined) {
-        // The administrator's mirror replaces the GitHub feed baked into app-update.yml.
-        yield* electronUpdater.setFeedURL({
-          provider: "generic",
-          url: policy.feedUrl,
-        } as ElectronUpdater.ElectronUpdaterFeedUrl);
-      }
+      yield* applyHostedFeed;
 
       const settings = yield* desktopSettings.get;
       const disabledReason = yield* resolveDisabledReason;
+      const hostedEnabled = Option.isNone(disabledReason);
+      const localEnabled = settings.showAndInstallLocalNightlies && localNightliesSupported;
+      const source =
+        localEnabled || (!hostedEnabled && policy.message === null) ? "lastcode-local" : "hosted";
+      const enabled = source === "lastcode-local" ? localEnabled : hostedEnabled;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
-      yield* Ref.set(
-        desktopState.canInstallUpdates,
-        !manualInstall && Option.isNone(disabledReason),
-      );
+      yield* Ref.set(desktopState.canInstallUpdates, enabled && !manualInstall);
       yield* setState(
         yield* baseUpdateState(
-          settings.updateChannel,
-          Option.orElse(disabledReason, () => channelBlockedReason(settings.updateChannel)),
+          source === "lastcode-local" ? "nightly" : settings.updateChannel,
+          enabled
+            ? yield* resolveStateDisabledReason(
+                source === "lastcode-local" ? "nightly" : settings.updateChannel,
+                source,
+              )
+            : disabledReason,
+          source,
         ),
       );
-      if (Option.isSome(disabledReason)) {
+      if (Option.isSome(disabledReason) && source === "hosted") {
         // The menu loads the saved language after the updater publishes its initial state.
         const refreshMessage = Effect.gen(function* () {
           const message = Option.getOrNull(yield* resolveDisabledReason);
@@ -1523,7 +2046,9 @@ export const make = Effect.gen(function* () {
 
       yield* electronUpdater.setAutoDownload(false);
       yield* electronUpdater.setAutoInstallOnAppQuit(false);
-      yield* applyAutoUpdaterChannel(settings.updateChannel);
+      yield* applyAutoUpdaterChannel(
+        source === "lastcode-local" ? "nightly" : settings.updateChannel,
+      );
       yield* electronUpdater.setDisableDifferentialDownload(
         isArm64HostRunningIntelBuild(environment.runtimeInfo),
       );
@@ -1561,6 +2086,9 @@ export const make = Effect.gen(function* () {
       });
 
       yield* startUpdatePollers;
+      if (localEnabled) {
+        yield* checkForUpdates("local-nightlies-enabled");
+      }
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (
       nextChannel: DesktopUpdateChannel,
@@ -1594,6 +2122,9 @@ export const make = Effect.gen(function* () {
           Option.fromNullishOr(options?.minimumVersion),
         );
         const state = yield* Ref.get(updateStateRef);
+        if (state.source === "lastcode-local" && state.enabled) {
+          return state;
+        }
         const retained = state.downloadedVersion ?? state.availableVersion;
         // A build from another track re-checks, so retrying a track switch finds an older release.
         // So does a retained offer below the new floor, which must not install.
@@ -1637,12 +2168,14 @@ export const make = Effect.gen(function* () {
       if (!(yield* Ref.get(updaterConfiguredRef))) {
         return {
           checked: false,
+          checkpointRequested: false,
+          error: null,
           state: yield* Ref.get(updateStateRef),
         };
       }
-      const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
+      const result = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
       return {
-        checked,
+        ...result,
         state: yield* Ref.get(updateStateRef),
       };
     }),
