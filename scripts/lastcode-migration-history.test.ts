@@ -118,6 +118,37 @@ describe("checkpoint migration history", () => {
     );
   });
 
+  it("reads multiline lazy tuples without evaluating their imports", () => {
+    const source = `const migrationEntries = [
+      [1, "First", () => import("./Migrations/First.ts")],
+      [
+        2,
+        "Second",
+        () => import("./Migrations/Second.ts"),
+      ],
+    ] as const;`;
+    assert.deepStrictEqual(
+      readMigrationIdentities(source, "migrationEntries", true),
+      readMigrationIdentities(registry(["First", "Second"]), "migrationEntries"),
+    );
+    for (const specifier of [
+      '"./Migrations/" + name',
+      '"./Migrations/Second.ts?other.ts"',
+      '"./Migrations/Second.ts#other.ts"',
+      '"./Migrations/%53econd.ts"',
+    ]) {
+      assert.throws(
+        () =>
+          readMigrationIdentities(
+            source.replace('"./Migrations/Second.ts"', specifier),
+            "migrationEntries",
+            true,
+          ),
+        /Unsupported entry/,
+      );
+    }
+  });
+
   it("rejects duplicate slots, duplicate names, and computed registries", () => {
     const source = registry(["First", "Second"], true);
     assert.throws(
@@ -153,7 +184,12 @@ describe("checkpoint migration history", () => {
         git("commit", "-qm", "Fixture migration history");
         return git("rev-parse", "HEAD");
       };
-      write(`${ROOT}Migrations.ts`, registry(["Initial"]));
+      write(
+        `${ROOT}Migrations.ts`,
+        `const migrationEntries = [
+          [1, "Initial", () => import("./Migrations/Initial.ts")],
+        ] as const;`,
+      );
       write(`${ROOT}Migrations/Initial.ts`, 'export default "initial";\n');
       const upstream = commit();
       const featureRegistry = registry(["ActionResumeRuns"], true).replace(
@@ -174,6 +210,10 @@ describe("checkpoint migration history", () => {
           previousRef: previous,
         });
       assert.doesNotThrow(check);
+      write(`${ROOT}Migrations/Initial.ts`, 'export default "changed";\n');
+      commit();
+      assert.throws(check, /changed upstream migration 1_Initial/);
+      write(`${ROOT}Migrations/Initial.ts`, 'export default "initial";\n');
       write("apps/server/src/actionResume/ActionRunMigration.ts", 'export default "changed";\n');
       commit();
       assert.throws(check, /changed after release/);
