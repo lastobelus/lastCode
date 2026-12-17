@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Recovery guards use a disposable Git repository.
+// oxlint-disable effecttsgo/node-builtin-import -- Recovery guards use a disposable Git repository.
 import { expect, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

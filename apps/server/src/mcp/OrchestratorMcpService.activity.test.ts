@@ -1,3 +1,13 @@
+import {
+  AuthSessionId,
+  CommandId,
+  EventId,
+  type OrchestrationV2ConversationMessage,
+} from "@t3tools/contracts";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
+import { admitAcceptedInput } from "../threadReadAuthority/Admission.ts";
+import type { ThreadReadIntakeIntent } from "../threadReadAuthority/Types.ts";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
@@ -81,7 +91,7 @@ const layerService = (
   threads: Partial<ThreadManagementService.ThreadManagementService["Service"]>,
 ) =>
   OrchestratorMcpService.layer.pipe(
-    Layer.provideMerge(ThreadReadBroker.layer),
+    Layer.provideMerge(Layer.fresh(ThreadReadBroker.layer)),
     Layer.provide(
       Layer.effect(
         ThreadManagementService.ThreadManagementService,
@@ -410,6 +420,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
                   passedChecks: [],
                   remarksThrough: "2026-08-04T11:30:00.000Z",
                   remarkIds: [],
+                  reactionKeys: [],
+                  reactionCounts: {},
                   conflicting: false,
                   wakes: 0,
                 },
@@ -965,10 +977,40 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
   it.effect("readThread and sendToThread reach threads in other projects", () =>
     Effect.gen(function* () {
       let parentShell: OrchestrationV2ThreadShell | null = null;
-      let parentRuns: ReadonlyArray<OrchestrationV2Run> = [
-        makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" }),
-        makeRun({ id: RunId.make("run-parent-queued"), ordinal: 2, status: "queued" }),
-      ];
+      const live = makeRun({ id: RunId.make("run-parent-live"), ordinal: 1, status: "running" });
+      const queued = makeRun({ id: RunId.make("run-parent-queued"), ordinal: 2, status: "queued" });
+      let parentRuns: ReadonlyArray<OrchestrationV2Run> = [live, queued];
+      let foreignRuns: ReadonlyArray<OrchestrationV2Run> = [];
+      let advanceAfterCallerLoads = false;
+      const sql = yield* SqlClient.SqlClient;
+      const accept = (
+        run: OrchestrationV2Run,
+        message: OrchestrationV2ConversationMessage,
+        intent: ThreadReadIntakeIntent | undefined,
+      ) =>
+        admitAcceptedInput({
+          commandId: CommandId.make(`accept:${message.id}`),
+          commandType: "message.dispatch",
+          threadId: run.threadId,
+          ...(intent === undefined ? {} : { threadReadIntent: intent }),
+          events: [
+            {
+              id: EventId.make(`message:${message.id}`),
+              type: "message.updated",
+              threadId: run.threadId,
+              occurredAt: now,
+              payload: message,
+            },
+            {
+              id: EventId.make(`run:${run.id}`),
+              type: "run.created",
+              threadId: run.threadId,
+              occurredAt: now,
+              payload: run,
+            },
+          ],
+        }).pipe(sql.withTransaction, Effect.provideService(SqlClient.SqlClient, sql), Effect.orDie);
+
       const foreignProjectId = ProjectId.make("project-mcp-orchestrator-foreign");
       const foreignThreadId = ThreadId.make("thread-mcp-orchestrator-foreign");
       const parentBaseShell = makeShell({ threadId: parentThreadId, title: "Parent" });
@@ -976,7 +1018,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         makeShell({ threadId, projectId: foreignProjectId, title: "Foreign" });
       const foreignProjection = (threadId: ThreadId) =>
         makeProjection(foreignShell(threadId), {
-          runs: [],
+          runs: foreignRuns,
           visibleTurnItems: [
             makeAssistantMessageTimelineRow({
               position: 0,
@@ -991,7 +1033,17 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const layer = layerService({
         getThreadRecords: (threadId) => {
           if (threadId === parentThreadId) {
-            return Effect.sync(() => makeProjection(parentBaseShell, { runs: parentRuns }));
+            return Effect.sync(() => {
+              const projection = makeProjection(parentBaseShell, { runs: parentRuns });
+              if (advanceAfterCallerLoads) {
+                advanceAfterCallerLoads = false;
+                parentRuns = [
+                  { ...live, status: "completed" },
+                  { ...queued, status: "running" },
+                ];
+              }
+              return projection;
+            });
           }
           if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
           return Effect.die(`unexpected thread ${threadId}`);
@@ -1024,8 +1076,16 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         sendToThread: (input) =>
           Effect.gen(function* () {
             const authorization = yield* ThreadReadAuthorization;
-            yield* authorization.authorize(input.threadId, input.messageId);
-            return makeSendResult(input, RunId.make("run-foreign"));
+            const intent = yield* authorization.authorize(input.threadId, input.messageId);
+            const result = makeSendResult(input, RunId.make(`run:${input.messageId}`));
+            const run = {
+              ...result.run,
+              status: "running" as const,
+              userMessageId: input.messageId,
+            };
+            yield* accept(run, result.message, intent);
+            foreignRuns = [...foreignRuns, run];
+            return { ...result, run };
           }),
       });
 
@@ -1050,23 +1110,64 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         expect(foreign.items.map((item) => item.text)).toEqual(["Foreign thread said hello"]);
 
         const broker = yield* ThreadReadBroker.ThreadReadBroker;
-        yield* broker.authorize({
-          threadId: parentThreadId,
-          messageId: MessageId.make("msg:run-parent-live"),
-          sessionId: "client-session",
-          alreadyStored: false,
-        });
-        yield* broker.authorize({
-          threadId: parentThreadId,
-          messageId: MessageId.make("msg:run-parent-queued"),
-          sessionId: "other-client-session",
-          alreadyStored: false,
-        });
+        const sessions = yield* AuthSessions.AuthSessionRepository.pipe(
+          Effect.provide(AuthSessions.layer),
+        );
+        const acceptedAt = yield* DateTime.now;
+        for (const [sessionId, run] of [
+          ["client-session", live],
+          ["other-client-session", queued],
+        ] as const) {
+          yield* sessions.create({
+            sessionId: AuthSessionId.make(sessionId),
+            subject: "paired-client",
+            method: "browser-session-cookie",
+            scopes: ["orchestration:read"],
+            issuedAt: acceptedAt,
+            expiresAt: DateTime.add(acceptedAt, { days: 1 }),
+            client: {
+              label: null,
+              ipAddress: null,
+              userAgent: null,
+              deviceType: "unknown",
+              os: null,
+              browser: null,
+            },
+          });
+          const intent = yield* broker
+            .forSession(sessionId)
+            .authorize(parentThreadId, run.userMessageId);
+          expect(intent).toBeDefined();
+          yield* accept(
+            run,
+            {
+              id: run.userMessageId,
+              threadId: parentThreadId,
+              runId: run.id,
+              nodeId: null,
+              role: "user",
+              text: "Read from the connected client",
+              attachments: [],
+              streaming: false,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+            },
+            intent,
+          );
+        }
         let unrelatedForwarded = 0;
         yield* (yield* broker.connect("other-client-session")).pipe(
-          Stream.runForEach(() =>
-            Effect.sync(() => {
+          Stream.runForEach((request) =>
+            Effect.gen(function* () {
               unrelatedForwarded++;
+              yield* broker.respond("other-client-session", {
+                connectionId: request.connectionId,
+                requestId: request.requestId,
+                result: null,
+                unavailableEnvironmentIds: [],
+              });
             }),
           ),
           Effect.forkScoped,
@@ -1075,6 +1176,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const remoteEnvironmentId = EnvironmentId.make("remote-read-environment");
         const remote = {
           ...foreign,
+          readVia: "client" as const,
           thread: {
             ...foreign.thread,
             threadId: remoteThreadId,
@@ -1097,6 +1199,7 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           }),
           Effect.forkScoped,
         );
+        advanceAfterCallerLoads = true;
         expect(yield* service.readThread(makeScope(), remoteInput)).toEqual(remote);
         expect(forwarded).toBe(1);
         expect(unrelatedForwarded).toBe(0);
@@ -1110,14 +1213,16 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         ).toMatchObject({ code: "thread_not_found" });
         expect(forwarded).toBe(1);
 
+        parentRuns = [live, queued];
+        advanceAfterCallerLoads = true;
         const sent = yield* service.sendToThread(makeScope(), {
           threadId: foreignThreadId,
           message: "hi",
         });
         expect(sent.threadId).toBe(foreignThreadId);
-        expect(yield* broker.authorizedSession(foreignThreadId, sent.messageId)).toBe(
-          "client-session",
-        );
+        expect(yield* broker.read(foreignThreadId, sent.runId, remoteInput)).toEqual(remote);
+        expect(forwarded).toBe(2);
+        expect(unrelatedForwarded).toBe(0);
 
         parentRuns = [];
         yield* service.readThread(makeScope(), { threadId: foreignThreadId });

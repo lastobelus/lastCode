@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- GitHub release automation.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- GitHub release automation.
 import * as NodeChildProcess from "node:child_process";
 
 import {

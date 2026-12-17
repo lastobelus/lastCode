@@ -17,6 +17,9 @@ export interface ElementContextSelection {
   pageTitle: string | null;
   tagName: string;
   selector: string | null;
+  /** Outer-to-inner iframe selectors for elements in embedded documents. */
+  framePath?: NonNullable<PickedElementPayload["framePath"]>;
+  /** Truncated outer-HTML preview. */
   htmlPreview: string;
   componentName: string | null;
   source: PickedElementStackFrame | null;
@@ -67,6 +70,14 @@ export function normalizeElementContextSelection(
     pageTitle: clampPageTitle(raw.pageTitle?.trim() ?? null),
     tagName: truncateString(tagName, COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS),
     selector: clampOptionalShortString(raw.selector),
+    ...(raw.framePath?.length
+      ? {
+          framePath: raw.framePath.slice(0, 32).map((frame) => ({
+            pageUrl: truncateString(frame.pageUrl.trim(), 2000),
+            selector: truncateString(frame.selector.trim(), 2000),
+          })),
+        }
+      : {}),
     htmlPreview: truncateString(normalizeText(raw.htmlPreview), ELEMENT_CONTEXT_HTML_PREVIEW_LIMIT),
     componentName: clampOptionalShortString(raw.componentName),
     source: stackFrame

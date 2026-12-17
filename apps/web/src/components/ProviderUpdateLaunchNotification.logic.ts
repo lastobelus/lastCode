@@ -3,6 +3,7 @@ import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import {
   defaultInstanceIdForDriver,
   PROVIDER_DISPLAY_NAMES,
+  ServerProviderUpdateError,
   type EnvironmentId,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -14,6 +15,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { getLocale, mSource, msg, plural, part } from "gt-react";
+import * as Schema from "effect/Schema";
 
 import type { MessageResolver } from "../i18n/messages";
 
@@ -219,7 +221,8 @@ export interface ProviderUpdateRun {
 }
 
 export type ProviderUpdateRunOutcome =
-  | { readonly status: "interrupted" }
+  | { readonly status: "interrupted"; readonly line?: string }
+  | { readonly status: "unverified"; readonly line: string }
   | {
       readonly status: "updated";
       readonly driver: ProviderDriverKind;
@@ -227,17 +230,25 @@ export type ProviderUpdateRunOutcome =
     }
   | { readonly status: "failed"; readonly line: string };
 
+const isServerProviderUpdateError = Schema.is(ServerProviderUpdateError);
+
 export function getProviderUpdateRunOutcome(
   run: ProviderUpdateRun,
   resolve: MessageResolver = mSource,
 ): ProviderUpdateRunOutcome {
-  if (isAtomCommandInterrupted(run.result)) return { status: "interrupted" };
   const label = `${run.machineLabel} · ${PROVIDER_DISPLAY_NAMES[run.driver] ?? run.driver}`;
+  if (isAtomCommandInterrupted(run.result)) {
+    return { status: "interrupted", line: `${label}: ${resolve(msg("Interrupted"))}` };
+  }
   if (run.result._tag === "Failure") {
     const error = squashAtomCommandFailure(run.result);
+    const confirmed = isServerProviderUpdateError(error);
+    const fallback = confirmed
+      ? msg("Provider update failed.")
+      : msg("Provider update did not finish.");
     return {
-      status: "failed",
-      line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(msg("Provider update failed."))}`,
+      status: confirmed ? "failed" : "unverified",
+      line: `${label}: ${thrownErrorMessage(error, resolve) ?? resolve(fallback)}`,
     };
   }
   const provider = run.result.value.providers.find(
@@ -252,7 +263,7 @@ export function getProviderUpdateRunOutcome(
         message: restartNotice ? `${label}: ${restartNotice}` : null,
       }
     : {
-        status: "failed",
+        status: updateState?.status === "failed" ? "failed" : "unverified",
         line: `${label}: ${updateState?.message ?? resolve(msg("Provider update did not finish."))}`,
       };
 }
@@ -267,7 +278,7 @@ export function getProviderUpdateRunToastView(
   runs: ReadonlyArray<ProviderUpdateRun>,
   resolve: MessageResolver = mSource,
 ): {
-  readonly type: "success" | "error";
+  readonly type: "success" | "error" | "info";
   readonly title: string;
   readonly description: string;
 } | null {
@@ -287,8 +298,18 @@ export function getProviderUpdateRunToastView(
       ),
     ),
   ];
+  const unverifiedLines = settled.flatMap((outcome) =>
+    outcome.status === "unverified" ? [outcome.line] : [],
+  );
   if (failureLines.length === 0) {
     const count = countUpdatedProviders(settled);
+    if (count === 0 && unverifiedLines.length > 0) {
+      return {
+        type: "info",
+        title: resolve(msg("Provider update did not finish.")),
+        description: unverifiedLines.join("\n"),
+      };
+    }
     return {
       type: "success",
       title:
@@ -303,7 +324,10 @@ export function getProviderUpdateRunToastView(
                 },
               )}`,
             ),
-      description: successMessages.join("\n") || getProviderUpdatedDescription(count, resolve),
+      description: [
+        successMessages.join("\n") || getProviderUpdatedDescription(count, resolve),
+        ...unverifiedLines,
+      ].join("\n"),
     };
   }
   return {
@@ -322,7 +346,7 @@ export function getProviderUpdateRunToastView(
         : settled.length === 1
           ? resolve(msg("Provider update failed"))
           : resolve(msg("Provider updates failed")),
-    description: [...failureLines, ...successMessages].join("\n"),
+    description: [...failureLines, ...unverifiedLines, ...successMessages].join("\n"),
   };
 }
 

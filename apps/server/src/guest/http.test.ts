@@ -80,7 +80,11 @@ const makeLayerGuest = () => {
     ProviderReplayHarness.layerWithRegistry(
       { name: "guest-http" },
       ProviderAdapterRegistry.layerFromAdapters([adapter]),
-      { databaseLayer: layerDatabase, runEffectWorker: false },
+      {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        serverSettingsLayer: ServerSettings.layerTest({ guestSharingEnabled: true }),
+      },
     ),
   );
   const layerRelayClient = Layer.unwrap(
@@ -116,7 +120,6 @@ const makeLayerGuest = () => {
   return GuestShareService.layer.pipe(
     Layer.provideMerge(CommandOutputHub.layer.pipe(Layer.provideMerge(layerOrchestration))),
     Layer.provide(ProviderRegistry.layerEmpty),
-    Layer.provideMerge(ServerSettings.layerTest({ guestSharingEnabled: true })),
     Layer.provide(layerConnect),
     Layer.provide(layerAnalytics),
     Layer.provide(ServerSecretStore.layer),

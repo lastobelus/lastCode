@@ -99,6 +99,28 @@ it.effect(
             branch: "feature",
             worktreePath: "/other",
           }),
+          ...Array.from({ length: 18 }, (_, index) =>
+            makeThread(ThreadId.make(`family-subagent-${index}`), now, {
+              branch: index < 15 ? "t3/old" : "union",
+              worktreePath: "/worktree",
+              updatedAt: DateTime.add(now, { seconds: index + 1 }),
+            }),
+          ),
+          ...Array.from({ length: 5 }, (_, index) =>
+            makeThread(ThreadId.make(`family-descendant-${index}`), now, {
+              branch: "union",
+              worktreePath: "/worktree",
+            }),
+          ),
+          makeThread(ThreadId.make("family-child"), now, {
+            branch: "union",
+            worktreePath: "/worktree",
+          }),
+          makeThread(ThreadId.make("family-root"), now, {
+            branch: "union",
+            worktreePath: "/worktree",
+            archivedAt: now,
+          }),
           makeThread(ThreadId.make("archived"), now, {
             branch: "t3/bfc349ae",
             worktreePath: "/worktree",
@@ -133,6 +155,12 @@ it.effect(
           }),
           [
             ["shared", "union", "t3/bfc349ae", "/link/worktree"],
+            ...Array.from({ length: 15 }, (_, index) => [
+              `family-subagent-${index}`,
+              "union",
+              "t3/old",
+              "/worktree",
+            ]),
             ["generated", "union", "t3/unify-converter-branches", "/worktree"],
             ["archived", "union", "t3/bfc349ae", "/worktree"],
           ],

@@ -1,10 +1,20 @@
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
+import { readCurrentQueueWait } from "./LastCodeQueueWait.ts";
+import { resolveBatchLaunchOwnership } from "./threadLaunchOwnership.ts";
+import { assertRemoteDelegation } from "./linkOrigin.ts";
+import { findOwnedRemoteTask } from "@t3tools/shared/threadOwnership";
+import {
+  getArchiveFamilyParentThreadId,
+  getInteractiveThreadParentThreadId,
+} from "@t3tools/contracts";
 import { ThreadReadAuthorization } from "../orchestration-v2/ThreadReadAuthorization.ts";
 import {
   CommandId,
   ProviderDriverKind,
+  RemoteTaskInteraction,
   type RunId,
+  type EnvironmentId,
   idleCompactionOf,
   isProviderAvailable,
   MessageId,
@@ -22,6 +32,7 @@ import {
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpScheduledTaskModel,
   type OrchestratorMcpModelOption,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
@@ -50,6 +61,7 @@ import {
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadListResult,
   type OrchestratorMcpThreadReadInput,
+  type OrchestratorMcpThreadReadToolInput,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
@@ -85,6 +97,7 @@ import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
+import { readThreadWithRoutes, readRouteTargetRequired } from "./threadReadRouting.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -120,11 +133,11 @@ import type {
   ProjectionRecordFilter,
 } from "../orchestration-v2/ProjectionStore.ts";
 import {
-  delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { DelegatedTaskCancellation } from "../orchestration-v2/DelegatedTaskCancellation.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
@@ -135,8 +148,10 @@ import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingEr
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderUsageChecks from "../usage/ProviderUsageChecks.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { loadMcpCaller, type CapturedMcpCaller } from "./McpCallerAttribution.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -162,12 +177,14 @@ import {
   assertTargetWithinLimits,
   isLiveCallerShell,
   readableDelegatedTaskId,
+  threadCreationInputFailure,
   threadNotFound,
   validateThreadWaitTimeoutMs,
 } from "./threadAccess.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 
 const DEFAULT_SECRET_REQUEST_TIMEOUT_MS = 10 * 60 * 1_000;
@@ -261,14 +278,19 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
+  readonly readThread: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadReadToolInput,
+  ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
   readonly readThreadLocal: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
-  readonly readThread: (
+  readonly sendToRemoteThread: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpThreadReadInput,
-  ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
+    environmentId: EnvironmentId,
+    input: OrchestratorMcpThreadSendInput,
+  ) => Effect.Effect<OrchestratorMcpThreadSendResult | undefined, OrchestratorMcpFailure>;
   readonly sendToThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadSendInput,
@@ -331,6 +353,12 @@ function agentStopReason(reason: string | undefined): string {
   return reason === undefined ? "Stopped by an agent" : `Stopped by an agent: ${reason}`;
 }
 
+const bindingRejectsScheduledModel = () =>
+  failure(
+    "invalid_request",
+    "Omit bindToCurrentThread or set it to false when choosing modelSelection. An existing thread runs on its own model.",
+  );
+
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -342,6 +370,13 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     prompt: task.prompt,
     enabled: task.enabled,
     projectId: task.projectId,
+    modelSelection: {
+      providerInstanceId: task.modelSelection.instanceId,
+      model: task.modelSelection.model,
+      ...(task.modelSelection.options === undefined
+        ? {}
+        : { options: task.modelSelection.options }),
+    },
     boundThreadId: task.threadId,
     freshSession: scheduledTaskThreadMode(task) === "fresh_session",
     // A fresh-session or new-thread task always queues; the stored mode returns with `continue`.
@@ -537,7 +572,10 @@ export const modelCatalogSwitchedByOptions = (
 };
 
 /** A provider that lists no models accepts any slug. */
-export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
+export const requireAdvertisedModel = (
+  provider: ServerProvider,
+  model: string,
+): Effect.Effect<void, OrchestratorMcpFailure> => {
   if (provider.models.length === 0 || advertisedModel(provider, model) !== undefined) {
     return Effect.void;
   }
@@ -706,7 +744,7 @@ function hasPendingChildRuns(
 }
 
 function isTerminalTaskStatus(
-  status: OrchestratorMcpDelegateTaskResult["status"],
+  status: OrchestratorMcpDelegateTaskResult["status"] | OrchestrationV2Subagent["status"],
 ): status is TerminalTaskStatus {
   return (
     status === "completed" ||
@@ -742,6 +780,15 @@ function pendingTaskApproval(
       )
       .map((run) => run.id),
   );
+  return pendingApprovalForRuns(child, taskRunIds);
+}
+
+function pendingApprovalForRuns(
+  child: Pick<OrchestrationV2ThreadProjection, "nodes" | "runtimeRequests">,
+  taskRunIds: ReadonlySet<RunId>,
+) {
+  if (child.runtimeRequests.length === 0) return null;
+  const nodeRunIds = new Map(child.nodes.map((node) => [node.id, node.runId]));
   let approval: OrchestratorMcpDelegateTaskResult["pendingApproval"] = null;
   let oldestCreatedAt = Infinity;
   for (const request of child.runtimeRequests) {
@@ -752,7 +799,7 @@ function pendingTaskApproval(
     ) {
       continue;
     }
-    const runId = child.nodes.find((node) => node.id === request.nodeId)?.runId;
+    const runId = nodeRunIds.get(request.nodeId);
     if (runId === undefined || runId === null || !taskRunIds.has(runId)) continue;
     const createdAt = DateTime.toEpochMillis(request.createdAt);
     if (createdAt < oldestCreatedAt) {
@@ -1131,8 +1178,12 @@ function listItemFromShell(
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
     creationSource: shell.creationSource,
+    ...(shell.groupThread ? { groupThread: true as const } : {}),
     ...(shell.creatorThreadId === undefined ? {} : { creatorThreadId: shell.creatorThreadId }),
     ...(shell.creatorGrouping === undefined ? {} : { creatorGrouping: shell.creatorGrouping }),
+    ...(shell.groupedUnderThreadId === undefined
+      ? {}
+      : { groupedUnderThreadId: shell.groupedUnderThreadId }),
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     providerInstanceId: shell.modelSelection.instanceId,
@@ -1151,6 +1202,8 @@ function listItemFromShell(
     relationshipToParent: shell.lineage.relationshipToParent,
     ...orchestratorMcpThreadReadOnly(shell),
     ...(shell.delegatedFrom == null ? {} : { delegatedFrom: shell.delegatedFrom }),
+    independent: shell.lineage.independent === true,
+    archived: shell.archivedAt !== null,
     itemCount: shell.visibleItemCount,
     createdAt: DateTime.formatIso(shell.createdAt),
     updatedAt: DateTime.formatIso(shell.updatedAt),
@@ -1206,12 +1259,16 @@ function threadDetail(
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
     createdBy: projection.thread.createdBy,
     creationSource: projection.thread.creationSource,
+    ...(projection.thread.groupThread ? { groupThread: true as const } : {}),
     ...(projection.thread.creatorThreadId === undefined
       ? {}
       : { creatorThreadId: projection.thread.creatorThreadId }),
     ...(projection.thread.creatorGrouping === undefined
       ? {}
       : { creatorGrouping: projection.thread.creatorGrouping }),
+    ...(projection.thread.groupedUnderThreadId === undefined
+      ? {}
+      : { groupedUnderThreadId: projection.thread.groupedUnderThreadId }),
     status: threadStatus(shell),
     latestRunId: shell.latestRunId,
     activeRunId: detailActiveRunId(shell, projection),
@@ -1221,6 +1278,14 @@ function threadDetail(
     interactionMode: projection.thread.interactionMode,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
     ...threadDetailPullRequests(projection.thread.pullRequests, firstPage),
+    ...(projection.thread.recovery === undefined
+      ? {}
+      : {
+          recovery: {
+            ...projection.thread.recovery,
+            updatedAt: DateTime.formatIso(projection.thread.recovery.updatedAt),
+          },
+        }),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
       projection.thread.titleRegeneration === null
@@ -1245,6 +1310,7 @@ function threadDetail(
     ...(projection.thread.delegatedFrom == null
       ? {}
       : { delegatedFrom: projection.thread.delegatedFrom }),
+    independent: projection.thread.lineage.independent === true,
     runCount,
     itemCount,
     pendingRequestCount: projection.runtimeRequests.filter(
@@ -1252,6 +1318,10 @@ function threadDetail(
     ).length,
     ...(pendingQuestionRequestIds.length === 0 ? {} : { pendingQuestionRequestIds }),
     archived: projection.thread.archivedAt !== null,
+    autoSettleDisabledAt:
+      projection.thread.autoSettleDisabledAt == null
+        ? null
+        : DateTime.formatIso(projection.thread.autoSettleDisabledAt),
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
     ...(shell.pinnedAt != null ? { pinned: true } : {}),
@@ -1275,6 +1345,7 @@ function runExecutedModel(
 function threadRun(
   projection: Pick<OrchestrationV2ThreadProjection, "providerTurns">,
   run: OrchestrationV2Run,
+  waitReason?: OrchestratorMcpThreadRun["queueWaitReason"],
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
   return {
@@ -1284,6 +1355,9 @@ function threadRun(
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     ...(executedModel === null ? {} : { executedModel }),
+    ...(run.status !== "queued"
+      ? {}
+      : { queueWaitReason: run.queueHeld === true ? ("queue_held" as const) : waitReason }),
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
@@ -1405,7 +1479,9 @@ function turnItemText(item: OrchestrationV2TurnItem): string | null {
     case "link_request":
       return item.linkStatus === "linked"
         ? `Linked ${item.linkedLabel ?? item.url ?? "an environment"} (${item.linkedAccess}).`
-        : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
+        : item.linkStatus === "failed"
+          ? `Could not link ${item.url ?? "an environment"}: ${item.failure ?? "the other environment refused"}`
+          : `Asked the user to link ${item.url ?? "an environment"}: ${item.linkStatus}.`;
     case "subagent":
       return item.result ?? item.progress ?? item.prompt;
     case "dynamic_tool":
@@ -1587,8 +1663,11 @@ const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
+  const peerForwarding = yield* PeerForwarding.PeerForwarding;
+  const peerLinks = yield* PeerLinks.PeerLinks;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+  const usageChecks = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
@@ -1680,7 +1759,15 @@ const make = Effect.gen(function* () {
         limits: clientModeCeiling(scope.client),
       } as const;
     }
-    const parent = yield* loadCallerRecords(scope.thread.threadId, fields);
+    // Metadata reads need no execution authority; writes and routed reads request runs explicitly.
+    const parent: CapturedMcpCaller =
+      fields.length === 0
+        ? {
+            ...(yield* loadThreadRecords(scope.thread.threadId, [])),
+            runs: [],
+            invocationRun: undefined,
+          }
+        : yield* loadMcpCaller(scope.thread, loadThreadRecords);
     return {
       parent,
       limits: {
@@ -1690,22 +1777,8 @@ const make = Effect.gen(function* () {
     } as const;
   });
 
-  const resolveReadAuthority = (
-    source: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
-    activeRun = ThreadManagementService.latestActiveRun(source),
-  ) =>
-    Effect.gen(function* () {
-      const run =
-        activeRun ??
-        (yield* loadThreadRecords(source.thread.id, ["runs"], { latestRunLimit: 1 })).runs.at(-1);
-      const { contextTransfers } = yield* loadThreadRecords(source.thread.id, ["contextTransfers"]);
-      return yield* ThreadReadBroker.resolveAuthority(
-        threadReadBroker,
-        { ...source, contextTransfers },
-        run,
-        (threadId) => loadThreadRecords(threadId, ["runs", "contextTransfers"]),
-      );
-    });
+  /** The run a loaded caller is acting from; remote read authority follows this run only. */
+  const callerRunId = (caller: CapturedMcpCaller) => caller.invocationRun?.id;
 
   const loadThreadCaller = Effect.fn("OrchestratorMcpService.loadThreadCaller")(function* (
     scope: McpInvocationScope,
@@ -1713,7 +1786,7 @@ const make = Effect.gen(function* () {
   ) {
     yield* requireCapability(scope);
     const threadScope = yield* requireThreadScope(scope, operation);
-    const parent = yield* loadCallerRecords(threadScope.thread.threadId, ["runs"]);
+    const parent = yield* loadMcpCaller(threadScope.thread, loadThreadRecords);
     return { scope: threadScope, parent } as const;
   });
 
@@ -1753,7 +1826,7 @@ const make = Effect.gen(function* () {
     K extends "runs",
   >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
     const caller = yield* loadCaller(scope, callerFields);
-    // Only the thread row: the caller's own record holds just its active runs.
+    // Only the target thread row: caller records follow the requested fields.
     const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
       caller.parent !== undefined && threadId === caller.parent.thread.id
         ? caller.parent
@@ -1810,14 +1883,24 @@ const make = Effect.gen(function* () {
   // A background subagent keeps calling tools after the run that started it settles. Its
   // delegations join that latest run, whose completion cohort wakes the thread once they finish.
   const backgroundSubagentRun = Effect.fn("OrchestratorMcpService.backgroundSubagentRun")(
-    function* (scope: McpInvocationScope, threadId: ThreadId) {
+    function* (scope: McpThreadInvocationScope, parent: CapturedMcpCaller) {
+      const threadId = parent.thread.id;
       const shell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
       if (
         shell?.activeRunId !== null ||
         shell.latestRunId === null ||
-        !isLiveCallerShell(shell, scope.thread?.providerInstanceId)
+        !isLiveCallerShell(shell, scope.thread.providerInstanceId)
+      ) {
+        return undefined;
+      }
+      if (parent.invocationRun !== undefined) {
+        return parent.invocationRun.id === shell.latestRunId ? parent.invocationRun : undefined;
+      }
+      if (
+        scope.thread.execution !== undefined ||
+        (scope.thread.attribution !== undefined && scope.thread.attribution !== "absent")
       ) {
         return undefined;
       }
@@ -1984,7 +2067,12 @@ const make = Effect.gen(function* () {
   });
 
   const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
-    readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
+    readonly parent: {
+      readonly thread: Pick<
+        OrchestrationV2ThreadProjection["thread"],
+        "modelSelection" | "projectId" | "runtimeMode"
+      >;
+    };
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
@@ -2147,6 +2235,47 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const validateScheduledTaskModel = Effect.fn("OrchestratorMcpService.validateScheduledTaskModel")(
+    function* (
+      projectId: ProjectId,
+      requested: OrchestratorMcpScheduledTaskModel,
+      runtimeMode: RuntimeMode,
+    ) {
+      const { workspaceRoot } = yield* requireProject(projectId);
+      const { modelSelection } = yield* resolveTargetRechecking({
+        // Resolve exactly as delegate_task does, without inheriting the caller's options.
+        parent: {
+          thread: {
+            projectId,
+            runtimeMode,
+            modelSelection: { instanceId: requested.providerInstanceId, model: requested.model },
+          },
+        },
+        target: requested,
+        providers: yield* loadProviders,
+        cwd: workspaceRoot,
+      }).pipe(
+        Effect.mapError((error) =>
+          error.code === "provider_unavailable" || error.code === "model_unavailable"
+            ? failure("invalid_request", error.message)
+            : error,
+        ),
+      );
+      if (
+        !(yield* threadManagement.isProviderInstanceEnabledForProject({
+          projectId,
+          instanceId: modelSelection.instanceId,
+        }))
+      ) {
+        return yield* failure(
+          "invalid_request",
+          `Provider instance ${modelSelection.instanceId} is disabled for project ${projectId}.`,
+        );
+      }
+      return modelSelection;
+    },
+  );
+
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
@@ -2170,7 +2299,9 @@ const make = Effect.gen(function* () {
     const open = subagents.filter(
       (task) =>
         task.origin === "app_owned" &&
-        (task.childThreadId !== null || task.remoteChild !== undefined),
+        (task.childThreadId !== null ||
+          task.remoteChild !== undefined ||
+          task.remoteLaunch !== undefined),
     );
     const listed = open
       .slice(0, MAX_LISTED_TASKS)
@@ -2201,7 +2332,12 @@ const make = Effect.gen(function* () {
         candidate.origin === "app_owned" &&
         candidate.threadId === scope.thread.threadId,
     );
-    if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+    if (
+      task === undefined ||
+      (task.childThreadId === null &&
+        task.remoteChild === undefined &&
+        task.remoteLaunch === undefined)
+    ) {
       return yield* taskNotFound(scope, taskId);
     }
     if (task.childThreadId === null) {
@@ -2225,21 +2361,38 @@ const make = Effect.gen(function* () {
       )
       .pipe(Effect.mapError(threadManagementFailure));
     const childRun = delegatedTaskRun(childControls, task);
-    const progress = delegatedTaskProgress(childControls, {
-      unsettled: task.result === null && task.cancelledRunId === undefined,
-    });
+    // Follow-up ownership includes untagged child wakes, while other rounds stay separate.
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
+    const followupRunIds =
+      followupRuns === undefined ? undefined : new Set(followupRuns.map((run) => run.id));
+    const providerThreadIds = new Set(
+      followupRuns?.filter((run) => run.startedAt !== null).map((run) => run.providerThreadId),
+    );
+    const progress = delegatedTaskProgress(
+      followupRunIds === undefined
+        ? childControls
+        : {
+            ...childControls,
+            runs: followupRuns!,
+            messages: childControls.messages.filter(
+              (message) => message.runId !== null && followupRunIds.has(message.runId),
+            ),
+            subagents: childControls.subagents.filter(
+              (child) => child.runId !== null && followupRunIds.has(child.runId),
+            ),
+            providerThreads: childControls.providerThreads.filter((thread) =>
+              providerThreadIds.has(thread.id),
+            ),
+          },
+      {
+        ownedRunIds: followupRunIds,
+        unsettled: task.result === null && task.cancelledRunId === undefined,
+      },
+    );
     const taskResultRun =
       followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
-    const taskWorkState =
-      followupRuns === undefined
-        ? progress.state
-        : !isTerminalTaskStatus(taskStatusForRun(taskResultRun))
-          ? "working"
-          : delegatedTaskAwaitsWork(followupRuns, childControls)
-            ? "waiting_for_children"
-            : "result_available";
+    const taskWorkState = progress.state;
     const heldForRestart =
       task.result === null &&
       taskWorkState === "result_available" &&
@@ -2499,9 +2652,12 @@ const make = Effect.gen(function* () {
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
-          ? "starting"
-          : "running"
+        ? task.remoteChild?.interaction?.pendingApproval != null ||
+          task.remoteChild?.interaction?.hasPendingQuestion
+          ? "waiting"
+          : (yield* remoteDelegation.runStatus(scope, task)) === "starting"
+            ? "starting"
+            : "running"
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2568,9 +2724,8 @@ const make = Effect.gen(function* () {
         : null,
       latestTerminalSummary: null,
       latestTerminalResultContextTransferId: null,
-      // Its questions and approvals are answered in the environment it runs in.
-      hasPendingQuestion: false,
-      pendingApproval: null,
+      hasPendingQuestion: !terminal && (task.remoteChild?.interaction?.hasPendingQuestion ?? false),
+      pendingApproval: terminal ? null : (task.remoteChild?.interaction?.pendingApproval ?? null),
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
   });
@@ -2833,13 +2988,16 @@ const make = Effect.gen(function* () {
       firstPage,
     );
     const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
-    const recentRuns =
+    const recent =
       effectiveRunLimit === 0
         ? []
         : target.runs
             .toSorted((left, right) => right.ordinal - left.ordinal)
-            .slice(0, effectiveRunLimit)
-            .map((run) => threadRun(target, run));
+            .slice(0, effectiveRunLimit);
+    const waitReason = yield* readCurrentQueueWait(threadManagement, target, recent).pipe(
+      Effect.mapError(threadManagementFailure),
+    );
+    const recentRuns = recent.map((run) => threadRun(target, run, waitReason));
     const { items, start } = timelineItemsWithinBudget(
       {
         thread,
@@ -2927,9 +3085,13 @@ const make = Effect.gen(function* () {
       const projectId = yield* resolveProjectTarget(parent, input.projectId);
       yield* assertLiveCallerForOtherProject(scope, parent, projectId);
       const project = yield* requireProject(projectId);
+      const explicitModel = input.modelSelection !== undefined;
+      if (explicitModel && input.bindToCurrentThread === true) {
+        return yield* bindingRejectsScheduledModel();
+      }
       const bindToCurrentThread =
         input.bindToCurrentThread ??
-        (parent !== undefined && parent.thread.projectId === projectId);
+        (!explicitModel && parent !== undefined && parent.thread.projectId === projectId);
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -2939,7 +3101,9 @@ const make = Effect.gen(function* () {
         );
       }
       const modelSelection =
-        parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project));
+        input.modelSelection === undefined
+          ? (parent?.thread.modelSelection ?? (yield* projectDefaultModelSelection(project)))
+          : yield* validateScheduledTaskModel(projectId, input.modelSelection, limits.runtimeMode);
       const derivedTitle = promptTitle(input.prompt);
       const title =
         firstLineTitle(input.title) ?? (derivedTitle.length > 0 ? derivedTitle : "Scheduled task");
@@ -2960,11 +3124,12 @@ const make = Effect.gen(function* () {
         schedule: input.schedule,
         projectId,
         threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
-        threadMode: input.freshSession
-          ? "fresh_session"
-          : bindToCurrentThread
-            ? "continue"
-            : "new_thread",
+        threadMode:
+          (input.freshSession ?? explicitModel)
+            ? "fresh_session"
+            : bindToCurrentThread
+              ? "continue"
+              : "new_thread",
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
         modelSelection,
         runtimeMode: limits.runtimeMode,
@@ -3029,6 +3194,10 @@ const make = Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope, ["runs"]);
         const existing = yield* loadScheduledTask(input.scheduledTaskId, limits);
         yield* assertLiveCallerForOtherProject(scope, parent, existing.projectId);
+        const explicitModel = input.modelSelection !== undefined;
+        if (explicitModel && input.bindToCurrentThread === true) {
+          return yield* bindingRejectsScheduledModel();
+        }
         if (
           input.bindToCurrentThread === true &&
           (parent === undefined || parent.thread.projectId !== existing.projectId)
@@ -3043,6 +3212,7 @@ const make = Effect.gen(function* () {
         // A save keeps a bound thread unless the task goes back to new threads, so this pair
         // would leave runs in the old thread.
         if (
+          !explicitModel &&
           input.bindToCurrentThread === false &&
           input.freshSession === true &&
           existing.threadId !== null
@@ -3052,8 +3222,9 @@ const make = Effect.gen(function* () {
             "To move this task to a new thread with fresh sessions, first unbind it with bindToCurrentThread: false, then set freshSession: true in a second call.",
           );
         }
-        const threadId =
-          input.bindToCurrentThread === undefined
+        const threadId = explicitModel
+          ? null
+          : input.bindToCurrentThread === undefined
             ? existing.threadId
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
@@ -3072,8 +3243,11 @@ const make = Effect.gen(function* () {
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
           threadId,
-          threadMode:
-            input.freshSession === undefined && input.bindToCurrentThread === undefined
+          threadMode: explicitModel
+            ? input.freshSession === false
+              ? "new_thread"
+              : "fresh_session"
+            : input.freshSession === undefined && input.bindToCurrentThread === undefined
               ? scheduledTaskThreadMode(existing)
               : (input.freshSession ??
                   (input.bindToCurrentThread !== false &&
@@ -3087,14 +3261,21 @@ const make = Effect.gen(function* () {
           workspaceStrategy,
           // Omitted keeps the stored mode, which may be one only Settings offers.
           ...(input.sendMode === undefined ? {} : { sendMode: input.sendMode }),
-          modelSelection: existing.modelSelection,
+          modelSelection:
+            input.modelSelection === undefined
+              ? existing.modelSelection
+              : yield* validateScheduledTaskModel(
+                  existing.projectId,
+                  input.modelSelection,
+                  limits.runtimeMode,
+                ),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
           creationSource: existing.creationSource,
         };
         const { task } = yield* scheduledTasks
-          .upsert(upsertInput)
+          .upsert(upsertInput, { resetThread: explicitModel })
           .pipe(
             Effect.mapError((error) =>
               failure("orchestration_error", `Could not update scheduled task: ${error.message}`),
@@ -3415,6 +3596,16 @@ const make = Effect.gen(function* () {
       const inherited = parent?.thread.modelSelection;
       const searchTerms =
         input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+      const quota = Option.isSome(usageChecks) ? usageChecks.value : undefined;
+      const usage = new Map(
+        quota
+          ? yield* Effect.forEach(providers, (provider) =>
+              quota
+                .cached(provider.instanceId)
+                .pipe(Effect.map((reading) => [provider.instanceId, reading] as const)),
+            )
+          : [],
+      );
       return {
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
@@ -3435,6 +3626,7 @@ const make = Effect.gen(function* () {
             enabledForCaller(provider) ? provider : { ...provider, enabled: false },
             orchestrationCapableInstanceIds.has(provider.instanceId),
           );
+          const cached = enabledForCaller(provider) ? usage.get(provider.instanceId) : undefined;
           const isFavorite = (model: ServerProviderModel) =>
             (settings.favorites ?? []).some(
               (favorite) =>
@@ -3456,8 +3648,10 @@ const make = Effect.gen(function* () {
             displayName: provider.displayName ?? null,
             models: listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
+              const exhausted = cached?.modelConstraint(model.slug);
               return {
                 id: model.slug,
+                ...(exhausted ? { constraints: [exhausted] } : {}),
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
                   ? {}
                   : { label: model.name }),
@@ -3473,10 +3667,14 @@ const make = Effect.gen(function* () {
             canRunChildTask: constraints.length === 0,
             canRunCrossProviderChildTask: constraints.length === 0,
             constraints: [...constraints],
+            ...(cached ? { usage: cached.usage } : {}),
           };
         }),
         features: {
           appOwnedSubagents: true,
+          appOwnedPullRequestWatchContinuationVersion: 1,
+          remoteOwnedContinuationVersion: 1,
+          remoteWorktreeIsolationVersion: 1,
           asyncPolling: true,
           cancellation: true,
           batchThreadCreation: true,
@@ -3488,37 +3686,17 @@ const make = Effect.gen(function* () {
       };
     }),
     delegateTask: Effect.fn("OrchestratorMcpService.delegateTask")(function* (callerScope, input) {
-      const title = firstLineTitle(input.title);
-      const environmentId =
-        input.target === undefined
-          ? undefined
-          : PeerForwarding.remoteTarget(callerScope, input.target.environmentId);
-      if (input.target !== undefined && environmentId !== undefined) {
-        yield* requireCapability(callerScope);
-        const scope = yield* requireThreadScope(callerScope, "delegate_task");
-        // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
-          ...input,
-          ...(title === undefined ? {} : { title }),
-          target: { ...input.target, environmentId },
-        });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
-          : readTask(scope, taskId, false, true);
-      }
+      const { title: requestedTitle, ...request } = input;
+      const title = firstLineTitle(requestedTitle);
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
-      if (
-        input.target?.projectId !== undefined &&
-        input.target.projectId !== parent.thread.projectId
-      ) {
-        return yield* failure(
-          "invalid_request",
-          "A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.",
-        );
-      }
+      const environmentId = PeerForwarding.remoteTarget(callerScope, input.target?.environmentId);
+      const invocationRun = parent.invocationRun;
       const parentRun =
-        ThreadManagementService.latestActiveRun(parent) ??
-        (yield* backgroundSubagentRun(scope, parent.thread.id));
+        invocationRun !== undefined && ThreadManagementService.isActiveRun(invocationRun)
+          ? invocationRun
+          : environmentId === undefined
+            ? yield* backgroundSubagentRun(scope, parent)
+            : undefined;
       if (
         parentRun === undefined ||
         parentRun.rootNodeId === null ||
@@ -3527,6 +3705,30 @@ const make = Effect.gen(function* () {
         return yield* failure(
           "parent_not_active",
           "Delegated tasks require an active run owned by this MCP provider session.",
+        );
+      }
+      if (input.target !== undefined && environmentId !== undefined) {
+        // The task's child runs as an ordinary thread there; this thread keeps the task.
+        const { taskId } = yield* remoteDelegation.delegate(
+          scope,
+          {
+            ...request,
+            ...(title === undefined ? {} : { title }),
+            target: { ...input.target, environmentId },
+          },
+          { parentRunId: parentRun.id },
+        );
+        return yield* input.mode === "wait"
+          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+          : readTask(scope, taskId, false, true);
+      }
+      if (
+        input.target?.projectId !== undefined &&
+        input.target.projectId !== parent.thread.projectId
+      ) {
+        return yield* failure(
+          "invalid_request",
+          "A local task runs in this thread's project. Omit target.projectId for this project. If this request authorizes a thread in the other local project, use t3_thread_launch with that projectId. If the request calls for isolation, set a worktree workspaceStrategy so T3 creates the checkout. Include a t3_thread_send callback in the brief if you'll act on the result.",
         );
       }
       const providers = yield* loadProviders;
@@ -3653,13 +3855,15 @@ const make = Effect.gen(function* () {
               completionWake: input.mode === "wait" ? "settled_only" : "always",
             })
             .pipe(
-              Effect.mapError((error) =>
-                error._tag === "ThreadManagementProviderInstanceDisabledError"
-                  ? threadManagementFailure(error)
-                  : failure(
-                      "orchestration_error",
-                      `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                    ),
+              Effect.mapError(
+                (error) =>
+                  threadCreationInputFailure(error) ??
+                  (error._tag === "ThreadManagementProviderInstanceDisabledError"
+                    ? threadManagementFailure(error)
+                    : failure(
+                        "orchestration_error",
+                        `Unable to create delegated task: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                      )),
               ),
             );
           const taskEvent = result.storedEvents.find(
@@ -3684,11 +3888,15 @@ const make = Effect.gen(function* () {
             childRunEvent?.event.type === "run.created" &&
             childRunEvent.event.payload.workspacePreparation !== undefined
           ) {
-            yield* threadLaunch.prepareRun({
-              commandId,
-              threadId: childThreadId,
-              runId: childRunEvent.event.payload.id,
-            });
+            yield* threadLaunch
+              .prepareRun({
+                commandId,
+                threadId: childThreadId,
+                runId: childRunEvent.event.payload.id,
+              })
+              .pipe(
+                Effect.mapError((error) => failure("orchestration_error", errorMessage(error))),
+              );
           }
           return yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
@@ -3703,15 +3911,25 @@ const make = Effect.gen(function* () {
     cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
       const current = yield* readTask(scope, input.taskId);
+      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
+      const parentTasks = yield* loadTasks(scope.thread.threadId, [input.taskId]);
+      const parentTask = parentTasks.find(
+        (task) => task.id === input.taskId && task.origin === "app_owned",
+      );
+      const releasedTaskFailure = () =>
+        failure(
+          "task_not_cancellable",
+          "This task's child is now independent. Stop it from its own thread.",
+        );
+      if (parentTask?.ownershipReleased === true) return yield* releasedTaskFailure();
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
         // The task runs in a linked environment: its thread there is stopped through the link.
-        const subagents = yield* loadTasks(scope.thread.threadId, [input.taskId]);
-        const remoteTask = subagents.find(
+        const remoteTask = parentTasks.find(
           (task) =>
             task.id === input.taskId &&
             task.origin === "app_owned" &&
-            task.remoteChild !== undefined,
+            (task.remoteChild !== undefined || task.remoteLaunch !== undefined),
         );
         if (remoteTask === undefined) {
           return yield* taskNotFound(scope, input.taskId);
@@ -3719,16 +3937,20 @@ const make = Effect.gen(function* () {
         return yield* remoteDelegation.cancel(scope, remoteTask, input);
       }
       const key = yield* requestKey(input.clientRequestId);
-      const parentProjection = yield* loadThreadRecords(scope.thread.threadId, []);
       // Cancelling stops the child and every task under it, each a write to a
       // thread its user may have raised above the parent's modes since it was
       // delegated. All of them are checked before anything is stopped.
       const assertStoppable = Effect.fn("OrchestratorMcpService.assertStoppable")(function* (
         threadId: ThreadId,
+        isRoot = false,
       ): Effect.fn.Return<void, OrchestratorMcpFailure> {
         const shell = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(Effect.mapError(threadManagementFailure));
+        if (shell?.lineage.independent === true) {
+          if (isRoot) return yield* releasedTaskFailure();
+          return;
+        }
         if (shell !== null && shell.deletedAt === null) {
           yield* resolveRuntimeMode(parentProjection.thread.runtimeMode, shell.runtimeMode);
           yield* resolveInteractionMode(
@@ -3743,10 +3965,7 @@ const make = Effect.gen(function* () {
           yield* assertStoppable(childThreadId);
         }
       });
-      yield* assertStoppable(childThreadId);
-      const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
-        (task) => task.id === input.taskId && task.origin === "app_owned",
-      );
+      yield* assertStoppable(childThreadId, true);
       const disposeCompletionDelivery =
         parentTask?.completionDelivery?.state === "disposed"
           ? Effect.void
@@ -3770,7 +3989,50 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
+      // A terminal logical task is not authority to stop another round in its child.
+      const parentStatus = parentTask?.status;
+      const terminalStatus =
+        parentStatus !== undefined && isTerminalTaskStatus(parentStatus) ? parentStatus : null;
+      const failedTaskRunId = terminalStatus === "failed" ? current.childRunId : null;
+      if (terminalStatus !== null && failedTaskRunId === null) {
+        yield* disposeCompletionDelivery;
+        return { taskId: input.taskId, status: terminalStatus };
+      }
+      const child = yield* loadThreadRecords(childThreadId, ["runs"]);
+      const ownsWatchContinuation =
+        parentTask?.runId != null &&
+        isOrchestrationV2WorkActive(parentTask.status) &&
+        child.runs.some(
+          (run) =>
+            run.delegatedTaskId === input.taskId &&
+            ["completed", "failed", "cancelled", "interrupted"].includes(run.status) &&
+            run.pullRequestWatchObligations?.some(
+              (row) =>
+                row.state !== "disposed" &&
+                row.owner.taskId === input.taskId &&
+                row.owner.sourceRunId === run.id &&
+                row.owner.parentThreadId === scope.thread.threadId,
+            ),
+        );
       const stopChild = Effect.gen(function* () {
+        if (ownsWatchContinuation && parentTask?.runId != null) {
+          // The source provider turn has ended. Cancel its logical task under
+          // the parent's lock rather than stopping another round in this child.
+          yield* threadManagement
+            .dispatch({
+              type: "subagent.stop",
+              commandId: stableCommandId({
+                scope,
+                requestKey: key,
+                operation: "cancel-task-action",
+              }),
+              threadId: scope.thread.threadId,
+              runId: parentTask.runId,
+              subagentId: input.taskId,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          return;
+        }
         const commandId = stableCommandId({ scope, requestKey: key, operation: "cancel-task" });
         const reason = agentStopReason(input.reason);
         const command = {
@@ -3785,6 +4047,7 @@ const make = Effect.gen(function* () {
             parentThreadId: scope.thread.threadId,
             taskId: input.taskId,
             command,
+            ...(failedTaskRunId === null ? {} : { failedTaskRunId }),
             stopDescendants: (remoteDispatch) =>
               threadManagement.stopDelegatedTasks({
                 threadId: childThreadId,
@@ -3801,6 +4064,7 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
+        if (failedTaskRunId !== null) return;
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));
@@ -3837,6 +4101,13 @@ const make = Effect.gen(function* () {
       // caught again under that thread's lock, which leaves it running.
       const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
       const stopWithinLimit = stopChild.pipe(
+        Effect.provideService(DelegatedTaskCancellation, [
+          {
+            parentThreadId: scope.thread.threadId,
+            taskId: input.taskId,
+            childThreadId,
+          },
+        ]),
         Effect.provideService(DispatchModeLimit, {
           runtimeMode: parentProjection.thread.runtimeMode,
           interactionMode: parentProjection.thread.interactionMode,
@@ -3857,6 +4128,11 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      if (terminalStatus !== null) {
+        yield* stopWithinLimit;
+        yield* disposeCompletionDelivery;
+        return { taskId: input.taskId, status: terminalStatus };
+      }
       // A follow-up that lost its child run stays running on the parent, while its
       // status here comes from the child's last run. Stop on the parent cancels that task.
       const cancelOrphan = Effect.gen(function* () {
@@ -3880,6 +4156,11 @@ const make = Effect.gen(function* () {
         );
         return subagents.some((task) => task.id === input.taskId && task.status === "cancelled");
       }).pipe(Effect.mapError(threadManagementFailure));
+      if (ownsWatchContinuation) {
+        yield* stopWithinLimit;
+        yield* disposeCompletionDelivery;
+        return { taskId: input.taskId, status: "cancel_requested" };
+      }
       if (isTerminalTaskStatus(current.status)) {
         // The child can still run work for another turn, so it is stopped either way.
         yield* stopWithinLimit;
@@ -3890,7 +4171,6 @@ const make = Effect.gen(function* () {
           status: cancelled ? "cancelled" : current.status,
         } satisfies OrchestratorMcpTaskCancelResult;
       }
-      const child = yield* loadThreadRecords(childThreadId, ["runs"]);
       if (
         current.workState !== "waiting_for_children" &&
         ThreadManagementService.latestActiveRun(child) === undefined &&
@@ -3926,6 +4206,7 @@ const make = Effect.gen(function* () {
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
+          !ThreadManagementService.isActiveRun(parentRun) ||
           parentRun.rootNodeId === null ||
           parentRun.providerInstanceId !== scope.thread.providerInstanceId
         ) {
@@ -3934,13 +4215,23 @@ const make = Effect.gen(function* () {
             "Thread creation requires an active run owned by this MCP provider session.",
           );
         }
+        const batch = resolveBatchLaunchOwnership(
+          input.threads,
+          { environmentId: scope.environmentId, threadId: scope.thread.threadId },
+          parent.thread,
+        );
+        if ("failure" in batch) return yield* batch.failure;
         const parentNodeId = parentRun.rootNodeId;
+        const readAuthorization =
+          parent.invocationRun === undefined
+            ? ThreadReadAuthorization.defaultValue()
+            : yield* threadReadBroker.inherit(parent.thread.id, parent.invocationRun.id);
         const providers = yield* loadProviders;
         const cwd = yield* parentWorkspaceCwd(parent);
         const key = yield* requestKey(input.clientRequestId);
         const created = yield* Effect.forEach(
-          input.threads,
-          (request, index) =>
+          batch.rows,
+          ({ request, ownership }, index) =>
             Effect.gen(function* () {
               const commandId = stableCommandId({
                 scope,
@@ -4002,7 +4293,7 @@ const make = Effect.gen(function* () {
                 type: "thread.create",
                 createdBy: "agent",
                 creationSource: "mcp",
-                creatorThreadId: scope.thread.threadId,
+                ...ownership,
                 commandId,
                 threadId,
                 projectId: parent.thread.projectId,
@@ -4019,44 +4310,35 @@ const make = Effect.gen(function* () {
                 ...(parent.thread.linkOrigin === undefined
                   ? {}
                   : { linkOrigin: parent.thread.linkOrigin }),
-                ...(initialMessage === undefined ? {} : { initialMessage }),
+                ...(initialMessage === undefined
+                  ? { groupThread: true as const }
+                  : { initialMessage }),
               } as const;
+              let creationResult;
               if (initialMessage === undefined) {
-                yield* threadManagement
+                creationResult = yield* threadManagement
                   .dispatch(claim)
                   .pipe(
-                    Effect.mapError((error) =>
-                      failure(
-                        "orchestration_error",
-                        `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                      ),
+                    Effect.mapError(
+                      (error) =>
+                        threadCreationInputFailure(error, index + 1) ??
+                        failure(
+                          "orchestration_error",
+                          `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                        ),
                     ),
                   );
               } else {
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                yield* threadManagement
+                const threadReadIntent = yield* readAuthorization.authorize(
+                  threadId,
+                  initialMessage.messageId,
+                );
+                const launch = yield* threadManagement
                   .dispatchLaunch({
                     claim,
-                    beforeInitialMessage: Effect.gen(function* () {
-                      const authority = yield* resolveReadAuthority(parent, parentRun);
-                      if (authority === undefined) return;
-                      // Atomic creation binds the requester before the target exists.
-                      const shell = yield* threadManagement
-                        .getThreadShell(threadId)
-                        .pipe(Effect.mapError(threadManagementFailure));
-                      const alreadyStored =
-                        shell !== null &&
-                        (yield* loadThreadRecords(threadId, ["runs"])).runs.some(
-                          (run) => run.userMessageId === initialMessage.messageId,
-                        );
-                      yield* threadReadBroker.authorize({
-                        threadId,
-                        messageId: initialMessage.messageId,
-                        sessionId: authority.sessionId,
-                        alreadyStored,
-                      });
-                    }).pipe(Effect.orDie),
+                    ...(threadReadIntent === undefined ? {} : { threadReadIntent }),
                     initialMessage: {
                       ...initialMessage,
                       type: "message.dispatch",
@@ -4078,13 +4360,15 @@ const make = Effect.gen(function* () {
                       interactionMode: currentParent.interactionMode,
                       refused,
                     }),
-                    Effect.mapError((error) =>
-                      error._tag === "ThreadManagementProviderInstanceDisabledError"
-                        ? threadManagementFailure(error)
-                        : failure(
-                            "orchestration_error",
-                            `Unable to ${"commandId" in error && error.commandId === claim.commandId ? "create" : "start"} thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                          ),
+                    Effect.mapError(
+                      (error) =>
+                        threadCreationInputFailure(error, index + 1) ??
+                        (error._tag === "ThreadManagementProviderInstanceDisabledError"
+                          ? threadManagementFailure(error)
+                          : failure(
+                              "orchestration_error",
+                              `Unable to ${"commandId" in error && error.commandId === claim.commandId ? "create" : "start"} thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                            )),
                     ),
                     Effect.catch((error) =>
                       Effect.flatMap(Ref.get(refused), (refusal) =>
@@ -4101,6 +4385,7 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
+                creationResult = launch.claimed;
               }
               // A receipt can appear after target resolution; use the committed thread's selection.
               const resolvedModelSelection = (yield* threadManagement
@@ -4133,7 +4418,7 @@ const make = Effect.gen(function* () {
                 );
               // A retry leaves the thread's group to the user. One that raced the first call
               // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
+              if (!isRetryOfAcceptedCreation && !creationResult.replayed)
                 yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,
@@ -4157,6 +4442,9 @@ const make = Effect.gen(function* () {
                 ...(projection.thread.creatorGrouping === undefined
                   ? {}
                   : { creatorGrouping: projection.thread.creatorGrouping }),
+                ...(projection.thread.groupedUnderThreadId === undefined
+                  ? {}
+                  : { groupedUnderThreadId: projection.thread.groupedUnderThreadId }),
                 providerInstanceId: resolvedModelSelection.instanceId,
                 model: resolvedModelSelection.model,
               } satisfies OrchestratorMcpCreatedThread;
@@ -4189,15 +4477,67 @@ const make = Effect.gen(function* () {
         .listProjectThreads({
           projectId: projectId ?? undefined,
           includeSubagents: input.includeSubagents !== false,
-          // The index can rule out inactive threads. Shells still determine the exact status.
+          archived: input.archived === true,
           liveCandidatesOnly:
+            input.archived !== true &&
+            input.underThreadId === undefined &&
             statuses !== null &&
             [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)),
         })
         .pipe(Effect.mapError(listFailure));
       const nowMs = yield* Clock.currentTimeMillis;
       const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
+      // Shells are the costly part, so build them only for the threads the page needs.
+      const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
+        threads.length === 0
+          ? Effect.succeed([])
+          : threadManagement
+              .getShellSnapshot({
+                location: input.archived === true ? "archive" : "active",
+                threadIds: threads.map(({ id }) => id),
+              })
+              .pipe(
+                Effect.map((snapshot) => {
+                  const shellsById = new Map(
+                    (input.archived === true ? snapshot.archivedThreads : snapshot.threads).map(
+                      (shell) => [shell.id, shell],
+                    ),
+                  );
+                  return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
+                }),
+                Effect.mapError(listFailure),
+              );
+      // Family placement needs metadata absent from the lightweight listing rows.
+      const familyThreads =
+        input.underThreadId === undefined ? [] : yield* shellsOf(projectThreads);
+      const parents = new Map(familyThreads.map((thread) => [thread.id, thread]));
+      if (input.underThreadId !== undefined) {
+        const root = yield* threadManagement
+          .getThreadShell(input.underThreadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (
+          root === null ||
+          root.deletedAt !== null ||
+          (projectId !== null && root.projectId !== projectId)
+        )
+          return yield* failure(
+            "thread_not_found",
+            "The parent thread was not found in this project.",
+          );
+        parents.set(root.id, root);
+      }
       const candidates = projectThreads
+        .filter((thread) => {
+          if (input.underThreadId === undefined) return true;
+          const familyThread = parents.get(thread.id);
+          return (
+            familyThread !== undefined &&
+            getArchiveFamilyParentThreadId(
+              familyThread,
+              parents.get(getInteractiveThreadParentThreadId(familyThread)!),
+            ) === input.underThreadId
+          );
+        })
         .filter(
           (thread) =>
             input.settled === undefined || threadSettlement(thread).settled === input.settled,
@@ -4213,19 +4553,6 @@ const make = Effect.gen(function* () {
             input.snoozed !== true ||
             (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs),
         );
-      // Shells are the costly part, so build them only for the threads the page needs.
-      const shellsOf = (threads: ReadonlyArray<{ readonly id: ThreadId }>) =>
-        threads.length === 0
-          ? Effect.succeed([])
-          : threadManagement
-              .getShellSnapshot({ location: "active", threadIds: threads.map(({ id }) => id) })
-              .pipe(
-                Effect.map((snapshot) => {
-                  const shellsById = new Map(snapshot.threads.map((shell) => [shell.id, shell]));
-                  return threads.flatMap(({ id }) => shellsById.get(id) ?? []);
-                }),
-                Effect.mapError(listFailure),
-              );
       const cursor = input.cursor ?? 0;
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
@@ -4254,41 +4581,182 @@ const make = Effect.gen(function* () {
     }),
     readThreadLocal,
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      return yield* readThreadLocal(scope, input).pipe(
-        Effect.catchIf(
-          (error) => error.code === "thread_not_found",
-          (error) =>
-            Effect.gen(function* () {
-              // Resolve the originating client only after a local miss.
-              const { parent } = yield* loadCaller(scope, ["runs"]);
-              if (parent === undefined) return yield* error;
-              const authority = yield* resolveReadAuthority(parent);
-              if (authority === undefined) {
-                return yield* failure(
-                  "environment_unavailable",
-                  "This run has no connected client authorized to read other environments. Send a new message from the client connected to those environments and retry.",
-                );
-              }
-              // The destination sees an authenticated client rather than the requesting agent.
-              const remoteInput =
-                input.afterPosition === undefined && input.beforePosition === undefined
-                  ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
-                  : input;
-              return yield* threadReadBroker.read(
-                authority.threadId,
-                authority.messageId,
-                remoteInput,
-              );
-            }),
-        ),
-      );
+      if (input.via !== undefined && input.environmentId === undefined) {
+        return yield* readRouteTargetRequired();
+      }
+      // Validate the caller before allowing a miss to leave this environment.
+      const { parent } = yield* loadCaller(scope, ["runs"]);
+      const newestClientRead = (request: OrchestratorMcpThreadReadInput) =>
+        request.afterPosition === undefined && request.beforePosition === undefined
+          ? { ...request, beforePosition: Number.MAX_SAFE_INTEGER }
+          : request;
+      return yield* readThreadWithRoutes(scope, parent?.thread, input, {
+        local: (request) => readThreadLocal(scope, request),
+        client: (request) =>
+          parent === undefined
+            ? Effect.die("Client reads require a validated caller")
+            : threadReadBroker.read(
+                parent.thread.id,
+                callerRunId(parent),
+                newestClientRead(request),
+              ),
+        reference: (request) =>
+          parent === undefined
+            ? Effect.die("Reference client reads require a validated caller")
+            : threadReadBroker.readReference(
+                parent.thread.id,
+                callerRunId(parent),
+                newestClientRead(request),
+              ),
+        peer: (environmentId, request) => peerForwarding.readThread(scope, environmentId, request),
+        peerLink: peerLinks.get,
+      });
     }),
+    sendToRemoteThread: Effect.fn("OrchestratorMcpService.sendToRemoteThread")(
+      function* (scope, environmentId, input) {
+        if (scope.thread === undefined || input.delegation !== undefined) return undefined;
+        const records = yield* threadManagement
+          .getThreadRecords(scope.thread.threadId, ["subagents"])
+          .pipe(Effect.mapError(threadManagementFailure));
+        const tracked = findOwnedRemoteTask(records.subagents, environmentId, input.threadId);
+        if (tracked === undefined) return undefined;
+        if (input.outputSchema !== undefined)
+          return yield* failure(
+            "invalid_request",
+            "An owned remote task round does not accept an output schema.",
+          );
+        if (input.mode === "steer" || input.mode === "restart")
+          return yield* failure(
+            "invalid_request",
+            "A new remote delegated task round must be queued.",
+          );
+        const caller = yield* requireThreadScope(scope, "t3_thread_send");
+        const afterSequence = yield* threadManagement
+          .getThreadEventSequence(caller.thread.threadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const { taskId } = yield* remoteDelegation.delegate(
+          caller,
+          {
+            task: input.message,
+            mode: "async",
+            target: {
+              environmentId,
+              ...(tracked.remoteLaunch === undefined
+                ? {}
+                : { projectId: tracked.remoteLaunch.projectId }),
+              providerInstanceId: tracked.providerInstanceId,
+              ...(tracked.model === null ? {} : { model: tracked.model }),
+            },
+            ...(input.clientRequestId === undefined
+              ? {}
+              : { clientRequestId: input.clientRequestId }),
+          },
+          { existingThreadId: input.threadId },
+        );
+        const read = () =>
+          threadManagement
+            .getThreadRecords(caller.thread.threadId, ["subagents"], { subagentIds: [taskId] })
+            .pipe(
+              Effect.mapError(threadManagementFailure),
+              Effect.map((records) => records.subagents[0]),
+            );
+        let task = yield* read();
+        if (task?.remoteLaunch?.stage !== "active" && task?.result === null) {
+          yield* threadManagement
+            .streamStoredEventsFrom({
+              threadId: caller.thread.threadId,
+              afterSequence,
+              eventType: "subagent.updated",
+            })
+            .pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "subagent.updated" &&
+                  stored.event.payload.id === taskId &&
+                  (stored.event.payload.remoteLaunch?.stage === "active" ||
+                    stored.event.payload.result !== null),
+              ),
+              Stream.runHead,
+              Effect.mapError(threadManagementFailure),
+            );
+          task = yield* read();
+        }
+        const remote = task?.remoteChild;
+        if (
+          remote?.runId === undefined ||
+          remote.delegation === undefined ||
+          remote.activationMessageId === undefined
+        )
+          return yield* failure(
+            "orchestration_error",
+            "Remote task round ended before activation.",
+          );
+        return {
+          threadId: remote.threadId,
+          link: formatThreadLink(remote),
+          messageId: remote.activationMessageId,
+          runId: remote.runId,
+          taskId,
+          status: "queued" as const,
+          delivery: "queued" as const,
+        };
+      },
+    ),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
       yield* assertSendableThread(target.thread, parent?.thread.id);
 
+      if (input.delegation !== undefined) {
+        yield* assertRemoteDelegation(scope, target.thread, input.delegation);
+        if (input.mode !== undefined && input.mode !== "queue")
+          return yield* failure("invalid_request", "Remote activation must use queue mode.");
+        if (input.outputSchema !== undefined)
+          return yield* failure(
+            "invalid_request",
+            "Remote delegation activation does not accept an output schema.",
+          );
+        const key = yield* requestKey(input.clientRequestId);
+        const commandId = stableCommandId({ scope, requestKey: key, operation: "remote-activate" });
+        const messageId = stableOperationMessageId({
+          scope,
+          requestKey: key,
+          operation: "remote-activate",
+        });
+        yield* threadManagement
+          .dispatch({
+            type: "remote_delegation.activate",
+            commandId,
+            threadId: input.threadId,
+            delegation: input.delegation,
+            linkSessionId: scope.client!.sessionId,
+            messageId,
+            text: input.message,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const records = yield* threadManagement
+          .getThreadRecords(input.threadId, ["runs"])
+          .pipe(Effect.mapError(threadManagementFailure));
+        const run = records.runs.find((run) => run.userMessageId === messageId);
+        if (run === undefined)
+          return yield* failure(
+            "orchestration_error",
+            "Remote activation has no owned run receipt.",
+          );
+        if (run.workspacePreparation !== undefined) {
+          yield* threadLaunch
+            .prepareRun({ commandId, threadId: input.threadId, runId: run.id })
+            .pipe(Effect.mapError((error) => failure("orchestration_error", errorMessage(error))));
+        }
+        return {
+          threadId: input.threadId,
+          messageId,
+          runId: run.id,
+          status: run.status,
+          delivery: "queued" as const,
+        };
+      }
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
@@ -4296,6 +4764,10 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      const readAuthorization =
+        parent === undefined
+          ? ThreadReadAuthorization.defaultValue()
+          : yield* threadReadBroker.inherit(parent.thread.id, callerRunId(parent));
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4320,21 +4792,7 @@ const make = Effect.gen(function* () {
           creationSource: "mcp",
         })
         .pipe(
-          Effect.provideService(ThreadReadAuthorization, {
-            authorize: (threadId, messageId) =>
-              Effect.gen(function* () {
-                if (parent === undefined) return;
-                const authority = yield* resolveReadAuthority(parent);
-                if (authority === undefined) return;
-                const existing = yield* loadThreadRecords(threadId, ["runs"]);
-                yield* threadReadBroker.authorize({
-                  threadId,
-                  messageId,
-                  sessionId: authority.sessionId,
-                  alreadyStored: existing.runs.some((run) => run.userMessageId === messageId),
-                });
-              }).pipe(Effect.catch(() => Effect.void)),
-          }),
+          Effect.provideService(ThreadReadAuthorization, readAuthorization),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)
@@ -4360,6 +4818,152 @@ const make = Effect.gen(function* () {
     }),
     waitForThread: Effect.fn("OrchestratorMcpService.waitForThread")(function* (scope, input) {
       const { parent, target } = yield* loadScopedThread(scope, input.threadId, []);
+      if (input.delegation !== undefined) {
+        const selector = input.delegation;
+        yield* assertRemoteDelegation(scope, target.thread, selector);
+        const afterSequence = yield* threadManagement
+          .getThreadEventSequence(input.threadId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        const readAssociation = Effect.gen(function* () {
+          const records = yield* threadManagement
+            .getThreadRecords(input.threadId, [])
+            .pipe(Effect.mapError(threadManagementFailure));
+          return yield* assertRemoteDelegation(scope, records.thread, selector);
+        });
+        const evaluate = Effect.gen(function* () {
+          const current = yield* readAssociation;
+          if (current.stage === "disposed" || current.stage === "settled") return current;
+          yield* threadManagement
+            .dispatch({
+              type: "remote_delegation.settle",
+              commandId: CommandId.make(`remote-settle:${yield* random.uuidV4()}`),
+              threadId: input.threadId,
+              delegation: selector,
+              linkSessionId: scope.client!.sessionId,
+            })
+            .pipe(
+              Effect.mapError(threadManagementFailure),
+              Effect.catch((error) =>
+                readAssociation.pipe(
+                  Effect.flatMap((latest) =>
+                    latest.stage === "disposed" || latest.stage === "settled"
+                      ? Effect.void
+                      : Effect.fail(error),
+                  ),
+                ),
+              ),
+            );
+          return yield* readAssociation;
+        });
+        const readInteraction = Effect.gen(function* () {
+          const records = yield* threadManagement
+            .getThreadRecords(input.threadId, ["runs", "nodes", "runtimeRequests"])
+            .pipe(Effect.mapError(threadManagementFailure));
+          const ownedRuns = records.runs.filter(
+            (run) =>
+              run.remoteDelegation?.delegationId === selector.delegationId &&
+              !ThreadManagementService.isTerminalRunStatus(run.status),
+          );
+          const runIds = new Set(ownedRuns.map((run) => run.id));
+          const nodeRunIds = new Map(records.nodes.map((node) => [node.id, node.runId]));
+          const pendingQuestionIds = records.runtimeRequests
+            .filter((request) => {
+              const runId = nodeRunIds.get(request.nodeId);
+              return (
+                request.kind === "user_input" &&
+                request.status === "pending" &&
+                request.responseCapability.type === "live" &&
+                runId !== undefined &&
+                runId !== null &&
+                runIds.has(runId)
+              );
+            })
+            .map((request) => request.id)
+            .sort();
+          return {
+            hasPendingQuestion: pendingQuestionIds.length > 0,
+            pendingQuestionIds,
+            pendingApproval: pendingApprovalForRuns(records, runIds),
+          };
+        });
+        const changedInteraction = (interaction: RemoteTaskInteraction) =>
+          input.observedInteraction === undefined
+            ? interaction.pendingApproval !== null || interaction.hasPendingQuestion
+            : !Schema.toEquivalence(RemoteTaskInteraction)(interaction, input.observedInteraction);
+        let association = yield* evaluate;
+        let interaction = yield* readInteraction;
+        if (
+          (association.stage === "prepared" || association.stage === "active") &&
+          !changedInteraction(interaction)
+        ) {
+          const settled = yield* threadManagement
+            .streamStoredEventsFrom({ threadId: input.threadId, afterSequence })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.created" ||
+                  event.type === "run.updated" ||
+                  event.type === "run.background-work-cancelled" ||
+                  event.type === "runtime-request.updated" ||
+                  event.type === "subagent.updated" ||
+                  event.type === "provider-thread.updated" ||
+                  (event.type === "message.updated" &&
+                    event.payload.notification?.source.kind === "monitor") ||
+                  event.type === "thread.metadata-updated" ||
+                  event.type === "thread.archived" ||
+                  event.type === "thread.deleted",
+              ),
+              Stream.mapEffect(() =>
+                Effect.all({ association: evaluate, interaction: readInteraction }),
+              ),
+              Stream.filter(
+                (entry) =>
+                  entry.association.stage === "settled" ||
+                  entry.association.stage === "disposed" ||
+                  changedInteraction(entry.interaction),
+              ),
+              Stream.runHead,
+              Effect.timeoutOption(
+                Duration.millis(
+                  Math.min(
+                    MAX_WAIT_TIMEOUT_MS,
+                    Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+                  ),
+                ),
+              ),
+              Effect.mapError(threadManagementFailure),
+            );
+          if (Option.isSome(settled) && Option.isSome(settled.value)) {
+            association = settled.value.value.association;
+            interaction = settled.value.value.interaction;
+          } else {
+            association = yield* evaluate;
+            interaction = yield* readInteraction;
+          }
+        }
+        const pending = association.stage === "prepared" || association.stage === "active";
+        return {
+          threadId: input.threadId,
+          delegation: selector,
+          delegationOutcome: pending
+            ? ("pending" as const)
+            : association.stage === "disposed"
+              ? ("disposed" as const)
+              : ("settled" as const),
+          runId: association.finalRun?.runId ?? null,
+          status: pending
+            ? interaction.pendingApproval !== null || interaction.hasPendingQuestion
+              ? ("waiting" as const)
+              : ("running" as const)
+            : association.stage === "disposed"
+              ? ("cancelled" as const)
+              : association.finalRun!.status,
+          interaction,
+          timedOut: pending && !changedInteraction(interaction),
+          ...(association.finalRun === undefined ? {} : { resultRun: association.finalRun }),
+        };
+      }
+
       // Older linked peers send 50 s wait slices and treat invalid_request as terminal.
       const timeoutMs =
         scope.client?.linked === true
@@ -4428,6 +5032,22 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+      if (input.delegation !== undefined) {
+        const association = yield* assertRemoteDelegation(scope, target.thread, input.delegation);
+        if (association.stage === "disposed")
+          return { threadId: input.threadId, runId: null, status: "no_active_run" as const };
+        const key = yield* requestKey(input.clientRequestId);
+        yield* threadManagement
+          .dispatch({
+            type: "remote_delegation.dispose",
+            commandId: stableCommandId({ scope, requestKey: key, operation: "remote-dispose" }),
+            threadId: input.threadId,
+            delegation: input.delegation,
+            linkSessionId: scope.client!.sessionId,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        return { threadId: input.threadId, runId: null, status: "interrupt_requested" as const };
+      }
       const key = yield* requestKey(input.clientRequestId);
       // A peer from before `stop` drops it when decoding, so it interrupts
       // the run instead, as this call did then.
@@ -4569,6 +5189,8 @@ export const layer: Layer.Layer<
   never,
   | SecureRandom.SecureRandom
   | ThreadReadBroker.ThreadReadBroker
+  | PeerForwarding.PeerForwarding
+  | PeerLinks.PeerLinks
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver

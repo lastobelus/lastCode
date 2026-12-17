@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises a scoped shell launcher fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises a scoped shell launcher fixture.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -257,7 +257,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
         ? git.execute(input).pipe(Effect.map((result) => result.stdout))
         : Effect.succeed(
             command === "ls-remote"
-              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              ? `${RELEASE_COMMIT}\trefs/tags/lastcode/checkpoint/v${packageJson.version}\n`
               : `${RELEASE_COMMIT}\n`,
           ),
     );

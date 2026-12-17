@@ -1,0 +1,146 @@
+import { needsWorkspaceBasenameLookup } from "@t3tools/shared/workspaceBasenameLookup";
+import {
+  findAgentReplyFile,
+  type AgentDirectoryGroup,
+  pickProjectLinkMatch,
+  pickWorkspaceLinkMatch,
+  workspaceLinkLookupQuery,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
+import {
+  isAbsolutePath,
+  resolveWorkspaceFilePath,
+  resolveWorkspaceRelativeFilePath,
+} from "../files/filePath";
+import { fileChipClipboardPath } from "./fileChipMenu";
+import { type FileChipTarget } from "./fileChipMenu";
+
+type SearchRoot = Parameters<typeof findAgentReplyFile>[3];
+type FileLookup = {
+  readonly searchRoot: SearchRoot;
+  /** Undefined means the query failed. Null means the path does not exist. */
+  readonly metadataOf: (path: string) => Promise<{ readonly kind: string } | null | undefined>;
+  readonly otherProjectRoots: () => ReadonlyArray<string>;
+  readonly agentRoots: AgentDirectoryGroup;
+  readonly delegateRoots?: AgentDirectoryGroup;
+};
+
+type LookupInput = {
+  readonly workspaceRoot: string | null | undefined;
+  readonly linkPath: string;
+  readonly path: string;
+  readonly signal: AbortSignal;
+  readonly hasReadScope: () => boolean;
+  readonly lookup: FileLookup;
+};
+
+export async function resolveThreadFeedFileLink(input: LookupInput): Promise<string> {
+  const { workspaceRoot, path, linkPath, signal, lookup } = input;
+  const relativePath = resolveWorkspaceRelativeFilePath(workspaceRoot, path);
+  const fallback = relativePath ?? path;
+  if (!workspaceRoot || !relativePath) return fallback;
+  // An explicit ./ path can resolve inside an agent checkout, but is never searched by basename.
+  const exactPath = linkPath.replace(/^(?:\.[\\/]+)+/, "");
+  if (/[\\/]$/.test(linkPath) || workspaceLinkLookupQuery(exactPath, workspaceRoot) === null)
+    return fallback;
+  if (!input.hasReadScope()) return fallback;
+
+  try {
+    return await lookupRelativePath(
+      relativePath,
+      workspaceRoot,
+      signal,
+      lookup,
+      exactPath !== linkPath,
+    );
+  } catch {
+    return relativePath;
+  }
+}
+
+async function lookupRelativePath(
+  relativePath: string,
+  workspaceRoot: string,
+  signal: AbortSignal,
+  lookup: FileLookup,
+  literalOnly: boolean,
+): Promise<string> {
+  const originalPath = resolveWorkspaceFilePath(workspaceRoot, relativePath);
+  if (literalOnly) {
+    return lookupAgentPaths(relativePath, originalPath, signal, {
+      ...lookup,
+      searchRoot: async (root) => ({ root, entries: [] }),
+    });
+  }
+  const own = await lookup.searchRoot(workspaceRoot);
+  const workspaceMatch = pickWorkspaceLinkMatch(relativePath, workspaceRoot, own.entries);
+  const match = workspaceMatch ?? (await lookupOtherProjects(relativePath, own, lookup));
+
+  if (signal.aborted) return relativePath;
+  if (match === null) {
+    return lookupAgentPaths(relativePath, originalPath, signal, lookup);
+  }
+  if (match === relativePath) return relativePath;
+  const original = await lookup.metadataOf(originalPath);
+  if (original === undefined) return relativePath;
+  // Another project's file never replaces a thread-local file the search missed.
+  const localBasename = workspaceMatch !== null && needsWorkspaceBasenameLookup(relativePath);
+  const canReplace = localBasename ? original?.kind !== "directory" : original === null;
+  return canReplace ? match : relativePath;
+}
+
+async function lookupOtherProjects(
+  relativePath: string,
+  own: Awaited<ReturnType<SearchRoot>>,
+  lookup: FileLookup,
+) {
+  const roots = lookup.otherProjectRoots();
+  if (roots.length === 0) return null;
+  const searches = await Promise.all(roots.map(lookup.searchRoot));
+  return pickProjectLinkMatch(relativePath, [own, ...searches]);
+}
+
+async function lookupAgentPaths(
+  relativePath: string,
+  originalPath: string,
+  signal: AbortSignal,
+  lookup: FileLookup,
+) {
+  const groups = [lookup.agentRoots, ...(lookup.delegateRoots ? [lookup.delegateRoots] : [])];
+  const original = await lookup.metadataOf(originalPath);
+  if (original !== null || signal.aborted) return relativePath;
+  const literalFile = async (roots: ReadonlyArray<string>) => {
+    if (signal.aborted) return null;
+    const paths = roots.map((root) => resolveWorkspaceFilePath(root, relativePath));
+    const found = await Promise.all(paths.map(lookup.metadataOf));
+    if (signal.aborted) return null;
+    return paths[found.findIndex((entry) => entry?.kind === "file")] ?? null;
+  };
+  return (
+    (await findAgentReplyFile(relativePath, groups, literalFile, lookup.searchRoot)) ?? relativePath
+  );
+}
+
+export function resolvedFileChipClipboardPath(
+  target: FileChipTarget,
+  workspaceRoot: string | null | undefined,
+  found: string,
+  action: "copy-full-path" | "copy-relative-path",
+) {
+  const fullPath =
+    workspaceRoot && !isAbsolutePath(found)
+      ? resolveWorkspaceFilePath(workspaceRoot, found)
+      : found;
+  return fileChipClipboardPath(
+    {
+      ...target,
+      ...(target.fullPath ? { fullPath } : {}),
+      ...(target.relativePath
+        ? {
+            relativePath:
+              resolveWorkspaceRelativeFilePath(workspaceRoot, fullPath) ?? target.relativePath,
+          }
+        : {}),
+    },
+    action,
+  );
+}

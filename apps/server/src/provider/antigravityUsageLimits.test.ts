@@ -62,8 +62,10 @@ const writeLoginLog = `echo 'I1213 18:43:30.899282       1 server_oauth.go:314] 
 
 const probeWith = Effect.fn("probeWith")(function* (input: {
   readonly script: string;
-  readonly version?: string | null;
-  readonly signedIn?: boolean;
+  readonly version?: string | null | undefined;
+  readonly authMethod?: "oauth-personal" | "oauth-business" | undefined;
+  readonly signedIn?: boolean | undefined;
+  readonly signInFile?: string;
   readonly unified?: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
@@ -74,7 +76,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     yield* fs.makeDirectory(path.join(profileDirectory, "antigravity-acp"), { recursive: true });
     yield* fs.writeFileString(
       path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
-      "instance-token",
+      input.signInFile ?? "instance-token",
     );
   }
   if (input.unified) {
@@ -87,7 +89,7 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
   yield* fs.chmod(executablePath, 0o755);
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
-    authMethod: "oauth-personal",
+    authMethod: input.authMethod ?? "oauth-personal",
     environment: { PATH: "/usr/bin:/bin", HOME: USER_HOME },
     executable: Effect.succeed({
       executablePath,
@@ -209,6 +211,23 @@ describe("Antigravity usage limits", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("uses the account email for identity across token refreshes", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const read = (accessToken: string, email: string) =>
+          probeWith({
+            signInFile: JSON.stringify({ access_token: accessToken, id_token_email: email }),
+            script: `printf '%s' ${shellQuote(JSON.stringify(USAGE_OUTPUT))}`,
+          }).pipe(Effect.flatMap((usage) => usage.probe));
+        const first = yield* read("fixture-one", "Quota@example.com");
+        const refreshed = yield* read("fixture-two", "quota@example.com");
+        const switched = yield* read("fixture-two", "other@example.com");
+        expect(first.accountKey).toMatch(/^[0-9a-f]{64}$/);
+        expect(refreshed.accountKey).toBe(first.accountKey);
+        expect(switched.accountKey).not.toBe(first.accountKey);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("groups Gemini 5-hour and weekly ahead of Claude and GPT windows", () =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
@@ -269,9 +288,16 @@ describe("Antigravity usage limits", () => {
         expected: { reason: "unsupported", message: expect.stringContaining("1.5.22") },
       },
       {
-        name: "a signed-out CLI",
+        name: "a usage command that asks for sign-in",
         script: "echo 'Error: Please sign in to view account usage.' >&2; exit 1",
-        expected: { reason: "unsupported", message: expect.stringContaining("Sign in") },
+        expected: { reason: "probeFailed", message: expect.stringContaining("Sign in") },
+      },
+      {
+        name: "an Enterprise sign-in without its profile token",
+        authMethod: "oauth-business" as const,
+        signedIn: false,
+        script: "exit 9",
+        expected: { reason: "probeFailed", message: expect.stringContaining("Sign in") },
       },
       {
         name: "a failed read",
@@ -283,10 +309,10 @@ describe("Antigravity usage limits", () => {
         script: `echo '{"status":"SUCCESS","command":{"name":"usage","data":{}}}'`,
         expected: { reason: "probeFailed" },
       },
-    ])("reports $name as unavailable", ({ script, version, expected }) =>
+    ])("reports $name as unavailable", ({ authMethod, script, signedIn, version, expected }) =>
       Effect.gen(function* () {
         if (yield* HostProcess.isWindows) return;
-        const usage = yield* probeWith({ script, ...(version === undefined ? {} : { version }) });
+        const usage = yield* probeWith({ authMethod, script, signedIn, version });
         const limits = yield* usage.probe;
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);

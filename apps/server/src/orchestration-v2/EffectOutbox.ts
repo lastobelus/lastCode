@@ -10,12 +10,15 @@ import {
   ProviderSessionId,
   RunAttemptId,
   ProviderApprovalDecision,
+  ProviderInteractionMode,
   ProviderUserInputAnswers,
   ProviderThreadId,
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  RuntimeMode,
   ThreadId,
+  ThreadArchiveTemporaryProjectPlan,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -32,8 +35,28 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
+import * as EnvironmentPauseStore from "../environment/EnvironmentPauseStore.ts";
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("pull-request-watch.deliver"),
+    generation: Schema.String,
+    messageId: MessageId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("environment-pause.record-delivery"),
+    messageId: MessageId,
+    delivered: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.archive"),
+    requestId: CommandId,
+    temporaryProjectPlan: Schema.optional(ThreadArchiveTemporaryProjectPlan),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("incoming-message.summarize"),
+    messageId: MessageId,
+  }),
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
@@ -127,6 +150,9 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("preview.cleanup"),
   }),
   Schema.Struct({
+    type: Schema.Literal("terminal.archive-cleanup"),
+  }),
+  Schema.Struct({
     type: Schema.Literal("attachment.cleanup"),
     attachmentIds: Schema.Array(Schema.String),
     skipReferenced: Schema.optional(Schema.Boolean),
@@ -144,11 +170,31 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("delegated-tasks.stop"),
     reason: Schema.optional(Schema.String),
+    taskIds: Schema.optional(Schema.Array(NodeId)),
+    modeLimit: Schema.optional(
+      Schema.Struct({ runtimeMode: RuntimeMode, interactionMode: ProviderInteractionMode }),
+    ),
+  }),
+  /** The one delayed retry of a timed-out worktree fetch. */
+  Schema.Struct({
+    type: Schema.Literal("prepared-run.auto-retry"),
+    runId: Schema.NullOr(RunId),
+    resetAt: Schema.String,
   }),
 ]);
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
+export const CLEANUP_EFFECT_TYPES = [
+  "provider-session.detach",
+  "terminal.cleanup",
+  "terminal.archive-cleanup",
+  "preview.cleanup",
+] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
+  "pull-request-watch.deliver",
+  "environment-pause.record-delivery",
+  "thread.archive",
   "provider-runtime.continue",
   "provider-session.detach",
   "provider-thread.rollback",
@@ -156,10 +202,13 @@ export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
   "scheduled-tasks.cleanup",
   "terminal.cleanup",
   "preview.cleanup",
+  "terminal.archive-cleanup",
   "attachment.cleanup",
   "thread-content.purge",
   "thread-title.generate",
+  "incoming-message.summarize",
   "delegated-tasks.stop",
+  "prepared-run.auto-retry",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
 export const PROCESS_BOUND_EFFECT_TYPES = [
@@ -172,7 +221,13 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "runtime-request.respond",
 ] as const satisfies ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
 
-export const EFFECT_LANES = ["control", "turns", "titles", "housekeeping"] as const;
+export const EFFECT_LANES = [
+  "control",
+  "turns",
+  "titles",
+  "incoming-summary",
+  "housekeeping",
+] as const;
 export type EffectLane = (typeof EFFECT_LANES)[number];
 
 // Each lane has its own worker pool, so a wedged provider turn cannot starve a Stop or a cleanup.
@@ -183,11 +238,17 @@ const EFFECT_LANE_BY_TYPE: Record<OrchestrationEffectRequestV2["type"], EffectLa
   "provider-session.apply-model-selection": "control",
   "provider-session.apply-thread-title": "control",
   "delegated-tasks.stop": "control",
+  "environment-pause.record-delivery": "control",
+  "pull-request-watch.deliver": "control",
   "provider-turn.start": "turns",
   "provider-turn.restart": "turns",
   "provider-turn.steer": "turns",
   "provider-runtime.continue": "turns",
   "thread-title.generate": "titles",
+  "incoming-message.summarize": "incoming-summary",
+  "thread.archive": "housekeeping",
+  "terminal.archive-cleanup": "housekeeping",
+  "prepared-run.auto-retry": "housekeeping",
   "checkpoint.capture": "housekeeping",
   "provider-thread.rollback": "housekeeping",
   "scheduled-tasks.cleanup": "housekeeping",
@@ -205,6 +266,7 @@ const EFFECT_TYPES_BY_LANE: Record<
     control: [],
     turns: [],
     titles: [],
+    "incoming-summary": [],
     housekeeping: [],
   };
   for (const [effectType, lane] of Object.entries(EFFECT_LANE_BY_TYPE) as Array<
@@ -280,10 +342,27 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 
 export interface ClaimOptions {
   readonly lane?: EffectLane;
+  readonly maxRunningTitleGenerations?: number;
+  readonly excludeIncomingSummaries?: boolean;
   readonly delegateFilter?: "foreground" | readonly [string, string | null][] | undefined;
 }
 
 export interface EffectOutboxV2Shape {
+  /** Automatic work that can be held by pause without a provider execution claim. */
+  readonly deferredAutomaticExecution: Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    EffectOutboxError
+  >;
+  /** Unstarted automatic work that Resume can release without separate queue consent. */
+  readonly pendingAutomaticRelease: Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly runId: RunId }>,
+    EffectOutboxError
+  >;
+  /** Accepted execution that may start or continue after its shell appears idle. */
+  readonly pendingExecution: Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId; readonly providerMessage: boolean }>,
+    EffectOutboxError
+  >;
   /** Unfinished cleanup, including pending retry backoff, without decoding payloads. */
   readonly pendingCleanup: Effect.Effect<
     ReadonlyArray<{ readonly threadId: ThreadId }>,
@@ -323,6 +402,7 @@ export interface EffectOutboxV2Shape {
     readonly threadIds?: ReadonlyArray<ThreadId>;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
+    readonly preserveUnstartedAutomatic?: boolean;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
@@ -347,6 +427,11 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly waiting: boolean;
   }) => Effect.Effect<void, EffectOutboxError>;
+  /** Return an unexecuted automatic claim to pending if pause won the claim race. */
+  readonly deferIfEnvironmentPaused: (input: {
+    readonly effectId: string;
+    readonly workerId: string;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -412,10 +497,70 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
   EffectOutboxV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const pauseStore = yield* Effect.serviceOption(EnvironmentPauseStore.EnvironmentPauseStore);
+    const automationPaused = Option.isSome(pauseStore)
+      ? pauseStore.value.get.pipe(
+          Effect.map((session) => session !== null && session.phase !== "resuming"),
+        )
+      : Effect.succeed(false);
+    const automaticMessage = sql`
+      message.message_id NOT LIKE 'environment-pause:%'
+      AND (
+        json_extract(message.payload_json, '$.notification') IS NOT NULL
+        OR json_extract(message.payload_json, '$.delegatedCompletion') IS NOT NULL
+        OR json_extract(message.payload_json, '$.scheduledTaskId') IS NOT NULL
+        OR message.message_id LIKE 'message:restart-continuation:%'
+        OR message.message_id LIKE 'limit-resume:%'
+        OR (json_extract(message.payload_json, '$.createdBy') = 'system'
+          AND json_extract(message.payload_json, '$.creationSource') = 'server')
+      )
+    `;
+    const automaticEffect = (alias: "candidate" | "active") => sql`
+      (
+        ${sql(alias)}.effect_type IN ('provider-runtime.continue', 'prepared-run.auto-retry')
+        OR (
+          ${sql(alias)}.effect_type IN (
+            'provider-turn.start', 'provider-turn.restart', 'provider-turn.steer',
+            'incoming-message.summarize', 'thread-title.generate'
+          )
+          AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages AS message
+            WHERE message.thread_id = ${sql(alias)}.thread_id
+              AND (
+                message.run_id = json_extract(${sql(alias)}.payload_json, '$.runId')
+                OR message.message_id = json_extract(${sql(alias)}.payload_json, '$.messageId')
+                OR message.message_id = json_extract(${sql(alias)}.payload_json, '$.kind.messageId')
+              )
+              AND ${automaticMessage}
+          )
+        )
+      )
+    `;
+    // These rows never reached a provider. A retained Pause session, including
+    // Resume in progress, preserves its existing delivery instead of replacing it.
+    const unstartedAutomaticTurn = sql`
+      candidate.effect_type = 'provider-turn.start'
+      AND candidate.status = 'pending'
+      AND candidate.attempt_count = 0
+      AND ${automaticEffect("candidate")}
+      AND EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS run
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+        WHERE run.thread_id = candidate.thread_id
+          AND run.run_id = json_extract(candidate.payload_json, '$.runId')
+          AND run.status IN ('queued', 'starting')
+          AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+          AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+      )
+    `;
+    const hasRetainedPause = Option.isSome(pauseStore)
+      ? pauseStore.value.get.pipe(Effect.map((session) => session !== null))
+      : Effect.succeed(false);
     const available = {
       control: yield* Queue.dropping<void>(64),
       turns: yield* Queue.dropping<void>(64),
       titles: yield* Queue.dropping<void>(64),
+      "incoming-summary": yield* Queue.dropping<void>(1),
       housekeeping: yield* Queue.dropping<void>(64),
     } satisfies Record<EffectLane, Queue.Queue<void>>;
     const cancellationSignals = new Map<string, Deferred.Deferred<void>>();
@@ -444,8 +589,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
-      lane?: EffectLane,
-      delegateFilter?: ClaimOptions["delegateFilter"],
+      {
+        lane,
+        delegateFilter,
+        maxRunningTitleGenerations,
+        excludeIncomingSummaries,
+      }: ClaimOptions = {},
+      paused = false,
     ) =>
       sql`
         ${
@@ -454,6 +604,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        AND ${paused ? sql`NOT ${automaticEffect("candidate")}` : sql`1 = 1`}
+        AND ${excludeIncomingSummaries ? sql`candidate.effect_type != 'incoming-message.summarize'` : sql`1 = 1`}
         AND ${
           delegateFilter
             ? sql`NOT EXISTS (
@@ -507,6 +659,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                AND ${paused ? sql`NOT ${automaticEffect("active")}` : sql`1 = 1`}
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
@@ -521,8 +674,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               )
               OR
               (
-                candidate.effect_type != 'thread-title.generate'
-                AND active.effect_type != 'thread-title.generate'
+                candidate.effect_type = 'incoming-message.summarize'
+                AND active.effect_type = 'incoming-message.summarize'
+              )
+              OR
+              (
+                candidate.effect_type = 'prepared-run.auto-retry'
+                AND active.effect_type = 'prepared-run.auto-retry'
+              )
+              OR
+              (
+                candidate.effect_type NOT IN (
+                  'thread-title.generate', 'incoming-message.summarize', 'prepared-run.auto-retry'
+                )
+                AND active.effect_type NOT IN (
+                  'thread-title.generate', 'incoming-message.summarize', 'prepared-run.auto-retry'
+                )
               )
             )
             -- A conversation-only rewind touches no files, and a capture that commits after it
@@ -539,6 +706,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND active.effect_type = 'provider-turn.steer'
             )
         )
+        AND ${
+          maxRunningTitleGenerations === undefined
+            ? sql`1 = 1`
+            : sql`(
+                candidate.effect_type != 'thread-title.generate'
+                OR (
+                  SELECT COUNT(*)
+                  FROM orchestration_v2_effect_outbox AS running_title
+                  WHERE running_title.status = 'running'
+                    AND running_title.effect_type = 'thread-title.generate'
+                ) < ${maxRunningTitleGenerations}
+              )`
+        }
       `;
 
     const cancellationSignal = (effectId: string) => {
@@ -554,12 +734,129 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
 
+    const nextClaimableAt = Effect.fnUntraced(
+      function* (options: ClaimOptions = {}) {
+        const paused = yield* automationPaused;
+        const rows = yield* sql<{ readonly available_at: string | null }>`
+        SELECT candidate.available_at AS available_at
+        FROM orchestration_v2_effect_outbox AS candidate
+        WHERE ${claimableCandidatePredicate(undefined, false, options, paused)}
+        ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
+        LIMIT 1
+      `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
+        const availableAt = rows[0]?.available_at;
+        if (availableAt === undefined || availableAt === null) return Option.none();
+        const parsed = DateTime.make(availableAt);
+        if (Option.isNone(parsed)) {
+          return yield* new EffectOutboxError({
+            operation: "next-claimable",
+            cause: "Invalid effect availability timestamp.",
+          });
+        }
+        return parsed;
+      },
+      Effect.mapError((cause) =>
+        isEffectOutboxError(cause)
+          ? cause
+          : new EffectOutboxError({ operation: "next-claimable", cause }),
+      ),
+    );
+
+    const automaticExecution = Effect.fn("EffectOutbox.automaticExecution")(
+      function* (eligibleOnly: boolean) {
+        const rows = yield* sql<{ readonly thread_id: string; readonly run_id: string }>`
+          SELECT DISTINCT run.thread_id, run.run_id
+          FROM orchestration_v2_projection_runs AS run
+          JOIN orchestration_v2_projection_messages AS message
+            ON message.thread_id = run.thread_id
+            AND message.message_id = json_extract(run.payload_json, '$.userMessageId')
+          WHERE ${automaticMessage}
+            AND ${
+              eligibleOnly
+                ? sql`
+                  EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                    WHERE thread.thread_id = run.thread_id
+                      AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+                  )
+                  AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
+                  AND (run.status != 'queued' OR NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS held
+                    WHERE held.thread_id = run.thread_id AND held.status = 'queued'
+                      AND json_extract(held.payload_json, '$.queueHeld') = 1
+                  ))
+                `
+                : sql`1 = 1`
+            }
+            AND (
+              run.status = 'queued'
+              OR (run.status = 'starting' AND EXISTS (
+                SELECT 1 FROM orchestration_v2_effect_outbox AS candidate
+                WHERE candidate.thread_id = run.thread_id
+                  AND candidate.effect_type = 'provider-turn.start'
+                  AND json_extract(candidate.payload_json, '$.runId') = run.run_id
+                  AND candidate.status = 'pending'
+                  AND candidate.attempt_count = 0
+              ))
+            )
+          ORDER BY run.thread_id, run.run_id
+        `;
+        return rows.map((row) => ({
+          threadId: ThreadId.make(row.thread_id),
+          runId: RunId.make(row.run_id),
+        }));
+      },
+      (effect, eligibleOnly) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) =>
+              new EffectOutboxError({
+                operation: eligibleOnly
+                  ? "pending-automatic-release"
+                  : "deferred-automatic-execution",
+                cause,
+              }),
+          ),
+        ),
+    );
+
     const service: EffectOutboxV2Shape = {
+      deferredAutomaticExecution: automaticExecution(false),
+      pendingAutomaticRelease: automaticExecution(true),
+      pendingExecution: Effect.gen(function* () {
+        const paused = yield* automationPaused;
+        return yield* sql<{ thread_id: string; provider_message: number }>`
+        SELECT candidate.thread_id,
+          MAX(CASE WHEN candidate.effect_type IN (
+            'provider-turn.start', 'provider-turn.restart', 'provider-turn.steer',
+            'provider-runtime.continue', 'runtime-request.respond'
+          ) THEN 1 ELSE 0 END) AS provider_message
+        FROM orchestration_v2_effect_outbox AS candidate
+        WHERE candidate.status IN ('pending', 'running')
+          AND ${paused ? sql`(candidate.status = 'running' OR NOT ${automaticEffect("candidate")})` : sql`1 = 1`}
+          AND candidate.effect_type IN (
+          'thread.archive', 'provider-runtime.continue',
+          'provider-turn.start', 'provider-turn.restart', 'provider-turn.steer',
+          'runtime-request.respond', 'provider-thread.rollback', 'checkpoint.capture',
+          'delegated-tasks.stop'
+        ) GROUP BY candidate.thread_id ORDER BY candidate.thread_id
+      `;
+      }).pipe(
+        Effect.map((rows) =>
+          rows.map((row) => ({
+            threadId: ThreadId.make(row.thread_id),
+            providerMessage: row.provider_message === 1,
+          })),
+        ),
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "pending-execution", cause }),
+        ),
+      ),
       pendingCleanup: sql<{ thread_id: string }>`
         SELECT DISTINCT thread_id
         FROM orchestration_v2_effect_outbox
         WHERE status IN ('pending', 'running')
-          AND effect_type IN ('provider-session.detach', 'terminal.cleanup', 'terminal.archive-cleanup')
+          AND effect_type IN ${sql.in(CLEANUP_EFFECT_TYPES)}
         ORDER BY thread_id
       `.pipe(
         Effect.map((rows) => rows.map((row) => ({ threadId: ThreadId.make(row.thread_id) }))),
@@ -695,12 +992,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, threadIds, effectTypes, reason }) {
+        function* ({
+          threadId,
+          threadIds,
+          effectTypes,
+          reason,
+          preserveUnstartedAutomatic = false,
+        }) {
           const targetThreadIds = Array.from(new Set(threadIds ?? [threadId]));
           if (effectTypes.length === 0 || targetThreadIds.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
+          const preserve = preserveUnstartedAutomatic && (yield* hasRetainedPause);
           const rows = yield* sql<{ readonly effect_id: string }>`
-            UPDATE orchestration_v2_effect_outbox
+            UPDATE orchestration_v2_effect_outbox AS candidate
             SET
               status = 'cancelled',
               lease_owner = NULL,
@@ -710,6 +1014,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             WHERE thread_id IN ${sql.in(targetThreadIds)}
               AND status IN ('pending', 'running')
               AND effect_type IN ${sql.in(effectTypes)}
+              AND ${preserve ? sql`NOT (${unstartedAutomaticTurn})` : sql`1 = 1`}
             RETURNING effect_id
           `;
           return rows.map(({ effect_id }) => effect_id);
@@ -745,8 +1050,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       }),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
+        const preserve = yield* hasRetainedPause;
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`
-          UPDATE orchestration_v2_effect_outbox
+          UPDATE orchestration_v2_effect_outbox AS candidate
           SET
             status = 'cancelled',
             lease_owner = NULL,
@@ -755,6 +1061,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             last_error = 'Cancelled because the server process ended before the effect completed.'
           WHERE status IN ('pending', 'running')
             AND effect_type IN ${sql.in(PROCESS_BOUND_EFFECT_TYPES)}
+            AND ${preserve ? sql`NOT (${unstartedAutomaticTurn})` : sql`1 = 1`}
           RETURNING effect_id
         `;
         const requeuedRows = yield* sql<{ readonly effect_id: string }>`
@@ -780,12 +1087,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, lane, excludeRestartContinuations = false, delegateFilter }) {
+        function* ({ workerId, excludeRestartContinuations = false, ...options }) {
+          const { lane } = options;
+          const paused = yield* automationPaused;
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const eligible = sql`
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, lane, delegateFilter)}
+            WHERE ${claimableCandidatePredicate(nowIso, excludeRestartContinuations, options, paused)}
               AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
           `;
           const first = sql`ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id LIMIT 1`;
@@ -858,31 +1167,28 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           isEffectOutboxError(cause) ? cause : new EffectOutboxError({ operation: "claim", cause }),
         ),
       ),
-      nextClaimableAt: Effect.fnUntraced(
-        function* ({ lane, delegateFilter }: ClaimOptions = {}) {
-          const rows = yield* sql<{ readonly available_at: string | null }>`
-            SELECT candidate.available_at AS available_at
-            FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, lane, delegateFilter)}
-            ORDER BY candidate.available_at, candidate.created_at, candidate.effect_id
-            LIMIT 1
-          `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
-          const availableAt = rows[0]?.available_at;
-          if (availableAt === undefined || availableAt === null) return Option.none();
-          const parsed = DateTime.make(availableAt);
-          if (Option.isNone(parsed)) {
-            return yield* new EffectOutboxError({
-              operation: "next-claimable",
-              cause: `Invalid available_at timestamp: ${availableAt}`,
-            });
-          }
-          return parsed;
+      nextClaimableAt,
+      deferIfEnvironmentPaused: Effect.fn("EffectOutbox.deferIfEnvironmentPaused")(
+        function* ({ effectId, workerId }) {
+          if (!(yield* automationPaused)) return false;
+          const rows = yield* sql<{ readonly effect_id: string }>`
+          UPDATE orchestration_v2_effect_outbox AS candidate
+          SET status = 'pending', attempt_count = MAX(0, attempt_count - 1),
+            lease_owner = NULL
+          WHERE candidate.effect_id = ${effectId}
+            AND candidate.status = 'running' AND candidate.lease_owner = ${workerId}
+            AND ${automaticEffect("candidate")}
+          RETURNING effect_id
+        `;
+          return rows.length > 0;
         },
-        Effect.mapError((cause) =>
-          isEffectOutboxError(cause)
-            ? cause
-            : new EffectOutboxError({ operation: "next-claimable", cause }),
-        ),
+        (effect, { effectId, workerId: _workerId }) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new EffectOutboxError({ operation: "defer-environment-pause", effectId, cause }),
+            ),
+          ),
       ),
       setResendWaiting: Effect.fn("EffectOutbox.setResendWaiting")(
         function* ({ effectId, workerId, waiting }) {

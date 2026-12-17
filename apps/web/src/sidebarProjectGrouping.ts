@@ -277,6 +277,7 @@ export function buildPhysicalToLogicalProjectKeyMap(
 export function buildSidebarProjectSnapshots(
   input: SidebarProjectGroupingInput & {
     resolveEnvironmentLabel: (environmentId: EnvironmentId) => string | null;
+    resolveMessage?: MessageResolver;
     // Returns true when an env id maps to a desktop-local saved-env
     // record. Defaults to "false for every
     // env" so callers that don't care about the distinction get the
@@ -284,7 +285,7 @@ export function buildSidebarProjectSnapshots(
     isDesktopLocalEnvironment?: (environmentId: EnvironmentId) => boolean;
     isWslEnvironment?: (environmentId: EnvironmentId) => boolean;
   },
-  resolve: MessageResolver = mSource,
+  resolve: MessageResolver = input.resolveMessage ?? mSource,
 ): SidebarProjectSnapshot[] {
   return buildSidebarProjectGroups(input, resolve).map((group): SidebarProjectSnapshot => {
     const members = group.members.map(
@@ -339,6 +340,23 @@ export function buildSidebarProjectSnapshots(
       archived: group.archived,
     };
   });
+}
+
+/** Puts the selected physical project first without changing shared group ordering. */
+export function orderProjectMembersForPicker(
+  members: readonly SidebarProjectGroupMember[],
+  targetProject: Pick<Project, "environmentId" | "id">,
+) {
+  const preferredIndex = members.findIndex(
+    (member) =>
+      member.environmentId === targetProject.environmentId && member.id === targetProject.id,
+  );
+  if (preferredIndex <= 0) return members;
+  return [
+    members[preferredIndex]!,
+    ...members.slice(0, preferredIndex),
+    ...members.slice(preferredIndex + 1),
+  ];
 }
 
 export function buildSidebarProjectPickerEntries(input: {

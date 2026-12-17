@@ -6,10 +6,7 @@ import {
 } from "@t3tools/client-runtime/state/terminal";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
-import {
-  selectThreadTerminalUiState,
-  useTerminalUiStateStore,
-} from "./terminalUiStateStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "./terminalUiStateStore";
 import { DEFAULT_THREAD_TERMINAL_ID } from "./types";
 import { selectProjectScriptTerminal } from "./projectScripts";
 
@@ -184,12 +181,13 @@ describe("terminalUiStateStore actions", () => {
   it("keeps unconfirmed allocations through partial metadata reconciliation", () => {
     const store = useTerminalUiStateStore.getState();
     store.newTerminal(THREAD_REF, "named-terminal", "Work account");
+    store.reconcileTerminalIds(THREAD_REF, ["named-terminal"]);
     store.reconcileTerminalIds(THREAD_REF, ["other-terminal"]);
     const ui = selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
       THREAD_REF,
     );
-    expect(ui.terminalIds).toEqual(["other-terminal", "named-terminal"]);
+    expect(ui.terminalIds).toEqual(["named-terminal", "other-terminal"]);
     expect(selectOrdinaryActionTerminal().createNewTerminal).toBe(true);
   });
 

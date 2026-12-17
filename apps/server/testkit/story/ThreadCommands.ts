@@ -17,6 +17,7 @@ import {
   type ScheduledTaskId,
   type RuntimeMode,
   RuntimeRequestId,
+  type ThreadArchiveChildDisposition,
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -667,16 +668,26 @@ export const Thread = {
       }),
   }),
 
-  archive: (threadId: ThreadId): CommandBuilder => ({
+  archive: (
+    threadId: ThreadId,
+    childDisposition?: ThreadArchiveChildDisposition,
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.archive",
     threadId,
-    build: (ctx, tid) =>
-      Effect.succeed({
-        type: "thread.archive",
+    build: Effect.fn("Story.Thread.archive")(function* (ctx, tid) {
+      const command = {
+        type: "thread.archive" as const,
         commandId: ctx.nextCommandId("archive"),
         threadId: tid,
-      }),
+      };
+      if (childDisposition === undefined) return command;
+
+      const family = yield* ctx.orchestrator
+        .getThreadArchiveFamily(tid)
+        .pipe(Effect.mapError((cause) => new StepFailed({ message: `${tid}: ${cause.message}` })));
+      return { ...command, childDisposition, expectedChildThreadIds: family.childThreadIds };
+    }),
   }),
 
   unarchive: (threadId: ThreadId): CommandBuilder => ({

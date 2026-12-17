@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -403,9 +404,15 @@ describe("tailscale", () => {
     readonly failServeStatus?: (call: number) => boolean;
     readonly failServeBg?: (call: number) => boolean;
     readonly serveStatusDelay?: Duration.Input;
-    readonly stallOnShutdown?: "status" | "off";
   }) => {
-    const state = { currentRoot: null as string | null, serveStatusCalls: 0, serveBgCalls: 0 };
+    const state = {
+      currentRoot: null as string | null,
+      serveStatusCalls: 0,
+      serveBgCalls: 0,
+      shutdownStall: undefined as
+        | { command: "status" | "off"; reached: Deferred.Deferred<void> }
+        | undefined,
+    };
     const layer = Layer.mergeAll(
       layerSpawner(
         ChildProcessSpawner.make((command) => {
@@ -415,6 +422,11 @@ describe("tailscale", () => {
           }
           if (args[1] === "status") {
             state.serveStatusCalls += 1;
+            if (state.shutdownStall?.command === "status") {
+              return Deferred.succeed(state.shutdownStall.reached, undefined).pipe(
+                Effect.andThen(Effect.never),
+              );
+            }
             const handle = input.failServeStatus?.(state.serveStatusCalls)
               ? mockHandle({ code: 1 })
               : mockHandle({
@@ -430,8 +442,6 @@ describe("tailscale", () => {
                           },
                         }),
                 });
-            if (state.serveStatusCalls > 1 && input.stallOnShutdown === "status")
-              return Effect.never;
             return state.serveStatusCalls === 1 && input.serveStatusDelay !== undefined
               ? Effect.succeed(handle).pipe(Effect.delay(input.serveStatusDelay))
               : Effect.succeed(handle);
@@ -444,7 +454,11 @@ describe("tailscale", () => {
             state.currentRoot = "http://127.0.0.1:3773";
           }
           if (args[args.length - 1] === "off") {
-            if (input.stallOnShutdown === "off") return Effect.never;
+            if (state.shutdownStall?.command === "off") {
+              return Deferred.succeed(state.shutdownStall.reached, undefined).pipe(
+                Effect.andThen(Effect.never),
+              );
+            }
             state.currentRoot = null;
           }
           return Effect.succeed(mockHandle({ stdout: "" }));
@@ -476,18 +490,31 @@ describe("tailscale", () => {
     "macOS shutdown finishes if the daemon hangs during Serve %s",
     (stallOnShutdown) =>
       Effect.gen(function* () {
-        const { state, layer } = layerEmptyServePort({ stallOnShutdown });
+        const { state, layer } = layerEmptyServePort({});
         const scope = yield* Scope.make("sequential");
-        yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
+        const published = yield* manageTailscaleServe({ localPort: 3773, servePort: 8443 }).pipe(
           Scope.provide(scope),
           Effect.provideService(HostProcess.Platform, "darwin"),
           Effect.provide(layer),
         );
+        assert.isTrue(published);
+        const startupStatusCalls = state.serveStatusCalls;
+        const reached = yield* Deferred.make<void>();
+        state.shutdownStall = { command: stallOnShutdown, reached };
+
         const closing = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+        const stalled = yield* Effect.raceFirst(
+          Deferred.await(reached).pipe(Effect.as(true)),
+          Fiber.await(closing).pipe(Effect.as(false)),
+        );
+        assert.isTrue(stalled, `shutdown reached the hanging Serve ${stallOnShutdown} command`);
         yield* TestClock.adjust("1 second");
         assert.isDefined(closing.pollUnsafe());
         yield* Fiber.join(closing);
-        assert.equal(state.serveStatusCalls, 2);
+        assert.equal(
+          state.serveStatusCalls - startupStatusCalls,
+          stallOnShutdown === "status" ? 1 : 2,
+        );
         assert.equal(state.currentRoot, "http://127.0.0.1:3773");
       }),
   );

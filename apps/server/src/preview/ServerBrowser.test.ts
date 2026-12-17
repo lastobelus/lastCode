@@ -39,6 +39,14 @@ import * as Broker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
+import {
+  browserTestAssetSigner,
+  browserTestConfig,
+  browserTestDesktopChannel,
+  BrowserUint8Array,
+  testDesktopProfiles,
+  unmanagedBrowserHosting,
+} from "./ServerBrowser.lastcode.testkit.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
@@ -424,13 +432,16 @@ const asSession = (providerSessionId: string) => ({
 const dependencies = Layer.mergeAll(
   Broker.layer,
   Manager.layer,
+  browserTestAssetSigner,
+  unmanagedBrowserHosting,
   Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(scope.environmentId),
     getDescriptor: Effect.die("unused descriptor"),
   }),
   PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
-  Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
+  browserTestDesktopChannel({
     available: true,
+    getProfiles: () => testDesktopProfiles(desktopRendersNext),
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
@@ -483,7 +494,7 @@ const dependencies = Layer.mergeAll(
   PreviewAgentActivity.layer,
   fakeContextsLayer,
 ).pipe(
-  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-server-browser-" })),
+  Layer.provideMerge(browserTestConfig(() => desktopRendersNext)),
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
 );
 const layer = ServerBrowser.layer.pipe(Layer.provideMerge(dependencies));
@@ -646,6 +657,7 @@ it.effect.each([
       // no navigation is pending.
       let stopped = false;
       const probed = Promise.withResolvers<void>();
+      const navigated = Promise.withResolvers<void>();
       const navigatedAfterStop: Array<boolean> = [];
       for (const cdp of sessions) {
         const send = cdp.send.getMockImplementation()!;
@@ -658,18 +670,23 @@ it.effect.each([
             return new Promise(() => {});
           }
           if (method === "Runtime.terminateExecution") stopped = true;
-          if (method === "Page.reload") navigatedAfterStop.push(stopped);
+          if (method === "Page.reload") {
+            navigatedAfterStop.push(stopped);
+            navigated.resolve();
+          }
           return send(method, input);
         });
       }
       const goto = page.goto.getMockImplementation()!;
       page.goto.mockImplementation(async (next, options) => {
         navigatedAfterStop.push(stopped);
-        return goto(next, options);
+        await goto(next, options);
+        navigated.resolve();
       });
       for (const method of ["goBack", "goForward", "reload"] as const) {
         page[method].mockImplementation(async () => {
           navigatedAfterStop.push(stopped);
+          navigated.resolve();
         });
       }
 
@@ -684,11 +701,9 @@ it.effect.each([
               input: { url: "http://localhost:5173/next", timeoutMs: 5_000 },
             })
       ).pipe(Effect.forkScoped);
-      const probing = yield* Effect.raceFirst(
-        Effect.promise(() => probed.promise).pipe(Effect.as(true)),
-        Fiber.await(result).pipe(Effect.as(false)),
-      );
-      if (probing) yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+      yield* Effect.promise(() => probed.promise);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+      yield* Effect.promise(() => navigated.promise);
       yield* Fiber.join(result);
 
       expect(navigatedAfterStop).toEqual([true]);
@@ -729,7 +744,7 @@ it.effect("a tab the desktop does not draw is marked headless, so the desktop st
       const desktopTab = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         operation: "open",
-        input: { reuseExistingTab: false, show: false },
+        input: { browserHost: "desktop", reuseExistingTab: false, show: false },
       });
       const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
       const headlessOf = (id: string | null) =>
@@ -816,6 +831,12 @@ it.effect("viewer navigate Stop settles", () =>
       const started = Promise.withResolvers<void>();
       const committed = Promise.withResolvers<void>();
       const page = contexts[0]!.page;
+      const corrected = Promise.withResolvers<void>();
+      const goto = page.goto.getMockImplementation()!;
+      page.goto.mockImplementation(async (url) => {
+        await goto(url);
+        if (url === "http://localhost:5173/fixed") corrected.resolve();
+      });
       page.goto.mockImplementationOnce(() => {
         started.resolve();
         return committed.promise;
@@ -850,7 +871,7 @@ it.effect("viewer navigate Stop settles", () =>
       }).pipe(Effect.forkScoped);
       yield* Effect.addFinalizer(() => Effect.sync(() => committed.resolve()));
       // The text reaches the page while the first navigation is still uncommitted.
-      yield* Effect.promise(() => typed.promise);
+      yield* Effect.promise(() => Promise.all([typed.promise, corrected.promise]));
       expect(page.goto).toHaveBeenLastCalledWith(
         "http://localhost:5173/fixed",
         expect.objectContaining({ waitUntil: "commit" }),
@@ -903,6 +924,7 @@ it.effect("saves a large recording as a binary download and removes its staged f
       let stagedPath: string | undefined;
       const download = Promise.withResolvers<{ saveAs: (path: string) => Promise<void> }>();
       const sandbox = NodeVM.createContext({
+        Uint8Array: BrowserUint8Array,
         __t3Recorder: {
           frame: async () => true,
           stop: async () => ({ mimeType: "video/webm", count: 1, bytes }),
@@ -1040,6 +1062,7 @@ it.effect("enforces provider ownership and explicit targets when a session has m
       expect(contexts).toHaveLength(2);
 
       const manager = yield* Manager.PreviewManager;
+      const events = yield* manager.subscribeEvents;
       const unclaimed = yield* manager.open({
         threadId: scope.thread.threadId,
         runtime: "server",
@@ -1062,6 +1085,17 @@ it.effect("enforces provider ownership and explicit targets when a session has m
       expect((yield* manager.list({ threadId: scope.thread.threadId })).sessions).toContainEqual(
         expect.objectContaining({ tabId: unclaimed.tabId }),
       );
+      // Manager-opened pages persist their headless state asynchronously before cleanup.
+      yield* Stream.fromSubscription(events).pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "resized" &&
+            event.tabId === unclaimed.tabId &&
+            event.snapshot.headless === true,
+        ),
+        Stream.runHead,
+      );
+      yield* manager.close({ threadId: scope.thread.threadId, tabId: unclaimed.tabId });
     }),
   ).pipe(Effect.provide(layer)),
 );
@@ -1658,6 +1692,7 @@ it.effect(
         const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
         yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
         const { browser, broker, tabId } = yield* ready;
+        const originalPage = contexts[0]!.page;
         const viewerScope = yield* Scope.fork(yield* Effect.scope);
         const viewer = yield* browser
           .attachViewer({ ...viewerInput(tabId, false), paused: true })
@@ -1683,8 +1718,9 @@ it.effect(
         yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
         expect(viewerCdp.send).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
 
-        // Even well past the 30-minute idle cutoff, the paused viewer protects the headless tab.
-        now.mockReturnValue(31 * 60 * 1000 + 1_000);
+        // A paused viewer protects the headless page past its 24-hour idle window.
+        const pastIdleWindow = 25 * 60 * 60 * 1_000;
+        now.mockReturnValue(1_000 + pastIdleWindow);
         yield* TestClock.adjust("2 minutes");
         const alive = yield* broker.invoke<PreviewAutomationStatus>({
           scope,
@@ -1694,6 +1730,7 @@ it.effect(
         });
         expect(alive.available).toBe(true);
         expect(alive.tabId).toBe(tabId);
+        expect(originalPage.isClosed()).toBe(false);
 
         // Resuming restarts screencast and delivers a fresh still frame.
         yield* viewer.setPaused(false);
@@ -1717,13 +1754,14 @@ it.effect(
           [],
         );
 
-        // Once the viewer actually detaches, the next idle sweep drops the idle headless tab.
+        // After detach, the sweep closes Chromium. The saved tab can still be reopened.
         yield* Scope.close(viewerScope, Exit.void);
-        now.mockReturnValue(62 * 60 * 1000 + 1_000);
+        now.mockReturnValue(1_000 + 2 * pastIdleWindow);
         yield* TestClock.adjust("2 minutes");
-        expect(
-          yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Effect.flip),
-        ).toMatchObject({ _tag: "ServerBrowserTabNotFoundError" });
+        expect(originalPage.isClosed()).toBe(true);
+        yield* browser.attachViewer(viewerInput(tabId, false));
+        expect(contexts).toHaveLength(2);
+        expect(contexts[1]!.page.isClosed()).toBe(false);
       }),
     ).pipe(Effect.provide(layer)),
 );
@@ -2372,11 +2410,13 @@ it.effect(
           Effect.sync(() => finish.resolve({ result: { value: "finished" } })),
         );
         yield* Effect.promise(() => started.promise);
+        yield* Queue.clear(viewer.output);
         const takeover = yield* viewer.input({ type: "takeControl" }).pipe(Effect.forkScoped);
         let control = yield* Queue.take(viewer.output);
-        while (control._tag !== "control" || control.controller !== "you") {
+        while (control._tag !== "control") {
           control = yield* Queue.take(viewer.output);
         }
+        expect(control).toMatchObject({ controller: "taking-control" });
         const rejected = yield* broker
           .invoke<void>({ scope, tabId, operation: "evaluate", input: { expression: "racing()" } })
           .pipe(Effect.flip);
@@ -2580,7 +2620,12 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
       // Without handleAuthRequests, Chromium renders the 401 body and never asks.
       expect(session.send).toHaveBeenCalledWith(
         "Fetch.enable",
-        expect.objectContaining({ handleAuthRequests: true }),
+        expect.objectContaining({
+          handleAuthRequests: true,
+          patterns: expect.arrayContaining([
+            { urlPattern: "*", resourceType: "Document", requestStage: "Request" },
+          ]),
+        }),
       );
       const signedIn = Promise.withResolvers<void>();
       yield* Effect.addFinalizer(() => Effect.sync(() => signedIn.resolve()));
@@ -3094,15 +3139,40 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
       const failReads = () => Promise.reject(new Error("Cannot find context with specified id"));
       desktopSizeAnswer = failReads;
       desktopRendersNext = true;
+      // The embedded guest owns its layout; opening through the broker would create a native root.
+      const embedded = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+        automationOwner: `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`,
+      });
       const opened = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
+        tabId: PreviewTabId.make(embedded.tabId),
         operation: "open",
-        input: { reuseExistingTab: false, show: false },
+        input: { show: false },
       });
       const tabId = PreviewTabId.make(opened.tabId!);
       const { context } = desktopConnections.at(-1)!;
       const cdp = context.sessions[0]!;
       const events = yield* manager.subscribeEvents;
+      const channel = yield* DesktopChannel.DesktopBrowserChannel;
+      const surface = channel.surface;
+      const callsBeforeResize = cdp.send.mock.calls.length;
+      let paintRequestedAtViewportAcquire = false;
+      using _surface = vi.spyOn(channel, "surface").mockImplementation((key, command, timeout) => {
+        if (key.tabId === tabId && command.action === "acquire" && command.viewport !== undefined) {
+          paintRequestedAtViewportAcquire = cdp.send.mock.calls
+            .slice(callsBeforeResize)
+            .some(
+              ([method, input]) =>
+                method === "Page.captureScreenshot" &&
+                typeof input === "object" &&
+                input !== null &&
+                "clip" in input,
+            );
+        }
+        return surface(key, command, timeout);
+      });
       const status = broker
         .invoke<PreviewAutomationStatus>({ scope, tabId, operation: "status", input: {} })
         .pipe(Effect.map((result) => result.viewport));
@@ -3130,6 +3200,7 @@ it.effect("a desktop tab reports the size the desktop draws after a resize", () 
         "Page.captureScreenshot",
         expect.objectContaining({ clip: expect.anything() }),
       );
+      expect(paintRequestedAtViewportAcquire).toBe(true);
       desktopSizeAnswer = null;
       expect(yield* resize({ mode: "freeform", width: 1280, height: 760 }, 1280, 760)).toEqual({
         width: 1280,
@@ -3735,13 +3806,16 @@ it.effect(
 it.effect("failed session and browser launches release capacity, as does closing a tab", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { broker, tabId } = yield* ready;
+      const { broker, browser, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
-      const open = broker.invoke<PreviewAutomationStatus>({
-        scope,
-        operation: "open",
-        input: { reuseExistingTab: false, show: false },
-      });
+      yield* browser.attachViewer(viewerInput(tabId, false));
+      const open = broker
+        .invoke<PreviewAutomationStatus>({
+          scope,
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        })
+        .pipe(Effect.tap((opened) => browser.attachViewer(viewerInput(opened.tabId!, false))));
       for (let count = 1; count < 7; count++) yield* open;
       const failSession = vi
         .spyOn(manager, "open")
@@ -3776,7 +3850,6 @@ it.effect("failed session and browser launches release capacity, as does closing
           })
           .pipe(Effect.flip),
       ).toMatchObject({ _tag: "PreviewAutomationTabNotFoundError" });
-      const browser = yield* ServerBrowser.ServerBrowser;
       expect(
         yield* browser.attachViewer(viewerInput(failedSession.tabId, false)).pipe(Effect.flip),
       ).toMatchObject({ _tag: "ServerBrowserTabNotFoundError" });
@@ -3797,6 +3870,19 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
     Effect.gen(function* () {
       const broker = yield* Broker.PreviewAutomationBroker;
       const manager = yield* Manager.PreviewManager;
+      const openSession = manager.open;
+      // Reclaim embedded webviews here; dedicated native windows close through their owner.
+      using _embedded = vi
+        .spyOn(manager, "open")
+        .mockImplementation(({ createDesktopRoot: _createDesktopRoot, ...input }) =>
+          openSession({
+            ...input,
+            beforePublish: (snapshot) => {
+              desktopTabs.add(snapshot.tabId);
+              input.beforePublish?.(snapshot);
+            },
+          }),
+        );
       yield* ServerBrowser.ServerBrowser;
       yield* Effect.yieldNow;
       const now = vi.spyOn(Date, "now").mockReturnValue(0);
@@ -4004,6 +4090,11 @@ it.effect("preview_open rejects a desktop navigation that failed before automati
       const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
       const channel = yield* DesktopChannel.DesktopBrowserChannel;
+      const open = manager.open;
+      // Failed embedded opens are cleaned up; dedicated native roots retain their destination.
+      using _embedded = vi
+        .spyOn(manager, "open")
+        .mockImplementation(({ createDesktopRoot: _createDesktopRoot, ...input }) => open(input));
       desktopRendersNext = true;
       desktopPageUrl = "chrome-error://chromewebdata/";
       const failure = {
@@ -4045,6 +4136,17 @@ it.effect("a popup opens in its opener's appearance and names its opener", () =>
       contexts[0]!.page.emit("popup", makeContext().page);
       let event = yield* PubSub.take(events);
       while (event.type !== "opened") event = yield* PubSub.take(events);
+      // Opened precedes adopted-page setup and its persisted headless update.
+      const popupTabId = event.tabId;
+      let setupEvent = yield* PubSub.take(events);
+      while (
+        setupEvent.type !== "resized" ||
+        setupEvent.tabId !== popupTabId ||
+        setupEvent.snapshot.headless !== true
+      ) {
+        setupEvent = yield* PubSub.take(events);
+      }
+      yield* browser.attachViewer(viewerInput(popupTabId, false));
       expect(event.snapshot.colorScheme).toBe("dark");
       expect(event.snapshot.openerTabId).toBe(opened.tabId);
     }),
@@ -4061,6 +4163,7 @@ it.effect("a popup that loaded before it was adopted reports success", () =>
       yield* browser.attachViewer(viewerInput(opened.tabId, true));
       const events = yield* manager.subscribeEvents;
       const popup = makeContext().page;
+      popup.evaluate.mockResolvedValueOnce("complete" as never);
       popup.commit("http://localhost:5173/popup");
       contexts[0]!.page.emit("popup", popup);
       let event = yield* PubSub.take(events);

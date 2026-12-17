@@ -1,3 +1,6 @@
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -181,6 +184,8 @@ describe("assertCheckoutIdle", () => {
     const layerGitWorkflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide(layerVcsRegistry),
       Layer.provideMerge(layerVcsDriver),
+      Layer.provide(WorkspaceAcquisitionTestkit.layer),
+      Layer.provide(SuspensionRegistryTestkit.layer),
     );
     const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
       normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -190,6 +195,9 @@ describe("assertCheckoutIdle", () => {
     const layerProjects = RuntimeLayer.layerProjectService.pipe(
       Layer.provideMerge(ProjectEnrichmentService.layer),
       Layer.provideMerge(layerWorkspacePaths),
+      Layer.provide(UpdateDrainAdmissionTestkit.layerOpen),
+      Layer.provide(SuspensionRegistryTestkit.layer),
+
       Layer.provideMerge(repositoryIdentityResolverTestLayer()),
       Layer.provideMerge(
         Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
@@ -366,7 +374,7 @@ describe("assertCheckoutIdle", () => {
       layerPlatform,
       layerGitWorkflow,
       layerProjects,
-      layerThreadManagement,
+      layerThreadManagement.pipe(Layer.provide(WorkspaceAcquisitionTestkit.layer)),
       layerTaskFolders,
     );
     return seed.pipe(Layer.provideMerge(services));

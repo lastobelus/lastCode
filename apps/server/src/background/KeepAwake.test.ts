@@ -129,6 +129,11 @@ it.effect(
       yield* insertThread("archived", { checksPending: true }, { archived: true });
       yield* insertThread("deleted", { checksPending: true }, { deleted: true });
       yield* insertThread("dismissed", { checksPending: true }, { source: "stack-dismissed" });
+      // The lineage indexes require valid JSON on write. Drop them only in this
+      // in-memory fixture to exercise the keep-awake query against a malformed row.
+      yield* sql`DROP INDEX orchestration_v2_projection_threads_owned_parent_idx`;
+      yield* sql`DROP INDEX orchestration_v2_projection_threads_grouped_creator_idx`;
+      yield* sql`DROP INDEX orchestration_v2_projection_threads_interactive_parent_idx`;
       yield* sql`INSERT INTO orchestration_v2_projection_threads (
         thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
         created_at, updated_at, payload_json
