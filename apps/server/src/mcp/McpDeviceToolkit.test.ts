@@ -218,7 +218,7 @@ const seedIdleThreadWithBackground = (
     });
   });
 
-const project: ProjectStore.ProjectRow = {
+const project = {
   projectId,
   title: "Device test project",
   hasCustomTitle: false,
@@ -235,7 +235,7 @@ const project: ProjectStore.ProjectRow = {
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
-};
+} satisfies ProjectStore.ProjectRow;
 const allowedSettings = {
   ...DEFAULT_SERVER_SETTINGS,
   enableDeviceSupport: true,
@@ -245,9 +245,7 @@ const layerTestSupport = McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-dev
 const layerAccess = Layer.mergeAll(
   McpToolAccessTestkit.liveThreadProjectionsLayer,
   Layer.mock(ProjectStore.ProjectStoreV2)({ get: () => Effect.succeedSome(project) }),
-  Layer.mock(ServerSettings.ServerSettingsService)({
-    getSettings: Effect.succeed(allowedSettings),
-  }),
+  ServerSettings.layerTest(allowedSettings),
 );
 
 const makeToolkitLayer = <SeedError = never>(
@@ -326,6 +324,7 @@ const agentReady: DeviceService.DeviceAgentReadiness = {
 };
 
 const defaultDeviceOverrides: Partial<DeviceService.DeviceService["Service"]> = {
+  bootedByThread: () => Effect.succeed(false),
   state: Effect.succeed(state),
   list: Effect.succeed(state),
   agentReadinessIfSupported: () => Effect.succeed(agentReady),
@@ -455,6 +454,7 @@ it.effect.each([
     opened: "emulator-5554",
     platform: "android" as const,
     refreshed: true,
+    shared: false,
   },
   {
     name: "Android AVD with a stale device list",
@@ -462,6 +462,7 @@ it.effect.each([
     opened: "emulator-5554",
     platform: "android" as const,
     refreshed: false,
+    shared: true,
   },
   {
     name: "running Android emulator",
@@ -469,6 +470,7 @@ it.effect.each([
     opened: "emulator-5554",
     platform: "android" as const,
     refreshed: true,
+    shared: false,
   },
   {
     name: "iOS simulator",
@@ -476,16 +478,18 @@ it.effect.each([
     opened: "UDID-1",
     platform: "ios" as const,
     refreshed: true,
+    shared: false,
   },
 ])(
   "issues the device credential for the opened $name",
-  ({ selected, opened, platform, refreshed }) => {
+  ({ selected, opened, platform, refreshed, shared }) => {
     const selectedDevice = { ...device, id: selected, platform, booted: selected === opened };
     const openedDevice = { ...selectedDevice, id: opened, booted: true };
     const operations: string[] = [];
     const scopedArgs = ["--config", "/host.json", "--session", "opened-device-session"];
     const layerOpening = makeToolkitLayer({
       ...defaultDeviceOverrides,
+      bootedByThread: () => Effect.succeed(!shared),
       list: Effect.succeed({ ...state, devices: [selectedDevice] }),
       state: Effect.succeed({ ...state, devices: [refreshed ? openedDevice : selectedDevice] }),
       agentReadinessIfSupported: (hostId, enabled) =>
@@ -537,6 +541,11 @@ it.effect.each([
           Effect.provideService(McpSchema.McpServerClient, client),
         );
       expect(result.isError).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        quickStart: expect.stringContaining(
+          shared ? "with plain device_close" : "call device_close with shutdown: true",
+        ),
+      });
       expect(operations).toEqual(["ready", "open", "credential"]);
       const selector = platform === "android" ? "--serial" : "--udid";
       expect(result.structuredContent).toMatchObject({
@@ -791,7 +800,10 @@ describe("device targeting across hosts", () => {
             expect(released).toEqual([idle, gone]);
             const { quickStart } = result.structuredContent as { quickStart: string };
             expect(quickStart.split("\n")[0]).toBe(
-              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.",
+              "Threads 'Fix login' (thread-running), 'Nightly check' (thread-waking) also have this device open and may be driving it.",
+            );
+            expect(quickStart).toContain(
+              "Ask the user, or wait and retry; do not boot or open a different simulator to get around it.",
             );
           }),
         {
@@ -955,7 +967,9 @@ it.effect.each([
 ])("rejects the same device credential after $name", ({ globalAccess, projectAccess }) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const availableProject = yield* Ref.make(Option.some(project));
+      const availableProject = yield* Ref.make<Option.Option<ProjectStore.ProjectRow>>(
+        Option.some(project),
+      );
       const settings = yield* Ref.make({
         ...DEFAULT_SERVER_SETTINGS,
         enableDeviceSupport: true,
@@ -967,8 +981,10 @@ it.effect.each([
       });
       const operations: string[] = [];
       const observedService = Layer.mock(DeviceService.DeviceService)({
-        state: Effect.succeed(state),
+        bootedByThread: () => Effect.succeed(false),
         agentClaims: () => Effect.succeed([]),
+        state: Effect.succeed(state),
+
         list: Effect.sync(() => {
           operations.push("list");
           return state;
@@ -1054,11 +1070,7 @@ it.effect.each([
           expect.arrayContaining([
             expect.objectContaining({
               type: "text",
-              text: expect.stringContaining(
-                name === "device_screenshot"
-                  ? "Device screenshot failed."
-                  : "Agent device access is turned off",
-              ),
+              text: expect.stringContaining("Agent device access is turned off"),
             }),
           ]),
         );
@@ -1142,7 +1154,8 @@ it.effect.each([
                 Effect.provideService(PathService.Path, path),
                 Effect.mapError(
                   (cause) =>
-                    new DeviceToolUnavailableError({
+                    new DeviceHostUnavailableError({
+                      hostId: "local",
                       reason: "Could not prepare the agent-device launcher.",
                       cause,
                     }),
@@ -1251,10 +1264,11 @@ it.effect("rolls back the opened session when post-open credential issuance is i
     };
     const aborted: DeviceSession[] = [];
     const delayedDevices = Layer.mock(DeviceService.DeviceService)({
+      bootedByThread: () => Effect.succeed(false),
+      agentClaims: () => Effect.succeed([]),
       list: Effect.succeed(state),
       agentReadinessIfSupported: () => Effect.succeed(agentReady),
       open: () => Effect.succeed(openedSession),
-      agentClaims: () => Effect.succeed([]),
       agentTarget: () => Deferred.succeed(issuing, undefined).pipe(Effect.andThen(Effect.never)),
       abortOpen: (session) =>
         Effect.sync(() => {
@@ -1282,6 +1296,9 @@ it.effect("rolls back the opened session when post-open credential issuance is i
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
           Layer.provide(delayedDevices),
+          Layer.provide(
+            ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-delayed-" }),
+          ),
           Layer.provide(layerAccess),
           Layer.provide(layerTestSupport),
           Layer.provide(NodeServices.layer),

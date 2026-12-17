@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -35,6 +36,9 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+
 import {
   THREAD_TRANSCRIPT_MAX_CHARS,
   THREAD_ACTIVITY_MAX_RESULTS,
@@ -52,6 +56,7 @@ import {
   isAuthoritativeDispatchFailure,
   isPendingCurrentThreadWait,
   readThreadOutput,
+  resolveActiveThreadTarget,
   retryAmbiguousTrackedDispatch,
   resolveThreadTarget,
   sendThreadOutput,
@@ -70,6 +75,31 @@ import {
   type ThreadTools,
   waitForRun,
 } from "./threadMcp.ts";
+
+vi.mock("./threadCliAuth.ts", async () => {
+  const { EnvironmentAuth } = await import("../auth/EnvironmentAuth.ts");
+  const Layer = await import("effect/Layer");
+  const Effect = await import("effect/Effect");
+  const DateTime = await import("effect/DateTime");
+  const { AuthSessionId } = await import("@t3tools/contracts");
+  const issueSession = () =>
+    Effect.map(DateTime.now, (expiresAt) => ({
+      sessionId: AuthSessionId.make("test-session"),
+      token: "synthetic-token",
+      method: "bearer-access-token" as const,
+      scopes: [],
+      subject: "test",
+      client: { deviceType: "unknown" as const },
+      expiresAt,
+    }));
+  return {
+    layer: Layer.mock(EnvironmentAuth)({
+      issueSession,
+      issueMcpClientSession: issueSession,
+      revokeSession: () => Effect.succeed(true),
+    }),
+  };
+});
 
 const provideToolSession = (call: McpToolSession["call"]) =>
   Effect.provideService(ThreadToolSessionConnector, () => Effect.succeed({ call }));
@@ -90,9 +120,12 @@ it.effect("list includes delegated threads across pages and still leaves out sub
       }),
     });
     const projectId = ProjectId.make("project-1");
+    const environmentId = EnvironmentId.make("env-1");
     const item = (id: string) => ({
       threadId: id,
       projectId,
+      environmentId,
+      link: formatThreadLink({ environmentId, threadId: ThreadId.make(id) }),
       title: id,
       createdBy: "user",
       creationSource: "web",
@@ -184,9 +217,12 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
       }),
     });
     const projectId = ProjectId.make("project-1");
+    const environmentId = EnvironmentId.make("env-1");
     const asking = {
       threadId: "asking",
       projectId,
+      environmentId,
+      link: formatThreadLink({ environmentId, threadId: ThreadId.make("asking") }),
       title: "Free disk space",
       createdBy: "user",
       creationSource: "mcp",
@@ -680,7 +716,8 @@ it("rejects only pending standalone waits for the current thread", () => {
   );
 });
 
-const shellThread = (id: string) => ({ id: ThreadId.make(id) }) as OrchestrationV2ThreadShell;
+const shellThread = (id: string) =>
+  ({ id: ThreadId.make(id), archivedAt: null, deletedAt: null }) as OrchestrationV2ThreadShell;
 
 const activity = (id: string, summary: string, createdAt: string) =>
   ({
@@ -728,6 +765,8 @@ const runnerSource = () => {
     snoozedUntil: null,
     settledOverride: null,
     settledAt: null,
+    archivedAt: null,
+    deletedAt: null,
   };
   const thread = rawThread as never;
   const limits: number[] = [];
@@ -746,7 +785,9 @@ const runnerSource = () => {
         ],
         threads: [thread],
       },
-      getThread: (_threadId: ThreadId, limit: number) => {
+      hasThreadRecord: (threadId: ThreadId) => Effect.succeed(threadId === rawThread.id),
+      getThread: (threadId: ThreadId, limit: number) => {
+        if (threadId !== rawThread.id) return Effect.succeed(null);
         limits.push(limit);
         return Effect.succeed({
           thread: rawThread,
@@ -755,6 +796,7 @@ const runnerSource = () => {
           runs: [],
           providerThreads: [],
           providerSessions: [],
+          providerTurns: [],
         } as never);
       },
     } as unknown as ThreadReadSource,
@@ -832,9 +874,86 @@ it.effect("runs current, list, and bounded read outputs and rejects missing curr
     assert.strictEqual(list.threads[0]?.threadId, "thread-runner");
     assert.isFalse("threadsTruncated" in list);
     assert.isFalse("originalThreadCount" in list);
-    assert.strictEqual(read.kind, "read");
+    assert.include(read, { kind: "read", latestRun: null });
     assert.deepStrictEqual(limits, [1, 7]);
     assert.strictEqual(missing._tag, "Failure");
+  }),
+);
+
+it.effect(
+  "reads an exact archived ID before trying active prefixes and keeps lists active-only",
+  () =>
+    Effect.gen(function* () {
+      const { source } = runnerSource();
+      const archivedId = ThreadId.make("thread-run");
+      const deletedId = ThreadId.make("thread-ru");
+      const archivedAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+      const archivedSource: ThreadReadSource = {
+        ...source,
+        hasThreadRecord: (id) =>
+          id === archivedId || id === deletedId ? Effect.succeed(true) : source.hasThreadRecord(id),
+        getThread: (id, limit) =>
+          id === archivedId
+            ? source
+                .getThread(ThreadId.make("thread-runner"), limit)
+                .pipe(
+                  Effect.map((detail) =>
+                    detail === null
+                      ? null
+                      : { ...detail, thread: { ...detail.thread, id, archivedAt } },
+                  ),
+                )
+            : source.getThread(id, limit),
+      };
+
+      const archived = yield* readThreadOutput(archivedSource, archivedId, 5);
+      assert.include(archived, {
+        kind: "read",
+        threadId: archivedId,
+        title: "Runner thread",
+        archived: true,
+      });
+      const active = yield* readThreadOutput(archivedSource, "thread-runn", 5);
+      assert.include(active, {
+        kind: "read",
+        threadId: "thread-runner",
+      });
+      assert.notProperty(active, "archived");
+      assert.include(yield* readThreadOutput(archivedSource, "missing", 5), {
+        kind: "not-found",
+      });
+      assert.include(yield* readThreadOutput(archivedSource, deletedId, 5), {
+        kind: "not-found",
+      });
+      assert.deepStrictEqual(
+        (yield* listThreadsOutput(archivedSource)).threads.map(({ threadId }) => threadId),
+        ["thread-runner"],
+      );
+    }),
+);
+
+it.effect("excludes deleted cleanup entries from listing and prefix resolution", () =>
+  Effect.gen(function* () {
+    const { source } = runnerSource();
+    const deletedAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+    const retired = {
+      ...source.shell.threads[0]!,
+      id: ThreadId.make("thread-rival"),
+      archivedAt: deletedAt,
+      deletedAt,
+    };
+    const cleanupSource = {
+      ...source,
+      shell: { ...source.shell, threads: [retired, ...source.shell.threads] },
+    };
+    assert.deepStrictEqual(
+      (yield* listThreadsOutput(cleanupSource)).threads.map(({ threadId }) => threadId),
+      ["thread-runner"],
+    );
+    assert.include(yield* readThreadOutput(cleanupSource, "thread-r", 5), {
+      kind: "read",
+      threadId: "thread-runner",
+    });
   }),
 );
 
@@ -1149,8 +1268,8 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
     const { source } = runnerSource();
     const dispatched: unknown[] = [];
     const sendSource: ThreadSendSource = {
-      descriptor: source.descriptor,
-      shell: source.shell,
+      ...source,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
       dispatch: (command) => {
         dispatched.push(command);
         return Effect.succeed({ sequence: 42 });
@@ -1161,7 +1280,6 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
       message: "  Tell me the status.  ",
       commandId: CommandId.make("command-send"),
       messageId: MessageId.make("message-send"),
-      sourceThreadId: ThreadId.make("thread-source"),
     });
 
     assert.deepStrictEqual(result, {
@@ -1179,9 +1297,8 @@ it.effect("prepares and dispatches an exact accepted send using the target threa
         text: "Tell me the status.",
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
+        createdBy: "user",
         creationSource: "server",
-        senderThreadId: "thread-source",
       },
     ]);
   }),
@@ -1193,16 +1310,20 @@ it.effect(
     Effect.gen(function* () {
       const { source } = runnerSource();
       const dispatched: unknown[] = [];
+      const steeringSource = {
+        ...source,
+        shell: {
+          ...source.shell,
+          threads: source.shell.threads.map((thread) => ({
+            ...thread,
+            activeRunId: RunId.make("run-active"),
+          })),
+        },
+      };
       yield* sendThreadOutput(
         {
           descriptor: source.descriptor,
-          shell: {
-            ...source.shell,
-            threads: source.shell.threads.map((thread) => ({
-              ...thread,
-              activeRunId: RunId.make("run-active"),
-            })),
-          },
+          resolveTarget: (identifier) => resolveActiveThreadTarget(steeringSource, identifier),
           dispatch: (command) => Effect.sync(() => dispatched.push(command)),
         },
         {
@@ -1236,8 +1357,8 @@ it.effect("rejects a native steer to an idle thread without creating a queued tu
     const result = yield* Effect.result(
       sendThreadOutput(
         {
-          descriptor: source.descriptor,
-          shell: source.shell,
+          ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () =>
             Effect.sync(() => {
               dispatchCount += 1;
@@ -1257,36 +1378,13 @@ it.effect("rejects a native steer to an idle thread without creating a queued tu
   }),
 );
 
-it.effect("does not mark a send to the current thread as cross-thread", () =>
-  Effect.gen(function* () {
-    const { source } = runnerSource();
-    const dispatched: unknown[] = [];
-    yield* sendThreadOutput(
-      {
-        descriptor: source.descriptor,
-        shell: source.shell,
-        dispatch: (command) => Effect.sync(() => dispatched.push(command)),
-      },
-      {
-        identifier: "thread-runner",
-        message: "status",
-        commandId: CommandId.make("command-self-send"),
-        messageId: MessageId.make("message-self-send"),
-        sourceThreadId: ThreadId.make("thread-runner"),
-      },
-    );
-
-    assert.notProperty(dispatched[0] as object, "senderThreadId");
-  }),
-);
-
 it.effect("uses the same durable message identity for tracked and untracked sends", () =>
   Effect.gen(function* () {
     const { source } = runnerSource();
     const dispatched: unknown[] = [];
     const sendSource: ThreadSendSource = {
-      descriptor: source.descriptor,
-      shell: source.shell,
+      ...source,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
       dispatch: (command) => Effect.sync(() => dispatched.push(command)),
     };
     const input = {
@@ -1308,8 +1406,8 @@ it.effect("rejects waiting on the current thread before dispatch", () =>
     const result = yield* Effect.result(
       sendThreadOutput(
         {
-          descriptor: source.descriptor,
-          shell: source.shell,
+          ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () => {
             dispatchCount += 1;
             return Effect.void;
@@ -1336,8 +1434,8 @@ it.effect("rejects blank, missing, ambiguous, and oversized sends before dispatc
   Effect.gen(function* () {
     const { source } = runnerSource();
     let dispatchCount = 0;
-    const sendSource: ThreadSendSource = {
-      descriptor: source.descriptor,
+    const ambiguousSource = {
+      ...source,
       shell: {
         ...source.shell,
         threads: [
@@ -1345,6 +1443,10 @@ it.effect("rejects blank, missing, ambiguous, and oversized sends before dispatc
           { ...source.shell.threads[0]!, id: ThreadId.make("thread-rival") },
         ],
       },
+    };
+    const sendSource: ThreadSendSource = {
+      descriptor: source.descriptor,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(ambiguousSource, identifier),
       dispatch: () => {
         dispatchCount += 1;
         return Effect.succeed({ sequence: 1 });
@@ -1389,14 +1491,37 @@ it.effect("rejects blank, missing, ambiguous, and oversized sends before dispatc
   }),
 );
 
+it.effect("does not send to an active prefix match for a recorded archived ID", () =>
+  Effect.gen(function* () {
+    const { source } = runnerSource();
+    const archivedId = ThreadId.make("thread-run");
+    const archivedSource = {
+      ...source,
+      hasThreadRecord: (id: ThreadId) => Effect.succeed(id === archivedId),
+    };
+    const sendSource: ThreadSendSource = {
+      descriptor: source.descriptor,
+      resolveTarget: (identifier) => resolveActiveThreadTarget(archivedSource, identifier),
+      dispatch: () => Effect.die("The active prefix match must not receive this message."),
+    };
+    const failure = yield* sendThreadOutput(sendSource, {
+      identifier: archivedId,
+      message: "hello",
+      commandId: CommandId.make("command-archived-send"),
+      messageId: MessageId.make("message-archived-send"),
+    }).pipe(Effect.flip);
+    assert.include(failure, { _tag: "ThreadSendTargetError", reason: "not-found" });
+  }),
+);
+
 it.effect("does not report acceptance when authoritative dispatch rejects the send", () =>
   Effect.gen(function* () {
     const { source } = runnerSource();
     const result = yield* Effect.result(
       sendThreadOutput(
         {
-          descriptor: source.descriptor,
-          shell: source.shell,
+          ...source,
+          resolveTarget: (identifier) => resolveActiveThreadTarget(source, identifier),
           dispatch: () =>
             Effect.fail(
               new ThreadCliError({ operation: "test dispatch rejection", cause: "rejected" }),
@@ -1433,10 +1558,10 @@ it.effect("issues read and operate scopes and revokes send sessions on every exi
       },
     } as never;
 
-    yield* withSendSession(auth, () => Effect.succeed("ok"));
-    yield* Effect.result(withSendSession(auth, () => Effect.fail("rejected")));
+    yield* withSendSession(auth, undefined, () => Effect.succeed("ok"));
+    yield* Effect.result(withSendSession(auth, undefined, () => Effect.fail("rejected")));
     yield* Effect.result(
-      withSendSession(auth, () => Effect.fail({ _tag: "TimeoutException" as const })),
+      withSendSession(auth, undefined, () => Effect.fail({ _tag: "TimeoutException" as const })),
     );
 
     assert.deepStrictEqual(issuedScopes, [
@@ -1452,6 +1577,70 @@ const runThreadCli = (args: ReadonlyArray<string>) =>
   Command.runWith(threadCommand, { version: "0.0.0", renderErrors: false })(args).pipe(
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer)),
   );
+
+it.effect("dispatches to an exact live target when the full shell is unavailable", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-exact-send-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const { descriptor } = runnerSource().source;
+    const dispatches: unknown[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      const request = new Request(input, init);
+      switch (new URL(request.url).pathname) {
+        case "/.well-known/t3/environment":
+          return Response.json({
+            ...descriptor,
+            label: "Test",
+            platform: { os: "unknown", arch: "other" },
+            serverVersion: "test",
+            capabilities: { repositoryIdentity: false },
+          });
+        case "/api/orchestration/threads/thread-runner/send-target":
+          assert.strictEqual(request.headers.get("authorization"), "Bearer synthetic-token");
+          return Response.json({
+            id: "thread-runner",
+            activeRunId: "active-run",
+            active: true,
+          });
+        case "/api/orchestration/dispatch":
+          assert.strictEqual(request.headers.get("authorization"), "Bearer synthetic-token");
+          dispatches.push(await request.json());
+          return Response.json({ sequence: 42 });
+        default:
+          return new Response(null, { status: 503 });
+      }
+    };
+
+    yield* runThreadCli([
+      "send",
+      "thread-runner",
+      "--message",
+      "Checkpoint status",
+      "--steer-native",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+
+    const accepted = JSON.parse(String((yield* TestConsole.logLines).at(-1)));
+    assert.include(accepted, { kind: "accepted", threadId: "thread-runner" });
+    assert.lengthOf(dispatches, 1);
+    assert.deepInclude(dispatches[0], {
+      threadId: "thread-runner",
+      messageId: accepted.messageId,
+      text: "Checkpoint status",
+      dispatchMode: { type: "steer_active_native", targetRunId: "active-run" },
+    });
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect.each([
   { args: ["send", "thread-1"] },
@@ -1797,4 +1986,224 @@ it.live("resolves a path inside a git worktree of the project's repository to th
     yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
     assert.deepStrictEqual(yield* resolveFrom([sample], path.join(worktree, "pkg")), sample);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+const presentationTime = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
+const presentationItem = (id: string, fields: Record<string, unknown>) => ({
+  id,
+  type: "reasoning",
+  status: "completed",
+  runId: null,
+  updatedAt: presentationTime,
+  ...fields,
+});
+
+const readPresentation = (
+  turnItems: ReadonlyArray<Record<string, unknown>>,
+  runs: ReadonlyArray<{ id: string; ordinal: number }> = [],
+  messages: ReadonlyArray<Record<string, unknown>> = [],
+  turnLimit = 5,
+) => {
+  const { source } = runnerSource();
+  const fixtureSource: ThreadReadSource = {
+    ...source,
+    getThread: () =>
+      Effect.succeed({
+        thread: source.shell.threads[0],
+        turnItems,
+        runs,
+        messages,
+        providerThreads: [],
+        providerSessions: [],
+        providerTurns: [],
+      } as never),
+  };
+  return readThreadOutput(fixtureSource, "thread-runner", turnLimit).pipe(
+    Effect.map((result) => {
+      assert.strictEqual(result.kind, "read");
+      if (result.kind !== "read") throw new Error("Expected read output");
+      return result;
+    }),
+  );
+};
+
+it.effect("presents activity variants with stable summary precedence and empty values", () =>
+  Effect.gen(function* () {
+    const cases = [
+      [{ type: "reasoning", text: "Thinking", message: "lower priority" }, "Thinking"],
+      [{ type: "reasoning", text: "", message: "must not replace empty text" }, ""],
+      [{ type: "system_notice", message: "Notice", summary: "lower priority" }, "Notice"],
+      [{ type: "compaction", summary: "Compacted", input: "lower priority" }, "Compacted"],
+      [
+        { type: "compaction", summary: undefined, title: "must not replace present field" },
+        "undefined",
+      ],
+      [{ type: "command_execution", input: "pwd", markdown: "lower priority" }, "pwd"],
+      [{ type: "dynamic_tool", input: { path: "example" } }, "[object Object]"],
+      [{ type: "dynamic_tool", input: null }, "null"],
+      [{ type: "proposed_plan", markdown: "# Plan", title: "lower priority" }, "# Plan"],
+      [{ type: "file_change", title: "Changed file" }, "Changed file"],
+      [{ type: "file_search", title: "" }, ""],
+      [{ type: "web_search" }, "web search"],
+      [{ type: "todo_list" }, "todo list"],
+      [{ type: "checkpoint" }, "checkpoint"],
+      [{ type: "run_interrupt_request", message: "Stop requested" }, "Stop requested"],
+      [{ type: "run_interrupt_result", message: "Stopped" }, "Stopped"],
+      [{ type: "error" }, "error"],
+      [{ type: "handoff", summary: "Handed off" }, "Handed off"],
+      [{ type: "fork" }, "fork"],
+      [{ type: "thread_created" }, "thread created"],
+      [{ type: "secret_request" }, "secret request"],
+      [{ type: "subagent", title: "Review" }, "Review"],
+      [{ type: "notification", message: "Notification" }, "Notification"],
+    ] as const;
+    const result = yield* readPresentation(
+      cases.map(([fields], index) => presentationItem(`item-${index}`, fields)),
+    );
+    assert.deepStrictEqual(
+      result.activities.map(({ id, kind, tone, summary, createdAt }) => ({
+        id,
+        kind,
+        tone,
+        summary,
+        createdAt,
+      })),
+      cases.map(([fields, summary], index) => ({
+        id: `item-${index}`,
+        kind: fields.type,
+        tone: "tool",
+        summary,
+        createdAt: "2026-01-02T00:00:00.000Z",
+      })),
+    );
+  }),
+);
+
+it.effect("presents pending and resolved requests and gives failures error tone", () =>
+  Effect.gen(function* () {
+    const result = yield* readPresentation([
+      presentationItem("approval-prompt", {
+        type: "approval_request",
+        status: "pending",
+        requestId: "a",
+        prompt: "Allow?",
+        title: "Title",
+      }),
+      presentationItem("approval-title", {
+        type: "approval_request",
+        status: "waiting",
+        requestId: "b",
+        title: "Title",
+      }),
+      presentationItem("approval-fallback", { type: "approval_request", requestId: "c" }),
+      presentationItem("approval-empty", {
+        type: "approval_request",
+        requestId: "d",
+        prompt: "",
+        title: "Title",
+      }),
+      presentationItem("input-pending", {
+        type: "user_input_request",
+        status: "waiting",
+        requestId: "e",
+        questions: [{ question: "First?" }, { question: "Second?" }],
+      }),
+      presentationItem("input-resolved", {
+        type: "user_input_request",
+        requestId: "f",
+        questions: [],
+      }),
+      presentationItem("approval-failed", {
+        type: "approval_request",
+        status: "failed",
+        requestId: "g",
+      }),
+      presentationItem("tool-pending", { status: "pending", text: "Working" }),
+      presentationItem("tool-failed", {
+        status: "failed",
+        text: "Failed",
+        startedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+      }),
+    ]);
+    assert.deepStrictEqual(
+      result.activities.map(({ kind, tone, summary }) => [kind, tone, summary]),
+      [
+        ["approval.requested", "approval", "Allow?"],
+        ["approval.requested", "approval", "Title"],
+        ["approval.resolved", "tool", "Approval requested"],
+        ["approval.resolved", "tool", ""],
+        ["user-input.requested", "approval", "First?\nSecond?"],
+        ["user-input.resolved", "tool", ""],
+        ["approval.resolved", "error", "Approval requested"],
+        ["reasoning", "tool", "Working"],
+        ["reasoning", "error", "Failed"],
+      ],
+    );
+    assert.strictEqual(result.activities.at(-1)?.createdAt, "2026-01-01T00:00:00.000Z");
+  }),
+);
+
+it.effect("keeps the newest run window and pins pending requests while clipping output", () =>
+  Effect.gen(function* () {
+    const result = yield* readPresentation(
+      [
+        presentationItem("old-run", { runId: "old", text: "Excluded" }),
+        presentationItem("message-item", {
+          type: "assistant_message",
+          runId: "new",
+          text: "Not activity",
+        }),
+        presentationItem("user-item", { type: "user_message", runId: "new", text: "Not activity" }),
+        presentationItem("pending", {
+          type: "approval_request",
+          requestId: "pending",
+          status: "waiting",
+          prompt: "Allow?",
+        }),
+        ...Array.from({ length: THREAD_ACTIVITY_MAX_RESULTS }, (_, index) =>
+          presentationItem(`recent-${index}`, { runId: "new", text: `Tool ${index}` }),
+        ),
+      ],
+      [
+        { id: "old", ordinal: 1 },
+        { id: "new", ordinal: 2 },
+      ],
+      [
+        {
+          id: "message",
+          role: "assistant",
+          text: "x".repeat(THREAD_TRANSCRIPT_MAX_CHARS + 10),
+          runId: "new",
+          streaming: false,
+          createdAt: presentationTime,
+          updatedAt: presentationTime,
+        },
+        {
+          id: "excluded",
+          role: "user",
+          text: "Old message",
+          runId: "old",
+          streaming: false,
+          createdAt: presentationTime,
+          updatedAt: presentationTime,
+        },
+      ],
+      1,
+    );
+    assert.deepStrictEqual(result.latestRun, { id: "new", ordinal: 2, executedModel: null });
+    assert.strictEqual(result.messages.length, 1);
+    assert.strictEqual(result.activities.length, THREAD_ACTIVITY_MAX_RESULTS);
+    assert.strictEqual(result.activities[0]?.id, "pending");
+    assert.strictEqual(result.activities[1]?.id, "recent-1");
+    assert.strictEqual(result.activities.at(-1)?.id, `recent-${THREAD_ACTIVITY_MAX_RESULTS - 1}`);
+    assert.strictEqual(result.activities[0]?.summary, "Allow?");
+    assert.isTrue(result.activitiesTruncated);
+    assert.isTrue(result.textTruncated);
+    const activityChars = result.activities.reduce((total, item) => total + item.summary.length, 0);
+    assert.strictEqual(
+      result.messages[0]?.text.length,
+      THREAD_TRANSCRIPT_MAX_CHARS - activityChars,
+    );
+    assert.strictEqual(result.originalActivityCount, THREAD_ACTIVITY_MAX_RESULTS + 1);
+  }),
 );

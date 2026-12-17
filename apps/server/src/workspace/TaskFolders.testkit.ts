@@ -23,6 +23,8 @@ import * as LayoutCommandApprovals from "./LayoutCommandApprovals.ts";
 import * as LayoutCommandApprovalWrites from "./LayoutCommandApprovalWrites.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as TaskFolderStore from "./TaskFolderStore.ts";
+import * as WorkspaceAcquisitionTestkit from "./WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "./WorktreeSuspensionRegistry.testkit.ts";
 
 export const taskFoldersTestProjectId = ProjectId.make("project:task-folders");
 
@@ -68,6 +70,8 @@ export const layerTaskFoldersWithGit = (
     ),
   ).pipe(
     Layer.provide(GitWorkflowService.layerGitOnly),
+    Layer.provide(WorkspaceAcquisitionTestkit.layer),
+    Layer.provide(SuspensionRegistryTestkit.layer),
     Layer.provide(VcsDriverRegistry.layer),
     Layer.provide(VcsProcess.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),

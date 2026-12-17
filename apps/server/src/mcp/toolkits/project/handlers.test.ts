@@ -1,3 +1,18 @@
+import { AuthSessionId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts";
+import { ProviderSessionId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import { OrchestratorCommandPreviouslyRejectedError } from "../../../orchestration-v2/Orchestrator.ts";
+import { OrchestratorDispatchError } from "../../../orchestration-v2/Orchestrator.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
+import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/CodexAdapter.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as AuthSessions from "../../../persistence/AuthSessions.ts";
+import * as ThreadReadAuthority from "../../../threadReadAuthority/Store.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -7,7 +22,6 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
-  type OrchestrationV2ThreadProjection,
   type Project as ProjectRecord,
   ProjectId,
   ProviderDriverKind,
@@ -50,150 +64,6 @@ import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
 
-it.effect(
-  "keeps a launched first message tied to the requesting run when its parent advances",
-  () =>
-    Effect.gen(function* () {
-      const sourceThreadId = ThreadId.make("source-thread");
-      const projectId = ProjectId.make("project");
-      const providerInstanceId = ProviderInstanceId.make("codex");
-      const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
-      const sourceMessageId = MessageId.make("source-message");
-      let sourceRun = {
-        id: RunId.make("active-run"),
-        userMessageId: sourceMessageId,
-        ordinal: 1,
-        status: "running",
-      };
-      const broker = yield* ThreadReadBroker.ThreadReadBroker.pipe(
-        Effect.provide(ThreadReadBroker.layer.pipe(Layer.provide(NodeCrypto.layer))),
-      );
-      yield* broker.authorize({
-        threadId: sourceThreadId,
-        messageId: sourceMessageId,
-        sessionId: "requester-session",
-        alreadyStored: false,
-      });
-      const caller = {
-        id: sourceThreadId,
-        projectId,
-        providerInstanceId,
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        activeRunId: "active-run",
-        archivedAt: null,
-        deletedAt: null,
-      } as OrchestrationV2ThreadShell;
-      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-      const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
-        name: "mcp-project-read-authority",
-      });
-      const layerDependencies = Layer.mergeAll(
-        Layer.mock(ProviderRegistry.ProviderRegistry)({
-          getProviders: Effect.succeed([]),
-        }),
-        ServerSettings.layerTest(),
-        NodeCrypto.layer,
-        Layer.succeed(ThreadReadBroker.ThreadReadBroker, broker),
-        DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
-        Layer.succeed(McpInvocationContext.McpInvocationContext, {
-          environmentId: EnvironmentId.make("environment"),
-          requestNamespace: "session",
-          thread: {
-            threadId: sourceThreadId,
-            providerSessionId: "session",
-            providerInstanceId,
-          },
-          client: undefined,
-          issuedAt: 0,
-          capabilities: new Set(["orchestration" as const]),
-        }),
-        Layer.mock(ThreadManagement.ThreadManagementService)({
-          getThreadShell: () => Effect.succeed(caller),
-          getThreadRecords: (threadId) =>
-            Effect.succeed({
-              thread: { id: threadId },
-              runs: threadId === sourceThreadId ? [sourceRun] : [],
-              contextTransfers: [],
-            } as unknown as OrchestrationV2ThreadProjection),
-        }),
-        Layer.mock(ThreadLaunch.ThreadLaunchService)({
-          launch: (input) => {
-            launched.push(input);
-            return Effect.gen(function* () {
-              sourceRun = {
-                id: RunId.make("later-run"),
-                userMessageId: MessageId.make("later-message"),
-                ordinal: 2,
-                status: "running",
-              };
-              yield* broker.authorize({
-                threadId: sourceThreadId,
-                messageId: sourceRun.userMessageId,
-                sessionId: "another-client-session",
-                alreadyStored: false,
-              });
-              if (input.initialMessage?.messageId !== undefined && input.threadId !== undefined) {
-                const authorization = yield* ThreadReadAuthorization;
-                yield* authorization.authorize(input.threadId, input.initialMessage.messageId);
-              }
-              return {
-                threadId: input.threadId,
-                projection: {
-                  thread: { id: input.threadId, projectId, modelSelection },
-                  runs: [],
-                },
-                resumed: false,
-              } as unknown as ThreadLaunch.ThreadLaunchResult;
-            });
-          },
-        }),
-        Layer.mock(Project.ProjectService)({
-          getById: (id) =>
-            Effect.succeed(
-              id === projectId
-                ? Option.some({
-                    id,
-                    workspaceRoot: "/projects/source",
-                    defaultModelSelection: modelSelection,
-                  } as unknown as ProjectRecord)
-                : Option.none(),
-            ),
-        }),
-        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
-        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
-        NodeServices.layer,
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-link-" }).pipe(
-          Layer.provide(NodeServices.layer),
-        ),
-      ).pipe(Layer.provideMerge(layerBase));
-      const toolkit = yield* ProjectToolkit.pipe(
-        Effect.provide(
-          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
-            Layer.provide(layerDependencies),
-          ),
-        ),
-      );
-      const result = yield* toolkit
-        .handle("t3_thread_launch", { title: "Audit", message: "Review the change" })
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
-      expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
-      expect(launched[0]?.initialMessage?.senderThreadId).toBe(sourceThreadId);
-      expect(launched[0]?.creatorThreadId).toBe(sourceThreadId);
-      const prompted = launched[0]!;
-      expect(
-        yield* broker.authorizedSession(prompted.threadId!, prompted.initialMessage!.messageId!),
-      ).toBe("requester-session");
-      const unprompted = { title: "Independent notes", creatorThreadId: "untrusted-creator" };
-      yield* toolkit
-        .handle("t3_thread_launch", unprompted)
-        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
-      expect(launched[1]?.initialMessage).toBeUndefined();
-      expect(launched[1]?.creatorThreadId).toBe(sourceThreadId);
-    }),
-);
-
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;
   readonly linked?: boolean;
@@ -210,6 +80,8 @@ const clientLaunchHarness = (input: {
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
+  readonly refusedPlacement?: { value: boolean };
+  readonly launchError?: (input: ThreadLaunch.ThreadLaunchInput) => ThreadLaunch.ThreadLaunchError;
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
   readonly isScratchProject?: (projectId: ProjectId) => boolean;
@@ -286,6 +158,12 @@ const clientLaunchHarness = (input: {
     Effect.map(ThreadManagement.ThreadManagementService, (real) =>
       ThreadManagement.ThreadManagementService.of({
         ...real,
+        getThreadRecords: (threadId, fields, filter) => {
+          const caller = input.callerThread;
+          return caller?.id === threadId
+            ? Effect.succeed(idleThreadProjection(caller))
+            : real.getThreadRecords(threadId, fields, filter);
+        },
         // A thread exists once a launch started it.
         getThreadShell: (threadId) => {
           if (threadId === input.callerThread?.id) return Effect.succeed(input.callerThread);
@@ -294,7 +172,10 @@ const clientLaunchHarness = (input: {
             launch === undefined
               ? null
               : {
-                  ...liveThreadShell(launch.threadId!),
+                  ...liveThreadShell(launch.threadId!, {
+                    runtimeMode: launch.runtimeMode,
+                    interactionMode: launch.interactionMode,
+                  }),
                   projectId: launch.projectId,
                   modelSelection: launch.modelSelection ?? modelSelection,
                   deletedAt: null,
@@ -312,6 +193,7 @@ const clientLaunchHarness = (input: {
         ...real,
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
         launch: (launch) => {
+          if (input.launchError !== undefined) return Effect.fail(input.launchError(launch));
           input.launched.push(launch);
           if (input.refusedByCeiling) {
             return Effect.fail(
@@ -326,6 +208,25 @@ const clientLaunchHarness = (input: {
                   runtimeMode: launch.runtimeMode,
                   maxRuntimeMode: "approval-required",
                   organization: "Example Corp",
+                }),
+              }),
+            );
+          }
+          if (input.refusedPlacement?.value && launch.groupedUnderThreadId != null) {
+            return Effect.fail(
+              new ThreadLaunch.ThreadLaunchError({
+                operation: "create-thread",
+                commandId: launch.commandId,
+                projectId: launch.projectId,
+                cause: new OrchestratorDispatchError({
+                  commandId: launch.commandId,
+                  commandType: "thread.create",
+                  cause: new OrchestratorDispatchError({
+                    commandId: launch.commandId,
+                    commandType: "thread.create",
+                    field: "groupedUnderThreadId",
+                    cause: "The parent is not available for grouping.",
+                  }),
                 }),
               }),
             );
@@ -461,9 +362,21 @@ it.effect(
           readonly overrideModel?: ModelSelection;
           readonly hostedAppUrl?: string;
           readonly refusedByCeiling?: true;
+          readonly refusedPlacement?: { value: boolean };
+          readonly launchError?: (
+            input: ThreadLaunch.ThreadLaunchInput,
+          ) => ThreadLaunch.ThreadLaunchError;
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const {
+          targeted,
+          overrideModel,
+          hostedAppUrl,
+          refusedByCeiling,
+          refusedPlacement,
+          launchError,
+          ...input
+        } = params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -474,6 +387,8 @@ it.effect(
               ...(overrideModel === undefined ? {} : { overrideModel }),
               ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
+              ...(refusedPlacement === undefined ? {} : { refusedPlacement }),
+              ...(launchError === undefined ? {} : { launchError }),
             });
             const result = yield* call(
               "t3_thread_launch",
@@ -491,7 +406,7 @@ it.effect(
       expect(belowCeiling.result).toMatchObject({
         projectId: belowCeiling.projectId,
         modelSelection: belowCeiling.modelSelection,
-        link: `[Fix](t3-thread://v2/environment/${belowCeiling.launched[0]?.threadId})`,
+        link: `[Fix](t3-thread://v2/environment/${encodeURIComponent(belowCeiling.launched[0]!.threadId!)})`,
       });
       expect(belowCeiling.launched[0]?.runtimeMode).toBe("approval-required");
       expect(belowCeiling.launched[0]?.initialMessage?.senderThreadId).toBeUndefined();
@@ -637,6 +552,23 @@ it.effect("a worker launched by a thread starts with that thread's tool override
       const { projectId, modelSelection, call } = yield* clientLaunchHarness({
         runtimeModeCeiling: "full-access",
         launched,
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            version: "test",
+            status: "ready",
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00.000Z",
+            models: [
+              { slug: "claude-opus", name: "Claude Opus", isCustom: false, capabilities: null },
+            ],
+            slashCommands: [],
+            skills: [],
+          },
+        ],
         callerThread: {
           ...liveThreadShell(ThreadId.make("thread:bot"), {
             runtimeMode: "full-access",
@@ -652,8 +584,12 @@ it.effect("a worker launched by a thread starts with that thread's tool override
           toolOverrides,
         },
       });
-      yield* call("t3_thread_launch", { projectId, title: "Worker", modelSelection });
-
+      const result = yield* call("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection,
+      });
+      expect(result.at(-1)?.isFailure, JSON.stringify(result)).toBe(false);
       expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
     }),
   ),
@@ -1193,4 +1129,492 @@ it.effect("a project read reports the automatic pull that Settings applies", () 
       expect(result.at(-1)?.result).toMatchObject({ id: projectId, autoPull: true });
     }),
   ),
+);
+
+it.effect.each(["resolved", "unresolved", "absent"] as const)(
+  "keeps a launched first message tied to the requesting run when its parent advances (%s attribution)",
+  (attribution) =>
+    Effect.gen(function* () {
+      const sourceThreadId = ThreadId.make("source-thread");
+      const projectId = ProjectId.make("project");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+      const database = SqlitePersistence.layerMemory;
+      const registry = ProviderAdapterRegistry.layerFromAdapters([
+        {
+          instanceId: providerInstanceId,
+          driver: ProviderDriverKind.make("codex"),
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die("The launch fixture does not execute providers"),
+        },
+      ]);
+      const orchestration = ProviderReplayHarness.layerWithRegistry(
+        { name: "project-launch-authority" },
+        registry,
+        { databaseLayer: database, runEffectWorker: false },
+      );
+      const context = yield* Layer.mergeAll(
+        database,
+        AuthSessions.layer.pipe(Layer.provide(database)),
+        ThreadManagement.layer.pipe(Layer.provide(orchestration)),
+        ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest), Layer.provide(database)),
+        orchestration,
+      ).pipe(Layer.build);
+      const orchestrator = Context.get(context, Orchestrator.OrchestratorV2);
+      const acceptedThreads = Context.get(context, ThreadManagement.ThreadManagementService);
+      const sessions = Context.get(context, AuthSessions.AuthSessionRepository);
+      // When set, another client's input starts after the tool has loaded its caller.
+      let advanceAfterCallerLoads = false;
+      const threads = Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: () => Effect.succeed(caller),
+        getThreadRecords: (threadId, fields, filter) =>
+          Effect.gen(function* () {
+            const records = yield* acceptedThreads.getThreadRecords(threadId, fields, filter);
+            if (threadId === sourceThreadId && advanceAfterCallerLoads) {
+              advanceAfterCallerLoads = false;
+              yield* submit("between-client-session", sourceThreadId, "between-run");
+            }
+            return records;
+          }),
+      });
+      const broker = yield* ThreadReadBroker.ThreadReadBroker.pipe(
+        Effect.provide(
+          ThreadReadBroker.layer.pipe(
+            Layer.provide(threads),
+            Layer.provide([NodeCrypto.layer, Layer.succeedContext(context)]),
+          ),
+        ),
+      );
+      const now = yield* DateTime.now;
+      for (const sessionId of [
+        "requester-session",
+        "between-client-session",
+        "another-client-session",
+      ]) {
+        yield* sessions.create({
+          sessionId: AuthSessionId.make(sessionId),
+          subject: "paired-client",
+          method: "browser-session-cookie",
+          scopes: ["orchestration:read"],
+          issuedAt: now,
+          expiresAt: DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 86_400_000),
+          client: {
+            label: null,
+            ipAddress: null,
+            userAgent: null,
+            deviceType: "unknown",
+            os: null,
+            browser: null,
+          },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-source"),
+        threadId: sourceThreadId,
+        projectId,
+        title: "Source",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const submit = (sessionId: string, threadId: ThreadId, runId: string) =>
+        Effect.gen(function* () {
+          const messageId = MessageId.make(`${runId}-message`);
+          const before = yield* acceptedThreads.getThreadRecords(threadId, ["runs"]);
+          if (before.runs.length > 0) {
+            yield* orchestrator.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make(`stop:${runId}`),
+              threadId,
+            });
+          }
+          const threadReadIntent = yield* broker
+            .forSession(sessionId)
+            .authorize(threadId, messageId);
+          expect(threadReadIntent).toBeDefined();
+          yield* orchestrator.dispatch(
+            {
+              type: "message.dispatch",
+              commandId: CommandId.make(`accept:${runId}`),
+              threadId,
+              messageId,
+              text: "Launch a thread",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            },
+            threadReadIntent === undefined ? undefined : { threadReadIntent },
+          );
+          const records = yield* acceptedThreads.getThreadRecords(threadId, ["runs"]);
+          return records.runs.find((run) => run.userMessageId === messageId)!;
+        });
+      const activeRun = yield* submit("requester-session", sourceThreadId, "active-run");
+      const requesterRequests = yield* broker.connect("requester-session");
+      let caller = {
+        id: sourceThreadId,
+        projectId,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        activeRunId: activeRun.id,
+        lineage: { rootThreadId: sourceThreadId, parentThreadId: null, relationshipToParent: null },
+        archivedAt: null,
+        deletedAt: null,
+      } as OrchestrationV2ThreadShell;
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      let expectLaunchAuthority = true;
+      const invocationScope: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment"),
+        requestNamespace: "session",
+        thread: {
+          threadId: sourceThreadId,
+          providerSessionId: "session",
+          providerInstanceId,
+        },
+        client: undefined,
+        issuedAt: 0,
+        capabilities: new Set(["orchestration" as const]),
+      };
+      const layerDependencies = Layer.mergeAll(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+        NodeCrypto.layer,
+        Layer.succeed(ThreadReadBroker.ThreadReadBroker, broker),
+        threads,
+        Layer.succeed(McpInvocationContext.McpInvocationContext, invocationScope),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: (input) => {
+            launched.push(input);
+            return Effect.gen(function* () {
+              // Another client advances the parent while the launch prepares.
+              yield* submit("another-client-session", sourceThreadId, "later-run");
+              const threadId = input.threadId!;
+              yield* orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make(`create:${threadId}`),
+                threadId,
+                projectId,
+                title: input.title,
+                modelSelection,
+                runtimeMode: input.runtimeMode,
+                interactionMode: input.interactionMode,
+                branch: null,
+                worktreePath: null,
+                createdBy: "agent",
+                creationSource: "mcp",
+              });
+              if (input.initialMessage?.messageId !== undefined) {
+                const authorization = yield* ThreadReadAuthorization;
+                const threadReadIntent = yield* authorization.authorize(
+                  threadId,
+                  input.initialMessage.messageId,
+                );
+                if (expectLaunchAuthority) expect(threadReadIntent).toBeDefined();
+                else expect(threadReadIntent).toBeUndefined();
+                yield* orchestrator.dispatch(
+                  {
+                    type: "message.dispatch",
+                    commandId: CommandId.make(`prompt:${threadId}`),
+                    threadId,
+                    messageId: input.initialMessage.messageId,
+                    text: input.initialMessage.text,
+                    attachments: [],
+                    dispatchMode: { type: "start_immediately" },
+                    createdBy: "agent",
+                    creationSource: "mcp",
+                  },
+                  threadReadIntent === undefined ? undefined : { threadReadIntent },
+                );
+              }
+              return {
+                threadId,
+                projection: yield* orchestrator.getThreadProjection(threadId),
+                resumed: false,
+              } satisfies ThreadLaunch.ThreadLaunchResult;
+            }).pipe(Effect.orDie);
+          },
+        }),
+        Layer.mock(DocumentText.DocumentText)({}),
+        Layer.mock(Project.ProjectService)({
+          getById: (id) =>
+            Effect.succeed(
+              id === projectId
+                ? Option.some({
+                    id,
+                    workspaceRoot: "/projects/source",
+                    defaultModelSelection: modelSelection,
+                  } as unknown as ProjectRecord)
+                : Option.none(),
+            ),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        NodeServices.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-link-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      );
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerDependencies),
+          ),
+        ),
+      );
+      advanceAfterCallerLoads = true;
+      const result = yield* toolkit
+        .handle("t3_thread_launch", { title: "Audit", message: "Review the change" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+      expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
+      expect(advanceAfterCallerLoads).toBe(false);
+      expect(launched[0]?.initialMessage?.senderThreadId).toBe(sourceThreadId);
+      expect(launched[0]?.creatorThreadId).toBe(sourceThreadId);
+      const prompted = launched[0]!;
+      const launchedProjection = yield* acceptedThreads.getThreadRecords(prompted.threadId!, [
+        "runs",
+      ]);
+      const launchedRun = launchedProjection.runs.find(
+        (run) => run.userMessageId === prompted.initialMessage!.messageId,
+      )!;
+      const authority = yield* ThreadReadAuthority.make.pipe(
+        Effect.provide(Layer.succeedContext(context)),
+      );
+      expect(
+        (yield* authority.lookupGrant(prompted.threadId!, "run", launchedRun.id))?.sessionId,
+      ).toBe("requester-session");
+      // Only the requester's client is connected; reaching it yields a search miss.
+      yield* requesterRequests.pipe(
+        Stream.runForEach((request) =>
+          broker.respond("requester-session", {
+            connectionId: request.connectionId,
+            requestId: request.requestId,
+            result: null,
+            unavailableEnvironmentIds: [],
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      expect(
+        yield* broker
+          .read(prompted.threadId!, launchedRun.id, {
+            threadId: ThreadId.make("remote-thread"),
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ code: "thread_not_found" });
+      const unprompted = { title: "Independent notes", creatorThreadId: "untrusted-creator" };
+      caller = {
+        ...caller,
+        lineage: {
+          rootThreadId: sourceThreadId,
+          parentThreadId: null,
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
+      };
+      yield* toolkit
+        .handle("t3_thread_launch", unprompted)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+      expect(launched[0]?.groupThread).toBeUndefined();
+      expect(launched[1]?.initialMessage).toBeUndefined();
+      expect(launched[1]?.groupThread).toBe(true);
+      expect(launched[1]?.creatorThreadId).toBe(sourceThreadId);
+      expect(launched[1]?.groupedUnderThreadId).toBeNull();
+      expect(launched[1]).toMatchObject({
+        creatorOrigin: { kind: "thread_launch", threadId: sourceThreadId, owned: true },
+      });
+
+      // A's accepted input retains its own authority after another client's run B starts.
+      const store = Context.get(context, ProjectionStore.ProjectionStoreV2);
+      const providerSessionId = ProviderSessionId.make("runtime-session");
+      const requester = yield* acceptedThreads.getThreadRecords(sourceThreadId, [
+        "attempts",
+        "providerThreads",
+      ]);
+      const attempt = requester.attempts.find((attempt) => attempt.runId === activeRun.id)!;
+      const nativeThread = requester.providerThreads.find(
+        (thread) => thread.id === attempt.providerThreadId,
+      )!;
+      expect(attempt).toBeDefined();
+      expect(nativeThread).toBeDefined();
+      yield* store.apply({
+        id: EventId.make("requester-session-attached"),
+        type: "provider-session.attached",
+        threadId: sourceThreadId,
+        occurredAt: now,
+        payload: {
+          id: providerSessionId,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId,
+          status: "ready",
+          cwd: "/projects/source",
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilities,
+          extensionStatuses: [],
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make("requester-provider-thread-updated"),
+        type: "provider-thread.updated",
+        threadId: sourceThreadId,
+        occurredAt: now,
+        payload: {
+          ...nativeThread,
+          providerSessionId,
+        },
+      });
+      yield* broker.connect("another-client-session").pipe(Effect.asVoid);
+      const currentRun = yield* submit(
+        "another-client-session",
+        sourceThreadId,
+        `current-${attribution}`,
+      );
+      caller = { ...caller, activeRunId: currentRun.id, latestRunId: currentRun.id };
+      const records = yield* acceptedThreads.getThreadRecords(sourceThreadId, ["runs"]);
+      expect(records.runs.find((run) => run.id === activeRun.id)?.completedAt).not.toBeNull();
+      expect((yield* authority.lookupGrant(sourceThreadId, "run", activeRun.id))?.sessionId).toBe(
+        "requester-session",
+      );
+      expect((yield* authority.lookupGrant(sourceThreadId, "run", currentRun.id))?.sessionId).toBe(
+        "another-client-session",
+      );
+      expectLaunchAuthority = attribution !== "unresolved";
+      yield* toolkit
+        .handle("t3_thread_launch", { title: `Audit ${attribution}`, message: "Review the change" })
+        .pipe(
+          Stream.unwrap,
+          Stream.runCollect,
+          Effect.provideService(McpInvocationContext.McpInvocationContext, {
+            ...invocationScope,
+            thread: {
+              ...invocationScope.thread!,
+              attribution,
+              ...(attribution === "absent"
+                ? {}
+                : { execution: { runId: activeRun.id, attemptId: attempt.id } }),
+            },
+          }),
+          Effect.provide(layerDependencies),
+        );
+      const child = launched.at(-1)!;
+      const childRecords = yield* acceptedThreads.getThreadRecords(child.threadId!, ["runs"]);
+      const childRun = childRecords.runs.find(
+        (run) => run.userMessageId === child.initialMessage!.messageId,
+      )!;
+      const grant = yield* authority.lookupGrant(child.threadId!, "run", childRun.id);
+      expect(grant?.sessionId).toBe(
+        attribution === "resolved"
+          ? "requester-session"
+          : attribution === "absent"
+            ? "another-client-session"
+            : undefined,
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect("launch names a rejected request key and hides internal causes", () =>
+  Effect.gen(function* () {
+    for (const cause of ["thread.create", "message.dispatch", "internal"] as const) {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        launchError: (input) =>
+          new ThreadLaunch.ThreadLaunchError({
+            operation: "create-thread",
+            commandId: input.commandId,
+            projectId: input.projectId,
+            cause:
+              cause === "internal"
+                ? new OrchestratorDispatchError({
+                    commandId: input.commandId,
+                    commandType: "thread.create",
+                    cause: new Error("private-storage-path"),
+                  })
+                : new OrchestratorCommandPreviouslyRejectedError({
+                    commandId: input.commandId,
+                    commandType: cause,
+                    detail: "private-storage-path",
+                  }),
+          }),
+      });
+      const results = yield* call("t3_thread_launch", {
+        title: "Inspection",
+        projectId,
+        clientRequestId: "rejected-creation",
+      });
+      expect(results.at(-1)?.result).toMatchObject(
+        cause === "thread.create"
+          ? {
+              code: "invalid_request",
+              message:
+                "This clientRequestId belongs to an earlier request that was rejected. Correct the input, then retry with a new clientRequestId.",
+            }
+          : { code: "orchestration_error", message: "The operation could not be completed." },
+      );
+    }
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a launch reports an unknown grouping parent and preserves null placement and retries",
+  () =>
+    Effect.gen(function* () {
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const refusedPlacement = { value: false };
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched,
+        refusedPlacement,
+      });
+      const launch = (groupedUnderThreadId: ThreadId | null, clientRequestId?: string) =>
+        call("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          groupedUnderThreadId,
+          ...(clientRequestId === undefined ? {} : { clientRequestId }),
+        });
+
+      for (const parentId of ["null", "missing-parent"]) {
+        const result = (yield* launch(ThreadId.make(parentId))).at(-1)?.result;
+        expect(result).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining("groupedUnderThreadId"),
+        });
+        expect(result).toMatchObject({ message: expect.stringContaining("JSON null") });
+      }
+      expect(launched).toHaveLength(0);
+
+      yield* launch(null);
+      expect(launched[0]?.groupedUnderThreadId).toBeNull();
+      const parentId = launched[0]!.threadId!;
+      yield* launch(parentId, "grouped-child");
+      expect(launched[1]?.groupedUnderThreadId).toBe(parentId);
+      const childId = launched[1]!.threadId;
+
+      launched.splice(0, 1);
+      expect((yield* launch(parentId, "grouped-child")).at(-1)?.result).toMatchObject({
+        threadId: childId,
+      });
+      expect(launched.at(-1)?.threadId).toBe(childId);
+      refusedPlacement.value = true;
+      const refused = (yield* launch(childId!)).at(-1)?.result;
+      expect(refused).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("groupedUnderThreadId"),
+      });
+      expect(refused).toMatchObject({ message: expect.stringContaining("JSON null") });
+    }),
 );

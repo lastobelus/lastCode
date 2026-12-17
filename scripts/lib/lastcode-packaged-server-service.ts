@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- Service registration needs Node host APIs before the application runtime starts.
 // LastCode managed module: packaged server service
 
 import * as NodeFS from "node:fs";

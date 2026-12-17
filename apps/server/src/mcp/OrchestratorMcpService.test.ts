@@ -1,3 +1,16 @@
+import {
+  DelegatedTaskCancellation,
+  type DelegatedTaskCancellationEdge,
+} from "../orchestration-v2/DelegatedTaskCancellation.ts";
+import { RunAttemptId } from "@t3tools/contracts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as McpToolAccess from "./McpToolAccess.ts";
+import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
+import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -591,6 +604,9 @@ const layerIsolatedMcpEnvironment = (options: {
     Layer.fresh,
   );
 };
+
+const layerWithDependencies = <ROut, E, RIn>(dependencies: Layer.Layer<ROut, E, RIn>) =>
+  OrchestratorMcpService.layer.pipe(Layer.provide(dependencies));
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
@@ -1394,8 +1410,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
 
   const cancelOverRaisedGrandchild = (
     child: {
+      readonly deleted?: boolean;
       readonly raisedDuringStop?: boolean;
       readonly stopParent?: boolean;
+      readonly releasedRoot?: "task" | "lineage";
+      readonly releasedGrandchild?: "task" | "lineage";
+      readonly supervisedGrandchild?: boolean;
+      readonly captureOwnership?: boolean;
+      readonly readStatus?: boolean;
     } = {},
   ) =>
     Effect.gen(function* () {
@@ -1403,34 +1425,41 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
       const childThreadId = ThreadId.make("thread:mcp-cancel-grandchild-child");
       const grandchildThreadId = ThreadId.make("thread:mcp-cancel-grandchild-grandchild");
       const taskId = NodeId.make("node:mcp-cancel-grandchild-task");
-      const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
       const stoppedBelow = yield* Ref.make(false);
+      const ownership = yield* Ref.make<
+        ReadonlyArray<ReadonlyArray<DelegatedTaskCancellationEdge>>
+      >([]);
       const subagentReads = yield* Ref.make<ReadonlyArray<ProjectionRecordFilter | undefined>>([]);
       const appOwnedTask = (
         id: string,
         threadId: ThreadId,
         childId: ThreadId,
         settled?: "settled",
-      ) =>
-        makeSubagent({
-          id: NodeId.make(id),
-          threadId,
-          childThreadId: childId,
-          model: "gpt-5.6-terra",
-          status: settled === undefined ? "running" : "completed",
-          result: settled === undefined ? null : "Done.",
-          completionDelivery: {
-            state: settled === undefined ? "pending" : "delivered",
-            observedByRunId: null,
-          },
-        });
+      ) => ({
+        id: NodeId.make(id),
+        threadId,
+        origin: "app_owned",
+        childThreadId: childId,
+        driver: "codex",
+        model: "gpt-5.6-terra",
+        status: settled === undefined ? "running" : "completed",
+        result: settled === undefined ? null : "Done.",
+        completionDelivery: { state: settled === undefined ? "pending" : "delivered" },
+      });
       // Older tasks the parent and child dispatched and that have long settled.
       const settledThreadId = ThreadId.make("thread:mcp-cancel-grandchild-settled");
-      const projections = new Map<ThreadId, OrchestrationV2ThreadProjection>([
+      const projections = new Map([
         [
           parentThreadId,
-          makeThreadProjection(parentThreadId, {
-            thread: { runtimeMode: "approval-required", interactionMode: "default" },
+          {
+            thread: {
+              id: parentThreadId,
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+            },
+            runs: [],
+            contextTransfers: [],
             subagents: [
               appOwnedTask(
                 "node:mcp-cancel-grandchild-old",
@@ -1438,21 +1467,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                 settledThreadId,
                 "settled",
               ),
-              appOwnedTask(taskId, parentThreadId, childThreadId),
+              {
+                ...appOwnedTask(taskId, parentThreadId, childThreadId),
+                ownershipReleased: child.releasedRoot === "task",
+              },
             ],
-          }),
+          },
         ],
         [
           childThreadId,
-          makeThreadProjection(childThreadId, {
-            thread: { title: "Child" },
-            runs: [
-              makeRun({
-                id: RunId.make("run:mcp-cancel-grandchild-child"),
-                threadId: childThreadId,
-                status: "running",
-              }),
-            ],
+          {
+            thread: { id: childThreadId, title: "Child" },
+            runs: [{ id: RunId.make("run:mcp-cancel-grandchild-child"), status: "running" }],
+            contextTransfers: [],
+            messages: [],
             subagents: [
               appOwnedTask(
                 "node:mcp-cancel-grandchild-done",
@@ -1460,13 +1488,141 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
                 settledThreadId,
                 "settled",
               ),
-              appOwnedTask("node:mcp-cancel-grandchild-below", childThreadId, grandchildThreadId),
+              {
+                ...appOwnedTask(
+                  "node:mcp-cancel-grandchild-below",
+                  childThreadId,
+                  grandchildThreadId,
+                ),
+                ownershipReleased: child.releasedGrandchild === "task",
+              },
             ],
-          }),
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+          },
         ],
-        [settledThreadId, makeThreadProjection(settledThreadId)],
-        [grandchildThreadId, makeThreadProjection(grandchildThreadId)],
-      ]);
+        [
+          settledThreadId,
+          {
+            thread: { id: settledThreadId },
+            runs: [],
+            contextTransfers: [],
+            messages: [],
+            subagents: [],
+            providerThreads: [],
+            runtimeRequests: [],
+          },
+        ],
+        [
+          grandchildThreadId,
+          {
+            thread: { id: grandchildThreadId },
+            runs: [],
+            contextTransfers: [],
+            messages: [],
+            subagents: [],
+            providerThreads: [],
+            providerTurns: [],
+            runtimeRequests: [],
+          },
+        ],
+      ]) as unknown as ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection>;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId, fields, filter) =>
+            ((fields as ReadonlyArray<string>).includes("subagents")
+              ? Ref.update(subagentReads, (reads) => [...reads, filter])
+              : Effect.void
+            ).pipe(Effect.as(projections.get(threadId)!)),
+          listAppOwnedChildThreadIds: (threadId) =>
+            Effect.succeed(
+              projections
+                .get(threadId)!
+                .subagents.flatMap((task) =>
+                  task.origin === "app_owned" &&
+                  task.childThreadId !== null &&
+                  task.ownershipReleased !== true
+                    ? [task.childThreadId]
+                    : [],
+                ),
+            ),
+          // The child still runs Supervised; its user has since raised the task under it
+          // to full access.
+          getThreadShell: (threadId) => {
+            const shell =
+              threadId === grandchildThreadId &&
+              child.raisedDuringStop !== true &&
+              child.supervisedGrandchild !== true
+                ? liveThreadShell(threadId)
+                : threadId === childThreadId && child.deleted
+                  ? null
+                  : liveThreadShell(threadId, { runtimeMode: "approval-required" });
+            return Effect.succeed(
+              shell !== null &&
+                ((threadId === childThreadId && child.releasedRoot === "lineage") ||
+                  (threadId === grandchildThreadId && child.releasedGrandchild === "lineage"))
+                ? { ...shell, lineage: { ...shell.lineage, independent: true } }
+                : shell,
+            );
+          },
+          dispatch: (command) =>
+            Effect.gen(function* () {
+              if (command.type === "thread.stop") {
+                const edges = yield* DelegatedTaskCancellation;
+                yield* Ref.update(ownership, (seen) => [...seen, edges]);
+              }
+              yield* Ref.update(dispatched, (commands) => [...commands, command]);
+              return {} as never;
+            }),
+          cancelDelegatedTask: ({ command, stopDescendants }) =>
+            stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
+              Effect.andThen(
+                Effect.gen(function* () {
+                  const edges = yield* DelegatedTaskCancellation;
+                  yield* Ref.update(ownership, (seen) => [...seen, edges]);
+                  yield* Ref.update(dispatched, (commands) => [...commands, command]);
+                }),
+              ),
+            ),
+          // Stands in for the orchestrator, which finds the grandchild raised
+          // under its lock, when the stop runs under the parent's limit.
+          stopDelegatedTasks: () =>
+            Effect.gen(function* () {
+              const edges = yield* DelegatedTaskCancellation;
+              yield* Ref.update(ownership, (seen) => [...seen, edges]);
+              const limit = yield* DispatchModeLimit;
+              if (child.raisedDuringStop === true && limit?.refused !== undefined) {
+                const refusal: DispatchModeRefusal = {
+                  threadId: grandchildThreadId,
+                  mode: "runtime",
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                };
+                yield* Ref.set(limit.refused, refusal);
+                return yield* new OrchestratorThreadAboveModeLimitError({
+                  commandId: CommandId.make("stop-grandchild"),
+                  threadId: grandchildThreadId,
+                  mode: "runtime",
+                  runtimeMode: "full-access",
+                  interactionMode: "default",
+                });
+              }
+              yield* Ref.set(stoppedBelow, true);
+            }),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
       const scope: McpInvocationScope = {
         environmentId: EnvironmentId.make("environment:mcp-cancel-grandchild"),
         requestNamespace: "provider-session:mcp-cancel-grandchild",
@@ -1482,18 +1638,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
 
       return yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const error =
-          child.stopParent === true
-            ? yield* service
-                .interruptThread(scope, {
-                  threadId: parentThreadId,
-                  stop: true,
-                  clientRequestId: "stop-grandchild-above-modes",
-                })
-                .pipe(Effect.flip)
-            : yield* service
-                .cancelTask(scope, { taskId, clientRequestId: "cancel-grandchild-above-modes" })
-                .pipe(Effect.flip);
+        const operation = child.stopParent
+          ? service
+              .interruptThread(scope, {
+                threadId: parentThreadId,
+                stop: true,
+                clientRequestId: "stop-grandchild-above-modes",
+              })
+              .pipe(Effect.as("interrupted" as const))
+          : service
+              .cancelTask(scope, {
+                taskId,
+                clientRequestId: "cancel-grandchild-above-modes",
+              })
+              .pipe(Effect.map((cancelled) => cancelled.status));
+        const code = yield* operation.pipe(Effect.catch((error) => Effect.succeed(error.code)));
+        const status = child.readStatus ? yield* service.taskStatus(scope, taskId) : undefined;
         // No read decodes every task a thread has dispatched.
         for (const filter of yield* Ref.get(subagentReads)) {
           assert.isTrue(
@@ -1501,71 +1661,65 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           );
         }
         return {
-          code: error.code,
+          code,
           dispatched: yield* Ref.get(dispatched),
           stoppedBelow: yield* Ref.get(stoppedBelow),
+          ...(child.captureOwnership ? { ownership: yield* Ref.get(ownership) } : {}),
+          ...(status === undefined ? {} : { status }),
         };
-      }).pipe(
-        Effect.provide(
-          layerOrchestratorMcp({
-            wrapThreads: (real) =>
-              ThreadManagementService.ThreadManagementService.of({
-                ...real,
-                getThreadRecords: (threadId, fields, filter) =>
-                  ((fields as ReadonlyArray<string>).includes("subagents")
-                    ? Ref.update(subagentReads, (reads) => [...reads, filter])
-                    : Effect.void
-                  ).pipe(Effect.as(projections.get(threadId)!)),
-                listAppOwnedChildThreadIds: (threadId) =>
-                  Effect.succeed(
-                    projections
-                      .get(threadId)!
-                      .subagents.flatMap((task) =>
-                        task.origin === "app_owned" && task.childThreadId !== null
-                          ? [task.childThreadId]
-                          : [],
-                      ),
-                  ),
-                getThreadShell: (threadId) =>
-                  Effect.succeed(
-                    threadId === grandchildThreadId && child.raisedDuringStop !== true
-                      ? liveThreadShell(threadId)
-                      : liveThreadShell(threadId, { runtimeMode: "approval-required" }),
-                  ),
-                dispatch: (command) =>
-                  Ref.update(dispatched, (commands) => [...commands, command]).pipe(
-                    Effect.as(emptyDispatchResult),
-                  ),
-                cancelDelegatedTask: ({ command, stopDescendants }) =>
-                  stopDescendants(() => Effect.die("No remote descendants in this test")).pipe(
-                    Effect.andThen(Ref.update(dispatched, (commands) => [...commands, command])),
-                  ),
-                stopDelegatedTasks: () =>
-                  Effect.gen(function* () {
-                    const limit = yield* DispatchModeLimit;
-                    if (child.raisedDuringStop === true && limit?.refused !== undefined) {
-                      const refusal: DispatchModeRefusal = {
-                        threadId: grandchildThreadId,
-                        mode: "runtime",
-                        runtimeMode: "full-access",
-                        interactionMode: "default",
-                      };
-                      yield* Ref.set(limit.refused, refusal);
-                      return yield* new OrchestratorThreadAboveModeLimitError({
-                        commandId: CommandId.make("stop-grandchild"),
-                        threadId: grandchildThreadId,
-                        mode: "runtime",
-                        runtimeMode: "full-access",
-                        interactionMode: "default",
-                      });
-                    }
-                    yield* Ref.set(stoppedBelow, true);
-                  }),
-              }),
-          }),
-        ),
-      );
+      }).pipe(Effect.provide(layerWithDependencies(layerDependencies)));
     });
+
+  it.effect.each(["task", "lineage"] as const)(
+    "rejects historical cancellation after release recorded on %s",
+    (releasedRoot) =>
+      Effect.gen(function* () {
+        const outcome = yield* cancelOverRaisedGrandchild({
+          deleted: false,
+          releasedRoot,
+          readStatus: true,
+        });
+        assert.equal(outcome.code, "task_not_cancellable");
+        assert.deepEqual(outcome.dispatched, []);
+        assert.isFalse(outcome.stoppedBelow);
+        assert.equal(outcome.status?.taskId, NodeId.make("node:mcp-cancel-grandchild-task"));
+        assert.equal(
+          outcome.status?.childThreadId,
+          ThreadId.make("thread:mcp-cancel-grandchild-child"),
+        );
+      }),
+  );
+
+  it.effect.each(["task", "lineage"] as const)(
+    "excludes a released %s edge from cancellation permission checks",
+    (releasedGrandchild) =>
+      Effect.gen(function* () {
+        const outcome = yield* cancelOverRaisedGrandchild({ deleted: false, releasedGrandchild });
+        assert.equal(outcome.code, "cancel_requested");
+        assert.isTrue(outcome.stoppedBelow);
+        assert.equal(outcome.dispatched.length, 2);
+      }),
+  );
+
+  it.effect(
+    "retains the original ownership guard through the child stop and recursive cancellation",
+    () =>
+      Effect.gen(function* () {
+        const outcome = yield* cancelOverRaisedGrandchild({
+          deleted: false,
+          supervisedGrandchild: true,
+          captureOwnership: true,
+        });
+        assert.equal(outcome.code, "cancel_requested");
+        assert.isTrue(outcome.stoppedBelow);
+        const edge = {
+          parentThreadId: ThreadId.make("thread:mcp-cancel-grandchild-parent"),
+          taskId: NodeId.make("node:mcp-cancel-grandchild-task"),
+          childThreadId: ThreadId.make("thread:mcp-cancel-grandchild-child"),
+        };
+        assert.deepEqual(outcome.ownership, [[edge], [edge]]);
+      }),
+  );
 
   it.effect("refuses to cancel a task when a task under it now runs above the parent's modes", () =>
     Effect.gen(function* () {
@@ -3849,46 +4003,73 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     const service = (
       git: Partial<GitVcsDriver.GitVcsDriver["Service"]>,
       saved: Ref.Ref<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>,
+      task: ScheduledTask = existing,
       inputs?: Ref.Ref<ReadonlyArray<ScheduledTaskUpsertInput>>,
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
       } = { project: existing.modelSelection },
+      models?: {
+        providers?: ReadonlyArray<ServerProvider>;
+        enabledForProject?: boolean;
+        parent?: OrchestrationV2ThreadProjection;
+      },
     ) =>
-      layerOrchestratorMcp({
-        settings:
-          defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
-        wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),
-        wrapThreads: (real) =>
-          ThreadManagementService.ThreadManagementService.of({
-            ...real,
-            getThreadShell: () => Effect.succeed(null),
-          }),
-        wrapProjects: (real) =>
-          ProjectService.ProjectService.of({
-            ...real,
-            getById: () =>
-              Effect.succeedSome(
-                makeProject({
+      OrchestratorMcpService.layer.pipe(
+        Layer.provide(Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone })),
+
+        Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+        Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)(git)),
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(ThreadReadBroker.ThreadReadBroker)({
+              forSession: () => ({ authorize: () => Effect.undefined }),
+            }),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(null),
+              getThreadRecords: () => Effect.succeed(models!.parent!),
+              isProviderInstanceEnabledForProject: () =>
+                Effect.succeed(models?.enabledForProject ?? true),
+            }),
+            ServerSettings.layerTest(
+              defaults.environment === undefined
+                ? {}
+                : { defaultModelSelection: defaults.environment },
+            ),
+            ProviderRegistryMock.layer(models?.providers ?? []),
+            Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+              list: () =>
+                Effect.succeed(models?.providers?.map((provider) => provider.instanceId) ?? []),
+            }),
+            Layer.mock(ProjectService.ProjectService)({
+              getById: () =>
+                Effect.succeedSome({
                   id: projectId,
                   workspaceRoot,
                   defaultModelSelection: defaults.project,
-                }),
-              ),
-          }),
-        wrapScheduledTasks: (real) =>
-          ScheduledTaskService.ScheduledTaskService.of({
-            ...real,
-            list: () => Effect.succeed({ tasks: [existing] }),
-            upsert: (input) =>
-              Ref.update(saved, (strategies) => [...strategies, input.workspaceStrategy]).pipe(
-                Effect.andThen(
-                  inputs === undefined ? Effect.void : Ref.update(inputs, (all) => [...all, input]),
+                } as never),
+              workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
+            }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({
+              list: () => Effect.succeed({ tasks: [task] }),
+              upsert: (input) =>
+                Ref.update(saved, (strategies) => [...strategies, input.workspaceStrategy]).pipe(
+                  Effect.andThen(
+                    inputs === undefined
+                      ? Effect.void
+                      : Ref.update(inputs, (all) => [...all, input]),
+                  ),
+                  Effect.as({ task: { ...task, modelSelection: input.modelSelection } }),
                 ),
-                Effect.as({ task: existing }),
-              ),
-          }),
-      });
+            }),
+          ),
+        ),
+      );
     const masterRepository: Partial<GitVcsDriver.GitVcsDriver["Service"]> = {
       resolvePrimaryRemoteName: () => Effect.succeed("origin"),
       resolveDefaultBranchName: (cwd, remoteName) =>
@@ -3896,6 +4077,345 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       resolveCommit: () => Effect.succeed({ commitSha: "abc123" }),
     };
     const schedule = { type: "interval", everyMs: 3_600_000 } as const;
+
+    const selectedModel = {
+      instanceId: ProviderInstanceId.make("claudeAgent"),
+      model: "claude-haiku-4-5",
+      options: [{ id: "effort", value: "low" }],
+    } as const satisfies ModelSelection;
+    // `schedule_task` names the instance as `target` does.
+    const requested = ({ instanceId, model, options }: ModelSelection) => ({
+      providerInstanceId: instanceId,
+      model,
+      ...(options === undefined ? {} : { options }),
+    });
+    const selectedProvider: ServerProvider = {
+      ...providerSnapshot({
+        instanceId: selectedModel.instanceId,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        model: selectedModel.model,
+      }),
+      models: [
+        {
+          slug: "machine-only-model",
+          name: "machine-only-model",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+      // The selected model is only in the project folder's catalog, as orchestrator_capabilities lists it.
+      workspaceSnapshots: [
+        {
+          cwd: workspaceRoot,
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          slashCommands: [],
+          skills: [],
+          models: [
+            {
+              slug: selectedModel.model,
+              name: selectedModel.model,
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "effort",
+                    label: "Effort",
+                    type: "select",
+                    options: [{ id: "low", label: "Low" }],
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    };
+
+    it.effect.each([
+      { name: "with options", selection: selectedModel, freshSession: undefined },
+      {
+        name: "without options and with new threads per run",
+        freshSession: false,
+        selection: { instanceId: selectedModel.instanceId, model: selectedModel.model },
+      },
+    ])(
+      "creates, updates, and lists the selected scheduled-task model $name",
+      ({ selection, freshSession }) =>
+        Effect.gen(function* () {
+          const saved = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(
+                masterRepository,
+                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+                { ...existing, threadId: ThreadId.make("thread:previous-scheduled-run") },
+                saved,
+                undefined,
+                {
+                  providers: [selectedProvider],
+                },
+              ),
+            ),
+          );
+          const dependencies = Layer.mergeAll(
+            Layer.succeed(OrchestratorMcpService.OrchestratorMcpService, mcp),
+            Layer.succeed(McpInvocationContext.McpInvocationContext, client),
+            Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+            Layer.mock(ThreadMetadataMcpService.ThreadMetadataMcpService)({}),
+            Layer.mock(PeerForwarding.PeerForwarding)({}),
+            Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
+            Layer.mock(PeerLinks.PeerLinks)({}),
+            Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+          );
+          const toolkit = yield* OrchestratorToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(OrchestratorHandlers.layer).pipe(
+                Layer.provide(dependencies),
+              ),
+            ),
+          );
+          const createResults = yield* toolkit
+            .handle("schedule_task", {
+              projectId,
+              prompt: "Check the build",
+              schedule,
+              modelSelection: requested(selection),
+              ...(freshSession === undefined ? {} : { freshSession }),
+            })
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+          const updateResults = yield* toolkit
+            .handle("schedule_task", {
+              scheduledTaskId: existing.id,
+              modelSelection: requested(selection),
+              ...(freshSession === undefined ? {} : { freshSession }),
+            })
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+          const savedInputs = yield* Ref.get(saved);
+          const expectedMode = freshSession === false ? "new_thread" : "fresh_session";
+          assert.lengthOf(savedInputs, 2);
+          for (const input of savedInputs) {
+            assert.deepEqual(input.modelSelection, selection);
+            assert.equal(input.threadId, null);
+            assert.equal(input.threadMode, expectedMode);
+          }
+          const expected = { modelSelection: requested(selection) };
+          assert.deepInclude(createResults.at(-1)?.result, expected);
+          assert.deepInclude(updateResults.at(-1)?.result, expected);
+          const listed = yield* mcp.listScheduledTasks(client, {});
+          assert.deepEqual(listed.tasks[0]?.modelSelection, requested(existing.modelSelection));
+        }),
+    );
+
+    it.effect(
+      "inherits a caller or project model on create and keeps a stored model on update",
+      () =>
+        Effect.gen(function* () {
+          const saved = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+          const projection = parentProjection([], selectedModel);
+          const parent = { ...projection, thread: { ...projection.thread, projectId } };
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(
+                masterRepository,
+                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+                existing,
+                saved,
+                undefined,
+                {
+                  parent,
+                },
+              ),
+            ),
+          );
+          yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+          yield* mcp.scheduleTask(scope, {
+            projectId,
+            prompt: "Check the build",
+            schedule,
+            bindToCurrentThread: false,
+          });
+          yield* mcp.updateScheduledTask(scope, { scheduledTaskId: existing.id, title: "Renamed" });
+          assert.deepEqual(
+            (yield* Ref.get(saved)).map((input) => input.modelSelection),
+            [existing.modelSelection, selectedModel, existing.modelSelection],
+          );
+        }),
+    );
+
+    it.effect("accepts an Antigravity suffixed model as delegate_task does", () =>
+      Effect.gen(function* () {
+        const saved = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const instanceId = ProviderInstanceId.make("antigravity");
+        const antigravity: ServerProvider = {
+          ...providerSnapshot({
+            instanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+            model: "gemini-4-neon",
+          }),
+          models: [
+            {
+              slug: "gemini-4-neon",
+              name: "Gemini 4 Neon",
+              isCustom: false,
+              capabilities: {
+                optionDescriptors: [
+                  {
+                    id: "thinking",
+                    label: "Thinking",
+                    type: "select",
+                    role: "reasoning",
+                    options: [
+                      { id: "low", label: "Low" },
+                      { id: "high", label: "High" },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        };
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              existing,
+              saved,
+              undefined,
+              { providers: [antigravity] },
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(client, {
+          projectId,
+          prompt: "Check the build",
+          schedule,
+          modelSelection: { providerInstanceId: instanceId, model: "gemini-4-neon-high" },
+        });
+        assert.deepEqual((yield* Ref.get(saved)).at(0)?.modelSelection, {
+          instanceId,
+          model: "gemini-4-neon",
+          options: [{ id: "thinking", value: "high" }],
+        });
+      }),
+    );
+
+    it.effect("refuses to bind an explicit task model to the caller's thread", () =>
+      Effect.gen(function* () {
+        const saved = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const projection = parentProjection([], existing.modelSelection);
+        const parent = { ...projection, thread: { ...projection.thread, projectId } };
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              existing,
+              saved,
+              undefined,
+              { parent, providers: [selectedProvider] },
+            ),
+          ),
+        );
+        const modelAndBinding = {
+          modelSelection: requested(selectedModel),
+          bindToCurrentThread: true,
+        };
+        const createError = yield* mcp
+          .scheduleTask(scope, {
+            projectId,
+            prompt: "Check the build",
+            schedule,
+            ...modelAndBinding,
+          })
+          .pipe(Effect.flip);
+        const updateError = yield* mcp
+          .updateScheduledTask(scope, {
+            scheduledTaskId: existing.id,
+            ...modelAndBinding,
+          })
+          .pipe(Effect.flip);
+        for (const error of [createError, updateError]) {
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, "bindToCurrentThread");
+        }
+        assert.deepEqual(yield* Ref.get(saved), []);
+      }),
+    );
+
+    it.effect.each([
+      {
+        name: "unknown provider",
+        selection: { ...selectedModel, instanceId: ProviderInstanceId.make("missing") },
+        providers: [selectedProvider],
+        problem: "missing",
+      },
+      {
+        name: "disabled provider",
+        selection: selectedModel,
+        providers: [{ ...selectedProvider, enabled: false }],
+        problem: "disabled",
+      },
+      {
+        name: "provider disabled for this project",
+        selection: selectedModel,
+        providers: [selectedProvider],
+        enabledForProject: false,
+        problem: "disabled",
+      },
+      {
+        name: "unknown model",
+        selection: { ...selectedModel, model: "missing-model" },
+        providers: [selectedProvider],
+        problem: "missing-model",
+      },
+      {
+        name: "invalid options",
+        selection: { ...selectedModel, options: [{ id: "effort", value: "invalid" }] },
+        providers: [selectedProvider],
+        problem: "effort",
+      },
+    ])(
+      "rejects $name on scheduled-task create and update",
+      ({ selection, providers, enabledForProject, problem }) =>
+        Effect.gen(function* () {
+          const saved = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+            Effect.provide(
+              service(
+                masterRepository,
+                yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+                existing,
+                saved,
+                undefined,
+                {
+                  providers,
+                  enabledForProject: enabledForProject ?? true,
+                },
+              ),
+            ),
+          );
+          const created = yield* mcp
+            .scheduleTask(client, {
+              projectId,
+              prompt: "Check the build",
+              schedule,
+              modelSelection: requested(selection),
+            })
+            .pipe(Effect.flip);
+          const updated = yield* mcp
+            .updateScheduledTask(client, {
+              scheduledTaskId: existing.id,
+              modelSelection: requested(selection),
+            })
+            .pipe(Effect.flip);
+          for (const error of [created, updated]) {
+            assert.equal(error.code, "invalid_request");
+            assert.include(error.message, problem);
+          }
+          assert.deepEqual(yield* Ref.get(saved), []);
+        }),
+    );
 
     it.effect("starts from the project's default branch", () =>
       Effect.gen(function* () {
@@ -3922,6 +4442,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             service(
               masterRepository,
               yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              existing,
               inputs,
               { project: null, environment: environmentDefault },
             ),
@@ -4408,10 +4929,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       let createdProjection = childProjection;
       const dependencies = Layer.mergeAll(
         NodeServices.layer,
+        NodeCrypto.layer,
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
           getThreadRecords: (threadId) =>
             Effect.succeed(threadId === parentThreadId ? parentProjection([]) : createdProjection),
+          assertProviderInstanceEnabled: () => Effect.void,
           dispatch: (command) => {
             commands.push(command);
             if (command.type === "thread.create") {
@@ -4424,22 +4948,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   createdBy: command.createdBy,
                   creationSource: command.creationSource,
                   creatorThreadId: command.creatorThreadId,
+                  modelSelection: command.modelSelection,
                 },
               };
             }
             return Effect.succeed({ sequence: 1, storedEvents: [] });
           },
         }),
-        providerRegistryLayer([
+        ProviderRegistryMock.layer([
           providerSnapshot({
             instanceId: codexInstanceId,
             driver: ProviderDriverKind.make("codex"),
             model: "gpt-5.4",
           }),
         ]),
-        adapterRegistryLayer([codexInstanceId]),
-        Layer.mock(ProjectService.ProjectService)({}),
+        ProviderAdapterRegistry.layerFromAdapters([makeStubAdapter(codexInstanceId)]),
+        Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+        ServerSettings.layerTest(),
       );
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -4448,11 +4974,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           clientRequestId: "creator-unprompted-batch",
         });
         const command = commands.find((command) => command.type === "thread.create");
-        assert.equal(command?.creatorThreadId, scope.thread!.threadId);
-        assert.equal(result.threads[0]?.creatorThreadId, scope.thread!.threadId);
+        assert.equal(command?.creatorThreadId, parentThreadId);
+        assert.equal(result.threads[0]?.creatorThreadId, parentThreadId);
         assert.isFalse(commands.some((command) => command.type === "message.dispatch"));
         assert.isFalse(commands.some((command) => command.type === "delegated_task.request"));
-      }).pipe(Effect.provide(OrchestratorMcpService.layer.pipe(Layer.provide(dependencies))));
+      }).pipe(Effect.provide(layerWithDependencies(dependencies)));
     }),
   );
 });
@@ -5070,3 +5596,145 @@ describe("OrchestratorMcpService thread stop", () => {
       }),
   );
 });
+
+it.effect.each(["owned", "later round", "other task", "other source", "disposed"] as const)(
+  "routes only an exact PR-watch owner to task cancellation: %s",
+  (ownership) =>
+    Effect.gen(function* () {
+      const parentThreadId = ThreadId.make("thread:mcp-cancel-parent");
+      const childThreadId = ThreadId.make("thread:mcp-cancel-child");
+      const taskId = NodeId.make("node:mcp-cancel-task");
+      const parentRunId = RunId.make("run:mcp-watch-parent");
+      const sourceRunId = RunId.make("run:mcp-watch-source");
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      const parentProjection = {
+        thread: { id: parentThreadId },
+        runs: [],
+        contextTransfers: [],
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            runId: parentRunId,
+            status: "running",
+            origin: "app_owned",
+            childThreadId,
+            driver: "codex",
+            model: "gpt-5.6-terra",
+            result: null,
+            completionDelivery: { state: "pending" },
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const childProjection = {
+        thread: { id: childThreadId, title: "Child" },
+        runs: [
+          {
+            id: sourceRunId,
+            ordinal: 1,
+            status: "completed",
+            delegatedTaskId: taskId,
+            pullRequestWatchObligations: [
+              {
+                generation: "mcp-cancel-watch",
+                key: { host: "github.com", repository: "example/project", number: 1 },
+                sourceAttemptId: RunAttemptId.make("mcp-cancel-watch-attempt"),
+                state: ownership === "disposed" ? "disposed" : "active",
+                owner: {
+                  parentThreadId,
+                  taskId: ownership === "other task" ? NodeId.make("node:other") : taskId,
+                  sourceRunId: ownership === "other source" ? RunId.make("run:other") : sourceRunId,
+                },
+              },
+            ],
+          },
+        ],
+        contextTransfers: [],
+        messages: [],
+        subagents: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      if (ownership === "later round") {
+        (childProjection.runs as Array<unknown>).push({
+          id: RunId.make("run:unrelated-later"),
+          ordinal: 2,
+          status: "running",
+          delegatedTaskId: NodeId.make("node:unrelated-later"),
+        });
+      }
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: (threadId) =>
+            Effect.succeed(threadId === parentThreadId ? parentProjection : childProjection),
+          delegatedTaskResultPending: () => Effect.succeed(true),
+          getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          listAppOwnedChildThreadIds: () => Effect.succeed([]),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.as({} as never),
+            ),
+        }),
+        ServerSettings.layerTest(),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+        Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+          list: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:mcp-cancel"),
+        requestNamespace: "provider-session:mcp-cancel",
+        thread: {
+          threadId: parentThreadId,
+          providerSessionId: "provider-session:mcp-cancel",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const outcome = yield* service
+          .cancelTask(scope, { taskId, clientRequestId: "cancel-action-task" })
+          .pipe(Effect.result);
+        const commands = yield* Ref.get(dispatched);
+        if (ownership === "owned" || ownership === "later round") {
+          assert.equal(outcome._tag, "Success");
+          if (outcome._tag === "Success") {
+            assert.deepEqual(outcome.success, { taskId, status: "cancel_requested" });
+          }
+          assert.deepEqual(
+            commands.map((command) => (command as OrchestrationV2ServerCommand).type),
+            ["subagent.stop", "delegated_task.completion-delivery.dispose"],
+          );
+          const stop = commands[0] as Extract<
+            OrchestrationV2ServerCommand,
+            { type: "subagent.stop" }
+          >;
+          assert.deepEqual(
+            { threadId: stop.threadId, runId: stop.runId, subagentId: stop.subagentId },
+            { threadId: parentThreadId, runId: parentRunId, subagentId: taskId },
+          );
+        } else {
+          assert.equal(outcome._tag, "Failure");
+          assert.deepEqual(
+            commands.map((command) => (command as OrchestrationV2ServerCommand).type),
+            ["subagent.stop"],
+          );
+        }
+      }).pipe(
+        Effect.provide(
+          layerWithDependencies(layerDependencies).pipe(Layer.provide(layerMcpSupportBase)),
+        ),
+      );
+    }),
+);

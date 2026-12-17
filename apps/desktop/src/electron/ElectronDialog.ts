@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 import * as Electron from "electron";
+import { withUnobservedNativeInput } from "../window/DesktopOwnerActivity.ts";
 
 export class ElectronDialogPickFolderError extends Schema.TaggedError<ElectronDialogPickFolderError>()(
   "ElectronDialogPickFolderError",
@@ -138,10 +139,12 @@ export const make = ElectronDialog.of({
     });
     const result = yield* Effect.tryPromise({
       try: () =>
-        Option.match(input.owner, {
-          onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
-          onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
-        }),
+        withUnobservedNativeInput(() =>
+          Option.match(input.owner, {
+            onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
+            onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
+          }),
+        ),
       catch: (cause) =>
         new ElectronDialogPickFolderError({
           ownerWindowId,
@@ -168,10 +171,12 @@ export const make = ElectronDialog.of({
     };
     const result = yield* Effect.tryPromise({
       try: () =>
-        Option.match(input.owner, {
-          onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
-          onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
-        }),
+        withUnobservedNativeInput(() =>
+          Option.match(input.owner, {
+            onNone: () => Electron.dialog.showOpenDialog(openDialogOptions),
+            onSome: (owner) => Electron.dialog.showOpenDialog(owner, openDialogOptions),
+          }),
+        ),
       catch: (cause) =>
         new ElectronDialogPickFilesError({
           ownerWindowId,
@@ -184,9 +189,11 @@ export const make = ElectronDialog.of({
   showMessageBox: Effect.fn("ElectronDialog.showMessageBox")(function (options, owner) {
     return Effect.tryPromise({
       try: () =>
-        owner === undefined
-          ? Electron.dialog.showMessageBox(options)
-          : Electron.dialog.showMessageBox(owner, options),
+        withUnobservedNativeInput(() =>
+          owner === undefined
+            ? Electron.dialog.showMessageBox(options)
+            : Electron.dialog.showMessageBox(owner, options),
+        ),
       catch: (cause) => showMessageBoxError(options, cause),
     });
   }),

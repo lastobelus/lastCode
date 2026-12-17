@@ -227,7 +227,9 @@ it.effect.each(
       })
       .pipe(Effect.result);
     const after = yield* projections.getThreadProjection(threadId);
-    if (active && selectionChange !== "next-turn") {
+    const savesProviderForNextTurn =
+      type === "thread.model-selection.set" && selectionChange === "instance";
+    if (active && selectionChange !== "next-turn" && !savesProviderForNextTurn) {
       assert.deepEqual(
         after,
         before,
@@ -247,6 +249,11 @@ it.effect.each(
       assert.equal(after.thread.providerInstanceId, target.instanceId);
       assert.deepEqual(after.runs, before.runs);
       assert.deepEqual(after.providerTurns, before.providerTurns);
+      if (savesProviderForNextTurn) {
+        assert.deepEqual(after.providerSessions, before.providerSessions);
+        assert.deepEqual(after.providerThreads, before.providerThreads);
+        assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
+      }
     }
   }).pipe(
     Effect.provide(
@@ -1014,7 +1021,17 @@ it.effect(
         type: "thread.archive",
         commandId: CommandId.make("archive-with-old-history"),
         threadId,
+        childDisposition: "stop_and_archive",
+        expectedChildThreadIds: [],
       });
+      // This harness has no effect worker to complete the confirmed archive.
+      yield* orchestrator.dispatch({
+        type: "thread.archive.complete",
+        commandId: CommandId.make("complete-control-archive"),
+        threadId,
+        requestId: CommandId.make("archive-with-old-history"),
+      });
+      assert.isNotNull((yield* projections.getThread(threadId)).archivedAt);
       // Deletion still reads the thread's tasks.
       yield* sql`DELETE FROM orchestration_v2_projection_subagents
         WHERE subagent_id = 'obsolete-task'`;
@@ -2225,7 +2242,7 @@ it.effect("records a new thread and delegates work without reading the parent's 
         column === key || renamed.includes(column)
           ? `CASE WHEN ${column} = '${parentThreadId}' THEN ${column} ELSE ${column} || ':history:' || history.n END`
           : column === "ordinal"
-            ? "ordinal + history.n"
+            ? `ordinal + history.n * (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM ${name})`
             : column,
       );
       copy.exec(`WITH RECURSIVE history(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM history WHERE n < 300)
@@ -2660,15 +2677,21 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       for (const [query, params] of statements.splice(0)) {
         const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params);
         for (const { detail } of plan) {
-          // A history-sized read: an ordering pass over every message item for a narrowed
-          // message read, or a node/turn-item row search bounded by nothing but the thread.
-          // Walking only a covering index's ids reads no payloads.
+          // Narrowed reads must not sort the full message history or load unrelated payloads.
+          // Covering indexes read ids; the partial command-history index is already ordered.
+          // Stop already loads every message, so ordering that set adds no history walk.
+          const orderedCommandHistory =
+            detail.includes(
+              "USING INDEX orchestration_v2_projection_turn_items_command_history_idx",
+            ) && query.includes("type IN ('user_message', 'error')");
           if (
             (detail.includes("TEMP B-TREE FOR GROUP BY") && query.includes("json_each")) ||
             (/^SEARCH .*(node|turn_item).* \(thread_id=\?\)$/.test(detail) &&
               !detail.includes("USING COVERING INDEX") &&
-              // Partial index holding only failed errors, or the full message-ordering pass.
+              !orderedCommandHistory &&
+              // The failed-error partial index holds only failed errors.
               !detail.includes("failed_error_idx") &&
+              // That full ordering pass, through an index that holds only message items.
               !(detail.includes("message_ordinal_idx") && !query.includes("json_each"))) ||
             // Every active run in the environment, not only this thread's.
             /^SEARCH .*runs.* \(status=\?\)$/.test(detail) ||
@@ -2741,7 +2764,11 @@ const checkQueueAndStopReads = (type: "thread.stop" | "run.interrupt") =>
       const rows = yield* sql.unsafe<{ payload_json: string }>(query, params);
       for (const row of rows) {
         const payload = JSON.parse(row.payload_json);
-        assert.notInclude([oldRun.id, oldRun.userMessageId], payload.id, type);
+        assert.notInclude(
+          [oldRun.id, oldRun.userMessageId],
+          payload.id,
+          `${type}: ${query.replace(/\s+/g, " ").trim()}`,
+        );
       }
     }
     walks.push(...(yield* historyWalks(type)));

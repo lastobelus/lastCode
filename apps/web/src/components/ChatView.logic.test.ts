@@ -988,12 +988,22 @@ describe("deriveAvailableRevertTurnCounts", () => {
     },
   );
 
-  it("offers the thread start and runs whose latest turn is on the active provider thread", () => {
-    const available = deriveAvailableRevertTurnCounts(
-      projection({ providerSessionId: ProviderSessionId.make("session") }),
-    );
-    expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
-  });
+  it.each([false, true])(
+    "offers rewind targets on the active provider thread (handoff pending=%s)",
+    (handoffPending) => {
+      const state = projection({ providerSessionId: ProviderSessionId.make("session") });
+      const available = deriveAvailableRevertTurnCounts({
+        ...state,
+        thread: {
+          ...state.thread,
+          modelSelection: handoffPending
+            ? { instanceId: ProviderInstanceId.make("other-provider"), model: "next-model" }
+            : state.thread.modelSelection,
+        },
+      });
+      expect([...available.values()].toSorted()).toEqual([0, 1, 3]);
+    },
+  );
 });
 
 describe("deriveThreadPendingBackgroundTasks", () => {

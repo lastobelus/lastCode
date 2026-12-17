@@ -67,6 +67,7 @@ export function useLastCodeProjectHeaderGestures(
   projectExpanded: boolean,
   gestures: LastCodeProjectDragGestures,
   showProjectMenu: (position: { x: number; y: number }) => Promise<void>,
+  expansionLocked = false,
 ) {
   const {
     dragInProgressRef,
@@ -74,7 +75,9 @@ export function useLastCodeProjectHeaderGestures(
     suppressProjectClickForContextMenuRef,
   } = gestures;
   const setProjectExpanded = useUiStateStore((state) => state.setProjectExpanded);
-  const toggle = () => setProjectExpanded(projectPreferenceKeys, !projectExpanded);
+  const toggle = () => {
+    if (!expansionLocked) setProjectExpanded(projectPreferenceKeys, !projectExpanded);
+  };
   const onClick = (event: MouseEvent<HTMLButtonElement>) =>
     activateProjectHeader(
       event,

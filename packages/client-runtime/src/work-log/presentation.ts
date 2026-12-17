@@ -16,7 +16,7 @@ import {
   type T3McpToolDefinition,
   type T3McpToolSummaryAction,
 } from "@t3tools/shared/t3McpToolPresentation";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { classifyMarkdownImageSource } from "@t3tools/shared/markdownImages";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
@@ -328,7 +328,13 @@ export function resolveWorkEntryToolPresentation(
     entry.toolData,
     resolve,
   );
-  if (definition === null || presentation === null || failed || status !== "completed") {
+  if (
+    definition === null ||
+    definition.summaryAction === null ||
+    presentation === null ||
+    failed ||
+    status !== "completed"
+  ) {
     return presentation;
   }
   const outcomeLabel = t3ToolOutcomeLabel(

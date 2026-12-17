@@ -37,6 +37,8 @@ import {
   taskFoldersTestProjectId as projectId,
   type TaskFoldersTestState,
 } from "../workspace/TaskFolders.testkit.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as CheckpointCaptureService from "./CheckpointCaptureService.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -155,6 +157,8 @@ const layerFor = (state: State) => {
     }),
   ).pipe(Layer.provide(layerRuntime));
   const layerWorkflow = GitWorkflow.layerGitOnly.pipe(
+    Layer.provide(WorkspaceAcquisitionTestkit.layer),
+    Layer.provide(WorktreeSuspensionRegistryTestkit.layer),
     Layer.provide(layerVcs),
     Layer.provide(layerGit),
     Layer.provide(layerNode),
@@ -193,7 +197,12 @@ const layerFor = (state: State) => {
         ),
       ),
     ),
-  ).pipe(Layer.provideMerge(NodeCrypto.layer));
+  ).pipe(
+    Layer.provide(
+      Layer.merge(WorkspaceAcquisitionTestkit.layer, WorktreeSuspensionRegistryTestkit.layer),
+    ),
+    Layer.provideMerge(NodeCrypto.layer),
+  );
 };
 
 /**

@@ -1,13 +1,19 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as EnvironmentPause from "../environment/EnvironmentPause.ts";
+import * as EnvironmentPauseStore from "../environment/EnvironmentPauseStore.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as OwnerActivity from "../background/OwnerActivity.ts";
+import * as OwnerRestarts from "../background/OwnerRestarts.ts";
 import * as Layer from "effect/Layer";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as ProjectRootGuard from "../vcs/ProjectRootGuard.ts";
 import * as Effect from "effect/Effect";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as OpenDocketModelContext from "../openDocket/OpenDocketModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
@@ -36,6 +42,7 @@ import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import { ArchiveTemporaryProjects } from "./LastCodeArchiveTemporaryProjects.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
@@ -44,6 +51,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
+import * as IncomingMessageSummaryService from "./IncomingMessageSummaryService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -78,6 +86,8 @@ import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as ThreadWait from "../threadTools/ThreadWait.ts";
 import * as UpdateDrainRepositoryPersistence from "../persistence/UpdateDrainRepository.ts";
 import * as WorktreeCleanupService from "./WorktreeCleanupService.ts";
+import * as ThreadRecovery from "./ThreadRecoveryService.ts";
+import * as ThreadRecoveryRepair from "./ThreadRecoveryRepairService.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -136,6 +146,7 @@ export const layerProjectService = ProjectService.layer.pipe(
       IdAllocator.layer,
       ThreadCommandExecutor.layer,
       layerLegacyV1ThreadImporterProvided,
+      ProjectRootGuard.layer.pipe(Layer.provide(GitVcsDriver.layer)),
     ),
   ),
 );
@@ -177,11 +188,15 @@ export const layerUpdateDrainAdmission = UpdateDrainAdmission.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       EffectOutbox.layer,
-      ProjectionStore.layer,
       layerProviderSessionManagerProvided,
+      UpdateDrain.layer.pipe(Layer.provide(UpdateDrainRepositoryPersistence.layer)),
+    ),
+  ),
+  Layer.provide(
+    Layer.mergeAll(
+      ProjectionStore.layer,
       ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
       layerCommandOutputHubProvided,
-      UpdateDrain.layer.pipe(Layer.provide(UpdateDrainRepositoryPersistence.layer)),
     ),
   ),
 );
@@ -189,7 +204,12 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
   Layer.provide(layerProviderSessionManagerProvided),
 );
 
+const layerThreadRecoveryProvided = ThreadRecovery.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerEventSink, IdAllocator.layer, ThreadCommandExecutor.layer)),
+);
+
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(
       McpAppModelContext.layer,
@@ -201,6 +221,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
       layerProviderEventIngestorProvided,
       TurnItemPositionStore.layer,
       ThreadCommandExecutor.layer,
+      layerThreadRecoveryProvided,
     ),
   ),
 );
@@ -222,6 +243,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 );
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
+  Layer.provide(OpenDocketModelContext.layer),
   Layer.provide(
     Layer.mergeAll(layerEventSink, McpAppModelContext.layer, layerProviderSessionManagerProvided),
   ),
@@ -299,29 +321,19 @@ const layerAgentSessionImporterProvided = AgentSessionImporter.layer.pipe(
 const layerThreadManagementProvided = ThreadManagementService.layerWithLegacyImporter.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerOrchestratorProvided,
       layerLegacyV1ThreadImporterProvided,
       layerCommandReceiptStoreProvided,
       layerProviderSessionManagerProvided,
+      layerThreadRecoveryProvided,
     ),
   ),
-);
-const layerActionResumeProvided = ActionResume.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      layerThreadManagementProvided,
-      ProjectStore.layer,
-      layerCommandReceiptStoreProvided,
-      ActionRunStore.layer,
-    ),
-  ),
-  Layer.provide(layerUpdateDrainAdmission),
 );
 const layerWorktreeCleanupProvided = WorktreeCleanupService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadManagementProvided,
-      ProjectionStore.layer,
       ProjectStore.layer,
       layerProviderSessionManagerProvided,
       layerLegacyV1ThreadImporterProvided,
@@ -374,6 +386,18 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
+const layerThreadRecoveryRepairProvided = ThreadRecoveryRepair.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadManagementProvided,
+      layerCommandReceiptStoreProvided,
+      ProjectStore.layer,
+      layerThreadLaunchProvided,
+      layerThreadRecoveryProvided,
+    ),
+  ),
+);
+
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -400,9 +424,13 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
+const layerIncomingMessageSummaryProvided = IncomingMessageSummaryService.layer.pipe(
+  Layer.provide(layerThreadManagementProvided),
+);
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerRunFinalizationServiceProvided,
       layerCheckpointRollbackServiceProvided,
       layerProviderSessionManagerProvided,
@@ -410,6 +438,7 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
       layerProviderTurnStartServiceProvided,
       layerRuntimeRequestServiceProvided,
       layerThreadTitleRegenerationProvided,
+      layerIncomingMessageSummaryProvided,
       layerThreadManagementProvided,
       layerProjectionMaintenanceProvided,
     ),
@@ -451,9 +480,10 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  * generation, and worktree restore.
  * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
  */
-export const layerCore = Layer.mergeAll(
+const layerCoreServices = Layer.mergeAll(
   BackgroundCompactionService.layer,
   layerEventSink,
+  layerThreadRecoveryProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
   layerMcpSignInProvided,
@@ -465,9 +495,10 @@ export const layerCore = Layer.mergeAll(
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   layerCommandReceiptStoreProvided,
-  layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
 );
+
+export const layerCore = Layer.merge(layerCoreServices, layerProviderContinuationWorkerProvided);
 
 const layerLeaves = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
@@ -483,17 +514,64 @@ const layerLeaves = Layer.mergeAll(
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 
+// The delegated delivery fixture consumes and dispatches requests itself.
+export const layerWithoutContinuationWorker = layerCoreServices.pipe(
+  Layer.provideMerge(layerLeaves),
+);
+
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
+
+const layerEnvironmentPauseProvided = EnvironmentPause.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      EnvironmentPauseStore.layer,
+      layerThreadManagementProvided,
+      EffectOutbox.layer,
+      layerProviderSessionManagerProvided,
+    ),
+  ),
+);
+
+const layerEnvironmentAutomationResume = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const scheduler = yield* Scheduler.Scheduler;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const pause = yield* EnvironmentPause.EnvironmentPause;
+    // Delivery ordering must settle even while automatic admission is closed.
+    // Its failures cannot prevent the independent release of admitted work.
+    yield* scheduler.register("environment-pause-delivery", pause.continueResume, {
+      runWhilePaused: true,
+    });
+    yield* scheduler.register(
+      "environment-pause-resume",
+      Effect.gen(function* () {
+        yield* orchestrator.resumeQueuedRuns;
+        yield* outbox.notifyAvailable();
+      }),
+    );
+  }),
+).pipe(
+  Layer.provide(
+    Layer.mergeAll(layerOrchestratorProvided, EffectOutbox.layer, layerEnvironmentPauseProvided),
+  ),
+);
 
 export const layerProduction = Layer.mergeAll(
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  layerWorktreeCleanupWorkerProvided,
+  layerEnvironmentAutomationResume,
+  layerEnvironmentPauseProvided,
+  layerThreadRecoveryRepairProvided,
   layerThreadWaitProvided,
-  layerCore,
+  layerWorktreeCleanupWorkerProvided,
+  // The effect executor runs delayed workspace preparation retries through thread launches.
+  layerCore.pipe(Layer.provide(layerThreadLaunchProvided)),
   layerManagedProjectFoldersProvided,
   layerThreadLaunchProvided,
   layerThreadImportProvided,
   layerScheduledTaskProvided,
+  OwnerRestarts.layer.pipe(Layer.provide(layerThreadManagementProvided)),
+  OwnerActivity.layerRetention,
   layerWorkflowsProvided,
   layerThreadWorkspaceServiceProvided,
   layerSecretRequestsProvided,
@@ -507,9 +585,12 @@ export const layerProduction = Layer.mergeAll(
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
 ).pipe(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
+  Layer.provide(Layer.effect(ArchiveTemporaryProjects, ProjectService.ProjectService)),
   Layer.provideMerge(layerLeaves),
   Layer.provideMerge(layerProjectService),
   Layer.provideMerge(layerUpdateDrainAdmission),
   Layer.provide(Scheduler.layer),
+  Layer.provideMerge(OwnerActivity.layer),
+  Layer.provideMerge(EnvironmentPauseStore.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

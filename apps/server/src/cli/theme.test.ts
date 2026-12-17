@@ -16,6 +16,7 @@ import type { CliError } from "effect/cli/CliError";
 import type { QuitError } from "effect/Terminal";
 
 import { cli } from "../binCli.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -26,8 +27,12 @@ const runCommand: (
 ) => Effect.Effect<
   void,
   Exclude<Command.Error<typeof cli>, QuitError> | CliError,
-  NodeServices.NodeServices | Layer.Success<typeof NodeCrypto.layer> | NetService.NetService
-> = Command.runWith(cli, { version: "0.0.0" });
+  | NodeServices.NodeServices
+  | Layer.Success<typeof NodeCrypto.layer>
+  | NetService.NetService
+  | Layer.Success<typeof FetchHttpClient.layer>
+> = (args) =>
+  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(ManagedPolicy.layerTest()));
 const runCli = (
   args: ReadonlyArray<string>,
 ): Effect.Effect<void, Effect.Error<ReturnType<typeof runCommand>>> =>

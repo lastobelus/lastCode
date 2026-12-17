@@ -25,6 +25,10 @@ import {
   clampPercent,
   makeUnavailableUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import {
+  recordLocalUsageProbe,
+  usageAccountKey,
+} from "@t3tools/provider-core/server/usageLimitObservations";
 
 import {
   antigravityUsageEnvironment,
@@ -64,7 +68,7 @@ const UsageOutput = Schema.Struct({
   }),
 });
 const decodeUsageOutput = Schema.decodeUnknownOption(Schema.fromJsonString(UsageOutput));
-const decodeTokenEmail = Schema.decodeUnknownOption(
+const decodeSignInIdentity = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ id_token_email: Schema.optional(Schema.String) })),
 );
 
@@ -169,7 +173,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       yield* digest.digest(Digest.sha256, new TextEncoder().encode(text)),
     );
     const email =
-      Option.getOrUndefined(decodeTokenEmail(text))?.id_token_email?.trim() || undefined;
+      Option.getOrUndefined(decodeSignInIdentity(text))?.id_token_email?.trim() || undefined;
     return { email, fingerprint };
   });
   let lastRead:
@@ -203,7 +207,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
-        reason: "unsupported",
+        reason: "probeFailed",
         message: SIGN_IN_MESSAGE,
       });
     }
@@ -267,7 +271,7 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     }
     if (Number(exitCode) === 0) {
       const limits = antigravityUsageOutputToLimits(stdout.text, checkedAt);
-      if (!limits.windows.length) return limits;
+      if (limits.unavailable || !limits.windows.length) return limits;
 
       // The JSON omits identity. Only trust the auth record from this invocation, since
       // a shared Keychain login can change between separate CLI commands.
@@ -279,13 +283,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
           /server_oauth\.go:\d+\] applyAuthResult: email=([^,\s@]+@[^,\s@]+), authMethod=/u,
         )?.[1] ?? stored?.email;
       lastRead = { token, fingerprint: stored?.fingerprint, email };
-      return { ...limits, cliEmail: email };
+      const accountKey = email && usageAccountKey(`antigravity:${input.authMethod}`, { email });
+      const identified = { ...limits, cliEmail: email };
+      return accountKey ? recordLocalUsageProbe(identified, accountKey) : identified;
     }
     if (/please sign in/i.test(stderr.text)) {
       lastRead = undefined;
       return makeUnavailableUsageLimits({
         checkedAt,
-        reason: "unsupported",
+        reason: "probeFailed",
         message: SIGN_IN_MESSAGE,
       });
     }

@@ -17,9 +17,11 @@ import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as LayoutCommandApprovals from "../workspace/LayoutCommandApprovals.ts";
 import * as WorktreeRestore from "../workspace/restoreMissingWorktree.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
@@ -43,6 +45,9 @@ const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
       ),
       Layer.provide(ManagedPolicy.layerTest()),
     ),
+  ),
+  Layer.provide(
+    Layer.merge(UpdateDrainAdmissionTestkit.layerOpen, WorktreeSuspensionRegistryTestkit.layer),
   ),
 );
 
@@ -391,6 +396,7 @@ it.effect.each([
       const hooks = path.join(workspaceRoot, ".git", "hooks");
       const hook = path.join(hooks, "post-checkout");
       if (scenario !== "restart") yield* git(workspaceRoot, ["branch", thread.branch]);
+      yield* git(workspaceRoot, ["config", "--local", "core.hooksPath", hooks]);
       yield* fs.makeDirectory(hooks, { recursive: true });
       yield* fs.writeFileString(hook, "#!/bin/sh\nexit 1\n");
       yield* fs.chmod(hook, 0o755);

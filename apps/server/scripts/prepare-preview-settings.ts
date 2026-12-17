@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Preview preparation runs before the development server's Effect runtime starts.
+// oxlint-disable effecttsgo/node-builtin-import -- Preview preparation runs before the development server's Effect runtime starts.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

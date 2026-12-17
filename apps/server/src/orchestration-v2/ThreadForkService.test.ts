@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   ContextTransferId,
   EnvironmentId,
+  getOwnedThreadFamily,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -155,6 +156,11 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
         threadId: ThreadId.make("linked-moved-source"),
       },
       historyOrigin: "v1_import",
+      creatorOrigin: {
+        kind: "thread_launch",
+        environmentId: EnvironmentId.make("source-environment"),
+        threadId: ThreadId.make("source-creator"),
+      },
       linkOrigin,
       tags: ["private"],
     };
@@ -173,6 +179,7 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
     assert.isNull(result.targetThread.autoSettleDisabledAt);
     assert.isUndefined(result.targetThread.delegatedFrom);
     assert.isUndefined(result.targetThread.handoff);
+    assert.isUndefined(result.targetThread.creatorOrigin);
     assert.equal(result.targetThread.historyOrigin, "v1_import");
     assert.deepEqual(result.targetThread.linkOrigin, linkOrigin);
     assert.deepEqual(result.targetThread.tags, ["private"]);
@@ -197,34 +204,6 @@ it.effect("resets a fork's pin, snooze, settle and delegation state but keeps it
   }),
 );
 
-it.effect("keeps the source thread's Project Action out of its fork", () =>
-  Effect.gen(function* () {
-    const source = makeSourceThread();
-    const actionResume = {
-      runId: "action:source-ci",
-      threadId: sourceThreadId,
-      projectId: source.projectId,
-      actionId: "quick-ci",
-      actionName: "Run Quick CI",
-      terminalId: "terminal:source-ci",
-      outcome: "running" as const,
-      delivery: "armed" as const,
-      startedAt: DateTime.formatIso(snoozedAt),
-      finishedAt: null,
-      exitCode: null,
-      exitSignal: null,
-    };
-    const sourceRun = makeSourceRun("completed");
-    const result = yield* planFork(sourceRun, {
-      ...makeSourceProjection(sourceRun),
-      thread: { ...source, actionResume },
-    });
-    assert.isNull(result.targetThread.actionResume);
-    assert.equal(actionResume.threadId, sourceThreadId);
-    assert.equal(actionResume.outcome, "running");
-  }),
-);
-
 it.effect("does not inherit an ordinary source conversation's creator or placement", () =>
   Effect.gen(function* () {
     for (const creatorGrouping of ["grouped", "independent"] as const) {
@@ -234,6 +213,7 @@ it.effect("does not inherit an ordinary source conversation's creator or placeme
         creationSource: "mcp" as const,
         creatorThreadId: ThreadId.make("thread:ordinary-creator"),
         creatorGrouping,
+        groupedUnderThreadId: ThreadId.make("thread:organization-parent"),
       };
       const sourceRun = makeSourceRun("completed");
       const { targetThread } = yield* planFork(sourceRun, {
@@ -242,38 +222,21 @@ it.effect("does not inherit an ordinary source conversation's creator or placeme
       });
       assert.isFalse("creatorThreadId" in targetThread);
       assert.isFalse("creatorGrouping" in targetThread);
+      assert.isNull(targetThread.groupedUnderThreadId);
+      const parent = { ...makeSourceThread(), id: sourceThread.groupedUnderThreadId };
+      assert.deepEqual(
+        getOwnedThreadFamily([parent, sourceThread, targetThread], parent.id).children.map(
+          (thread) => thread.id,
+        ),
+        [sourceThread.id],
+      );
       assert.equal(targetThread.createdBy, "user");
       assert.equal(targetThread.lineage.parentThreadId, sourceThread.id);
       assert.equal(targetThread.lineage.relationshipToParent, "fork");
       assert.equal(sourceThread.creatorThreadId, "thread:ordinary-creator");
       assert.equal(sourceThread.creatorGrouping, creatorGrouping);
+      assert.equal(sourceThread.groupedUnderThreadId, parent.id);
     }
-  }),
-);
-
-it.effect("keeps dashboard requests on their source instead of copying them to a fork", () =>
-  Effect.gen(function* () {
-    const sourceRun = makeSourceRun("completed");
-    const request = {
-      id: "source-qa",
-      title: "Check the source result",
-      body: "Verify the source thread's work.",
-      kind: "qa" as const,
-      status: "open" as const,
-      priority: "normal" as const,
-      effort: "focused" as const,
-      requiresComputer: true,
-      createdAt: DateTime.formatIso(sourceCreatedAt),
-      updatedAt: DateTime.formatIso(snoozedAt),
-    };
-    const sourceThread = { ...makeSourceThread(), dashboardItems: [request] };
-    const result = yield* planFork(sourceRun, {
-      ...makeSourceProjection(sourceRun),
-      thread: sourceThread,
-    });
-
-    assert.deepEqual(result.targetThread.dashboardItems, []);
-    assert.deepEqual(sourceThread.dashboardItems, [request]);
   }),
 );
 

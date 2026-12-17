@@ -1,3 +1,5 @@
+import * as Schema from "effect/Schema";
+import { WatchPullRequestInput } from "./tools.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -350,6 +352,8 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
   return { commands, guideRequests, call };
 });
 
+const isWatchPullRequestInput = Schema.is(WatchPullRequestInput);
+
 it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
   describe("pull request toolkit handlers", () => {
     it.effect("refuses a credential without the pull-requests capability", () =>
@@ -398,6 +402,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const harness = yield* makeHarness();
         const result = yield* harness.call("watch_pull_request", {
           url: "https://github.com/t3tools/t3code/pull/9",
+          quietTimeoutMinutes: 45,
         });
         expect(result).toMatchObject({ number: 9, watching: false, wasWatching: false });
         expect(yield* Ref.get(harness.commands)).toMatchObject([
@@ -405,43 +410,9 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             type: "thread.pull-request.watch",
             number: 9,
             watching: true,
+            quietTimeoutMinutes: 45,
             link: { url: "https://github.com/t3tools/t3code/pull/9", source: "agent" },
           },
-        ]);
-      }),
-    );
-
-    it.effect("refuses to watch a merged pull request and stops an existing watch", () =>
-      Effect.gen(function* () {
-        const watch = {
-          startedAt: "2026-08-20T00:00:00.000Z",
-          headSha: null,
-          failedChecks: [],
-          passed: false,
-          passedChecks: [],
-          remarksThrough: "2026-08-20T00:00:00.000Z",
-          remarkIds: [],
-          reactionKeys: [],
-          reactionCounts: {},
-          conflicting: false,
-          wakes: 0,
-        };
-        const merged = makeLink(1, { headBranch: "done" });
-        const harness = yield* makeHarness({
-          thread: makeThread([
-            { ...merged, snapshot: merged.snapshot && { ...merged.snapshot, state: "merged" } },
-            makeLink(2, { headBranch: "idle" }),
-            makeLink(3, { headBranch: "watched", watch }),
-          ]),
-        });
-        expect(
-          yield* harness.call("watch_pull_request", { repository: "t3tools/t3code", number: 1 }),
-        ).toMatchObject({ watching: false, wasWatching: false, state: "merged" });
-        expect(
-          yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 3 }),
-        ).toMatchObject({ wasWatching: true });
-        expect(yield* Ref.get(harness.commands)).toMatchObject([
-          { type: "thread.pull-request.watch", number: 3, watching: false },
         ]);
       }),
     );
@@ -1362,6 +1333,8 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           passedChecks: [],
           remarksThrough: "2026-08-20T00:00:00.000Z",
           remarkIds: [],
+          reactionKeys: [],
+          reactionCounts: {},
           conflicting: false,
           wakes: 0,
         };
@@ -2102,3 +2075,123 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
     );
   });
 });
+
+it.each([
+  [0, false],
+  [1, true],
+  [10080, true],
+  [10081, false],
+  [2e11, false],
+])("bounds quiet wait duration %s", (quietTimeoutMinutes, accepted) => {
+  expect(isWatchPullRequestInput({ quietTimeoutMinutes })).toBe(accepted);
+});
+
+it.effect("reports a merged pull request without watching and stops an existing watch", () =>
+  Effect.gen(function* () {
+    const watch = {
+      startedAt: "2026-08-20T00:00:00.000Z",
+      headSha: null,
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: "2026-08-20T00:00:00.000Z",
+      remarkIds: [],
+      reactionKeys: [],
+      reactionCounts: {},
+      conflicting: false,
+      wakes: 0,
+    };
+    const merged = makeLink(1, { headBranch: "done" });
+    const harness = yield* makeHarness({
+      thread: makeThread([
+        { ...merged, snapshot: merged.snapshot && { ...merged.snapshot, state: "merged" } },
+        makeLink(2, { headBranch: "idle" }),
+        makeLink(3, { headBranch: "watched", watch }),
+      ]),
+    });
+    const result = yield* harness.call("watch_pull_request", {
+      repository: "t3tools/t3code",
+      number: 1,
+    });
+    expect(result).toMatchObject({
+      state: "merged",
+      watching: false,
+      wasWatching: false,
+      next: "This PR is already merged, so there is nothing to watch. Report that and end your turn.",
+    });
+    expect(
+      yield* harness.call("unwatch_pull_request", { repository: "t3tools/t3code", number: 3 }),
+    ).toMatchObject({ wasWatching: true });
+    expect(yield* Ref.get(harness.commands)).toMatchObject([
+      { type: "thread.pull-request.watch", number: 3, watching: false },
+    ]);
+  }).pipe(Effect.provide(layerBaseSupport)),
+);
+
+it.effect.each([
+  { ended: false, dueAt: null, input: {}, refused: "quiet" },
+  { ended: false, dueAt: null, input: { quietTimeoutMinutes: 45 }, refused: "quiet" },
+  { ended: false, dueAt: null, input: { restart: true }, refused: null },
+  { ended: false, dueAt: null, input: { quietTimeoutMinutes: null }, refused: null },
+  { ended: false, dueAt: "2026-08-20T00:45:00.000Z", input: {}, refused: null },
+  { ended: true, unreadable: true, input: {}, refused: "unreadable" },
+  { ended: true, unreadable: true, input: { quietTimeoutMinutes: null }, refused: "unreadable" },
+  { ended: true, unreadable: true, input: { restart: true }, refused: null },
+  { ended: true, input: {}, refused: null },
+] as const)("re-watching right after a quiet wake or unreadable stop needs restart: %o", (row) =>
+  Effect.gen(function* () {
+    const watch = {
+      startedAt: "2026-08-20T00:00:00.000Z",
+      quietDeadline: { timeoutMinutes: 45, dueAt: "dueAt" in row ? row.dueAt : null },
+      headSha: "abc",
+      failedChecks: [],
+      passed: false,
+      passedChecks: [],
+      remarksThrough: "2026-08-20T00:00:00.000Z",
+      remarkIds: [],
+      reactionKeys: [],
+      reactionCounts: {},
+      conflicting: false,
+      wakes: 0,
+      ...("unreadable" in row ? { unreadable: row.unreadable } : {}),
+    };
+    const harness = yield* makeHarness({
+      thread: makeThread([
+        makeLink(4, {
+          headBranch: "waiting",
+          ...(row.ended ? { endedWatch: watch } : { watch }),
+        }),
+      ]),
+    });
+    const result = yield* harness
+      .call("watch_pull_request", { repository: "t3tools/t3code", number: 4, ...row.input })
+      .pipe(Effect.flip, Effect.option);
+    const error = Option.getOrUndefined(result);
+    expect(error && { tag: error._tag, reason: "reason" in error ? error.reason : null }).toEqual(
+      row.refused === null
+        ? undefined
+        : { tag: "PullRequestWatchRestartRefusedError", reason: row.refused },
+    );
+    expect((yield* Ref.get(harness.commands)).length).toBe(row.refused === null ? 1 : 0);
+  }).pipe(Effect.provide(layerBaseSupport)),
+);
+
+it.effect("allows a promoted conversation to own its pull request watch", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness({
+      thread: {
+        ...makeThread([makeLink(1, { headBranch: "feature" })]),
+        lineage: {
+          rootThreadId: ThreadId.make("parent"),
+          parentThreadId: ThreadId.make("parent"),
+          relationshipToParent: "subagent",
+          independent: true,
+        },
+      },
+    });
+    yield* harness.call("watch_pull_request", { repository: "t3tools/t3code", number: 1 });
+    expect(yield* Ref.get(harness.commands)).toMatchObject([
+      { type: "thread.pull-request.watch", number: 1, watching: true },
+    ]);
+  }).pipe(Effect.provide(layerBaseSupport)),
+);

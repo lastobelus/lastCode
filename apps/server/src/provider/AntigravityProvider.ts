@@ -45,6 +45,7 @@ import {
 } from "@t3tools/provider-core/server/snapshotProbe";
 import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
+  makeUnavailableUsageLimits,
   resolveUsageLimitsAfterProbe,
   withUsageAccess,
 } from "@t3tools/provider-core/server/usageLimits";
@@ -370,12 +371,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
-  const usageRead = yield* FiberHandle.make();
+  const usageRead = yield* FiberHandle.make<void, never>();
   const republish = yield* Deferred.make<Effect.Effect<ServerProvider>>();
   const applyUsageLimits = yield* Deferred.make<ManagedServerProvider["applyUsageLimits"]>();
   const scope = yield* Effect.scope;
-  // API-key and Agent Platform sign-ins have no quota: the probe reports them unsupported
-  // without reading a sign-in, so they never ask for access.
+  // API-key and Agent Platform sign-ins have no quota and never ask for access.
   const usageAccess = usesCredentials
     ? Effect.succeed(true)
     : (options.usageAccess ?? Effect.succeed(false));
@@ -507,6 +507,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           : draft.auth.status === "unauthenticated"
             ? signInMessage
             : authUncheckedMessage);
+      const usageLimits =
+        missingInstallation || (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
+          ? undefined
+          : initialized !== undefined && usesCredentials
+            ? (draft.usageLimits ??
+              makeUnavailableUsageLimits({ checkedAt: updatedAt, reason: "unsupported" }))
+            : draft.usageLimits;
       return {
         ...state,
         draft: {
@@ -523,11 +530,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           version: version === "unknown" ? previousVersion : version || previousVersion,
           status: errorMessage ? "error" : authenticated ? "ready" : "warning",
           checkedAt: updatedAt,
-          usageLimits:
-            missingInstallation ||
-            (draft.usageLimits?.windows.length && isOtherAccount(draft, email))
-              ? undefined
-              : draft.usageLimits,
+          usageLimits,
           ...(missingInstallation
             ? {
                 models: [],
@@ -554,14 +557,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [checked, stored === state ? Option.none() : Option.some(stored)];
     });
-    // A republish normally ends the read. If the account switched during the health
-    // check, the discarded windows belong to the old account and we need a new read.
-    const discarded =
-      accountChanged &&
-      before.draft.usageLimits?.windows.length &&
-      next.draft.auth.status !== "unauthenticated";
-    if (initialized && (discarded || !(yield* PublishingUsage))) {
-      yield* refreshUsage(!accountChanged);
+    if (initialized !== undefined && options.probeUsage && !(yield* usageAccess)) {
+      yield* denyUsage;
+    } else if (initialized !== undefined && accountChanged) {
+      // A republish may have just discarded windows read for the old account.
+      yield* refreshUsage();
     }
     return yield* options.stampIdentity(next.draft);
   });
@@ -708,9 +708,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         )
       : storeSession;
     yield* rememberRuntimeModes(previousModes, supportedRuntimeModes);
-    if (!accountChanged && (!before.draft.usageLimits || before.draft.usageLimits.unavailable)) {
-      yield* refreshUsage();
-    }
   });
 
   const onConfigOptionsUpdated = Effect.fn("AntigravityProvider.onConfigOptionsUpdated")(function* (
@@ -856,10 +853,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       }: { readonly fresh?: boolean } = {}) {
         if (!settings.enabled || !options.probeUsage || usesCredentials) return;
         if (!(yield* usageAccess)) return yield* denyUsage;
-        if (!fresh) return yield* managed.refreshUsage?.() ?? Effect.void;
-        // The managed refresh skips unsupported or missing limits, including after CLI logout.
         const { draft } = yield* SubscriptionRef.get(metadata);
-        if (draft.installed && draft.auth.status !== "unauthenticated") yield* refreshUsage();
+        if (!draft.installed || draft.auth.status === "unauthenticated") return;
+        yield* refreshUsage(!fresh);
+        yield* FiberHandle.awaitEmpty(usageRead);
       }),
     } satisfies ManagedServerProvider,
     onSessionStarted,

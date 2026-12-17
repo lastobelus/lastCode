@@ -199,6 +199,9 @@ export function claudeUsageResponseToLimits(input: {
     };
   }
   const windows: ServerProviderUsageWindow[] = [];
+  if (response.rate_limits.five_hour === null && response.rate_limits.seven_day != null) {
+    windows.push({ ...makeWindow("five_hour", 0, undefined), notStarted: true });
+  }
   for (const id of Object.keys(WINDOWS)) {
     const window = response.rate_limits[id as "five_hour" | "seven_day"];
     if (!window || typeof window.utilization !== "number") continue;

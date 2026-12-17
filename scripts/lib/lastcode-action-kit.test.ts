@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Repository declaration coverage reads local source files.
+// oxlint-disable effecttsgo/node-builtin-import -- Repository declaration coverage reads local source files.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

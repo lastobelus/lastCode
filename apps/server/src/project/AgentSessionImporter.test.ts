@@ -1,3 +1,5 @@
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -26,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -248,6 +251,7 @@ const makeImporter = Effect.fn(function* (
   const events = yield* EventStore.EventStoreV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const published: Array<ApplicationStoredEvent> = [];
+  const persistenceLock = yield* Semaphore.make(1);
   const layerDatabase = Layer.succeed(SqlClient.SqlClient, sql);
   const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
@@ -320,6 +324,8 @@ const makeImporter = Effect.fn(function* (
       Layer.mergeAll(
         layerProjectStore,
         layerSeedProject,
+        UpdateDrainAdmissionTestkit.layerOpen,
+        SuspensionRegistryTestkit.layer,
         Layer.succeed(ProjectionStore.ProjectionStoreV2, projections),
         baseSinkLayer,
         Layer.succeed(IdAllocator.IdAllocatorV2, yield* IdAllocator.IdAllocatorV2),
@@ -391,10 +397,10 @@ const makeImporter = Effect.fn(function* (
               recentThreads: () => Stream.fromIterable(candidates),
             }),
           ),
-          Layer.succeed(
-            ThreadCommandExecutor.ThreadCommandExecutor,
-            threadCommands ?? (yield* ThreadCommandExecutor.make),
-          ),
+          Layer.succeed(ThreadCommandExecutor.ThreadCommandExecutor, {
+            ...(threadCommands ?? (yield* ThreadCommandExecutor.make)),
+            withPersistenceLock: (effect) => persistenceLock.withPermit(effect),
+          }),
         ),
       ),
     ),

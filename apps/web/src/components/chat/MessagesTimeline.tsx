@@ -20,6 +20,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
+import type { ThreadAnnotation } from "@t3tools/contracts";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
@@ -29,10 +30,12 @@ import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
 import {
   type AssistantCitation,
+  type CommandId,
   type EnvironmentId,
   type MessageId,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
+  type ScopedThreadRef,
   type ServerProviderSkill,
   type RunId,
   ThreadId,
@@ -99,6 +102,11 @@ import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection
 import type { ShortcutMatchContext } from "~/keybindings";
 import { type AssistantCitationRequest } from "./AssistantCitationSource";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
+import {
+  LastUserMessageJumpButton,
+  useLastUserMessageJump,
+  type LastUserMessageJumpOptions,
+} from "./LastUserMessageJump";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
@@ -269,6 +277,11 @@ interface MessagesTimelineProps {
   respondingRequestIds?: TimelineRowSharedState["respondingRequestIds"];
   canOperateThread?: boolean;
   onRespondToApproval?: TimelineRowSharedState["onRespondToApproval"];
+  annotation?: ThreadAnnotation | null;
+  onAnnotationEdit?: (annotationId?: string) => void;
+  onAnnotationBodyChange?: (body: string, annotationId?: string) => Promise<boolean>;
+  onAnnotationResolve?: (annotationId?: string) => void;
+  onAnnotationReopen?: (annotationId?: string) => void;
   citationRequest?: AssistantCitationRequest | null;
   citationHistory?: CitedHistory;
   onCiteAssistantText?: (
@@ -289,7 +302,8 @@ interface MessagesTimelineProps {
   worktreeSetup?: WorktreeSetupSnapshot | null;
   onCancelWorktreeSetup?: () => void;
   retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>;
-  onRetryWorkspacePreparation?: (runId: RunId) => void;
+  retryableEmptyWorkspacePreparationFailureId?: CommandId | null;
+  onRetryWorkspacePreparation?: (runId: RunId | null, failureCommandId?: CommandId) => void;
   onWorktreeSetupWorkLocally?: () => void;
   onOpenWorktreeSetupTerminal?: (terminalId: string) => void;
   isPreparingWorktree?: boolean;
@@ -324,6 +338,7 @@ interface MessagesTimelineProps {
   ) => void;
   renderHtmlRender?: TimelineRowSharedState["renderHtmlRender"];
   turnItemSource?: TimelineRowSharedState["turnItemSource"];
+  deferredWorkThreadRef?: ScopedThreadRef | undefined;
   /**
    * The thread this one is a subagent or side chat of; `open` is absent when it cannot be
    * opened from here.
@@ -378,6 +393,7 @@ interface MessagesTimelineProps {
   emptyPlaceholderInset: number;
   topFadeEnabled?: boolean;
   historyControls?: MessagesTimelineHistoryControls | undefined;
+  lastUserMessageJump?: LastUserMessageJumpOptions | null;
   findExpanded?: boolean;
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
@@ -412,6 +428,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   respondingRequestIds = EMPTY_RESPONDING_REQUEST_IDS,
   canOperateThread = false,
   onRespondToApproval,
+  annotation = null,
+  onAnnotationEdit,
+  onAnnotationBodyChange,
+  onAnnotationResolve,
+  onAnnotationReopen,
   citationRequest = null,
   citationHistory = CITED_HISTORY_LOADING,
   onCiteAssistantText,
@@ -429,6 +450,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   footerStatus = null,
   onCancelWorktreeSetup,
   retryableWorkspacePreparationRunIds = EMPTY_RUN_IDS,
+  retryableEmptyWorkspacePreparationFailureId = null,
   onRetryWorkspacePreparation,
   onWorktreeSetupWorkLocally,
   onOpenWorktreeSetupTerminal,
@@ -489,6 +511,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  deferredWorkThreadRef,
+  lastUserMessageJump = null,
 }: MessagesTimelineProps) {
   const m = useMessages();
   const windowsHost =
@@ -619,7 +643,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const onToggleActionFollowUp = (rowId: string) => {
-    suspendEndScrollMaintenanceForDisclosure(rowId);
+    preserveDisclosurePosition(rowId);
     setExpandedActionMessageIds((existing) => {
       const next = new Set(existing);
       if (next.has(rowId)) {
@@ -996,6 +1020,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     viewport: timelineViewportElement,
     onManualNavigation: navigateTimeline,
   });
+  const userJump = useLastUserMessageJump({
+    options: findOpen || citationPositioning ? null : lastUserMessageJump,
+    rows,
+    threadKey: listIdentityKey,
+    ready: !restoringThreadPosition && settlingListIdentity === null,
+    listRef,
+    viewportRef,
+    viewportElement: timelineViewportElement,
+  });
   const [findListReady, setFindListReady] = useState(false);
   const handleListLoad = () => {
     onCitationListLoad();
@@ -1019,6 +1052,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ...(firstMessageRow ? [firstMessageRow.id] : []),
     ...(lastMessageRow && lastMessageRow !== firstMessageRow ? [lastMessageRow.id] : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(userJump.pin === null ? [] : [userJump.pin]),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1062,6 +1096,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   const refreshMinimap = useStableCallback(() => {
+    userJump.refresh();
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
     if (!state || minimapItems.length === 0) {
@@ -1271,7 +1306,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
+    if (isAtEnd !== undefined && !citationPositioning && !userJump.positioning) {
       onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
@@ -1383,6 +1418,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const maintainScrollAtEnd =
     citationPositioning ||
+    userJump.positioning ||
     (restoringThreadPosition && opensAwayFromEnd) ||
     anchoredEndSpace ||
     !liveFollowEnabled ||
@@ -1506,6 +1542,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    deferredWorkThreadRef: deferredWorkThreadRef ?? citationThreadRef,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,
@@ -1536,6 +1573,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onToggleWorkEntry: (anchorKey) => preserveDisclosurePosition(anchorKey, true),
     onCancelWorktreeSetup: onCancelWorktreeSetup ?? null,
     retryableWorkspacePreparationRunIds,
+    retryableEmptyWorkspacePreparationFailureId,
     onRetryWorkspacePreparation: onRetryWorkspacePreparation ?? null,
     onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocally ?? null,
     onOpenWorktreeSetupTerminal: onOpenWorktreeSetupTerminal ?? null,
@@ -1636,6 +1674,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       !anchoredEndSpace &&
       !findActive &&
       !citationPositioning &&
+      !userJump.positioning &&
       !restoringThreadPosition,
   );
   // Stable so the list attaches once per mount, not on every render.
@@ -1942,7 +1981,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // A restore owns the scroll position until it lands. Anchoring would
               // move it for the previous thread's header as the list swaps threads.
               maintainVisibleContentPosition={
-                findActive || citationPositioning || restoringThreadPosition
+                findActive ||
+                citationPositioning ||
+                userJump.pin !== null ||
+                restoringThreadPosition
                   ? false
                   : maintainVisibleContentPosition
               }
@@ -1968,8 +2010,22 @@ const ConversationTimeline = memo(function ConversationTimeline({
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
             />
+            {userJump.button === null ? null : (
+              <LastUserMessageJumpButton
+                position={userJump.button}
+                busy={userJump.positioning}
+                onActivate={userJump.activate}
+              />
+            )}
             <TimelineMinimap
               ref={minimapRef}
+              annotation={annotation}
+              threadRef={parseScopedThreadKey(routeThreadKey)}
+              markdownCwd={markdownCwd}
+              onAnnotationEdit={onAnnotationEdit}
+              onAnnotationBodyChange={onAnnotationBodyChange}
+              onAnnotationResolve={onAnnotationResolve}
+              onAnnotationReopen={onAnnotationReopen}
               items={minimapItems}
               gutter={minimapGutter}
               stripMap={minimapStripMap}
@@ -2186,6 +2242,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
+      tabIndex={row.kind === "message" && row.message.role === "user" ? -1 : undefined}
     >
       {isWorkLogRow ? (
         <WorkLogBlock
@@ -2225,6 +2282,9 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         <AssistantTimelineRow row={row} />
       ) : null}
       {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
+      {row.kind === "message" && row.message.role === "system" ? (
+        <SystemTimelineRow row={row} />
+      ) : null}
       {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
       {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
       {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
@@ -2346,7 +2406,7 @@ function useDeferredWorkLoading(
   const gt = useGT();
   const ctx = use(TimelineRowCtx);
   const loadWork = useAtomCommand(threadEnvironment.loadEarlierHistory, { reportFailure: false });
-  const ref = parseScopedThreadKey(ctx.routeThreadKey);
+  const ref = ctx.deferredWorkThreadRef;
   const environmentId = ref?.environmentId;
   const threadId = ref?.threadId;
   const anchorsKey = row.deferredWorkItemIds?.join("\n") ?? "";

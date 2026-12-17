@@ -1,8 +1,13 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { contextMenuSourceOf } from "../contextMenuSource";
+import { showTerminalContextMenu } from "./terminal/terminalContextMenu";
+import {
+  writeSystemMessage,
+  writeTerminalOutputUpdate,
+  synchronizeTerminalSession,
+} from "./terminal/terminalOutput";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { mSource, msg, T, useGT, useMessages, type M } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   isAtomCommandInterrupted,
   executeAtomQuery,
@@ -12,7 +17,6 @@ import {
   INITIAL_TERMINAL_OUTPUT_CURSOR,
   readTerminalOutputUpdate,
   type TerminalOutputCursor,
-  type TerminalOutputUpdate,
   type TerminalSessionState,
 } from "@t3tools/client-runtime/state/terminal";
 import {
@@ -30,7 +34,6 @@ import {
   AuthTerminalOperateScope,
   TerminalProcessChangedError,
   type TerminalWriteInput,
-  type ContextMenuItem,
   type ProviderInstanceId,
   type ResolvedKeybindingsConfig,
   type ScopedThreadRef,
@@ -53,7 +56,6 @@ import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
@@ -117,6 +119,16 @@ import {
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
 
+export {
+  terminalSelectionLineRange,
+  type TerminalContextMenuAction,
+} from "./terminal/terminalContextMenu";
+export {
+  writeTerminalOutputUpdate,
+  synchronizeTerminalSession,
+  synchronizeTerminalOutput,
+} from "./terminal/terminalOutput";
+
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
 
@@ -164,24 +176,6 @@ function readDrawerLayout(column: HTMLElement | null): Omit<DrawerLayout, "compo
   };
 }
 
-function writeSystemMessage(
-  terminal: Pick<GhosttyTerminalSurface, "write">,
-  message: string,
-): void {
-  terminal.write(`\r\n[terminal] ${message}\r\n`);
-}
-
-export function writeTerminalOutputUpdate(
-  terminal: Pick<GhosttyTerminalSurface, "resetAndWrite" | "write">,
-  update: TerminalOutputUpdate,
-): void {
-  if (update.type === "reset") {
-    terminal.resetAndWrite(update.data);
-  } else if (update.type === "append") {
-    terminal.write(update.data);
-  }
-}
-
 // Full-screen apps such as vim read their own modified arrows; shell motions would break them.
 export function terminalPromptNavigationData(
   terminal: Pick<GhosttyTerminalSurface, "isAlternateScreen">,
@@ -189,54 +183,6 @@ export function terminalPromptNavigationData(
   platform?: string,
 ): string | null {
   return terminal.isAlternateScreen() ? null : terminalNavigationShortcutData(event, platform);
-}
-
-// Avoid formatting unbounded scrollback selections on every output update.
-const MAX_COMPARED_SELECTION_CELLS = 3_000;
-
-export function synchronizeTerminalOutput(
-  terminal: Pick<
-    GhosttyTerminalSurface,
-    "resetAndWrite" | "write" | "getSelection" | "getSelectionCellCount" | "clearSelection"
-  >,
-  session: Pick<TerminalSessionState, "output" | "version">,
-  cursor: TerminalOutputCursor,
-): TerminalOutputCursor {
-  if (session.version === 0) return cursor;
-  const update = readTerminalOutputUpdate(session.output, cursor);
-  if (update.type === "none") return update.cursor;
-  const cells = terminal.getSelectionCellCount();
-  const compared = cells <= MAX_COMPARED_SELECTION_CELLS;
-  const selection = cells > 0 && compared ? terminal.getSelection() : "";
-  writeTerminalOutputUpdate(terminal, update);
-  if (!compared || (cells > 0 && terminal.getSelection() !== selection)) {
-    terminal.clearSelection({ source: "output" });
-  }
-  return update.cursor;
-}
-
-/** Writes what changed between two session notifications: new output, then the error, again after a reset. */
-export function synchronizeTerminalSession(
-  terminal: Parameters<typeof synchronizeTerminalOutput>[0],
-  previous: Pick<TerminalSessionState, "output" | "version" | "error">,
-  session: Pick<TerminalSessionState, "output" | "version" | "error">,
-  cursor: TerminalOutputCursor,
-  resolve: M = mSource,
-): TerminalOutputCursor {
-  const nextCursor =
-    session.version === previous.version && session.output === previous.output
-      ? cursor
-      : synchronizeTerminalOutput(terminal, session, cursor);
-  // An attach failure can change only the error, keeping the last buffer.
-  if (
-    session.error !== null &&
-    (session.error !== previous.error ||
-      nextCursor.generation !== cursor.generation ||
-      nextCursor.resetVersion !== cursor.resetVersion)
-  ) {
-    writeSystemMessage(terminal, resolve(session.error));
-  }
-  return nextCursor;
 }
 
 function parseTerminalColor(value: string, fallback: GhosttyColor): GhosttyColor {
@@ -350,10 +296,11 @@ function terminalFontOptions(family: string, size: number): { family?: string; s
 }
 
 export function terminalThemeFromApp(mountElement?: HTMLElement | null): GhosttyTheme {
+  const doc = mountElement?.ownerDocument ?? document;
   const drawerSurface =
     mountElement?.closest("[data-thread-terminal-drawer]") ??
-    document.querySelector("[data-thread-terminal-drawer]") ??
-    document.body;
+    doc.querySelector("[data-thread-terminal-drawer]") ??
+    doc.body;
   const drawerStyles = getComputedStyle(drawerSurface);
   const themeStyles = mountElement ? getComputedStyle(mountElement) : drawerStyles;
   const colorScheme = themeStyles.colorScheme;
@@ -362,11 +309,11 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
       ? true
       : colorScheme === "light"
         ? false
-        : document.documentElement.classList.contains("dark");
+        : doc.documentElement.classList.contains("dark");
   const fallbackBackground = isDark ? "rgb(14, 18, 24)" : "rgb(255, 255, 255)";
   const fallbackForeground = isDark ? "rgb(237, 241, 247)" : "rgb(28, 33, 41)";
-  const bodyStyles = getComputedStyle(document.body);
-  const rootThemeStyles = getComputedStyle(document.documentElement);
+  const bodyStyles = getComputedStyle(doc.body);
+  const rootThemeStyles = getComputedStyle(doc.documentElement);
   const background = normalizeComputedColor(
     drawerStyles.backgroundColor,
     normalizeComputedColor(bodyStyles.backgroundColor, fallbackBackground),
@@ -411,66 +358,6 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     palette: TERMINAL_PALETTES[isDark ? "dark" : "light"],
     selectionBackground: terminalSelection,
   };
-}
-
-/** Rows of a selection that hold text, from `rowsText` (one line per row): blank rows dragged over add only newlines. */
-export function terminalSelectionLineRange(
-  startRow: number,
-  rowsText: string,
-): {
-  lineStart: number;
-  lineEnd: number;
-} {
-  const lines = rowsText.replace(/\r\n/g, "\n").split("\n");
-  const first = lines.findIndex((line) => line.length > 0);
-  const last = lines.findLastIndex((line) => line.length > 0);
-  return {
-    lineStart: startRow + 1 + Math.max(0, first),
-    lineEnd: startRow + 1 + Math.max(0, last),
-  };
-}
-
-export type TerminalContextMenuAction =
-  | "add-to-chat"
-  | "copy"
-  | "paste"
-  | "select-all"
-  | "scroll-to-bottom";
-
-function terminalSelectionMenuItems(
-  m: M,
-  options?: {
-    canAddToChat?: boolean;
-  },
-): ContextMenuItem<"add-to-chat" | "copy">[] {
-  return [
-    ...(options?.canAddToChat === false
-      ? []
-      : ([
-          { id: "add-to-chat", label: m(msg("Add to chat")) },
-        ] satisfies ContextMenuItem<"add-to-chat">[])),
-    { id: "copy", label: m(msg("Copy")) },
-  ];
-}
-
-function terminalContextMenuItems(
-  m: M,
-  options: {
-    hasSelection: boolean;
-    canAddToChat?: boolean;
-    readOnly?: boolean;
-  },
-): ContextMenuItem<TerminalContextMenuAction>[] {
-  const { hasSelection, canAddToChat = true } = options;
-  return [
-    ...terminalSelectionMenuItems(m, { canAddToChat }).map((item) => ({
-      ...item,
-      disabled: !hasSelection,
-    })),
-    { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
-    { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
-    { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
-  ];
 }
 
 const isTerminalProcessChanged = Schema.is(TerminalProcessChangedError);
@@ -536,6 +423,32 @@ export function TerminalViewport(props: TerminalViewportProps) {
     runtimeEnvSignature(props.runtimeEnv),
   ]);
   return <TerminalSessionViewport key={sessionKey} {...props} />;
+}
+
+function attachmentLeftProcess(attached: TerminalSessionState | null, pid: number) {
+  if (!attached || attached.version <= 0) return false;
+  if (attached.status === "closed" || attached.status === "exited") return true;
+  return attached.pid !== null && attached.pid !== pid;
+}
+
+const terminalShortcuts = [
+  isTerminalToggleShortcut,
+  isTerminalSplitShortcut,
+  isTerminalSplitVerticalShortcut,
+  isTerminalNewShortcut,
+  isTerminalCycleShortcut,
+  isDiffToggleShortcut,
+];
+
+function isAppTerminalShortcut(
+  event: KeyboardEvent,
+  currentKeybindings: ResolvedKeybindingsConfig,
+  readThreadShortcutContext: () => ReturnType<typeof threadShortcutContext>,
+) {
+  // Use the same context as the sidebar so an unhandled shortcut reaches the shell.
+  const options = { context: { ...readThreadShortcutContext(), terminalFocus: true } };
+  if (terminalShortcuts.some((matches) => matches(event, currentKeybindings, options))) return true;
+  return isThreadNavigationShortcut(event, currentKeybindings, options);
 }
 
 function TerminalSessionViewport({
@@ -697,6 +610,9 @@ function TerminalSessionViewport({
     (listener: (session: TerminalSessionState) => void) =>
       appAtomRegistry.subscribe(terminalSessionAtom, listener),
   );
+  const readTerminalLinkProfileName = useEffectEvent(
+    () => readTerminalSession().terminalLinkProfileName,
+  );
   // The surface reports a resent grid like any other, so the next report is the retry.
   const resizeRetryGenerationRef = useRef<string | null>(null);
   const resizeTerminal = useEffectEvent(async (cols: number, rows: number) => {
@@ -742,8 +658,15 @@ function TerminalSessionViewport({
   const openInSystemBrowser = useOpenInSystemBrowser(environmentId);
   const openLinkInSystemBrowser = useEffectEvent((url: string) => openInSystemBrowser(url));
   const openLinkInPreview = useEffectEvent(
-    (url: string, forceBrowser: boolean, fallbackToBrowser: () => void) =>
-      openTerminalLinkInPreview({ url, threadRef, openPreview, fallbackToBrowser, forceBrowser }),
+    (url: string, forceBrowser: boolean, fallbackToBrowser: (url: string) => void) =>
+      openTerminalLinkInPreview({
+        url,
+        terminalLinkProfileName: readTerminalLinkProfileName(),
+        threadRef,
+        openPreview,
+        fallbackToBrowser,
+        forceBrowser,
+      }),
   );
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets the terminal input's readOnly from the operate grant and consumes a pending focus request
@@ -792,19 +715,357 @@ function TerminalSessionViewport({
     let setupTerminal: GhosttyTerminalSurface | null = null;
     let setupCleanups: Array<() => void> = [];
 
+    function attachTerminalSession(terminal: GhosttyTerminalSurface) {
+      const latestSession = readTerminalSession();
+      terminal.setSharedGrid(latestSession.grid);
+      const initialOutput = readTerminalOutputUpdate(
+        latestSession.output,
+        INITIAL_TERMINAL_OUTPUT_CURSOR,
+      );
+      if (initialOutput.type === "reset" && initialOutput.data.length > 0) {
+        writeTerminalOutputUpdate(terminal, initialOutput);
+      }
+      outputCursorRef.current = initialOutput.cursor;
+      if (latestSession.error !== null)
+        writeSystemMessage(terminal, readMessages()(latestSession.error));
+      synchronizedStatusRef.current = null;
+      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
+      // Read and subscribe in one synchronous step so no output lands between them.
+      let previousSession = latestSession;
+      let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
+      return subscribeTerminalSession((session) => {
+        const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
+        if (nextResizeGeneration !== resizeGeneration) {
+          resizeGeneration = nextResizeGeneration;
+          // The first fit can precede authorization/attach; replay the grid for each writable session, including
+          // reconnects.
+          if (nextResizeGeneration !== null) terminal.resendSize();
+        }
+        const previous = previousSession;
+        if (
+          previous.version > 0 &&
+          session.version === 0 &&
+          session.error === null &&
+          session.status !== "error"
+        ) {
+          return;
+        }
+        previousSession = session;
+        terminal.setSharedGrid(session.grid);
+        synchronizeTerminalStatus(terminal, session.status, session.version);
+        outputCursorRef.current = synchronizeTerminalSession(
+          terminal,
+          previous,
+          session,
+          outputCursorRef.current,
+          readMessages(),
+        );
+      });
+    }
+
+    function openTerminalUrl(
+      latestTerminal: GhosttyTerminalSurface,
+      text: string,
+      event: MouseEvent,
+    ) {
+      if (!localApi) {
+        writeSystemMessage(
+          latestTerminal,
+          readMessages()(msg("Opening links is unavailable in this browser.")),
+        );
+        return;
+      }
+      const fallbackToBrowser = (url: string) => {
+        void openLinkInSystemBrowser(url).catch((error: unknown) => {
+          writeSystemMessage(
+            latestTerminal,
+            thrownErrorMessage(error, readMessages()) ?? readMessages()(msg("Unable to open link")),
+          );
+        });
+      };
+      if (
+        !readEnvironmentScope(environmentId, AuthPreviewOperateScope) &&
+        readTerminalLinkProfileName() === undefined
+      ) {
+        fallbackToBrowser(text);
+        return;
+      }
+      void openLinkInPreview(text, event.metaKey || event.ctrlKey, fallbackToBrowser).catch(
+        (error: unknown) => {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: readMessages()(msg("Unable to open link")),
+              description:
+                thrownErrorMessage(error, readMessages()) ??
+                readMessages()(msg("An error occurred.")),
+            }),
+          );
+        },
+      );
+    }
+
+    function handleLinkActivate(text: string, event: MouseEvent): void {
+      if (
+        !isTerminalUrl(text) &&
+        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+      )
+        return;
+      const latestTerminal = terminalRef.current;
+      if (!latestTerminal) return;
+      if (isTerminalUrl(text)) {
+        openTerminalUrl(latestTerminal, text, event);
+        return;
+      }
+      const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
+      void (async () => {
+        const result = await openTerminalPath(target);
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+          return;
+        }
+        const error = squashAtomCommandFailure(result);
+        writeSystemMessage(
+          latestTerminal,
+          thrownErrorMessage(error, readMessages()) ?? readMessages()(msg("Unable to open path")),
+        );
+      })();
+    }
+
+    function unguardedPasteRecovery(terminal: GhosttyTerminalSurface, pid: number) {
+      const attached =
+        terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
+      if (attachmentLeftProcess(attached, pid)) return "finished";
+      const metadata = appAtomRegistry.get(
+        terminalEnvironment.metadata({ environmentId, input: null }),
+      );
+      if (!AsyncResult.isSuccess(metadata)) return "wait";
+      const current = metadata.value.find(
+        (item) => item.threadId === threadId && item.terminalId === terminalId,
+      );
+      if (current?.pid == null) return "wait";
+      if (attached) {
+        // An unguarded write needs both streams to agree the original PTY is running.
+        if (attached.status !== "running" || attached.pid !== current.pid) return "wait";
+      } else if (current.pid !== pid || current.status === "exited") {
+        return "finished";
+      }
+      if (current.status !== "running" || current.pid !== pid) return "wait";
+      return "send";
+    }
+
+    const canWriteInput = () => readEnvironmentScope(environmentId, AuthTerminalOperateScope);
+    const writeInputChunk = (
+      data: string,
+      kind?: "binary" | "reply",
+      options?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite" | "expectedPid">,
+    ) =>
+      retainedTerminalWrite.current({
+        environmentId,
+        input: {
+          threadId,
+          terminalId,
+          data,
+          ...(kind === undefined ? {} : { [kind]: true }),
+          ...options,
+        },
+      });
+    // The attachment's PID stays with the paste even after the viewport detaches.
+    async function recoverInterruptedPaste(
+      terminal: GhosttyTerminalSurface,
+      bracketed: boolean,
+      session: TerminalSessionState,
+      lifecycleVersion: number,
+      kind: "binary" | "reply" | undefined,
+      report: (message: string) => void,
+    ) {
+      if (kind || session.pid === null) return true;
+      const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
+      const pidGuard = expectedPid === undefined ? {} : { expectedPid };
+      if (!bracketed) {
+        // Only releases the server's hold, which also ends when that process exits.
+        if (terminalRef.current === terminal) {
+          const current = appAtomRegistry.get(terminalSessionAtom);
+          if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
+            return true;
+          }
+        }
+        await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
+        return true;
+      }
+      if (!canWriteInput()) return false;
+      if (!session.supportsConditionalWrites) {
+        const decision = unguardedPasteRecovery(terminal, session.pid);
+        if (decision !== "send") return decision === "finished";
+      }
+      const result = await writeInputChunk("\x1b[201~", undefined, {
+        bracketedPaste: "abort",
+        ...pidGuard,
+      });
+      if (result._tag === "Success") return true;
+      const error = squashAtomCommandFailure(result);
+      if (isTerminalProcessChanged(error)) return true;
+      if (!isAtomCommandInterrupted(result)) {
+        report(
+          thrownErrorMessage(error, readMessages()) ??
+            readMessages()(msg("Failed to close interrupted paste")),
+        );
+      }
+      return false;
+    }
+
+    function bindTerminalInput(terminal: GhosttyTerminalSurface) {
+      return (data: string, fallbackError: string, kind?: "binary" | "reply") => {
+        // The server rejects input until the shell runs, and each rejection would print an error.
+        // Input belongs to the shell and surface it was typed into; a restart the client has seen drops what is left.
+        const session = readTerminalSession();
+        const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
+        const lifecycleVersion = session.lifecycleVersion;
+        if (generation === null) return;
+        const writeInput = terminalInputWriter(
+          JSON.stringify([environmentId, threadId, terminalId]),
+        );
+        let reported = false;
+        const report = (message: string) => {
+          if (reported || terminalRef.current !== terminal) return;
+          reported = true;
+          writeSystemMessage(terminal, message);
+        };
+        const sendChunk: Parameters<typeof writeInput>[1] = async (chunk, framing, cancelled) => {
+          if (terminalRef.current !== terminal) return "not-dispatched";
+          const currentSession = appAtomRegistry.get(terminalSessionAtom);
+          if (
+            currentSession.lifecycleVersion !== lifecycleVersion ||
+            writableSessionGeneration(currentSession, canWriteInput()) !== generation
+          ) {
+            return "not-dispatched";
+          }
+          const expectedPid =
+            framing && session.supportsConditionalWrites ? session.pid : undefined;
+          if (expectedPid === null) return "not-dispatched";
+          const result = await writeInputChunk(chunk, kind, {
+            ...(kind ? {} : framing),
+            ...(expectedPid === undefined ? {} : { expectedPid }),
+          });
+          if (result._tag === "Success") return true;
+          const error = squashAtomCommandFailure(result);
+          if (isTerminalProcessChanged(error)) return "not-dispatched";
+          const latestSession =
+            terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
+          const staleSession =
+            latestSession !== null &&
+            latestSession.version > 0 &&
+            (latestSession.lifecycleVersion !== lifecycleVersion ||
+              latestSession.status === "closed" ||
+              latestSession.status === "exited");
+          if (
+            terminalRef.current === terminal &&
+            !isAtomCommandInterrupted(result) &&
+            !cancelled?.() &&
+            !staleSession
+          ) {
+            report(thrownErrorMessage(error, readMessages()) ?? fallbackError);
+          }
+          return false;
+        };
+
+        return writeInput(
+          data,
+          sendChunk,
+          (bracketed) =>
+            recoverInterruptedPaste(terminal, bracketed, session, lifecycleVersion, kind, report),
+          () =>
+            report(
+              readMessages()(
+                msg("Terminal paste interrupted. Paste again when the terminal is ready."),
+              ),
+            ),
+        );
+      };
+    }
+
+    function handleBeforeKey(
+      event: KeyboardEvent,
+      send: (data: string, error: string) => void,
+    ): boolean {
+      const currentKeybindings = readKeybindings();
+      if (preventTerminalCloseShortcut(event, currentKeybindings)) return false;
+      if (isTerminalFindShortcut(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+        openFind();
+        return false;
+      }
+      if (isAppTerminalShortcut(event, currentKeybindings, readThreadShortcutContext)) return false;
+
+      const sendShortcut = (data: string, error: string) => {
+        event.preventDefault();
+        event.stopPropagation();
+        send(data, readMessages()(error));
+        return false;
+      };
+      const activeTerminal = terminalRef.current;
+      const navigationData = activeTerminal
+        ? terminalPromptNavigationData(activeTerminal, event)
+        : null;
+      if (navigationData !== null) {
+        return sendShortcut(navigationData, msg("Failed to move cursor"));
+      }
+
+      const deleteData = terminalDeleteShortcutData(event);
+      if (deleteData !== null) {
+        return sendShortcut(deleteData, msg("Failed to delete terminal input"));
+      }
+
+      if (!isTerminalClearShortcut(event)) return true;
+      return sendShortcut("\u000c", msg("Failed to clear terminal"));
+    }
+
+    function restoreTerminalFocus(terminal: GhosttyTerminalSurface, mount: HTMLElement) {
+      if (!hasTerminalWriteAccess() || !visibleRef.current) return;
+      if (mount.contains(mount.ownerDocument.activeElement)) terminal.focus();
+    }
+
+    function observeTerminalTheme(mount: HTMLElement) {
+      const themeObserver = new MutationObserver(() => {
+        const activeTerminal = terminalRef.current;
+        if (!activeTerminal) return;
+        activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
+      });
+      themeObserver.observe(mount.ownerDocument.documentElement, {
+        attributes: true,
+        attributeFilter: ["class", "style"],
+      });
+      return () => themeObserver.disconnect();
+    }
+
+    function scheduleInitialFit() {
+      const fitTimer = window.setTimeout(() => {
+        const activeTerminal = terminalRef.current;
+        if (!activeTerminal) return;
+        const wasAtBottom = activeTerminal.isAtBottom();
+        activeTerminal.fit();
+        if (wasAtBottom) {
+          activeTerminal.scrollToBottom();
+        }
+      }, 30);
+      return () => window.clearTimeout(fitTimer);
+    }
+
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
       const terminalOptions = withLiveVisibility(visibleRef, {
         theme: terminalThemeFromApp(mount),
         font: terminalFontOptions(setupFont.family, setupFont.size),
-        onData: (data) => handleData(data),
+        onData: (data) =>
+          void sendTerminalInput(data, readMessages()(msg("Terminal write failed"))),
         onBinary: (data) =>
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "binary"),
         onReply: (data) =>
           void sendTerminalInput(data, readMessages()(msg("Terminal write failed")), "reply"),
         onResize: (cols, rows) => void resizeTerminal(cols, rows),
         onSelectionChange: () => {},
-        beforeKey: (event) => handleBeforeKey(event),
+        beforeKey: (event) =>
+          handleBeforeKey(event, (data, error) => void sendTerminalInput(data, error)),
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
@@ -813,7 +1074,7 @@ function TerminalSessionViewport({
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
         onContextMenu: (event) => {
-          if (terminalRef.current) void showTerminalContextMenu(event);
+          if (terminalRef.current) void showTerminalContextMenu(menu, event);
         },
       });
       const terminal = await GhosttyTerminalSurface.create(mount, terminalOptions);
@@ -833,492 +1094,28 @@ function TerminalSessionViewport({
       if (currentFont.family !== setupFont.family || currentFont.size !== setupFont.size) {
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
-      const latestSession = readTerminalSession();
-      terminal.setSharedGrid(latestSession.grid);
-      const initialOutput = readTerminalOutputUpdate(
-        latestSession.output,
-        INITIAL_TERMINAL_OUTPUT_CURSOR,
-      );
-      if (initialOutput.type === "reset" && initialOutput.data.length > 0) {
-        writeTerminalOutputUpdate(terminal, initialOutput);
-      }
-      outputCursorRef.current = initialOutput.cursor;
-      if (latestSession.error !== null)
-        writeSystemMessage(terminal, readMessages()(latestSession.error));
-      synchronizedStatusRef.current = null;
-      synchronizeTerminalStatus(terminal, latestSession.status, latestSession.version);
-      // Read and subscribe in one synchronous step so no output lands between them.
-      let previousSession = latestSession;
-      let resizeGeneration = writableSessionGeneration(latestSession, hasTerminalWriteAccess());
-      setupCleanups.push(
-        subscribeTerminalSession((session) => {
-          const nextResizeGeneration = writableSessionGeneration(session, hasTerminalWriteAccess());
-          if (nextResizeGeneration !== resizeGeneration) {
-            resizeGeneration = nextResizeGeneration;
-            // The first fit can precede authorization/attach; replay the grid for each writable session, including
-            // reconnects.
-            if (nextResizeGeneration !== null) terminal.resendSize();
-          }
-          const previous = previousSession;
-          if (
-            previous.version > 0 &&
-            session.version === 0 &&
-            session.error === null &&
-            session.status !== "error"
-          ) {
-            return;
-          }
-          previousSession = session;
-          terminal.setSharedGrid(session.grid);
-          synchronizeTerminalStatus(terminal, session.status, session.version);
-          outputCursorRef.current = synchronizeTerminalSession(
-            terminal,
-            previous,
-            session,
-            outputCursorRef.current,
-            readMessages(),
-          );
-        }),
-      );
-      if (
-        hasTerminalWriteAccess() &&
-        visibleRef.current &&
-        mount.contains(mount.ownerDocument.activeElement)
-      ) {
-        terminal.focus();
-      }
+      setupCleanups.push(attachTerminalSession(terminal));
+      restoreTerminalFocus(terminal, mount);
 
-      const clearSelectionAction = () => {
+      const menu = {
+        localApi,
+        readMessages,
+        terminalId,
+        terminalRef,
+        selectionActionRequestIdRef,
+        readTerminalLabel,
+        hasTerminalWriteAccess,
+        canAddSelectionToChat,
+        handleAddTerminalContext,
+      };
+      setupCleanups.push(() => {
         selectionActionRequestIdRef.current += 1;
-      };
-      setupCleanups.push(clearSelectionAction);
-
-      const readSelectionAction = (): {
-        clipboardText: string;
-        selection: TerminalContextSelection;
-      } | null => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal || !activeTerminal.hasSelection()) {
-          return null;
-        }
-        const selectionText = activeTerminal.getSelection();
-        const selectionPosition = activeTerminal.getSelectionPosition();
-        const normalizedText = selectionText.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
-        if (!selectionPosition || normalizedText.length === 0) {
-          return null;
-        }
-        const { lineStart, lineEnd } = terminalSelectionLineRange(
-          selectionPosition.start.y,
-          activeTerminal.getSelectionRows(),
-        );
-        return {
-          clipboardText: selectionText,
-          selection: {
-            terminalId,
-            terminalLabel: readTerminalLabel(),
-            lineStart,
-            lineEnd,
-            text: normalizedText,
-          },
-        };
-      };
-
-      const addSelectionToChat = (clipboardText: string) => {
-        // Output keeps moving the selected rows while a menu is open, so take
-        // the line numbers now, and only if the same text is still selected.
-        const current = readSelectionAction();
-        if (current?.clipboardText !== clipboardText) return;
-        handleAddTerminalContext(current.selection);
-        terminalRef.current?.clearSelection();
-        terminalRef.current?.focus();
-      };
-
-      const reportIfCurrent = (requestId: number, error: unknown, fallback: string) => {
-        if (requestId !== selectionActionRequestIdRef.current) return;
-        const activeTerminal = terminalRef.current;
-        if (activeTerminal) {
-          writeSystemMessage(activeTerminal, thrownErrorMessage(error, readMessages()) ?? fallback);
-        }
-      };
-
-      const focusIfCurrent = (requestId: number) => {
-        if (requestId === selectionActionRequestIdRef.current) {
-          terminalRef.current?.focus();
-        }
-      };
-
-      const copySelection = async (text: string, requestId: number) => {
-        try {
-          await writeTextToClipboard(text, {
-            target: "terminal selection",
-            unavailableMessage: msg(
-              "Clipboard API is unavailable while copying terminal selection.",
-            ),
-            failureMessage: msg("Failed to copy terminal selection to the clipboard."),
-          });
-        } catch (error) {
-          reportIfCurrent(
-            requestId,
-            error,
-            readMessages()(msg("Unable to copy terminal selection")),
-          );
-        }
-        focusIfCurrent(requestId);
-      };
-
-      const pasteFromClipboard = async (requestId: number) => {
-        if (!hasTerminalWriteAccess()) return;
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        try {
-          // Let the surface own clipboard reads so paste shortcuts can supersede an in-flight menu paste.
-          await activeTerminal.pasteFromClipboard(
-            () =>
-              readTextFromClipboard({
-                target: "terminal input",
-                unavailableMessage: msg(
-                  "Clipboard API is unavailable while reading terminal input.",
-                ),
-                failureMessage: msg("Failed to read terminal input from the clipboard."),
-              }),
-            () => requestId === selectionActionRequestIdRef.current,
-          );
-        } catch (error) {
-          reportIfCurrent(requestId, error, readMessages()(msg("Unable to read the clipboard")));
-          return;
-        }
-        focusIfCurrent(requestId);
-      };
-
-      const showTerminalContextMenu = async (event: MouseEvent) => {
-        if (!localApi || !terminalRef.current) return;
-        // Prevent default before awaits; native menus offer a permanently disabled Paste over the canvas.
-        event.preventDefault();
-        clearSelectionAction();
-        const selectionAction = readSelectionAction();
-        const requestId = selectionActionRequestIdRef.current;
-        let clicked: TerminalContextMenuAction | null;
-        try {
-          clicked = await localApi.contextMenu.show(
-            terminalContextMenuItems(readMessages(), {
-              hasSelection: selectionAction !== null,
-              canAddToChat: canAddSelectionToChat(),
-              readOnly: !hasTerminalWriteAccess(),
-            }),
-            { x: event.clientX, y: event.clientY },
-            contextMenuSourceOf(event),
-          );
-        } catch (error) {
-          reportIfCurrent(
-            requestId,
-            error,
-            readMessages()(msg("Unable to open the terminal context menu")),
-          );
-          focusIfCurrent(requestId);
-          return;
-        }
-        if (requestId !== selectionActionRequestIdRef.current || clicked === null) {
-          return;
-        }
-        switch (clicked) {
-          case "add-to-chat":
-            if (selectionAction && canAddSelectionToChat()) {
-              addSelectionToChat(selectionAction.clipboardText);
-            }
-            return;
-          case "copy":
-            if (selectionAction) await copySelection(selectionAction.clipboardText, requestId);
-            return;
-          case "paste":
-            await pasteFromClipboard(requestId);
-            return;
-          case "select-all":
-            terminalRef.current?.selectAll();
-            focusIfCurrent(requestId);
-            return;
-          case "scroll-to-bottom":
-            terminalRef.current?.scrollToBottom();
-            focusIfCurrent(requestId);
-            return;
-        }
-      };
-
-      const canWriteInput = () => readEnvironmentScope(environmentId, AuthTerminalOperateScope);
-      const writeInputChunk = (
-        data: string,
-        kind?: "binary" | "reply",
-        options?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite" | "expectedPid">,
-      ) =>
-        retainedTerminalWrite.current({
-          environmentId,
-          input: {
-            threadId,
-            terminalId,
-            data,
-            ...(kind === undefined ? {} : { [kind]: true }),
-            ...options,
-          },
-        });
-      const sendTerminalInput = (
-        data: string,
-        fallbackError: string,
-        kind?: "binary" | "reply",
-      ) => {
-        // The server rejects input until the shell runs, and each rejection would print an error.
-        // Input belongs to the shell and surface it was typed into; a restart the client has seen drops what is left.
-        const session = readTerminalSession();
-        const generation = writableSessionGeneration(session, hasTerminalWriteAccess());
-        const lifecycleVersion = session.lifecycleVersion;
-        if (generation === null) return;
-        const writeInput = terminalInputWriter(
-          JSON.stringify([environmentId, threadId, terminalId]),
-        );
-        let reported = false;
-        const report = (message: string) => {
-          if (reported || terminalRef.current !== terminal) return;
-          reported = true;
-          writeSystemMessage(terminal, message);
-        };
-        return writeInput(
-          data,
-          async (chunk, framing, cancelled) => {
-            if (terminalRef.current !== terminal) return "not-dispatched";
-            const currentSession = appAtomRegistry.get(terminalSessionAtom);
-            if (
-              currentSession.lifecycleVersion !== lifecycleVersion ||
-              writableSessionGeneration(currentSession, canWriteInput()) !== generation
-            ) {
-              return "not-dispatched";
-            }
-            const expectedPid =
-              framing && session.supportsConditionalWrites ? session.pid : undefined;
-            if (expectedPid === null) return "not-dispatched";
-            const result = await writeInputChunk(chunk, kind, {
-              ...(kind ? {} : framing),
-              ...(expectedPid === undefined ? {} : { expectedPid }),
-            });
-            if (result._tag === "Success") return true;
-            const error = squashAtomCommandFailure(result);
-            if (isTerminalProcessChanged(error)) return "not-dispatched";
-            const latestSession =
-              terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
-            const staleSession =
-              latestSession !== null &&
-              latestSession.version > 0 &&
-              (latestSession.lifecycleVersion !== lifecycleVersion ||
-                latestSession.status === "closed" ||
-                latestSession.status === "exited");
-            if (
-              terminalRef.current === terminal &&
-              !isAtomCommandInterrupted(result) &&
-              !cancelled?.() &&
-              !staleSession
-            ) {
-              report(thrownErrorMessage(error, readMessages()) ?? fallbackError);
-            }
-            return false;
-          },
-          // The attachment's PID stays with the paste even after the viewport detaches.
-          async (bracketed) => {
-            if (kind || session.pid === null) return true;
-            const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
-            const pidGuard = expectedPid === undefined ? {} : { expectedPid };
-            if (!bracketed) {
-              // Only releases the server's hold, which also ends when that process exits.
-              if (terminalRef.current === terminal) {
-                const current = appAtomRegistry.get(terminalSessionAtom);
-                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
-                  return true;
-                }
-              }
-              await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
-              return true;
-            }
-            if (!canWriteInput()) return false;
-            if (!session.supportsConditionalWrites) {
-              const attached =
-                terminalRef.current === terminal ? appAtomRegistry.get(terminalSessionAtom) : null;
-              if (attached && attached.version > 0) {
-                if (attached.status === "closed" || attached.status === "exited") return true;
-                if (attached.pid !== null && attached.pid !== session.pid) return true;
-              }
-              const metadata = appAtomRegistry.get(
-                terminalEnvironment.metadata({ environmentId, input: null }),
-              );
-              if (!AsyncResult.isSuccess(metadata)) return false;
-              const current = metadata.value.find(
-                (item) => item.threadId === threadId && item.terminalId === terminalId,
-              );
-              if (current?.pid == null) return false;
-              if (attached) {
-                // An unguarded write needs both streams to agree the original PTY is running.
-                if (attached.status !== "running" || attached.pid !== current.pid) return false;
-              } else if (current.pid !== session.pid || current.status === "exited") {
-                return true;
-              }
-              if (current.status !== "running" || current.pid !== session.pid) return false;
-            }
-            const result = await writeInputChunk("\x1b[201~", undefined, {
-              bracketedPaste: "abort",
-              ...pidGuard,
-            });
-            if (result._tag === "Success") return true;
-            const error = squashAtomCommandFailure(result);
-            if (isTerminalProcessChanged(error)) return true;
-            if (!isAtomCommandInterrupted(result)) {
-              report(
-                thrownErrorMessage(error, readMessages()) ??
-                  readMessages()(msg("Failed to close interrupted paste")),
-              );
-            }
-            return false;
-          },
-          () =>
-            report(
-              readMessages()(
-                msg("Terminal paste interrupted. Paste again when the terminal is ready."),
-              ),
-            ),
-        );
-      };
-
-      function handleBeforeKey(event: KeyboardEvent): boolean {
-        const currentKeybindings = readKeybindings();
-        const options = { context: { ...readThreadShortcutContext(), terminalFocus: true } };
-        if (preventTerminalCloseShortcut(event, currentKeybindings)) {
-          return false;
-        }
-        if (isTerminalFindShortcut(event)) {
-          event.preventDefault();
-          event.stopPropagation();
-          openFind();
-          return false;
-        }
-        if (
-          isTerminalToggleShortcut(event, currentKeybindings, options) ||
-          isTerminalSplitShortcut(event, currentKeybindings, options) ||
-          isTerminalSplitVerticalShortcut(event, currentKeybindings, options) ||
-          isTerminalNewShortcut(event, currentKeybindings, options) ||
-          isTerminalCycleShortcut(event, currentKeybindings, options) ||
-          isDiffToggleShortcut(event, currentKeybindings, options) ||
-          // Match Sidebar's context, or a key it will reject skips the shell.
-          isThreadNavigationShortcut(event, currentKeybindings, options)
-        ) {
-          return false;
-        }
-
-        const activeTerminal = terminalRef.current;
-        const navigationData = activeTerminal
-          ? terminalPromptNavigationData(activeTerminal, event)
-          : null;
-        if (navigationData !== null) {
-          event.preventDefault();
-          event.stopPropagation();
-          void sendTerminalInput(navigationData, readMessages()(msg("Failed to move cursor")));
-          return false;
-        }
-
-        const deleteData = terminalDeleteShortcutData(event);
-        if (deleteData !== null) {
-          event.preventDefault();
-          event.stopPropagation();
-          void sendTerminalInput(
-            deleteData,
-            readMessages()(msg("Failed to delete terminal input")),
-          );
-          return false;
-        }
-
-        if (!isTerminalClearShortcut(event)) return true;
-        event.preventDefault();
-        event.stopPropagation();
-        void sendTerminalInput("\u000c", readMessages()(msg("Failed to clear terminal")));
-        return false;
-      }
-
-      function handleLinkActivate(text: string, event: MouseEvent): void {
-        if (
-          !isTerminalUrl(text) &&
-          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-        )
-          return;
-        const latestTerminal = terminalRef.current;
-        if (!latestTerminal) return;
-        if (isTerminalUrl(text)) {
-          if (!localApi) {
-            writeSystemMessage(
-              latestTerminal,
-              readMessages()(msg("Opening links is unavailable in this browser.")),
-            );
-            return;
-          }
-          const fallbackToBrowser = () => {
-            void openLinkInSystemBrowser(text).catch((error: unknown) => {
-              writeSystemMessage(
-                latestTerminal,
-                thrownErrorMessage(error, readMessages()) ??
-                  readMessages()(msg("Unable to open link")),
-              );
-            });
-          };
-          if (!readEnvironmentScope(environmentId, AuthPreviewOperateScope)) {
-            fallbackToBrowser();
-            return;
-          }
-          void openLinkInPreview(text, event.metaKey || event.ctrlKey, fallbackToBrowser).catch(
-            (error: unknown) => {
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: readMessages()(msg("Unable to open link")),
-                  description:
-                    thrownErrorMessage(error, readMessages()) ??
-                    readMessages()(msg("An error occurred.")),
-                }),
-              );
-            },
-          );
-          return;
-        }
-        const target = resolveTerminalLinkTarget(text, cwd, readHostname(), readHomeDirectory());
-        void (async () => {
-          const result = await openTerminalPath(target);
-          if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
-            return;
-          }
-          const error = squashAtomCommandFailure(result);
-          writeSystemMessage(
-            latestTerminal,
-            thrownErrorMessage(error, readMessages()) ?? readMessages()(msg("Unable to open path")),
-          );
-        })();
-      }
-
-      function handleData(data: string): void {
-        void sendTerminalInput(data, readMessages()(msg("Terminal write failed")));
-      }
-
-      const themeObserver = new MutationObserver(() => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
       });
-      themeObserver.observe(document.documentElement, {
-        attributes: true,
-        attributeFilter: ["class", "style"],
-      });
-      setupCleanups.push(() => themeObserver.disconnect());
 
-      const fitTimer = window.setTimeout(() => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        const wasAtBottom = activeTerminal.isAtBottom();
-        activeTerminal.fit();
-        if (wasAtBottom) {
-          activeTerminal.scrollToBottom();
-        }
-      }, 30);
-      setupCleanups.push(() => window.clearTimeout(fitTimer));
+      const sendTerminalInput = bindTerminalInput(terminal);
+
+      setupCleanups.push(observeTerminalTheme(mount));
+      setupCleanups.push(scheduleInitialFit());
 
       const cleanups = setupCleanups;
       setupCleanups = [];

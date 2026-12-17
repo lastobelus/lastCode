@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises a scoped shell launcher fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises a scoped shell launcher fixture.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";

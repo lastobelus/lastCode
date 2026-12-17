@@ -19,15 +19,43 @@ import {
 } from "./stdio.ts";
 
 describe("Codex App Server child process termination", () => {
+  it.effect("keeps clipped retry records out of the formatted exit excerpt", () =>
+    Effect.gen(function* () {
+      const warning = JSON.stringify({ target: "retry", detail: "provider text".repeat(800) });
+      const encode = new TextEncoder();
+      const chunks = [warning.slice(0, 6000), warning.slice(6000), "\n", "exit code 1"];
+      const tail = yield* makeStderrTail(
+        Stream.make(...chunks.map((chunk) => encode.encode(chunk))),
+        undefined,
+        true,
+      );
+      yield* tail.awaitDrained;
+      const error = yield* makeTerminationError(
+        {
+          pid: ChildProcessSpawner.ProcessId(55),
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+        },
+        tail.read,
+        (line) => (line.startsWith('{"target":"retry"') ? undefined : line),
+      );
+      assert.equal(error.message, "Codex App Server process exited with code 1: exit code 1");
+    }),
+  );
+
   it.effect("retains exit diagnostics when stderr stays open after stdout ends", () =>
     Effect.gen(function* () {
       const { stdio, input, output } = yield* makeInMemoryStdio();
       const captured = yield* Deferred.make<void>();
-      const stderr = Stream.make(new TextEncoder().encode("Error: invalid config\n")).pipe(
+      const stderr = Stream.make(
+        new TextEncoder().encode("retry warning\nError: invalid config"),
+      ).pipe(
         Stream.concat(Stream.fromEffect(Deferred.succeed(captured, undefined)).pipe(Stream.drain)),
         Stream.concat(Stream.never),
       );
-      const tail = yield* makeStderrTail(stderr);
+      const observed = yield* Deferred.make<string>();
+      const tail = yield* makeStderrTail(stderr, (chunk) =>
+        Deferred.succeed(observed, chunk).pipe(Effect.asVoid),
+      );
       const exited = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
       const transport = yield* CodexProtocol.makeCodexAppServerPatchedProtocol({
         stdio: makeChildStdio({ stdout: stdio.stdin, stdin: stdio.stdout() }, tail.awaitDrained),
@@ -37,6 +65,7 @@ describe("Codex App Server child process termination", () => {
             exitCode: Deferred.await(exited),
           },
           tail.read,
+          (line) => (line === "retry warning" ? undefined : line),
         ),
       });
       const pending = yield* transport.request("thread/read", {}).pipe(
@@ -48,6 +77,8 @@ describe("Codex App Server child process termination", () => {
       );
       yield* Queue.take(output);
       yield* Deferred.await(captured);
+      assert.equal(yield* Deferred.await(observed), "retry warning\nError: invalid config");
+      assert.equal(yield* tail.read, "retry warning\nError: invalid config");
       yield* Queue.end(input);
       yield* TestClock.adjust("100 millis");
       yield* Deferred.succeed(exited, ChildProcessSpawner.ExitCode(1));

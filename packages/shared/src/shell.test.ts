@@ -72,6 +72,14 @@ const withWindowsEnvironmentMocks = <A, E, R>(
     Effect.provideService(CommandAvailability, commandAvailable),
   );
 
+const resolvingOn =
+  (platform: NodeJS.Platform) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(CommandResolutionCache, new Map()),
+    );
+
 describe("readEnvironmentFromLoginShell", () => {
   it("extracts multiple environment variables from a login shell command", () => {
     const execFile = vi.fn<
@@ -327,8 +335,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       const resolved = yield* resolveCommandPath("audit-command", {
         env: { PATH: cwd, PATHEXT: ".CMD" },
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
       );
       expect(resolved).toBe(executable);
@@ -387,8 +394,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
         path.join(second, "late.EXE"),
       ]);
     }).pipe(
-      Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(CommandResolutionCache, new Map()),
+      resolvingOn("win32"),
       Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
     ),
   );
@@ -545,10 +551,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
             }),
           ),
         ).toBe("C:\\first\\tool.CMD");
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      ),
+      }).pipe(resolvingOn("win32")),
     ),
   );
 
@@ -556,10 +559,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand("node.exe", ["script.js", "hello & goodbye"], {
         env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      );
+      }).pipe(resolvingOn("win32"));
 
       expect(command).toEqual({
         command: "node.exe",
@@ -584,8 +584,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         ],
         { env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" } },
       ).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideService(
           SpawnExecutableResolution,
           () => "C:\\Program Files\\npm & tools\\vp.cmd",
@@ -617,8 +616,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
         env: { CODEX_HOME: "C:\\Users\\tester\\.codex" },
         extendEnv: true,
       }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
+        resolvingOn("win32"),
         Effect.provideService(HostProcess.Environment, {
           PATH: "C:\\Users\\tester\\AppData\\Roaming\\npm",
           PATHEXT: ".COM;.EXE;.BAT;.CMD",
@@ -687,10 +685,7 @@ effectIt.layer(NodeServices.layer)("resolveSpawnCommand", (it) => {
     Effect.gen(function* () {
       const command = yield* resolveSpawnCommand("missing & calc", ["unsafe & value"], {
         env: { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" },
-      }).pipe(
-        Effect.provideService(HostProcess.Platform, "win32"),
-        Effect.provideService(CommandResolutionCache, new Map()),
-      );
+      }).pipe(resolvingOn("win32"));
 
       expect(command).toEqual({
         command: "missing & calc",

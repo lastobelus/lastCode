@@ -61,11 +61,11 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
   ],
   [
     "[.gitignore](.gitignore:3) and [README.md](README.md:3) and [report](file:2026/report.md)",
-    '<p dir="ltr"><a href="./.gitignore:3">.gitignore</a> and <a href="./README.md:3">README.md</a> and <a href="file:2026/report.md">report</a></p>',
+    '<p dir="ltr"><a href=".gitignore%3A3">.gitignore</a> and <a href="README.md%3A3">README.md</a> and <a href="file:2026/report.md">report</a></p>',
   ],
   [
     "[a.ts](src\\a.ts:3) and [notes](~\\work\\notes.md:3) and [share](\\\\\\\\host\\share\\a.ts:3) and [n](notes%5C100%.md:3)",
-    '<p dir="ltr"><a href="src/a.ts:3">a.ts</a> and <a href="~/work/notes.md:3">notes</a> and <a href="./%5C%5Chost%5Cshare%5Ca.ts:3">share</a> and <a href="./notes%5C100%.md:3">n</a></p>',
+    '<p dir="ltr"><a href="src/a.ts:3">a.ts</a> and <a href="~/work/notes.md:3">notes</a> and <a href="%5C%5Chost%5Cshare%5Ca.ts%3A3">share</a> and <a href="notes%5C100%.md%3A3">n</a></p>',
   ],
   [
     'Read :codex-file-citation[a.ts]{path="src/a.ts" line_range_start="3"} and [x :codex-file-citation[b]{path="b.ts"}](u).',

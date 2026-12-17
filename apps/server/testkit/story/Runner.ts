@@ -235,7 +235,13 @@ const run = Effect.fn("Story.run")(function* (
             builder.peerId === undefined
               ? yield* builder.build(commandContext, threadId)
               : yield* builder.build(commandContext, threadId, resolve(builder.peerId));
-          const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+          const result = yield* orchestrator
+            .dispatch(
+              command.type === "message.dispatch" && command.senderThreadId !== undefined
+                ? { ...command, senderThreadId: resolve(command.senderThreadId) }
+                : command,
+            )
+            .pipe(Effect.result);
           if (result._tag === "Success") {
             lastOutcome = { _tag: "Accepted" };
             const bound = builder.bindAlias?.(result.success.storedEvents);
