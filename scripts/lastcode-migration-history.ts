@@ -36,9 +36,12 @@ export function readMigrationIdentities(
     // Skip comments only between entries, never inside an identity's string.
     remaining = remaining.replace(/^(?:\s+|\/\/[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/)+/u, "");
     if (remaining.length === 0) break;
-    const match = /^\[(\d+),\s*"([^"]+)",\s*(\w+)\],?\s*/u.exec(remaining);
+    const match =
+      /^\[\s*(\d+),\s*"([^"]+)",\s*(?:(\w+)|\(\)\s*=>\s*import\("(\.{1,2}\/[\w./-]+)"\)),?\s*\],?\s*/u.exec(
+        remaining,
+      );
     if (!match) throw new Error(`Unsupported entry in ${exportName}: ${remaining.slice(0, 80)}`);
-    const implementation = imports.get(match[3]!);
+    const implementation = match[4] ?? imports.get(match[3]!);
     if (!implementation) throw new Error(`Migration ${match[3]} has no supported local import.`);
     identities.push({ id: Number(match[1]), name: match[2]!, implementation });
     remaining = remaining.slice(match[0].length);
