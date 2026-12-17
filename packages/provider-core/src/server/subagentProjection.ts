@@ -26,7 +26,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
-import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
+import {
+  compactThreadArchiveParticipant,
+  isOrchestrationV2WorkActive,
+  latestProviderTurnForAttempt,
+} from "@t3tools/contracts";
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -70,6 +74,8 @@ export function makeSubagentChildThread(input: {
     delegatedFrom: _delegatedFrom,
     handoff: _handoff,
     group: _group,
+    creatorThreadId: _creatorThreadId,
+    creatorGrouping: _creatorGrouping,
     ...inherited
   } = input.parentThread;
   return {
@@ -87,6 +93,10 @@ export function makeSubagentChildThread(input: {
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
     activeProviderThreadId: input.activeProviderThreadId,
+    dashboardItems: [],
+    actionResume: null,
+    persistent: false,
+    annotation: null,
     lineage: {
       parentThreadId: input.parentThread.id,
       relationshipToParent: "subagent",
@@ -98,7 +108,9 @@ export function makeSubagentChildThread(input: {
     },
     createdAt: input.now,
     updatedAt: input.now,
-    archivedAt: null,
+    archivedAt: input.parentThread.archivedAt,
+    archivedWith: input.parentThread.archivedWith,
+    archivePending: compactThreadArchiveParticipant(input.parentThread.archivePending),
     settledOverride: null,
     settledAt: null,
     snoozedUntil: null,
@@ -109,7 +121,7 @@ export function makeSubagentChildThread(input: {
     // A guest link belongs to the thread it was made for.
     guestShare: null,
     lastVisitedAt: null,
-    deletedAt: null,
+    deletedAt: input.parentThread.deletedAt,
   };
 }
 
@@ -440,7 +452,10 @@ export function delegatedTaskProgress(
       Pick<OrchestrationV2ConversationMessage, "runId" | "notification" | "createdBy">
     >;
     readonly subagents: ReadonlyArray<
-      Pick<OrchestrationV2ThreadProjection["subagents"][number], "status" | "completionDelivery">
+      Pick<
+        OrchestrationV2ThreadProjection["subagents"][number],
+        "status" | "completionDelivery" | "ownershipReleased"
+      >
     >;
     readonly providerThreads: ReadonlyArray<
       Pick<OrchestrationV2ThreadProjection["providerThreads"][number], "pendingBackgroundTasks">
@@ -471,7 +486,9 @@ export function delegatedTaskProgress(
   );
   const awaitsUserRun = workRuns.some((run) => held(run) && userRunIds.has(run.id));
   const children =
-    projection.subagents.some(subagentHoldsCompletion) ||
+    projection.subagents.some(
+      (task) => task.ownershipReleased !== true && subagentHoldsCompletion(task),
+    ) ||
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
