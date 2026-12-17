@@ -9,8 +9,16 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
-import { type EnvironmentThreadShell, threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  type EnvironmentThreadShell,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import {
+  settlePromise,
+  squashAtomCommandFailure,
+  isAtomCommandInterrupted,
+  type AtomCommandResult,
+} from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import {
   AuthOrchestrationOperateScope,
@@ -39,6 +47,10 @@ import { projectEnvironment } from "../state/projects";
 import { threadEnvironment } from "../state/threads";
 import { vcsEnvironment } from "../state/vcs";
 import { useNewThreadHandler } from "./useHandleNewThread";
+import {
+  readEnvironmentSupportsVisitedTracking,
+  type ThreadReadOutcome,
+} from "./threadReadActions";
 import {
   readArchivedProject,
   readArchivedProjects,
@@ -322,24 +334,90 @@ export async function navigateAfterThreadDeletion(navigate: () => Promise<void>)
   }
 }
 
-function useMarkThreadUnread() {
+function readMarkerOutcome(
+  result: AtomCommandResult<unknown, unknown>,
+  report: boolean,
+  m: M,
+): ThreadReadOutcome {
+  if (result._tag !== "Failure") return "applied";
+  if (isAtomCommandInterrupted(result)) return "unchanged";
+  const error = squashAtomCommandFailure(result);
+  if (report)
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Read marker could not be saved")),
+        description: thrownErrorMessage(error, m) ?? m(msg("Reconnect and try again.")),
+      }),
+    );
+  return "failed";
+}
+
+/** Server-tracked unread markers sync across devices; older servers use the local marker. */
+export function useMarkThreadUnread() {
+  const m = useMessages();
   const markThreadUnreadMutation = useAtomCommand(threadEnvironment.markUnread, {
     reportFailure: false,
   });
   const markThreadUnreadLocal = useUiStateStore((state) => state.markThreadUnread);
-  return (target: ScopedThreadRef) => {
+  return async (target: ScopedThreadRef, report = true): Promise<ThreadReadOutcome> => {
     const thread = readThreadShell(target);
-    if (
-      readEnvironmentServerConfigLoaded(target.environmentId) &&
-      (thread === null || thread.lastVisitedAt !== undefined)
-    ) {
-      void markThreadUnreadMutation({
+    const completedAt = thread?.latestRun?.completedAt;
+    if (!completedAt || !Number.isFinite(Date.parse(completedAt))) {
+      if (report)
+        toastManager.add(
+          stackedThreadToast({
+            type: "info",
+            title: m(msg("Nothing to mark unread")),
+            description: m(msg("This thread has no completed reply yet.")),
+          }),
+        );
+      return "unsupported";
+    }
+    if (readEnvironmentSupportsVisitedTracking(target.environmentId)) {
+      const failure = threadOperationFailure(target, m);
+      if (failure) return readMarkerOutcome(failure, report, m);
+      const result = await markThreadUnreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
       });
-      return;
+      return readMarkerOutcome(result, report, m);
     }
-    markThreadUnreadLocal(scopedThreadKey(target), thread?.latestRun?.completedAt);
+    markThreadUnreadLocal(scopedThreadKey(target), completedAt);
+    return "applied";
+  };
+}
+
+/** Explicit acknowledgement uses the existing visit command, without provider activity. */
+export function useMarkThreadRead() {
+  const m = useMessages();
+  const visit = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const markVisited = useUiStateStore((state) => state.markThreadVisited);
+  return async (target: ScopedThreadRef, report = true): Promise<ThreadReadOutcome> => {
+    const thread = readThreadShell(target);
+    if (!thread) return "unchanged";
+    const visitedAt = new Date(
+      Math.max(
+        Date.parse(thread.updatedAt),
+        Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt),
+      ),
+    ).toISOString();
+    const tracksVisits = readEnvironmentSupportsVisitedTracking(target.environmentId);
+    const previousVisit = tracksVisits
+      ? thread.lastVisitedAt
+      : useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(target)];
+    if (previousVisit && Date.parse(previousVisit) >= Date.parse(visitedAt)) return "unchanged";
+    if (tracksVisits) {
+      const failure = threadOperationFailure(target, m);
+      if (failure) return readMarkerOutcome(failure, report, m);
+      const result = await visit({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, visitedAt },
+      });
+      return readMarkerOutcome(result, report, m);
+    }
+    markVisited(scopedThreadKey(target), visitedAt);
+    return "applied";
   };
 }
 
@@ -348,8 +426,9 @@ export function useMarkThreadVisited() {
   const markThreadVisited = useUiStateStore((state) => state.markThreadVisited);
   return (target: ScopedThreadRef, visitedAt: string) => {
     if (
-      readEnvironmentServerConfigLoaded(target.environmentId) &&
-      readThreadShell(target)?.lastVisitedAt !== undefined
+      readEnvironmentSupportsVisitedTracking(target.environmentId) ||
+      (readEnvironmentServerConfigLoaded(target.environmentId) &&
+        readThreadShell(target)?.lastVisitedAt !== undefined)
     ) {
       void visitThreadMutation({
         environmentId: target.environmentId,
@@ -453,6 +532,7 @@ export function useThreadActions() {
   const createProjectFromThread = useAtomCommand(projectEnvironment.createFromThread, {
     reportFailure: false,
   });
+  const markThreadRead = useMarkThreadRead();
   const stopThreadSession = useOrchestrationCommand(threadEnvironment.stopSession);
   const removeWorktree = useAtomCommand(vcsEnvironment.removeWorktree, {
     reportFailure: false,
@@ -850,9 +930,7 @@ export function useThreadActions() {
       environmentId: threadRef.environmentId,
       input: {
         threadId: threadRef.threadId,
-        ...(shouldDeleteWorktree && supportsDurableWorktreeCleanup
-          ? { deleteWorktree: true }
-          : {}),
+        ...(shouldDeleteWorktree && supportsDurableWorktreeCleanup ? { deleteWorktree: true } : {}),
       },
     }).finally(stopWatchingHistory);
     if (deleteResult._tag === "Failure") {
@@ -1358,6 +1436,7 @@ export function useThreadActions() {
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,
+    markThreadRead,
     setThreadAutoSettle,
     turnThreadIntoProject: (target: ScopedThreadRef) =>
       createProjectFromThread({
