@@ -16,7 +16,7 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
+import { planPinnedReorder, sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -38,20 +38,34 @@ import {
 } from "@t3tools/contracts";
 import type { MenuAction } from "@react-native-menu/menu";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { mSource } from "gt-react-native";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import { buildThreadPersistenceMenuItems } from "./thread-persistence-menu";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
   layoutThreadListRowMenuActions,
+  resolveThreadListCleanupActions,
+  resolveThreadListSnoozeMenuSelection,
+  resolveThreadListSnoozeGateExpiryMs,
+  resolveThreadListSnoozePresets,
   resolveThreadListRowStatus,
-  resolveThreadListStatus,
   resolveThreadListWokeAt,
+  resolveThreadListStatus,
+  resolveThreadListSwipeActions,
+  withThreadListArchiveAction,
   threadListRowsAreEqual,
   threadHasUnseenCompletion,
 } from "./threadList";
+
+import {
+  resolveThreadStatus,
+  resolveWorktreeCleanupStatus,
+  shouldShowActionWaitingIndicator,
+} from "./thread-status";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -66,6 +80,33 @@ function makeThread(
 }
 
 const NOW = "2026-06-02T00:00:00.000Z";
+
+describe("resolveThreadListSnoozeMenuSelection", () => {
+  it("recomputes presets that remain available instead of using old timestamps", () => {
+    const displayedPresets = resolveThreadListSnoozePresets({
+      secondary: "snooze",
+      now: new Date(2026, 4, 8, 10).toISOString(),
+      presets: undefined,
+    });
+    const selectedAt = new Date(2026, 4, 8, 10, 30);
+    const selection = resolveThreadListSnoozeMenuSelection(
+      {
+        event: "snooze:after:60",
+        displayedPresets,
+        now: selectedAt,
+        presets: undefined,
+      },
+      mSource,
+    );
+
+    expect(selection._tag).toBe("selected");
+    if (selection._tag === "selected") {
+      expect(selection.preset.snoozedUntil).toBe(
+        new Date(selectedAt.getTime() + 60 * 60 * 1_000).toISOString(),
+      );
+    }
+  });
+});
 
 describe("layoutThreadListRowMenuActions", () => {
   const actions = (...ids: string[]): MenuAction[] => ids.map((id) => ({ id, title: id }));
@@ -255,6 +296,37 @@ describe("resolveThreadListStatus", () => {
     expect(resolveThreadListStatus({ ...guest, hasPendingApprovals: true })).toBe("approval");
   });
 
+  it.each(["stopping", "failed"] as const)(
+    "shows persisted %s archive before stale provider and approval state",
+    (status) => {
+      const thread = makeThread({
+        id: ThreadId.make("archive-root"),
+        title: "Archiving",
+        hasPendingApprovals: true,
+        archivePending: {
+          threadId: ThreadId.make("archive-root"),
+          commandId: CommandId.make("archive-request"),
+          childDisposition: "stop_and_archive",
+          childThreadIds: [],
+          archiveThreadIds: [],
+          promoteThreadIds: [],
+          status,
+        },
+      });
+      expect(resolveThreadListStatus(thread)).toBe(
+        status === "failed" ? "archive-failed" : "archiving",
+      );
+      expect(resolveThreadStatus(thread)).toMatchObject({
+        label: status === "failed" ? "Archive failed" : "Archiving…",
+        pulse: false,
+      });
+      if (status === "failed")
+        expect(resolveThreadStatus(thread)?.description).toContain(
+          "some work may have stopped. Choose Archive again to retry, or dismiss to keep these threads as they are.",
+        );
+      expect(resolveThreadListStatus({ ...thread, archivePending: null })).toBe("approval");
+    },
+  );
   it.each([
     { roster: "dev server", task: { kind: "command" }, status: "ready" },
     { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
@@ -319,6 +391,261 @@ describe("search lists ranked matches", () => {
       ["mentioned", "card"],
     ]);
     expect([...layout.contentOnlyThreadKeys]).toEqual([matchKey("mentioned")]);
+  });
+});
+
+describe("ordinary thread archive menus", () => {
+  it.each([
+    ["active", ["settle", "rename", "delete"]],
+    ["snoozable", ["settle", "snooze", "delete"]],
+    ["settled", ["unsettle", "rename", "delete"]],
+    ["snoozed", ["unsnooze", "delete"]],
+    ["legacy", ["archive", "delete"]],
+  ])("offers Archive alongside the existing %s lifecycle actions", (_variant, ids) => {
+    const actions = ids.map((id) => ({ id, title: id }));
+    const items = withThreadListArchiveAction(actions, { archiveFamiliesSupported: true });
+    expect(items.filter((item) => item.id === "archive")).toEqual([
+      {
+        id: "archive",
+        title: "Archive",
+        image: "archivebox",
+        attributes: { disabled: false },
+      },
+    ]);
+    expect(items.filter((item) => item.id !== "archive")).toEqual(
+      actions.filter((item) => item.id !== "archive"),
+    );
+    expect(items.findIndex((item) => item.id === "archive")).toBeLessThan(
+      items.findIndex((item) => item.id === "delete"),
+    );
+  });
+
+  it("keeps Archive visibly unavailable with an update-server explanation", () => {
+    const items = withThreadListArchiveAction([{ id: "settle", title: "Settle" }], {
+      archiveFamiliesSupported: false,
+    });
+    expect(items.find((item) => item.id === "archive")).toMatchObject({
+      title: "Archive (update server first)",
+      attributes: { disabled: true },
+    });
+    expect(items.find((item) => item.id === "settle")).toEqual({ id: "settle", title: "Settle" });
+  });
+
+  it("replaces ordinary Archive with one Retry archive after a failed shutdown", () => {
+    const items = withThreadListArchiveAction(
+      [
+        { id: "archive", title: "Archive" },
+        { id: "delete", title: "Delete" },
+      ],
+      {
+        archiveFamiliesSupported: true,
+        archivePending: {
+          status: "failed",
+          threadId: ThreadId.make("owner"),
+          commandId: CommandId.make("failed-attempt"),
+        },
+      },
+    );
+    expect(items.filter((item) => item.title === "Retry archive")).toEqual([
+      {
+        id: 'retry-archive-failure:["owner","failed-attempt"]',
+        title: "Retry archive",
+        image: "archivebox",
+        attributes: { disabled: false },
+      },
+    ]);
+    expect(items.map((item) => item.id)).toEqual([
+      'retry-archive-failure:["owner","failed-attempt"]',
+      'dismiss-archive-failure:["owner","failed-attempt"]',
+      "delete",
+    ]);
+  });
+
+  it("does not allow another Archive while shutdown is pending", () => {
+    const items = withThreadListArchiveAction([], {
+      archiveFamiliesSupported: true,
+      archivePending: {
+        status: "stopping",
+        threadId: ThreadId.make("owner"),
+        commandId: CommandId.make("failed-attempt"),
+      },
+    });
+    expect(items[0]).toMatchObject({ title: "Archiving…", attributes: { disabled: true } });
+    expect(items.some((item) => item.id?.startsWith("dismiss-archive-failure:"))).toBe(false);
+  });
+
+  it.each(["Dismiss archive failure", "Retry archive"] as const)(
+    "keeps an old %s native selection distinct from a newer failed archive",
+    (title) => {
+      const ids = ["attempt-one", "attempt-two"].map((commandId) => {
+        const items = withThreadListArchiveAction([], {
+          archiveFamiliesSupported: true,
+          archivePending: {
+            status: "failed",
+            threadId: ThreadId.make("owner"),
+            commandId: CommandId.make(commandId),
+          },
+        });
+        return items.find((item) => item.title === title)?.id;
+      });
+      const action = title === "Retry archive" ? "retry" : "dismiss";
+      expect(ids).toEqual([
+        `${action}-archive-failure:["owner","attempt-one"]`,
+        `${action}-archive-failure:["owner","attempt-two"]`,
+      ]);
+      expect(ids[0]).not.toBe(ids[1]);
+    },
+  );
+
+  it.each([undefined, "failed"] as const)(
+    "keeps ordinary and retry archive protected by persistence (%s)",
+    (archivePendingStatus) => {
+      const items = buildThreadPersistenceMenuItems({
+        actions: withThreadListArchiveAction(
+          [
+            { id: "settle", title: "Settle" },
+            { id: "delete", title: "Delete" },
+          ],
+          {
+            archiveFamiliesSupported: true,
+            archivePending:
+              archivePendingStatus === undefined
+                ? null
+                : {
+                    status: archivePendingStatus,
+                    threadId: ThreadId.make("owner"),
+                    commandId: CommandId.make("failed-attempt"),
+                  },
+          },
+        ),
+        persistent: true,
+        supported: true,
+      });
+      expect(items.find((item) => item.image === "archivebox")).toMatchObject({
+        title: `${archivePendingStatus === "failed" ? "Retry archive" : "Archive"} (disable persistence first)`,
+        attributes: { disabled: true },
+      });
+      expect(items.find((item) => item.id === "settle")).toEqual({ id: "settle", title: "Settle" });
+      expect(items[0]?.id).toBe("disable-persistence");
+    },
+  );
+});
+
+describe("resolveThreadListSwipeActions", () => {
+  it("offers archive when the server or thread does not allow snooze", () => {
+    expect(
+      resolveThreadListSwipeActions({
+        variant: "card",
+        archiveFamiliesSupported: true,
+        persistent: false,
+        settlementSupported: true,
+        snoozeSupported: false,
+        snoozable: true,
+      }),
+    ).toEqual({ primary: "settle", secondary: "archive" });
+    expect(
+      resolveThreadListSwipeActions({
+        variant: "card",
+        archiveFamiliesSupported: true,
+        persistent: false,
+        settlementSupported: true,
+        snoozeSupported: true,
+        snoozable: false,
+      }),
+    ).toEqual({ primary: "settle", secondary: "archive" });
+  });
+
+  it.each([
+    ["older server", false, false, undefined],
+    ["persistent thread", true, true, undefined],
+    ["pending shutdown", true, false, "stopping"],
+  ] as const)(
+    "omits Archive swipe for %s while retaining Settle",
+    (_reason, archiveFamiliesSupported, persistent, archivePendingStatus) => {
+      expect(
+        resolveThreadListSwipeActions({
+          variant: "card",
+          settlementSupported: true,
+          archiveFamiliesSupported,
+          persistent,
+          archivePendingStatus,
+          snoozeSupported: true,
+          snoozable: false,
+        }),
+      ).toEqual({ primary: "settle", secondary: null });
+    },
+  );
+
+  it("keeps Archive swipe available after a failed shutdown", () => {
+    expect(
+      resolveThreadListSwipeActions({
+        variant: "card",
+        settlementSupported: true,
+        archiveFamiliesSupported: true,
+        persistent: false,
+        archivePendingStatus: "failed",
+        snoozeSupported: true,
+        snoozable: false,
+      }),
+    ).toEqual({ primary: "settle", secondary: "archive" });
+  });
+
+  it("offers wake and archive on a snoozed row", () => {
+    expect(
+      resolveThreadListSwipeActions({
+        variant: "slim",
+        archiveFamiliesSupported: true,
+        persistent: false,
+        settlementSupported: true,
+        snoozeSupported: true,
+        snoozable: true,
+        snoozed: true,
+      }),
+    ).toEqual({ primary: "unsnooze", secondary: "archive" });
+  });
+});
+
+describe("resolveThreadListSnoozeGateExpiryMs", () => {
+  it("reports when an unadopted turn's grace window lapses", () => {
+    const thread = makeThread({
+      id: ThreadId.make("t"),
+      title: "t",
+      latestUserMessageAt: "2026-06-02T00:00:30.000Z",
+    });
+    expect(resolveThreadListSnoozeGateExpiryMs(thread, { now: "2026-06-02T00:01:00.000Z" })).toBe(
+      Date.parse("2026-06-02T00:02:30.000Z"),
+    );
+  });
+
+  it("returns null once the thread is snoozable or when only data can unblock it", () => {
+    expect(
+      resolveThreadListSnoozeGateExpiryMs(
+        makeThread({ id: ThreadId.make("ready"), title: "Ready" }),
+        { now: NOW },
+      ),
+    ).toBe(null);
+    expect(
+      resolveThreadListSnoozeGateExpiryMs(
+        makeThread({
+          id: ThreadId.make("blocked"),
+          title: "Blocked",
+          hasPendingApprovals: true,
+          latestUserMessageAt: NOW,
+        }),
+        { now: NOW },
+      ),
+    ).toBe(null);
+  });
+});
+
+describe("sortActiveThreadsByOrderKey", () => {
+  it("honors a saved active order and leaves new threads above it", () => {
+    const sorted = sortActiveThreadsByOrderKey([
+      { id: "newer-arranged", createdAt: "2026-06-01T12:00:00.000Z", activeOrderKey: "t" },
+      { id: "older-arranged", createdAt: "2026-06-01T08:00:00.000Z", activeOrderKey: "f" },
+      { id: "new", createdAt: "2026-06-01T13:00:00.000Z" },
+    ]);
+    expect(sorted.map((thread) => thread.id)).toEqual(["new", "older-arranged", "newer-arranged"]);
   });
 });
 
@@ -1126,6 +1453,124 @@ it("excludes subagents from navigation, search and ordering while retaining user
   ).toEqual([fork.id, root.id]);
 });
 
+it.each(["stopping", "failed"] as const)(
+  "keeps stranded %s native archive repair visible outside collapsed shelves",
+  (status) => {
+    const owner = makeThread({
+      id: ThreadId.make("archive-owner"),
+      title: "Owner",
+      archivedAt: NOW,
+    });
+    const child = makeThread({
+      id: ThreadId.make("stranded-native"),
+      title: "Repair child",
+      lineage: {
+        rootThreadId: owner.id,
+        parentThreadId: owner.id,
+        relationshipToParent: "subagent",
+      },
+      archivePending: {
+        threadId: owner.id,
+        commandId: CommandId.make("archive-repair"),
+        childDisposition: "stop_and_archive",
+        childThreadIds: [],
+        archiveThreadIds: [],
+        promoteThreadIds: [],
+        status,
+      },
+      settledOverride: "settled",
+      pinnedAt: NOW,
+      snoozedAt: NOW,
+      snoozedUntil: "2026-07-01T00:00:00.000Z",
+    });
+    const ordinaryChild = { ...child, id: ThreadId.make("ordinary-child"), archivePending: null };
+    const threads = [owner, child, ordinaryChild];
+    const layout = buildThreadListItems({
+      threads,
+      environmentId: owner.environmentId,
+      searchQuery: "Repair",
+      now: NOW,
+      workingShelfEnabled: true,
+      workingShelfExpanded: false,
+      snoozedShelfExpanded: false,
+    });
+    expect(layout.items.map((item) => [item.thread.id, item.variant])).toEqual([
+      [child.id, "card"],
+    ]);
+    expect(getThreadListOrderedSection({ threads, section: "active", now: NOW })).toEqual([
+      child,
+    ]);
+    expect(getThreadListOrderedSection({ threads, section: "pinned", now: NOW })).toEqual([]);
+    expect(
+      buildThreadListItems({
+        threads: [child],
+        environmentId: null,
+        searchQuery: "",
+        now: NOW,
+      }).items.map((item) => item.thread.id),
+    ).toEqual([child.id]);
+    expect(
+      buildThreadListItems({
+        threads: [{ ...owner, archivedAt: null }, child],
+        environmentId: null,
+        searchQuery: "Repair",
+        now: NOW,
+      }).items,
+    ).toEqual([]);
+    expect(child.lineage.independent).toBeUndefined();
+    const nestedOwner = {
+      ...child,
+      archivePending: { ...child.archivePending!, threadId: child.id },
+    };
+    const nestedChild = {
+      ...nestedOwner,
+      id: ThreadId.make("nested-participant"),
+      lineage: { ...child.lineage, parentThreadId: nestedOwner.id },
+    };
+    expect(
+      buildThreadListItems({
+        threads: [{ ...owner, archivedAt: null }, nestedOwner, nestedChild],
+        environmentId: null,
+        searchQuery: "Repair",
+        now: NOW,
+        workingShelfEnabled: true,
+        workingShelfExpanded: false,
+        snoozedShelfExpanded: false,
+      }).items.map((item) => [item.thread.id, item.variant]),
+    ).toEqual([[nestedOwner.id, "card"]]);
+  },
+);
+
+it("shows released subagents in navigation, search and ordering", () => {
+  const root = makeThread({ id: ThreadId.make("root"), title: "Root", archivedAt: NOW });
+  const child = makeThread({
+    id: ThreadId.make("released"),
+    title: "Released work",
+    lineage: {
+      parentThreadId: root.id,
+      rootThreadId: root.id,
+      relationshipToParent: "subagent",
+      independent: true,
+    },
+  });
+  const threads = [root, child];
+  expect(
+    buildThreadListItems({
+      threads,
+      environmentId: null,
+      searchQuery: "Released",
+      now: NOW,
+    }).items.map((item) => item.thread.id),
+  ).toEqual([child.id]);
+  expect(
+    getThreadListOrderedSection({ threads, section: "active", now: NOW }).map(
+      (thread) => thread.id,
+    ),
+  ).toEqual([child.id]);
+});
+
+/* ─── Recycled-list equality + per-row clock scoping ─────────────────── */
+
 const BASE_MS = Date.parse(NOW);
 const isoAt = (ms: number) => new Date(ms).toISOString();
 const MINUTE_MS = 60_000;
@@ -1590,4 +2035,237 @@ describe("thread multi-select state and bulk action planning", () => {
       "legacy",
     ]);
   });
+});
+
+describe("LastCode mobile thread state", () => {
+  const actionResume = {
+    runId: "action-1",
+    threadId: ThreadId.make("action-thread"),
+    projectId: ProjectId.make("project-1"),
+    actionId: "wait-for-pr",
+    actionName: "Wait for PR",
+    terminalId: "action-terminal",
+    outcome: "running" as const,
+    delivery: "pending" as const,
+    startedAt: NOW,
+    finishedAt: null,
+    exitCode: null,
+    exitSignal: null,
+  };
+
+  it("keeps Action waiting/progress visible behind guest requests and runtime priorities", () => {
+    const thread = makeThread({ id: actionResume.threadId, title: "Action", actionResume });
+    expect(resolveThreadListStatus(thread)).toBe("waiting");
+    expect(resolveThreadStatus(thread)?.kind).toBe("waiting");
+    expect(shouldShowActionWaitingIndicator(thread, "waiting")).toBe(false);
+    expect(
+      resolveThreadListStatus({
+        ...thread,
+        actionResume: {
+          ...actionResume,
+          progress: { version: 1, state: "working", summary: "Checking reviews", updatedAt: NOW },
+        },
+      }),
+    ).toBe("working");
+    const request = { ...thread, pendingGuestMessageCount: 1 };
+    expect(resolveThreadListStatus(request)).toBe("request");
+    expect(resolveThreadListStatus({ ...request, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveThreadListStatus({ ...request, hasPendingUserInput: true })).toBe("input");
+    const runtime = {
+      status: "running" as const,
+      activeRunId: RunId.make("run-1"),
+      providerName: "Codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      lastError: null,
+      updatedAt: NOW,
+    };
+    expect(resolveThreadListStatus({ ...thread, runtime })).toBe("working");
+    expect(resolveThreadStatus({ ...thread, runtime })?.kind).toBe("working");
+    expect(shouldShowActionWaitingIndicator(thread, "working")).toBe(true);
+    const workingAction = {
+      ...thread,
+      actionResume: {
+        ...actionResume,
+        progress: {
+          version: 1 as const,
+          state: "working" as const,
+          summary: "Checking reviews",
+          updatedAt: NOW,
+        },
+      },
+    };
+    expect(resolveThreadStatus(workingAction)?.kind).toBe("working");
+    expect(shouldShowActionWaitingIndicator(workingAction, "working")).toBe(false);
+    expect(
+      resolveThreadListStatus({ ...thread, runtime: { ...runtime, status: "failed" } }),
+    ).toBe("failed");
+  });
+
+  it("surfaces cleanup recovery ahead of stale settled, snooze and pin metadata", () => {
+    const cleanup = {
+      status: "failed" as const,
+      repositoryRoot: "/workspace/project",
+      worktreePath: "/workspace/worktree",
+      startedAt: NOW,
+      failedAt: NOW,
+      error: "Worktree is busy",
+    };
+    const thread = makeThread({
+      id: ThreadId.make("cleanup"),
+      title: "Cleanup",
+      worktreeCleanup: cleanup,
+      settledOverride: "settled",
+      snoozedUntil: "2026-06-03T00:00:00.000Z",
+      pinnedAt: NOW,
+    });
+    expect(resolveThreadStatus({ ...thread, hasPendingApprovals: true })).toMatchObject({
+      kind: "cleanup-failed",
+      pulse: false,
+    });
+    expect(resolveWorktreeCleanupStatus(thread)?.label).toBe("Cleanup failed");
+    expect(
+      resolveWorktreeCleanupStatus({
+        ...thread,
+        worktreeCleanup: {
+          status: "deleting",
+          repositoryRoot: cleanup.repositoryRoot,
+          worktreePath: cleanup.worktreePath,
+          startedAt: NOW,
+        },
+      })?.label,
+    ).toBe("Deleting");
+    const queuedCleanup = {
+      status: "queued" as const,
+      repositoryRoot: cleanup.repositoryRoot,
+      worktreePath: cleanup.worktreePath,
+      queuedAt: NOW,
+      blockedByThreadId: ThreadId.make("cleanup-blocker"),
+    };
+    expect(resolveWorktreeCleanupStatus({ ...thread, worktreeCleanup: queuedCleanup })?.label).toBe(
+      "Deleting (Queued)",
+    );
+    expect(resolveThreadListCleanupActions(queuedCleanup)).toEqual([]);
+    const layout = buildThreadListItems({
+      threads: [thread],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(layout.items.map(({ thread, variant }) => [thread.id, variant])).toEqual([
+      ["cleanup", "card"],
+    ]);
+    expect(layout.settledCount).toBe(0);
+    expect(layout.snoozedCount).toBe(0);
+    expect(resolveThreadListCleanupActions(cleanup)).toEqual([
+      "retry-worktree-cleanup",
+      "keep-worktree",
+    ]);
+    expect(
+      resolveThreadListCleanupActions({
+        status: "deleting",
+        repositoryRoot: cleanup.repositoryRoot,
+        worktreePath: cleanup.worktreePath,
+        startedAt: NOW,
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("archived cleanup recovery", () => {
+  const cleanupBase = {
+    repositoryRoot: "/workspace/project",
+    worktreePath: "/workspace/worktree",
+  };
+
+  it.each([
+    {
+      ...cleanupBase,
+      status: "queued" as const,
+      queuedAt: NOW,
+      blockedByThreadId: ThreadId.make("cleanup-blocker"),
+    },
+    { ...cleanupBase, status: "deleting" as const, startedAt: NOW },
+    {
+      ...cleanupBase,
+      status: "failed" as const,
+      startedAt: NOW,
+      failedAt: NOW,
+      error: "Worktree is busy",
+    },
+  ])(
+    "retains archived $status recovery before ordinary archive and subagent filters",
+    (cleanup) => {
+      const thread = makeThread({
+        id: ThreadId.make("cleanup"),
+        title: "Cleanup",
+        archivedAt: NOW,
+        deletedAt: NOW,
+        worktreeCleanup: cleanup,
+        settledOverride: "settled",
+        pinnedAt: NOW,
+        snoozedUntil: "2026-06-03T00:00:00.000Z",
+      });
+      const subagent = makeThread({
+        ...thread,
+        id: ThreadId.make("cleanup-subagent"),
+        lineage: {
+          rootThreadId: ThreadId.make("root"),
+          parentThreadId: ThreadId.make("root"),
+          relationshipToParent: "subagent",
+        },
+      });
+      const threads = [
+        thread,
+        subagent,
+        makeThread({ id: ThreadId.make("archived"), title: "Archived", archivedAt: NOW }),
+        makeThread({
+          id: ThreadId.make("ordinary-subagent"),
+          title: "Subagent",
+          lineage: subagent.lineage,
+        }),
+        makeThread({ ...thread, id: ThreadId.make("cleanup-cleared"), worktreeCleanup: null }),
+        makeThread({
+          ...thread,
+          id: ThreadId.make("unarchived-deleted"),
+          archivedAt: null,
+          worktreeCleanup: null,
+        }),
+      ];
+      const input = { threads, environmentId: null, searchQuery: "", now: NOW };
+      const layout = buildThreadListItems(input);
+      expect(layout.items.map(({ thread, variant }) => [thread.id, variant]).sort()).toEqual([
+        ["cleanup", "card"],
+        ["cleanup-subagent", "card"],
+      ]);
+      expect(layout.settledCount).toBe(0);
+      expect(layout.snoozedCount).toBe(0);
+      const workingLayout = buildThreadListItems({ ...input, workingShelfEnabled: true });
+      expect(workingLayout.items.map(({ thread, variant }) => [thread.id, variant]).sort()).toEqual(
+        [
+          ["cleanup", "card"],
+          ["cleanup-subagent", "card"],
+        ],
+      );
+      expect(workingLayout.workingCount).toBe(0);
+      expect(
+        getThreadListOrderedSection({ ...input, section: "active" })
+          .map(({ id }) => id)
+          .sort(),
+      ).toEqual(["cleanup", "cleanup-subagent"]);
+      expect(getThreadListOrderedSection({ ...input, section: "pinned" })).toEqual([]);
+      expect(resolveThreadListCleanupActions(cleanup)).toEqual(
+        cleanup.status === "failed" ? ["retry-worktree-cleanup", "keep-worktree"] : [],
+      );
+      expect(layout.items.map(({ thread }) => [thread.archivedAt, thread.deletedAt])).toEqual([
+        [NOW, NOW],
+        [NOW, NOW],
+      ]);
+      expect(
+        buildThreadListItems({
+          ...input,
+          threads: [thread, subagent].map((thread) => ({ ...thread, worktreeCleanup: null })),
+        }).items,
+      ).toEqual([]);
+    },
+  );
 });

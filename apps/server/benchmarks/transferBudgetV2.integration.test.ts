@@ -19,6 +19,7 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadShell,
   OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ShellResumable,
   OrchestrationV2GetThreadProjectionError,
@@ -182,6 +183,7 @@ const decodeShellSnapshot = Schema.decodeUnknownEffect(
 const decodeShellResumable = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ShellResumable)),
 );
+const encodeThreadShell = Schema.encodeUnknownSync(Schema.toCodecJson(OrchestrationV2ThreadShell));
 
 const makeLayerServices = (provider: ProviderDriverKind) => {
   const layerDb = SqlitePersistence.layerMemory;
@@ -440,6 +442,8 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
           // the last sequence. Wait for the final shell instead.
           const finalShell = yield* projection.getThreadShell(THREAD_ID);
           if (finalShell === null) return yield* Effect.die("Expected final thread shell");
+          // Optional archive fields serialize undefined as null; compare the wire values.
+          const expectedFinalShell = encodeThreadShell(finalShell);
           const initialShell = decodedShell.threads[0];
           if (initialShell === undefined) return yield* Effect.die("Expected initial thread shell");
           const makeShellTerminal = () => {
@@ -456,7 +460,7 @@ it.live("reports V2 thread HTTP and WebSocket transfer budgets", () =>
               } else {
                 return false;
               }
-              return NodeUtil.isDeepStrictEqual(current, finalShell);
+              return NodeUtil.isDeepStrictEqual(encodeThreadShell(current), expectedFinalShell);
             };
           };
           const liveTurn = yield* collectUntil(tq, threadTerminal);
