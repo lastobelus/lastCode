@@ -506,7 +506,7 @@ describe("CI process ownership", () => {
         NodePath.join(cwd, "launcher.mjs"),
         [
           "import { spawn } from 'node:child_process';",
-          "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' });",
+          "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'ci-survivor-fixture'], { stdio: 'inherit' });",
           "child.once('spawn', () => process.exit(0));",
         ].join("\n"),
       );
@@ -518,7 +518,9 @@ describe("CI process ownership", () => {
           signal: new AbortController().signal,
           terminationGraceMs: 50,
         }),
-      ).rejects.toThrow("CI launcher exited before its owned descendants stopped");
+      ).rejects.toThrow(
+        /CI launcher exited before its owned descendants stopped\.\nProcess group \d+ before cleanup \(showing 1 of 1\):\nPID \d+, PPID \d+, started [^\n]+ UTC, state \S+, command [^\n]+ ci-survivor-fixture/u,
+      );
     } finally {
       NodeFS.rmSync(cwd, { recursive: true, force: true });
     }

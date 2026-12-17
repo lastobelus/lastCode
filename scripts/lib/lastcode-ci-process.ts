@@ -169,6 +169,44 @@ function watchCiProcessIdle(
   return { noteOutput, stop: () => clearInterval(timer) };
 }
 
+function describeLeakedGroup(group: number): string {
+  const result = NodeChildProcess.spawnSync(
+    "/bin/ps",
+    ["-Aww", "-o", "pid=,ppid=,pgid=,lstart=,stat=,args="],
+    {
+      encoding: "utf8",
+      env: { LC_ALL: "C", TZ: "UTC" },
+      timeout: 5_000,
+      killSignal: "SIGKILL",
+      maxBuffer: 8 * 1024 * 1024,
+    },
+  );
+  if (result.error || result.status !== 0) return `Could not inspect process group ${group}.`;
+
+  const memberLimit = 16;
+  const commandLimit = 512;
+  const members: string[] = [];
+  let total = 0;
+  for (const line of result.stdout.split("\n")) {
+    // With the C locale, lstart has five fields. The command may contain spaces.
+    const row = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+((?:\S+\s+){4}\S+)\s+(\S+)\s*(.*)$/u.exec(line);
+    if (!row || Number(row[3]) !== group) continue;
+    total++;
+    if (members.length >= memberLimit) continue;
+    const command = row[6]!;
+    const displayCommand =
+      command.length > commandLimit ? `${command.slice(0, commandLimit)}…` : command;
+    members.push(
+      `PID ${row[1]}, PPID ${row[2]}, started ${row[4]} UTC, state ${row[5]}, command ${displayCommand}`,
+    );
+  }
+  if (total === 0) return `No members of process group ${group} remained visible to ps.`;
+  return [
+    `Process group ${group} before cleanup (showing ${members.length} of ${total}):`,
+    ...members,
+  ].join("\n");
+}
+
 /** Waits for an owned command and its cancellation cleanup before releasing CI capacity. */
 export function runCiProcess(options: CiProcessOptions): Promise<void> {
   options.signal.throwIfAborted();
@@ -240,10 +278,9 @@ export function runCiProcess(options: CiProcessOptions): Promise<void> {
       }
     };
 
-    const groupStillExists = () => {
-      if (child.pid === undefined) return false;
+    const groupStillExists = (group: number) => {
       try {
-        process.kill(-child.pid, 0);
+        process.kill(-group, 0);
         return true;
       } catch (error) {
         return !(error instanceof Error && "code" in error && error.code === "ESRCH");
@@ -299,14 +336,17 @@ export function runCiProcess(options: CiProcessOptions): Promise<void> {
     child.once("exit", (code) => {
       exitCode = code;
       watchdog?.stop();
-      if (!cancelled && groupStillExists()) {
+      const group = child.pid;
+      if (group !== undefined && !cancelled && groupStillExists(group)) {
         groupExitPending = true;
         // Exited descendants can remain in the group until their adopter reaps them.
         // Keep ownership through that transition before classifying the group as leaked.
         setTimeout(() => {
           groupExitPending = false;
-          if (!cancelled && groupStillExists()) {
-            cleanupError = new Error("CI launcher exited before its owned descendants stopped.");
+          if (!cancelled && groupStillExists(group)) {
+            cleanupError = new Error(
+              `CI launcher exited before its owned descendants stopped.\n${describeLeakedGroup(group)}`,
+            );
             abort();
           }
           finish();
