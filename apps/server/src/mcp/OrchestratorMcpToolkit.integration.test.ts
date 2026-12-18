@@ -5,16 +5,19 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   isProviderNativeSubagentThread,
   MessageId,
   type ModelSelection,
   OrchestratorMcpDelegateTaskResult,
   OrchestratorMcpThreadInterruptResult,
-  OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadReadResult,
+  OrchestratorMcpThreadSendResult,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunAttemptId,
+  RunId,
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
@@ -25,6 +28,7 @@ import {
   materializeReplayTranscriptWorkspace,
 } from "@t3tools/provider-testing/replayTranscript";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -42,6 +46,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/CodexAdapter.testkit.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -60,9 +65,6 @@ const localChild = (childThreadId: ThreadId | null): ThreadId => {
   if (childThreadId === null) throw new Error("expected a local delegated child");
   return childThreadId;
 };
-
-// Effect returns a declared tool failure as `isError` with its encoded payload
-// as JSON text, never as `structuredContent`.
 
 const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 const projectId = ProjectId.make("project:mcp-orchestrator");
@@ -306,6 +308,21 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpSchema.McpServerClient, client),
             );
 
+        const foreignThreadId = ThreadId.make("thread:mcp-replay-foreign");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:mcp-replay-foreign:create"),
+          threadId: foreignThreadId,
+          projectId,
+          title: "Unrelated conversation",
+          modelSelection: codexSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: cwd,
+        });
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,
@@ -763,3 +780,95 @@ describe("orchestrator MCP toolkit", () => {
     }),
   );
 });
+
+it.effect("encodes a recovered thread detail as a JSON-safe MCP tool result", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("recovery-json-environment");
+    const testLayer = McpHttpServer.layerOrchestratorToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(ThreadReadBroker.layer),
+      Layer.provideMerge(
+        McpToolkitSupport.makeMcpTestBaseLayer({
+          name: "mcp-recovery-json",
+          environmentDescriptor: descriptorOf(environmentId, "MCP Recovery JSON"),
+          providerRegistry: ProviderRegistryMock.layer([codexProviderSnapshot]),
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("recovery-json:create"),
+        threadId: parentThreadId,
+        projectId,
+        title: "Recovery evidence",
+        modelSelection: codexSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const server = yield* McpServer.McpServer;
+      const read = Effect.gen(function* () {
+        const result = yield* server
+          .callTool({ name: "t3_thread_read", arguments: { threadId: parentThreadId } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              environmentId,
+              requestNamespace: "recovery-json-session",
+              thread: {
+                threadId: parentThreadId,
+                providerSessionId: "recovery-json-session",
+                providerInstanceId: codexInstanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"] as const),
+              issuedAt: 1,
+            }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(result.isError).toBe(false);
+        // The MCP transport validates structuredContent as JSON, after the toolkit returns.
+        const encoded = yield* Schema.encodeEffect(McpSchema.CallToolResult)(result);
+        return yield* decodeThreadRead(encoded.structuredContent);
+      });
+      const withoutRecovery = yield* read;
+      expect(withoutRecovery.thread).not.toHaveProperty("recovery");
+      const projection = yield* orchestrator.getThreadProjection(parentThreadId);
+      const updatedAt = DateTime.makeUnsafe("2026-10-05T12:34:56.000Z");
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("recovery-json:evidence"),
+            type: "thread.metadata-updated",
+            threadId: parentThreadId,
+            occurredAt: updatedAt,
+            payload: {
+              ...projection.thread,
+              recovery: {
+                runId: RunId.make("recovery-run"),
+                attemptId: RunAttemptId.make("recovery-attempt"),
+                status: "failed",
+                detail: "Missing completion",
+                updatedAt,
+                repairThreadId: ThreadId.make("repair-thread"),
+              },
+            },
+          },
+        ],
+      });
+      const decoded = yield* read;
+      expect(decoded.thread.recovery).toEqual({
+        runId: "recovery-run",
+        attemptId: "recovery-attempt",
+        status: "failed",
+        detail: "Missing completion",
+        updatedAt: "2026-10-05T12:34:56.000Z",
+        repairThreadId: "repair-thread",
+      });
+    }).pipe(Effect.provide(testLayer));
+  }),
+);

@@ -715,9 +715,6 @@ const shrinkImage = async (
   return result.value as string;
 };
 
-export const readPageMetrics = (cdp: CDPSession) =>
-  withReadBudget({}, (read) => readPageMetricsWithinBudget(cdp, read));
-
 type CaptureOptions = ReadOptions & {
   readonly format: "png" | "jpeg";
   readonly quality?: number;

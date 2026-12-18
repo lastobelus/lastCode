@@ -2326,7 +2326,11 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
-  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(
+    environment,
+    hostEnvironment,
+    serverConfig.settingsPath,
+  );
   return yield* makeCodexAdapter({
     instanceId,
     settings,
@@ -2448,7 +2452,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           providerSessionId: input.providerSessionId,
           runtimePolicy: input.runtimePolicy,
           settings: resolvedRuntime?.config ?? adapterOptions.settings,
-          environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+          environment: yield* mergeProviderInstanceEnvironment(
+            undefined,
+            resolvedRuntime?.environment ?? adapterOptions.environment,
+            serverConfig.settingsPath,
+          ),
         });
         const backgroundCompactionEnabled = input.backgroundCompaction ?? Effect.succeed(false);
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
