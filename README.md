@@ -10,10 +10,28 @@ LastCode is built for one person overseeing many agents at once: agents that lau
 
 - **Orchestration across projects and machines.** A thread an agent launches belongs to the thread that launched it, even when it runs in another project or on a linked machine. It appears under its owner, or in a collapsed group named after its owner in another project, and can be [promoted or returned](./docs/user/thread-sidebar.md#ownership-of-agent-created-threads) later. A message one agent sends another arrives as an attributed agent card that links to the sender thread and shows its status, not as a message from you; agents can do this from their shell too, with [thread tools](./docs/user/codex-thread-tools.md). Thread reads route to whichever machine owns the thread, and delegated work can get its own worktree on a linked machine.
 - **A sidebar for oversight.** The optional [LastCode sidebar](./docs/user/thread-sidebar.md#choose-the-lastcode-sidebar) shows each project as a tree of thread families, so an orchestrator's children sit under it with a family status and child count. Configurable status icons, a compact scale and per-machine environment icons make dozens of running threads scannable. [Annotations](./docs/user/thread-sidebar.md#thread-annotations-in-lastcode) keep a thread's current purpose visible and can hide it until a pull request merges, another thread is archived, a new build is installed or a set time arrives. [Family archive](./docs/user/thread-sidebar.md#archive-and-restore-a-thread-family) closes or restores a whole family, including work on linked machines, after listing anything still running or unread, and can ask the responsible agent whether stuck work is finished. The upstream inbox sidebar stays the default.
+- **Open asks (OpenDocket).** An agent that needs a decision or an action from you records it once as an [open ask](./docs/user/open-asks.md). The thread's open asks stay above the composer, so they don't have to be repeated in every report. See [OpenDocket](#opendocket).
 - **Live dashboards (companion project).** Coordinating agents publish progress pages and keep them current by posting data, using [Dopamine](https://github.com/lastobelus/dopamine). LastCode adds a Dashboards button that opens a project's dashboard hub in the side panel and reuses its tab. Dopamine is a separate project with its own setup.
 - **Workspace and storage.** Inactive worktrees can be suspended, which saves their local work and puts the checkout away without archiving the conversation, then restored later. Scheduled [storage cleanup](./docs/user/project-settings.md#storage-cleanup) reclaims dependencies and build output that can be reinstalled. An [environment pause](./docs/user/thread-sidebar.md#pause-before-going-offline) asks every active thread to stop before you take a machine offline and resumes them afterwards.
 - **Agent-served previews.** Pages and dev servers an agent starts for review get [managed hosting](./docs/lastcode/preview-handoffs.md) that outlives the agent's turn and cleans up after itself.
 - **Side-by-side install.** LastCode installs as its own app with separate state, so it runs next to T3 Code. A one-time [settings import](./docs/lastcode/settings-import.md) copies what you choose from T3 Code. [Local nightly updates](./docs/lastcode/local-nightly-updates.md) follow T3 Code's nightly releases and build LastCode revisions on your machine.
+
+### OpenDocket
+
+A thread that coordinates other agents reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you.
+
+- **Recording.** The agent opens an ask with a tool, marks it ready or waiting on something, and updates or closes it as things change. It is given its current list and told to leave unchanged asks out of its reports. If it repeats a request without recording it, LastCode can draft the ask for it to keep, rewrite or drop.
+- **Answering.** Opening an ask shows the exchange it came from, and your next message goes to the agent as a reply to that ask. **Yes** and **No** send just that word and leave your draft alone.
+
+It is meant to be used with other parts of LastCode and T3 Code:
+
+- **Agents running other agents.** When one thread is waiting on an approval in another, such as a thread it launched, its ask can link to that approval, even on a linked machine. You can approve or decline from the ask without switching threads.
+- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks with **Yes** and **No**.
+- **Side chats.** Start a message with `/btw` or `/side` to ask about an open ask in a [side chat](./docs/user/thread-sidebar.md#side-chats). The ask stays open for your answer.
+- **Dashboards.** A dashboard suits progress you want to follow and has to be set up. Open asks cover decisions and are there in every thread.
+- **A reporting rule.** It works best when your agent instructions have every report end with a short labelled list of what the agent needs from you. LastCode only looks for repeated requests in that list.
+
+OpenDocket depends on the agent recording its asks. In small tests, the larger models used for coordinating threads usually did this, and the cheapest models at low effort did not. The mobile apps can show asks but not answer them.
 
 ## Before you use it
 
