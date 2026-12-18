@@ -129,8 +129,7 @@ function decodeDescriptor(value) {
   return value;
 }
 
-export function validatePackagedRuntime(descriptorPath, expected) {
-  const versionDir = NodePath.dirname(NodePath.resolve(descriptorPath));
+function readRuntimeDescriptor(versionDir, descriptorPath, expected) {
   const rawDescriptor = NodeFS.readFileSync(descriptorPath, "utf8");
   if (
     !isRecord(expected) ||
@@ -155,46 +154,55 @@ export function validatePackagedRuntime(descriptorPath, expected) {
   ) {
     fail("Packaged LastCode runtime completion sentinel does not match its descriptor.");
   }
-  const executablePath = NodePath.join(versionDir, ...descriptor.executable.split("/"));
-  const appAsarPath = NodePath.join(versionDir, ...descriptor.appAsar.split("/"));
-  const serverEntryPath = NodePath.join(versionDir, ...descriptor.serverEntry.split("/"));
+  return descriptor;
+}
+
+function verifyRuntimePayload(versionDir, descriptor) {
+  const executablePath = NodePath.join(versionDir, descriptor.executable);
+  const appAsarPath = NodePath.join(versionDir, descriptor.appAsar);
   if (
     hashFile(executablePath) !== descriptor.checksums.executableSha256 ||
     hashFile(appAsarPath) !== descriptor.checksums.appAsarSha256
   ) {
     fail("Packaged LastCode runtime payload checksums do not match its descriptor.");
   }
-  const appPath = NodePath.join(versionDir, descriptor.application);
-  const bundleId = runChecked("/usr/bin/plutil", [
-    "-extract",
-    "CFBundleIdentifier",
-    "raw",
-    "-o",
-    "-",
-    NodePath.join(appPath, "Contents", "Info.plist"),
-  ]);
-  const bundleVersion = runChecked("/usr/bin/plutil", [
-    "-extract",
-    "CFBundleShortVersionString",
-    "raw",
-    "-o",
-    "-",
-    NodePath.join(appPath, "Contents", "Info.plist"),
-  ]);
+  return {
+    executablePath,
+    appAsarPath,
+    serverEntryPath: NodePath.join(versionDir, descriptor.serverEntry),
+  };
+}
+
+function readBundleValue(plistPath, key) {
+  return runChecked("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plistPath]);
+}
+
+function verifyAppBundle(appPath, executablePath, version) {
+  const plistPath = NodePath.join(appPath, "Contents", "Info.plist");
+  const bundleId = readBundleValue(plistPath, "CFBundleIdentifier");
+  const bundleVersion = readBundleValue(plistPath, "CFBundleShortVersionString");
   const architectures = runChecked("/usr/bin/lipo", ["-archs", executablePath])
     .split(/\s+/)
     .filter(Boolean)
     .map((architecture) => (architecture === "x86_64" ? "x64" : architecture));
-  if (bundleId !== BUNDLE_ID || bundleVersion !== descriptor.version) {
+  if (bundleId !== BUNDLE_ID || bundleVersion !== version) {
     fail("Packaged LastCode bundle identity does not match its runtime descriptor.");
   }
   if (architectures.length !== 1 || architectures[0] !== ARCH) {
     fail("Packaged LastCode runtime is not an exact x64 executable.");
   }
   runChecked("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
-  const environment = { ...process.env };
+}
+
+function packagedNodeEnvironment() {
+  const environment = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete environment.NODE_OPTIONS;
   delete environment.NODE_PATH;
+  return environment;
+}
+
+function verifyPackagedServer(descriptor, { executablePath, appAsarPath, serverEntryPath }) {
+  const environment = packagedNodeEnvironment();
   const packagedIdentity = readJsonFromOutput(
     runChecked(
       executablePath,
@@ -206,7 +214,7 @@ export function validatePackagedRuntime(descriptorPath, expected) {
         NodePath.join(appAsarPath, "package.json"),
         serverEntryPath,
       ],
-      { ...environment, ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "" },
+      { ...environment, NODE_PATH: "" },
     ),
     "packaged identity probe",
   );
@@ -225,15 +233,28 @@ export function validatePackagedRuntime(descriptorPath, expected) {
   ) {
     fail("Packaged LastCode embedded identity does not match its runtime descriptor.");
   }
-  const versionOutput = runChecked(executablePath, [serverEntryPath, "--version"], {
-    ...environment,
-    ELECTRON_RUN_AS_NODE: "1",
-  });
+  const versionOutput = runChecked(executablePath, [serverEntryPath, "--version"], environment);
   const serverVersion = /\bv(\S+)\s*$/.exec(versionOutput)?.[1];
   if (serverVersion !== descriptor.serverVersion) {
     fail("Packaged LastCode server preflight disagrees with its runtime descriptor.");
   }
-  return { descriptor, executablePath, serverEntryPath };
+}
+
+export function validatePackagedRuntime(descriptorPath, expected) {
+  const versionDir = NodePath.dirname(NodePath.resolve(descriptorPath));
+  const descriptor = readRuntimeDescriptor(versionDir, descriptorPath, expected);
+  const payload = verifyRuntimePayload(versionDir, descriptor);
+  verifyAppBundle(
+    NodePath.join(versionDir, descriptor.application),
+    payload.executablePath,
+    descriptor.version,
+  );
+  verifyPackagedServer(descriptor, payload);
+  return {
+    descriptor,
+    executablePath: payload.executablePath,
+    serverEntryPath: payload.serverEntryPath,
+  };
 }
 
 function readJsonFromOutput(value, label) {
@@ -252,14 +273,11 @@ async function supervise(descriptorPath) {
       LAUNCH_AGENT_IDENTITY_PINS.map(([field, envName]) => [field, process.env[envName]]),
     ),
   });
-  const environment = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-  delete environment.NODE_OPTIONS;
-  delete environment.NODE_PATH;
   const child = NodeChildProcess.spawn(
     runtime.executablePath,
     [runtime.serverEntryPath, "serve", "--no-browser", "--host", "127.0.0.1"],
     {
-      env: environment,
+      env: packagedNodeEnvironment(),
       stdio: "inherit",
     },
   );
