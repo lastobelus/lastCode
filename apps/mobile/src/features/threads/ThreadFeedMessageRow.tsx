@@ -189,6 +189,18 @@ const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("mobile-assistant-message-text:empty"),
 );
 
+function useAssistantMessageLiveText(
+  message: MessageRow["message"],
+  detailRef: ThreadFeedRowRenderProps["detailRef"],
+) {
+  const itemId = message.projectedItem?.item.id;
+  const textAtom =
+    message.streaming && detailRef !== null && itemId !== undefined
+      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
+      : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM;
+  return useAtomValue(textAtom);
+}
+
 type AssistantMessageRowProps = Pick<
   ThreadFeedRowRenderProps,
   | "detailRef"
@@ -221,12 +233,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const { message, detailRef, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
-  const itemId = message.projectedItem?.item.id;
-  const liveText = useAtomValue(
-    message.streaming && detailRef !== null && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
-      : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
-  );
+  const liveText = useAssistantMessageLiveText(message, detailRef);
   const renderedText = liveText ?? props.fallbackText;
   const attachments = message.attachments ?? [];
   if (renderedText.trim().length === 0 && attachments.length === 0) {
