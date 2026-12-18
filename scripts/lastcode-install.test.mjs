@@ -36,6 +36,8 @@ import {
   waitForParentExit,
 } from "./lastcode-install.mjs";
 import {
+  beginInstallOutcome,
+  pruneLocalArtifacts,
   readDesktopInstallOutcome,
   recordReplacementBackend,
   retainedBundlePath,
@@ -59,6 +61,151 @@ function temporaryDirectory() {
 
 // oxlint-disable-next-line t3code/no-global-process-runtime -- This integration test exercises a macOS-only kernel lock.
 const itMacOnly = it.runIf(process.platform === "darwin");
+
+const checkpointVersion = (number) => `1.2.3-nightly.20261001.${number}`;
+
+function swapFixture(root, version, previousVersion) {
+  const targetPath = NodePath.join(root, "LastCode.app");
+  const staging = NodePath.join(root, "staging.app");
+  const resources = NodePath.join(staging, "Contents", "Resources");
+  NodeFS.mkdirSync(resources, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(resources, "app.asar"), version);
+  NodeFS.writeFileSync(NodePath.join(staging, "version"), version);
+  const outcome = beginInstallOutcome(root, {
+    targetPath,
+    staging,
+    version,
+    previousVersion,
+    t3Home: root,
+  });
+  const backup = retainedBundlePath(targetPath, outcome.record.id);
+  if (NodeFS.existsSync(targetPath)) NodeFS.renameSync(targetPath, backup);
+  NodeFS.renameSync(staging, targetPath);
+  const installed = readDesktopInstallOutcome(
+    root,
+    targetPath,
+    version,
+    NodePath.join(root, "userdata"),
+  );
+  return { installed, backup, targetPath };
+}
+
+function packageFixture(root, number) {
+  const version = checkpointVersion(number);
+  const tag = `v${version}`;
+  const commit = "a".repeat(40);
+  const path = NodePath.join(root, "artifacts", tag, commit.slice(0, 10));
+  NodeFS.mkdirSync(path, { recursive: true });
+  const kind = number.includes(".") ? "revision" : "checkpoint";
+  const assets = ["LastCode.dmg", "LastCode.zip"];
+  NodeFS.writeFileSync(
+    NodePath.join(path, "build-manifest.json"),
+    JSON.stringify({
+      schemaVersion: 1,
+      checkpointTag: `lastcode/${kind}/${tag}`,
+      lastCodeCommit: commit,
+      artifacts: assets.map((name) => ({ path: name, sha256: "a".repeat(64), bytes: 1 })),
+    }),
+  );
+  for (const name of [...assets, "nightly-mac.yml", "SHA256SUMS"]) {
+    NodeFS.writeFileSync(NodePath.join(path, name), "x");
+  }
+  return path;
+}
+
+describe("local checkpoint retention", () => {
+  it("uses the same checkpoint window for packages and bundles and preserves recovery and in-use copies", async () => {
+    const root = temporaryDirectory();
+    const swaps = ["0", "1", "2", "3", "4", "5", "5.1", "7"].map((number, index, numbers) => {
+      const swap = swapFixture(
+        root,
+        checkpointVersion(number),
+        index > 0 ? checkpointVersion(numbers[index - 1]) : undefined,
+      );
+      recordReplacementBackend(swap.installed, number !== "1");
+      return swap;
+    });
+    const [first, unresolved, suspect, busy, stale, previous, duplicate, current] = swaps;
+    const changedDevice = (swap, legacy) => {
+      const record = JSON.parse(NodeFS.readFileSync(swap.installed.path, "utf8"));
+      const [dev, inode] = record.previous.split(":");
+      record.previous = `${BigInt(dev) + 1n}:${inode}`;
+      if (legacy) delete record.previousBirthtime;
+      NodeFS.writeFileSync(swap.installed.path, JSON.stringify(record));
+    };
+    changedDevice(stale, false);
+    changedDevice(suspect, true);
+    const installedRecord = JSON.parse(NodeFS.readFileSync(current.installed.path, "utf8"));
+    const [installedDevice, installedInode] = installedRecord.replacement.split(":");
+    installedRecord.replacement = `${BigInt(installedDevice) + 1n}:${installedInode}`;
+    NodeFS.writeFileSync(current.installed.path, JSON.stringify(installedRecord));
+    expect(
+      readDesktopInstallOutcome(
+        root,
+        current.targetPath,
+        checkpointVersion("7"),
+        NodePath.join(root, "userdata"),
+      ),
+    ).toMatchObject({ status: "healthy", matchesReplacement: true });
+    // An asar-only fragment cannot displace an intact older checkpoint.
+    NodeFS.unlinkSync(NodePath.join(duplicate.backup, "version"));
+    const readVersion = (path) => {
+      const file = NodePath.join(path, "version");
+      return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : undefined;
+    };
+    const packageOnly = packageFixture(root, "6");
+    const prune = () =>
+      pruneLocalArtifacts(root, {
+        targetPath: current.targetPath,
+        installedVersion: checkpointVersion("7"),
+        readVersion,
+        isInUse: async (path) => path === busy.backup,
+      });
+    await prune();
+    await prune();
+    expect(
+      [unresolved, suspect, busy, current].map(({ backup }) => NodeFS.existsSync(backup)),
+    ).toEqual([true, true, true, true]);
+    expect(
+      [first, stale, previous, duplicate].map(({ backup }) => NodeFS.existsSync(backup)),
+    ).toEqual([false, false, false, false]);
+    expect(NodeFS.existsSync(packageOnly)).toBe(true);
+    expect(readVersion(current.targetPath)).toBe(checkpointVersion("7"));
+  });
+
+  it("bounds repeated package revisions and pins the exact installed, requested and unfinished builds", async () => {
+    const root = temporaryDirectory();
+    const paths = new Map();
+    for (const number of [
+      "1",
+      "1.1",
+      "2",
+      "2.2",
+      "3",
+      "4",
+      "5",
+      "5.1",
+      "6",
+      "6.1",
+      "7.1",
+      "7.2",
+      "7.3",
+      "8",
+      "8.1",
+    ])
+      paths.set(number, packageFixture(root, number));
+    swapFixture(root, checkpointVersion("1.1"));
+    const { targetPath } = swapFixture(root, checkpointVersion("2.2"), checkpointVersion("1.1"));
+    const settings = { installedVersion: checkpointVersion("7.1"), targetPath };
+    const remaining = () =>
+      [...paths].filter(([, path]) => NodeFS.existsSync(path)).map(([number]) => number);
+    await pruneLocalArtifacts(root, { ...settings, builtPath: paths.get("4") });
+    expect(remaining()).toEqual(["1.1", "2.2", "4", "5.1", "6.1", "7.1", "7.3", "8.1"]);
+    paths.set("7.4", packageFixture(root, "7.4"));
+    await pruneLocalArtifacts(root, settings);
+    expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "8.1", "7.4"]);
+  });
+});
 
 describe("LastCode userland install command", () => {
   function mountWarning(path, device = "1234") {
@@ -467,13 +614,13 @@ describe("LastCode userland install command", () => {
     expect(outcome(fixture.targetPath, prepared.version, "/different/userdata")).toBeNull();
     expect(outcome()).toMatchObject({ status: "pending", matchesReplacement: true });
 
-    await recordReplacementBackend(outcome(), false);
+    recordReplacementBackend(outcome(), false);
     expect(outcome()?.status).toBe("backend-failed");
     expect(contents(prepared.backup)).toBe("old");
-    await recordReplacementBackend(outcome(), true);
+    recordReplacementBackend(outcome(), true);
     expect(outcome()?.status).toBe("healthy");
-    expect(NodeFS.existsSync(prepared.backup)).toBe(false);
-    await recordReplacementBackend(outcome(), false);
+    expect(contents(prepared.backup)).toBe("old");
+    recordReplacementBackend(outcome(), false);
     expect(outcome()?.status).toBe("healthy");
   });
 
@@ -511,7 +658,7 @@ describe("LastCode userland install command", () => {
         prepared.version,
         NodePath.join(root, "userdata"),
       );
-      if (confirmed) await recordReplacementBackend(outcome, true);
+      if (confirmed) recordReplacementBackend(outcome, true);
       const exited = NodeChildProcess.spawnSync(process.execPath, ["--eval", ""]).pid;
       const legacy = temporaryAppPaths(fixture.targetPath, exited);
       const unrelatedPid = NodeChildProcess.spawnSync(process.execPath, ["--eval", ""]).pid;
@@ -535,7 +682,7 @@ describe("LastCode userland install command", () => {
             "new",
           );
         expect(NodeFS.existsSync(legacy.backup)).toBe(!sameBundle);
-        expect(NodeFS.existsSync(prepared.backup)).toBe(!confirmed);
+        expect(NodeFS.existsSync(prepared.backup)).toBe(true);
         expect(NodeFS.existsSync(unrelated.backup)).toBe(true);
         if (!sameBundle) {
           await expect(
@@ -563,7 +710,7 @@ describe("LastCode userland install command", () => {
         expect(NodeFS.existsSync(fixture.targetPath)).toBe(sameBundle);
         expect(NodeFS.existsSync(legacy.backup)).toBe(!sameBundle);
         expect(NodeFS.existsSync(unrelated.backup)).toBe(true);
-        expect(NodeFS.existsSync(prepared.backup)).toBe(!confirmed);
+        expect(NodeFS.existsSync(prepared.backup)).toBe(true);
       } finally {
         cleanupPreparedInstall(following, options);
       }
@@ -638,7 +785,7 @@ describe("LastCode userland install command", () => {
               launchApp: async () => {},
             },
           );
-          await recordReplacementBackend(result, true);
+          recordReplacementBackend(result, true);
           expect(contents(prepared.backup)).toBe("old");
           expect(contents(next.backup)).toBe("new");
           const replacement = readDesktopInstallOutcome(
@@ -648,9 +795,9 @@ describe("LastCode userland install command", () => {
             NodePath.join(root, "userdata"),
           );
           expect(replacement?.record.id).not.toBe(result.record.id);
-          await recordReplacementBackend(replacement, true);
-          expect(NodeFS.existsSync(prepared.backup)).toBe(false);
-          expect(NodeFS.existsSync(next.backup)).toBe(false);
+          recordReplacementBackend(replacement, true);
+          expect(NodeFS.existsSync(prepared.backup)).toBe(true);
+          expect(NodeFS.existsSync(next.backup)).toBe(true);
         } finally {
           cleanupPreparedInstall(next, options);
         }
@@ -712,8 +859,8 @@ describe("LastCode userland install command", () => {
         const backup = retainedBundlePath(fixture.targetPath, outcome.record.id);
         if (published) {
           expect(NodeFS.readFileSync(NodePath.join(backup, "version"), "utf8")).toBe("old");
-          await recordReplacementBackend(outcome, true);
-          expect(NodeFS.existsSync(backup)).toBe(false);
+          recordReplacementBackend(outcome, true);
+          expect(NodeFS.existsSync(backup)).toBe(true);
         } else {
           expect(NodeFS.readFileSync(NodePath.join(fixture.targetPath, "version"), "utf8")).toBe(
             "old",

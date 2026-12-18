@@ -1,15 +1,83 @@
 // LastCode managed companion: lastcode-install-outcome
 
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeUtil from "node:util";
+
+import { acquirePortableLock, PortableLockContentionError } from "./lastcode-lock.mjs";
 
 export const INSTALL_OUTCOME_MANAGED_MARKER =
   "LastCode managed companion: lastcode-install-outcome";
 
 const idPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u;
 const identityPattern = /^\d+:\d+$/u;
+const birthtimePattern = /^\d+$/u;
 const phases = ["pending", "failed-before-swap", "backend-failed", "healthy"];
+export const INSTALL_LOCK_NAME = "install.lock";
+export const BUILD_LOCK_NAME = "build.lock";
+export const DEFAULT_APP_PATH = "/Applications/LastCode.app";
+const execFile = NodeUtil.promisify(NodeChildProcess.execFile);
+
+// Electron treats app.asar as a virtual directory. Recursive removal through
+// its patched fs can open the archive, remove siblings, and fail with ENOTEMPTY.
+const physicalFS = NodeProcess.versions.electron
+  ? NodeModule.createRequire(import.meta.url)("original-fs")
+  : NodeFS;
+
+export function parseNightlyVersion(value) {
+  const normalized = value.startsWith("v") ? value : `v${value}`;
+  const match = /^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)(?:\.(\d+))?$/u.exec(normalized);
+  if (!match) return undefined;
+  const revision = Number(match[6] ?? 0);
+  return {
+    tag: normalized,
+    nightlyTag: `v${match[1]}.${match[2]}.${match[3]}-nightly.${match[4]}.${match[5]}`,
+    parts: [...match.slice(1, 6).map(Number), revision],
+    revision,
+  };
+}
+
+export function compareNightlyVersions(left, right) {
+  const leftVersion = parseNightlyVersion(left);
+  const rightVersion = parseNightlyVersion(right);
+  if (!leftVersion || !rightVersion) throw new Error("Cannot compare invalid nightly versions.");
+  for (let index = 0; index < leftVersion.parts.length; index += 1) {
+    const difference = leftVersion.parts[index] - rightVersion.parts[index];
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+// The installed checkpoint consumes one slot even when its package is absent.
+function recentCheckpoints(versions, installedVersion) {
+  const current = installedVersion && parseNightlyVersion(installedVersion)?.nightlyTag;
+  const checkpoints = [
+    ...new Set(versions.map((version) => parseNightlyVersion(version).nightlyTag)),
+  ].sort((left, right) => compareNightlyVersions(right, left));
+  if (!current) return new Set(checkpoints.slice(0, 3));
+  const previous = checkpoints.filter(
+    (checkpoint) => compareNightlyVersions(checkpoint, current) < 0,
+  );
+  return new Set([current, ...previous.slice(0, 2)]);
+}
+
+export function readAppVersion(appPath) {
+  const plist = NodePath.join(appPath, "Contents", "Info.plist");
+  if (!physicalFS.lstatSync(plist, { throwIfNoEntry: false })?.isFile()) return undefined;
+  const result = NodeChildProcess.spawnSync(
+    "/usr/libexec/PlistBuddy",
+    ["-c", "Print:CFBundleShortVersionString", plist],
+    { encoding: "utf8", timeout: 5_000 },
+  );
+  if (result.status !== 0 || !result.stdout.trim())
+    throw new Error(`Could not read the LastCode version at ${appPath}.`);
+  return result.stdout.trim();
+}
 
 export function bundleIdentity(path) {
   const stat = NodeFS.lstatSync(path, { bigint: true, throwIfNoEntry: false });
@@ -44,6 +112,15 @@ function outcomeDirectory(updateDirectory) {
   return NodePath.join(updateDirectory, "install-outcomes");
 }
 
+function directoryEntries(directory) {
+  try {
+    return physicalFS.readdirSync(directory, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return [];
+    throw error;
+  }
+}
+
 function readOutcomes(updateDirectory, targetPath) {
   const directory = outcomeDirectory(updateDirectory);
   let entries;
@@ -69,7 +146,12 @@ function readOutcomes(updateDirectory, targetPath) {
         !Number.isSafeInteger(record.startedAt) ||
         !Number.isSafeInteger(record.installerPid) ||
         !identityPattern.test(record.replacement) ||
+        (record.replacementBirthtime !== undefined &&
+          !birthtimePattern.test(record.replacementBirthtime)) ||
         (record.previous !== null && !identityPattern.test(record.previous)) ||
+        (record.previousBirthtime !== undefined &&
+          !birthtimePattern.test(record.previousBirthtime)) ||
+        (record.previousVersion !== undefined && typeof record.previousVersion !== "string") ||
         !Array.isArray(record.priorBackups) ||
         !record.priorBackups.every(
           (backup) => idPattern.test(backup?.id) && identityPattern.test(backup?.identity),
@@ -82,18 +164,148 @@ function readOutcomes(updateDirectory, targetPath) {
     .toSorted((left, right) => right.record.startedAt - left.record.startedAt);
 }
 
+function protectRecoveryPackages(versions, outcomes, targetPath) {
+  for (const { record } of outcomes) {
+    if (record.phase === "healthy") continue;
+    const backup = retainedBundlePath(targetPath, record.id);
+    const staging = NodePath.join(
+      NodePath.dirname(targetPath),
+      `.LastCode.install-${record.installerPid}.app`,
+    );
+    if (
+      !bundleIdentity(backup) &&
+      (record.phase === "failed-before-swap" ||
+        (!matchesRecordedDirectory(targetPath, record.replacement, record.replacementBirthtime) &&
+          !matchesRecordedDirectory(staging, record.replacement, record.replacementBirthtime)))
+    )
+      continue;
+    const previousVersion =
+      record.previousVersion ??
+      (matchesRecordedDirectory(backup, record.previous, record.previousBirthtime)
+        ? readAppVersion(backup)
+        : undefined) ??
+      outcomes.find(({ record: prior }) => prior.replacement === record.previous)?.record.version;
+    // An old unresolved swap may have lost its previous-version metadata.
+    if (record.previous !== null && !previousVersion) return false;
+    for (const version of [record.version, previousVersion]) {
+      const exact = version && parseNightlyVersion(version)?.tag;
+      if (exact) versions.add(exact);
+    }
+  }
+  return true;
+}
+
+function localPackages(updateDirectory) {
+  const root = NodePath.join(updateDirectory, "artifacts");
+  if (!physicalFS.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return [];
+  return directoryEntries(root).flatMap((entry) => {
+    if (!entry.isDirectory() || !parseNightlyVersion(entry.name) || !entry.name.startsWith("v"))
+      return [];
+    const directory = NodePath.join(root, entry.name);
+    return directoryEntries(directory).flatMap((build) => {
+      if (!build.isDirectory() || !/^[a-f0-9]{10}$/u.test(build.name)) return [];
+      const path = NodePath.join(directory, build.name);
+      const manifestPath = NodePath.join(path, "build-manifest.json");
+      if (!physicalFS.lstatSync(manifestPath, { throwIfNoEntry: false })?.isFile()) return [];
+      const manifest = JSON.parse(physicalFS.readFileSync(manifestPath, "utf8"));
+      const version = parseNightlyVersion(entry.name);
+      const kind = version.revision === 0 ? "checkpoint" : "revision";
+      if (
+        manifest?.schemaVersion !== 1 ||
+        manifest.checkpointTag !== `lastcode/${kind}/${entry.name}` ||
+        !/^[a-f0-9]{40}$/u.test(manifest.lastCodeCommit) ||
+        !manifest.lastCodeCommit.startsWith(build.name)
+      )
+        return [];
+      const files = directoryEntries(path)
+        .filter((file) => file.isFile())
+        .map((file) => file.name);
+      const hasArtifact = (extension) => {
+        const names = files.filter((name) => name.endsWith(extension));
+        if (names.length !== 1 || !Array.isArray(manifest.artifacts)) return false;
+        const artifact = manifest.artifacts.find((value) => value?.path === names[0]);
+        return (
+          artifact &&
+          /^[a-f0-9]{64}$/u.test(artifact.sha256) &&
+          artifact.bytes > 0 &&
+          physicalFS.statSync(NodePath.join(path, names[0])).size === artifact.bytes
+        );
+      };
+      return [
+        {
+          version: entry.name,
+          checkpoint: version.nightlyTag,
+          path,
+          directory,
+          builtAt: typeof manifest.builtAt === "string" ? manifest.builtAt : "",
+          complete:
+            files.includes("SHA256SUMS") &&
+            files.includes("nightly-mac.yml") &&
+            hasArtifact(".dmg") &&
+            hasArtifact(".zip"),
+        },
+      ];
+    });
+  });
+}
+
+async function pruneCheckpointPackages(packages, keep, exact, installedVersion, builtPath) {
+  // A complete newer package is the next update candidate and must not
+  // displace either rollback checkpoint.
+  if (installedVersion) {
+    const next = packages.find(
+      ({ version, complete }) => complete && compareNightlyVersions(version, installedVersion) > 0,
+    );
+    if (next) keep.add(next.checkpoint);
+  }
+  const selected = new Set([builtPath]);
+  for (const artifact of packages) {
+    if (artifact.complete && keep.delete(artifact.checkpoint)) selected.add(artifact.path);
+    if (artifact.complete && exact.delete(artifact.version)) selected.add(artifact.path);
+  }
+
+  const failures = [];
+  for (const artifact of packages) {
+    if (selected.has(artifact.path) || exact.has(artifact.version)) continue;
+    try {
+      // Keep the ownership record until removal finishes so a retry can find
+      // this output after an interruption or a partially successful delete.
+      const manifestName = "build-manifest.json";
+      for (const entry of directoryEntries(artifact.path)) {
+        if (entry.name !== manifestName) {
+          await physicalFS.promises.rm(NodePath.join(artifact.path, entry.name), {
+            force: true,
+            recursive: true,
+          });
+        }
+      }
+      await physicalFS.promises.unlink(NodePath.join(artifact.path, manifestName));
+      await physicalFS.promises.rmdir(artifact.path);
+      try {
+        await physicalFS.promises.rmdir(artifact.directory);
+      } catch (error) {
+        if (error.code !== "ENOTEMPTY" && error.code !== "ENOENT") throw error;
+      }
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  if (failures.length > 0) throw new AggregateError(failures, "Could not prune local packages.");
+}
+
 export function retainedBundlePath(targetPath, id) {
   return NodePath.join(NodePath.dirname(targetPath), `.LastCode.retained-${id}.app`);
 }
 
 export function beginInstallOutcome(updateDirectory, prepared) {
   const { targetPath, staging, version } = prepared;
-  const replacement = bundleIdentity(staging);
-  if (replacement === null) throw new Error("The staged app is missing.");
-  const previous = bundleIdentity(targetPath);
-  if (previous === null && NodeFS.lstatSync(targetPath, { throwIfNoEntry: false })) {
+  const stagedStat = NodeFS.lstatSync(staging, { bigint: true, throwIfNoEntry: false });
+  if (!stagedStat?.isDirectory()) throw new Error("The staged app is missing.");
+  const previousStat = NodeFS.lstatSync(targetPath, { bigint: true, throwIfNoEntry: false });
+  if (previousStat && !previousStat.isDirectory()) {
     throw new Error("The installed app is not a bundle directory.");
   }
+  const previous = previousStat ? `${previousStat.dev}:${previousStat.ino}` : null;
   const directory = outcomeDirectory(updateDirectory);
   NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
   syncDirectory(updateDirectory);
@@ -115,8 +327,11 @@ export function beginInstallOutcome(updateDirectory, prepared) {
     stateDir,
     startedAt: Date.now(),
     installerPid: process.pid,
-    replacement,
+    replacement: `${stagedStat.dev}:${stagedStat.ino}`,
+    replacementBirthtime: stagedStat.birthtimeNs.toString(),
     previous,
+    previousBirthtime: previousStat?.birthtimeNs.toString(),
+    previousVersion: prepared.previousVersion,
     priorBackups,
     phase: "pending",
   };
@@ -178,9 +393,9 @@ export function readDesktopInstallOutcome(updateDirectory, targetPath, version, 
   );
   const replacement = outcomes.find(
     ({ record }) =>
-      record.replacement === identity &&
       record.version === version &&
-      record.phase !== "failed-before-swap",
+      record.phase !== "failed-before-swap" &&
+      matchesRecordedDirectory(targetPath, record.replacement, record.replacementBirthtime),
   );
   const outcome = replacement ?? outcomes.find(({ record }) => record.previous === identity);
   if (!outcome) return null;
@@ -190,27 +405,236 @@ export function readDesktopInstallOutcome(updateDirectory, targetPath, version, 
   return { ...outcome, status, matchesReplacement: replacement !== undefined };
 }
 
-export async function recordReplacementBackend(outcome, ready) {
+export function unrelatedApfsMountWarnings(stderr, bundlePaths, bundleDevice) {
+  const lines = stderr.split("\n");
+  for (let index = 0; index < lines.length; index += 3) {
+    const mount = /^lsof: WARNING: can't stat\(\) apfs file system (\/[^\\\r\n]*)$/u.exec(
+      lines[index],
+    )?.[1];
+    const device = /^      assuming "dev=([a-f\d]+)" from mount table$/u.exec(
+      lines[index + 2] ?? "",
+    )?.[1];
+    if (
+      !mount ||
+      lines[index + 1] !== "      Output information may be incomplete." ||
+      !device ||
+      Number.parseInt(device, 16) === bundleDevice
+    ) {
+      return false;
+    }
+    const mountPath = NodePath.resolve(mount).toLowerCase();
+    if (
+      bundlePaths.some((path) => {
+        const bundlePath = path.toLowerCase();
+        return (
+          bundlePath === mountPath ||
+          bundlePath.startsWith(mountPath.endsWith("/") ? mountPath : `${mountPath}/`) ||
+          mountPath.startsWith(`${bundlePath}/`)
+        );
+      })
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function recordReplacementBackend(outcome, ready) {
   if (!outcome.matchesReplacement) return;
   const record = JSON.parse(NodeFS.readFileSync(outcome.path, "utf8"));
   if (
     record.id !== outcome.record.id ||
     record.phase === "failed-before-swap" ||
-    bundleIdentity(record.targetPath) !== record.replacement
+    !matchesRecordedDirectory(record.targetPath, record.replacement, record.replacementBirthtime)
   )
     return;
   if (record.phase !== "healthy") {
     const phase = ready ? "healthy" : "backend-failed";
     if (record.phase !== phase) writeRecord(outcome.path, { ...record, phase });
   }
-  if (!ready) return;
-  const backups =
-    record.previous === null
-      ? record.priorBackups
-      : [...record.priorBackups, { id: record.id, identity: record.previous }];
-  for (const { id, identity } of backups) {
-    const path = retainedBundlePath(record.targetPath, id);
-    if (bundleIdentity(path) === identity)
-      await NodeFS.promises.rm(path, { recursive: true, force: true });
+}
+
+function matchesRecordedDirectory(path, identity, birthtime) {
+  const stat = physicalFS.lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isDirectory() || identity === null) return false;
+  if (birthtime !== undefined && stat.birthtimeNs.toString() !== birthtime) return false;
+  if (`${stat.dev}:${stat.ino}` === identity) return true;
+  // APFS can assign a different device number after remount. New records also
+  // bind the directory's birth time; legacy records still require the full identity.
+  return (
+    birthtime !== undefined &&
+    identity.split(":")[1] === stat.ino.toString() &&
+    physicalFS.statSync(NodePath.dirname(path), { bigint: true }).dev === stat.dev
+  );
+}
+
+async function retainedBundleInUse(path) {
+  const device = physicalFS.statSync(path).dev;
+  let stdout;
+  let stderr;
+  try {
+    ({ stdout, stderr } = await execFile("/usr/sbin/lsof", ["-nP", "-Fpn", "+D", path], {
+      timeout: 30_000,
+    }));
+  } catch (error) {
+    if (error.code !== 1) throw error;
+    ({ stdout, stderr } = error);
+  }
+  if (stderr.trim() && !unrelatedApfsMountWarnings(stderr.trim(), [path], device))
+    throw new Error(stderr.trim());
+  if (stdout && !/^p\d+$/mu.test(stdout)) throw new Error("Invalid bundle file inspection output.");
+  return Boolean(stdout);
+}
+
+function retainedBundles(targetPath, outcomes, readVersion) {
+  const unresolved = outcomes.filter(({ record }) => record.phase !== "healthy");
+  const candidates = [];
+  const failures = [];
+  for (const { record } of outcomes) {
+    if (record.phase !== "healthy") continue;
+    const path = retainedBundlePath(targetPath, record.id);
+    try {
+      if (!matchesRecordedDirectory(path, record.previous, record.previousBirthtime)) continue;
+      if (
+        unresolved.some(({ record: pending }) =>
+          matchesRecordedDirectory(path, pending.replacement, pending.replacementBirthtime),
+        )
+      )
+        continue;
+      const version = readVersion(path);
+      // A known fragment has no usable bundle metadata and fills no rollback slot.
+      const archive = NodePath.join(path, "Contents", "Resources", "app.asar");
+      const complete =
+        version && physicalFS.lstatSync(archive, { throwIfNoEntry: false })?.isFile();
+      if (complete && !parseNightlyVersion(version)) continue;
+      candidates.push({ path, record, version: complete ? version : undefined });
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+  candidates.sort((left, right) =>
+    left.version && right.version
+      ? compareNightlyVersions(right.version, left.version)
+      : Number(Boolean(right.version)) - Number(Boolean(left.version)),
+  );
+  return { candidates, failures };
+}
+
+async function pruneRetainedBundles(candidates, keep, failures, isInUse) {
+  for (const { path, record, version } of candidates) {
+    const checkpoint = version && parseNightlyVersion(version).nightlyTag;
+    if (checkpoint && keep.delete(checkpoint)) continue;
+    try {
+      if (await isInUse(path)) continue;
+      if (matchesRecordedDirectory(path, record.previous, record.previousBirthtime)) {
+        await physicalFS.promises.rm(path, { recursive: true, force: true });
+      }
+    } catch (error) {
+      failures.push(error);
+    }
+  }
+}
+
+// Call with both locks held so package publications and app swaps cannot
+// change the combined retention window while it is being applied.
+export async function pruneLocalArtifacts(updateDirectory, options = {}) {
+  const {
+    targetPath = DEFAULT_APP_PATH,
+    installedVersion = readAppVersion(targetPath),
+    builtPath,
+    stateDir,
+    readVersion = readAppVersion,
+    isInUse = retainedBundleInUse,
+  } = options;
+  const identity = bundleIdentity(targetPath);
+  if (!installedVersion && identity) return;
+  const installed = installedVersion && parseNightlyVersion(installedVersion);
+  const outcomes = readOutcomes(updateDirectory, targetPath);
+  const current = outcomes.find(
+    ({ record }) =>
+      record.phase === "healthy" &&
+      record.version === installedVersion &&
+      matchesRecordedDirectory(targetPath, record.replacement, record.replacementBirthtime) &&
+      (stateDir === undefined || record.stateDir === stateDir),
+  )?.record;
+  const { candidates, failures } = retainedBundles(
+    targetPath,
+    current ? outcomes.filter(({ record }) => record.stateDir === current.stateDir) : outcomes,
+    readVersion,
+  );
+  const packages = localPackages(updateDirectory).sort(
+    (left, right) =>
+      compareNightlyVersions(right.version, left.version) ||
+      right.builtAt.localeCompare(left.builtAt),
+  );
+  const keep = recentCheckpoints(
+    [
+      ...packages.flatMap(({ complete, version }) => (complete ? [version] : [])),
+      ...candidates.flatMap(({ version }) => (version ? [version] : [])),
+    ],
+    installed?.tag,
+  );
+  const exact = new Set(installed ? [installed.tag] : []);
+  try {
+    if (protectRecoveryPackages(exact, outcomes, targetPath)) {
+      await pruneCheckpointPackages(packages, new Set(keep), exact, installed?.tag, builtPath);
+    }
+  } catch (error) {
+    failures.push(error);
+  }
+  if (current && installed) {
+    // The app at the target already occupies the current checkpoint's slot.
+    keep.delete(installed.nightlyTag);
+    await pruneRetainedBundles(candidates, keep, failures, isInUse);
+  }
+  if (failures.length > 0)
+    throw new AggregateError(failures, "Could not prune local LastCode artifacts.");
+}
+
+export async function pruneAfterBackendReady(outcome) {
+  const updateDirectory = NodePath.dirname(NodePath.dirname(outcome.path));
+  if (!parseNightlyVersion(outcome.record.version)) return;
+  // Readiness can arrive while the installer is still checking that launch
+  // stuck. Wait for the swap and the installer's final filesystem work to finish.
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    let release;
+    try {
+      release = acquirePortableLock(updateDirectory, INSTALL_LOCK_NAME, "install");
+    } catch (error) {
+      if (!(error instanceof PortableLockContentionError)) throw error;
+      await NodeTimersPromises.setTimeout(250);
+      continue;
+    }
+    try {
+      const current = JSON.parse(NodeFS.readFileSync(outcome.path, "utf8"));
+      if (
+        current.phase !== "healthy" ||
+        current.id !== outcome.record.id ||
+        !matchesRecordedDirectory(
+          current.targetPath,
+          current.replacement,
+          current.replacementBirthtime,
+        )
+      )
+        return;
+      try {
+        const releaseBuild = acquirePortableLock(updateDirectory, BUILD_LOCK_NAME, "local build");
+        try {
+          await pruneLocalArtifacts(updateDirectory, {
+            targetPath: current.targetPath,
+            installedVersion: current.version,
+            stateDir: current.stateDir,
+          });
+        } finally {
+          releaseBuild();
+        }
+      } catch (error) {
+        if (!(error instanceof PortableLockContentionError)) throw error;
+        // The active build will make its own retention pass.
+      }
+      return;
+    } finally {
+      release();
+    }
   }
 }

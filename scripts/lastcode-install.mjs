@@ -13,17 +13,19 @@ import * as NodeURL from "node:url";
 import {
   beginInstallOutcome,
   bundleIdentity,
+  DEFAULT_APP_PATH,
+  INSTALL_LOCK_NAME,
   INSTALL_OUTCOME_MANAGED_MARKER,
   markInstallFailure,
+  readAppVersion,
   recoverRecordedSwap,
   retainedBundlePath,
   syncDirectory,
+  unrelatedApfsMountWarnings,
 } from "./lastcode-install-outcome.mjs";
 import { LOCK_MODULE_MANAGED_MARKER, acquirePortableLock } from "./lastcode-lock.mjs";
 
 const APP_BUNDLE_ID = "codes.lastobelus.lastcode";
-const DEFAULT_APP_PATH = "/Applications/LastCode.app";
-const INSTALL_LOCK_NAME = "install.lock";
 const INSTALL_MANAGED_MARKER = "LastCode managed command: lastcode-install";
 const LAUNCH_POLL_INTERVAL_MS = 250;
 const LAUNCH_RETRY_INTERVAL_MS = 2_000;
@@ -633,40 +635,6 @@ export async function readHandoffCommand(
   }
 }
 
-function unrelatedApfsMountWarnings(stderr, bundlePaths, bundleDevice) {
-  const lines = stderr.split("\n");
-  for (let index = 0; index < lines.length; index += 3) {
-    const mount = /^lsof: WARNING: can't stat\(\) apfs file system (\/[^\\\r\n]*)$/u.exec(
-      lines[index],
-    )?.[1];
-    const device = /^      assuming "dev=([a-f\d]+)" from mount table$/u.exec(
-      lines[index + 2] ?? "",
-    )?.[1];
-    if (
-      !mount ||
-      lines[index + 1] !== "      Output information may be incomplete." ||
-      !device ||
-      Number.parseInt(device, 16) === bundleDevice
-    ) {
-      return false;
-    }
-    const mountPath = NodePath.resolve(mount).toLowerCase();
-    if (
-      bundlePaths.some((path) => {
-        const bundlePath = path.toLowerCase();
-        return (
-          bundlePath === mountPath ||
-          bundlePath.startsWith(mountPath.endsWith("/") ? mountPath : `${mountPath}/`) ||
-          mountPath.startsWith(`${bundlePath}/`)
-        );
-      })
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 // Check path references as well as open bundle files: a bundled server may run
 // without a GUI, and a desktop/helper can open resources after startup.
 export function appBundleIsInUse(targetPath, options = {}) {
@@ -803,7 +771,16 @@ export async function prepareDmgInstall(dmgPath, options = {}) {
 
 function startTrackedSwap(prepared) {
   if (prepared.outcomeDirectory === undefined) return;
-  prepared.outcome = beginInstallOutcome(prepared.outcomeDirectory, prepared);
+  let previousVersion;
+  try {
+    previousVersion = readAppVersion(prepared.targetPath);
+  } catch (error) {
+    console.error(`Warning: could not identify the previous LastCode version: ${error.message}`);
+  }
+  prepared.outcome = beginInstallOutcome(prepared.outcomeDirectory, {
+    ...prepared,
+    previousVersion,
+  });
   prepared.backup = retainedBundlePath(prepared.targetPath, prepared.outcome.record.id);
 }
 
@@ -1101,9 +1078,9 @@ export function uninstallCommand(home) {
   for (const path of [moduleTarget, target]) assertManagedInstallerFile(path);
 
   if (exposedEntry) NodeFS.unlinkSync(exposed);
-  for (const path of [moduleTarget, outcomeModuleTarget, target])
-    NodeFS.rmSync(path, { force: true });
+  for (const path of [moduleTarget, target]) NodeFS.rmSync(path, { force: true });
   if (!NodeFS.existsSync(buildModuleTarget) && !NodeFS.existsSync(updateHelperTarget)) {
+    NodeFS.rmSync(outcomeModuleTarget, { force: true });
     NodeFS.rmSync(lockModuleTarget, { force: true });
   }
   try {

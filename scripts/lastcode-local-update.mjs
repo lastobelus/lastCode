@@ -17,7 +17,16 @@ import {
 } from "./lib/lastcode-checkpoint-service-run-now.mjs";
 import { triggerIntelBuild } from "./lib/lastcode-intel-build-trigger.mjs";
 
+import {
+  BUILD_LOCK_NAME,
+  compareNightlyVersions,
+  INSTALL_LOCK_NAME,
+  parseNightlyVersion,
+  pruneLocalArtifacts,
+} from "./lastcode-install-outcome.mjs";
 import { acquirePortableLock, PortableLockContentionError } from "./lastcode-lock.mjs";
+
+export { compareNightlyVersions, parseNightlyVersion };
 
 const BUILD_LOG_ROTATE_BYTES = 64 * 1024 * 1024;
 const CHECKPOINT_PREFIX = "lastcode/checkpoint/";
@@ -220,30 +229,6 @@ function splitLines(value) {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-}
-
-export function parseNightlyVersion(value) {
-  const normalized = value.startsWith("v") ? value : `v${value}`;
-  const match = /^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)(?:\.(\d+))?$/.exec(normalized);
-  if (!match) return undefined;
-  const revision = Number(match[6] ?? 0);
-  return {
-    tag: normalized,
-    nightlyTag: `v${match[1]}.${match[2]}.${match[3]}-nightly.${match[4]}.${match[5]}`,
-    parts: [...match.slice(1, 6).map(Number), revision],
-    revision,
-  };
-}
-
-export function compareNightlyVersions(left, right) {
-  const leftVersion = parseNightlyVersion(left);
-  const rightVersion = parseNightlyVersion(right);
-  if (!leftVersion || !rightVersion) throw new Error("Cannot compare invalid nightly versions.");
-  for (let index = 0; index < leftVersion.parts.length; index += 1) {
-    const difference = leftVersion.parts[index] - rightVersion.parts[index];
-    if (difference !== 0) return difference;
-  }
-  return 0;
 }
 
 function parseInstallableTag(tag) {
@@ -830,7 +815,7 @@ export function prepareBuildWorktree(repoRoot, worktreePath, checkpointTag, logF
 }
 
 export function acquireBuildLock(updateRoot) {
-  return acquirePortableLock(updateRoot, "build.lock", "local build");
+  return acquirePortableLock(updateRoot, BUILD_LOCK_NAME, "local build");
 }
 
 function buildUnlocked(options, updateRoot) {
@@ -988,7 +973,7 @@ export function completeLocalBuild(options, checkpointCommit, artifact, override
   };
 }
 
-function build(options) {
+async function build(options) {
   if (!parseInstallableTag(options.checkpointTag)) {
     throw new Error(`Invalid installable tag '${options.checkpointTag}'.`);
   }
@@ -1006,6 +991,22 @@ function build(options) {
   let buildError;
   try {
     result = buildUnlocked(options, updateRoot);
+    try {
+      const releaseInstall = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
+      try {
+        await pruneLocalArtifacts(updateRoot, {
+          builtPath: result.outputDir,
+        });
+      } finally {
+        releaseInstall();
+      }
+    } catch (error) {
+      if (!(error instanceof PortableLockContentionError)) {
+        process.stderr.write(
+          `[lastcode:local-update] Could not prune local artifacts: ${error.message}\n`,
+        );
+      }
+    }
   } catch (error) {
     buildError = error;
   } finally {
@@ -1033,15 +1034,15 @@ function reportLocalBuildFailure(options, buildError) {
   }
 }
 
-function main(argv) {
+async function main(argv) {
   const options = parseOptions(argv);
-  const result = options.command === "inspect" ? inspect(options) : build(options);
+  const result = options.command === "inspect" ? inspect(options) : await build(options);
   process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(result)}\n`);
 }
 
 if (import.meta.main) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(
       `[lastcode:local-update] ${error instanceof Error ? error.message : String(error)}\n`,

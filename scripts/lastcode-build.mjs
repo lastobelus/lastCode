@@ -8,6 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
+import { INSTALL_OUTCOME_MANAGED_MARKER } from "./lastcode-install-outcome.mjs";
 import { LOCK_MODULE_MANAGED_MARKER } from "./lastcode-lock.mjs";
 import {
   BUILD_PHASES,
@@ -328,6 +329,7 @@ function assertManagedProgressModelDirectory(directory, progressModel) {
 export function installCommandAssets(automationWorktree, home) {
   const binDirectory = NodePath.join(home, ".lastcode", "bin");
   const lockModuleTarget = NodePath.join(binDirectory, "lastcode-lock.mjs");
+  const outcomeModuleTarget = NodePath.join(binDirectory, "lastcode-install-outcome.mjs");
   const libDirectory = NodePath.join(binDirectory, "lib");
   const moduleTarget = NodePath.join(binDirectory, "lastcode-build.mjs");
   const helperTarget = NodePath.join(binDirectory, "lastcode-local-update.mjs");
@@ -343,6 +345,7 @@ export function installCommandAssets(automationWorktree, home) {
   const configPath = NodePath.join(home, ".lastcode", "dashboard.json");
 
   assertManagedFile(lockModuleTarget, LOCK_MODULE_MANAGED_MARKER);
+  assertManagedFile(outcomeModuleTarget, INSTALL_OUTCOME_MANAGED_MARKER);
   assertManagedProgressModelDirectory(libDirectory, progressModelTarget);
   assertManagedFile(moduleTarget, BUILD_MANAGED_MARKER);
   assertManagedFile(helperTarget, UPDATE_HELPER_MANAGED_MARKER);
@@ -356,6 +359,10 @@ export function installCommandAssets(automationWorktree, home) {
   NodeFS.mkdirSync(libDirectory, { recursive: true });
   NodeFS.mkdirSync(exposedDirectory, { recursive: true });
   NodeFS.copyFileSync(new NodeURL.URL("./lastcode-lock.mjs", import.meta.url), lockModuleTarget);
+  NodeFS.copyFileSync(
+    new NodeURL.URL("./lastcode-install-outcome.mjs", import.meta.url),
+    outcomeModuleTarget,
+  );
   NodeFS.copyFileSync(NodeURL.fileURLToPath(import.meta.url), moduleTarget);
   NodeFS.copyFileSync(
     NodePath.join(
@@ -417,6 +424,7 @@ function assertManagedFile(path, marker) {
 export function uninstallCommand(home) {
   const binDirectory = NodePath.join(home, ".lastcode", "bin");
   const lockModuleTarget = NodePath.join(binDirectory, "lastcode-lock.mjs");
+  const outcomeModuleTarget = NodePath.join(binDirectory, "lastcode-install-outcome.mjs");
   const libDirectory = NodePath.join(binDirectory, "lib");
   const moduleTarget = NodePath.join(binDirectory, "lastcode-build.mjs");
   const helperTarget = NodePath.join(binDirectory, "lastcode-local-update.mjs");
@@ -434,6 +442,7 @@ export function uninstallCommand(home) {
     throw new Error(`Refusing to remove ${exposed} because it is not managed by LastCode.`);
   }
   assertManagedFile(lockModuleTarget, LOCK_MODULE_MANAGED_MARKER);
+  assertManagedFile(outcomeModuleTarget, INSTALL_OUTCOME_MANAGED_MARKER);
   assertManagedProgressModelDirectory(libDirectory, progressModelTarget);
   assertManagedFile(moduleTarget, BUILD_MANAGED_MARKER);
   assertManagedFile(helperTarget, UPDATE_HELPER_MANAGED_MARKER);
@@ -453,7 +462,10 @@ export function uninstallCommand(home) {
   ]) {
     NodeFS.rmSync(path, { force: true });
   }
-  if (!NodeFS.existsSync(installerModuleTarget)) NodeFS.rmSync(lockModuleTarget, { force: true });
+  if (!NodeFS.existsSync(installerModuleTarget)) {
+    NodeFS.rmSync(outcomeModuleTarget, { force: true });
+    NodeFS.rmSync(lockModuleTarget, { force: true });
+  }
   try {
     NodeFS.rmdirSync(libDirectory);
   } catch (error) {
