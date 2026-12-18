@@ -27,6 +27,7 @@ import {
   acquireMainWriteLock,
   LASTCODE_GUARDED_MERGE_CONTEXT,
 } from "./lastcode-main-write-lock.ts";
+import { assertNoCheckpointMergeHold } from "./lastcode-checkpoint-merge-hold.ts";
 import { carrySquashBody, preserveCarrySource } from "./lastcode-carry-delivery.ts";
 
 import { validateCarryPullRequest } from "./lastcode-carry-ci.ts";
@@ -296,6 +297,8 @@ function main(argv: ReadonlyArray<string>): void {
     );
   }
 
+  if (!dryRun) assertNoCheckpointMergeHold(repoRoot, LASTCODE_ORIGIN_REMOTE);
+
   runCommand(repoRoot, "git", ["fetch", LASTCODE_ORIGIN_REMOTE, LASTCODE_BASE_BRANCH]);
   const commit = runGit(repoRoot, ["rev-parse", "HEAD"]);
   const baseCommit = runGit(repoRoot, [
@@ -355,8 +358,8 @@ function main(argv: ReadonlyArray<string>): void {
   const lock = acquireMainWriteLock(repoRoot, LASTCODE_ORIGIN_REMOTE, baseCommit, "merge");
   let approved = false;
   try {
-    // Check again after acquiring the cross-machine main-write lock. No CI or
-    // review wait holds it; a checkpoint that won the race invalidates this run.
+    // Checkpoint holds are registered under the same lock as this final write.
+    assertNoCheckpointMergeHold(repoRoot, LASTCODE_ORIGIN_REMOTE);
     runCommand(repoRoot, "git", ["fetch", LASTCODE_ORIGIN_REMOTE, LASTCODE_BASE_BRANCH]);
     assertMergeBaseUnchanged(repoRoot, baseCommit, "before acquiring the main-write lock");
     const lockedPullRequest = readPullRequest(repoRoot, branch);

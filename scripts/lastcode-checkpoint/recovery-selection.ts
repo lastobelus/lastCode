@@ -328,8 +328,10 @@ export function resumePublishedRecovery(
   )
     throw new Error("Published recovery is not represented on main; inspect before releasing it.");
   if (!options.dryRun) {
+    const alreadyPromoted = isAncestor(repoRoot, selection.head, sourceCommit);
+    if (alreadyPromoted) options.mergeHold?.promotionFinished();
     const promoted =
-      isAncestor(repoRoot, selection.head, sourceCommit) ||
+      alreadyPromoted ||
       promoteCheckpoint(repoRoot, selection.head, options, selection.sourceCommit, true);
     finishPublishedRecovery({ repoRoot, worktree, selectionPath }, selection, promoted);
   }

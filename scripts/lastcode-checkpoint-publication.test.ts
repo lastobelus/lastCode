@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
 
+import { CHECKPOINT_MERGE_HOLD_REF } from "./lastcode-checkpoint-merge-hold.ts";
 import { acquireMainWriteLock } from "./lastcode-main-write-lock.ts";
 import { readCheckpointRuns, checkpointRunHistoryPath } from "./lastcode-checkpoint-history.ts";
 import { inspect } from "./lastcode-local-update.mjs";
@@ -99,8 +100,11 @@ if (!existsSync(ready)) process.exitCode = 7;
       const tag = `lastcode/checkpoint/${NIGHTLY_B}`;
       const ref = `refs/tags/${tag}`;
       const args = ["--push-tags", "--promote"];
+      const seenDuringValidation = NodePath.join(fixture.root, "validation-hold");
       const serviceEnvironment = {
         ...environment,
+        FIXTURE_ORIGIN: fixture.origin,
+        FIXTURE_HOLD_DURING_VALIDATION: seenDuringValidation,
         LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-run",
         LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID: "123",
       };
@@ -116,6 +120,12 @@ if (!existsSync(ready)) process.exitCode = 7;
       const history = () => readCheckpointRuns(historyPath);
       const failed = checkpoint(fixture, args, serviceEnvironment);
       assert.equal(failed.status, 75, failed.stderr || failed.stdout);
+      const hold = remoteCommit(fixture.origin, CHECKPOINT_MERGE_HOLD_REF);
+      assert.equal(
+        NodeFS.readFileSync(seenDuringValidation, "utf8").trim(),
+        `${hold} ${CHECKPOINT_MERGE_HOLD_REF}`,
+      );
+      assert.equal(remoteMissing(fixture.origin, "refs/lastcode/main-write-lock"), true);
       assert.include(failed.stderr, "post-publish");
       assert.isFalse(NodeFS.existsSync(signal));
       const tagObject = git(fixture.origin, ["rev-parse", ref]);
@@ -142,6 +152,7 @@ if (!existsSync(ready)) process.exitCode = 7;
       assert.include(bypass.stderr, "--push-tags");
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), source);
       assert.deepEqual(readAttempts(), [expected]);
+      assert.equal(remoteCommit(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), hold);
 
       const upstreamBase = git(fixture.repo, ["rev-parse", NIGHTLY_A]);
       git(fixture.repo, ["push", "origin", `${upstreamBase}:refs/heads/main`]);
@@ -157,6 +168,7 @@ if (!existsSync(ready)) process.exitCode = 7;
       );
       assert.equal(retry.status, 0, retry.stderr || retry.stdout);
       assert.deepEqual(readAttempts(), [expected, expected, expected]);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
       assert.equal(git(fixture.origin, ["rev-parse", ref]), tagObject);
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), sha);
       assert.equal(eligibleTag(), tag);
@@ -260,7 +272,7 @@ if (!existsSync(ready)) process.exitCode = 7;
     },
   );
 
-  it("publishes ordinary tags but reports an unavailable promotion lock, then promotes after release", () => {
+  it("waits to validate while a merge owns the write lock, then incorporates that merge on retry", () => {
     const { fixture, source, merged, queryMarker, environment } = historicalFixture();
     try {
       const lock = acquireMainWriteLock(fixture.repo, "origin", source, "merge");
@@ -271,8 +283,9 @@ if (!existsSync(ready)) process.exitCode = 7;
         assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), source);
         assert.equal(
           remoteMissing(fixture.origin, `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`),
-          false,
+          true,
         );
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
         // Model the guarded merge's final write while the independent checkpoint CLI is excluded.
         git(fixture.repo, ["push", "origin", `${merged}:refs/heads/lastcode/main`]);
       } finally {
@@ -358,11 +371,12 @@ if (!existsSync(ready)) process.exitCode = 7;
     }
   });
 
-  it("publishes selected recovery but reports an unavailable promotion lock, then promotes after release", () => {
+  it("waits to validate selected recovery while a merge owns the write lock", () => {
     const { fixture, source, queryMarker, environment } = historicalFixture(true);
     try {
       const failed = checkpoint(fixture, ["--push-tags", "--promote"], environment);
       assert.notEqual(failed.status, 0);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
       const retained = recoveryWorktree(fixture.repo);
       assert.equal(NodeFS.existsSync(retained), true, failed.stderr || failed.stdout);
       write(retained, "downstream.txt", "upstream behavior\ndownstream behavior\n");
@@ -386,27 +400,43 @@ if (!existsSync(ready)) process.exitCode = 7;
       const sourceRef = `refs/lastcode/sources/${NIGHTLY_B}`;
       const selectionContents = NodeFS.readFileSync(selectionPath, "utf8");
       const lock = acquireMainWriteLock(fixture.repo, "origin", source, "merge");
-      let publishedTag = "";
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
       try {
         const result = checkpoint(fixture, ["--push-tags", "--promote"], environment);
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Could not acquire main write lock/u);
         assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), source);
-        assert.equal(remoteCommit(fixture.origin, tagRef), repaired);
-        assert.equal(remoteCommit(fixture.origin, sourceRef), source);
-        publishedTag = git(fixture.origin, ["rev-parse", tagRef]);
+        assert.equal(remoteMissing(fixture.origin, tagRef), true);
+        assert.equal(remoteMissing(fixture.origin, sourceRef), true);
         assert.equal(NodeFS.existsSync(retained), true);
         assert.equal(git(retained, ["rev-parse", "HEAD"]), repaired);
         assert.equal(NodeFS.readFileSync(selectionPath, "utf8"), selectionContents);
       } finally {
         lock.release();
       }
-      // With main still at the repair's source, the next run promotes the published tag.
+
+      // A retry can reuse the hold left by an interrupted run and clear it if validation fails.
+      git(fixture.repo, [
+        "update-ref",
+        `refs/lastcode/local-checkpoint-merge-holds/${source}/owner`,
+        source,
+      ]);
+      git(fixture.repo, ["push", "origin", `${source}:${CHECKPOINT_MERGE_HOLD_REF}`]);
+      const invalidCandidate = checkpoint(fixture, ["--push-tags", "--promote"], {
+        ...environment,
+        FIXTURE_FAIL_MIGRATIONS: "1",
+      });
+      assert.notEqual(invalidCandidate.status, 0);
+      assert.include(invalidCandidate.stderr, "DatabaseMigrations.test.ts");
+      assert.equal(remoteMissing(fixture.origin, tagRef), true);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
+
       const retry = checkpoint(fixture, ["--push-tags", "--promote"], environment);
       assert.equal(retry.status, 0, retry.stderr || retry.stdout);
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), repaired);
       assert.equal(remoteCommit(fixture.origin, tagRef), repaired);
-      assert.equal(git(fixture.origin, ["rev-parse", tagRef]), publishedTag);
+      assert.equal(remoteCommit(fixture.origin, sourceRef), source);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
       assert.equal(NodeFS.existsSync(retained), false);
       assert.equal(NodeFS.existsSync(selectionPath), false);
       assert.equal(remoteMissing(fixture.origin, "refs/lastcode/main-write-lock"), true);
@@ -416,9 +446,14 @@ if (!existsSync(ready)) process.exitCode = 7;
     }
   });
 
-  it.each(["Authentication failed", "Connection reset by peer", "remote rejected lock ref"])(
-    "reports lock acquisition failure after publishing the tag: %s",
-    (failure) => {
+  it.each([
+    { failure: "Authentication failed", publish: true },
+    { failure: "Connection reset by peer", publish: true },
+    { failure: "remote rejected lock ref", publish: true },
+    { failure: "remote rejected lock ref", publish: false },
+  ])(
+    "reports a promotion lock failure ($failure) with publication $publish",
+    ({ failure, publish }) => {
       const { fixture, source, environment } = historicalFixture();
       try {
         const realGit = NodeChildProcess.execFileSync("which", ["git"], {
@@ -427,35 +462,71 @@ if (!existsSync(ready)) process.exitCode = 7;
         NodeFS.writeFileSync(
           NodePath.join(fixture.root, "bin", "git"),
           `#!/bin/sh
-if [ "$1" = push ]; then
-  case "$*" in
-    *:refs/lastcode/main-write-lock*)
-      echo "fatal: $FIXTURE_LOCK_FAILURE" >&2
-      exit 128
-      ;;
-  esac
+if [ "$1" = push ] && [ "$3" = "--force-with-lease=refs/lastcode/main-write-lock:" ] &&
+   "${realGit}" --git-dir="$FIXTURE_ORIGIN" show-ref --verify --quiet "${CHECKPOINT_MERGE_HOLD_REF}"; then
+  echo "fatal: $FIXTURE_LOCK_FAILURE" >&2
+  exit 128
 fi
 exec "${realGit}" "$@"
 `,
           { mode: 0o755 },
         );
-        const result = checkpoint(fixture, ["--push-tags", "--promote"], {
+        const result = checkpoint(fixture, publish ? ["--push-tags", "--promote"] : ["--promote"], {
           ...environment,
           FIXTURE_LOCK_FAILURE: failure,
+          FIXTURE_ORIGIN: fixture.origin,
         });
         assert.notEqual(result.status, 0);
         assert.match(result.stderr, /Could not acquire main write lock/u);
         assert.include(result.stderr, failure);
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), !publish);
         assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), source);
         assert.equal(
           remoteMissing(fixture.origin, `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`),
-          false,
+          !publish,
         );
       } finally {
         NodeFS.rmSync(fixture.root, { recursive: true, force: true });
       }
     },
   );
+
+  it("reports a rejected hold release after main is promoted and clears it on retry", () => {
+    const { fixture, environment } = historicalFixture();
+    try {
+      NodeFS.writeFileSync(
+        NodePath.join(fixture.origin, "hooks", "update"),
+        `#!/bin/sh
+if [ "$1" = "${CHECKPOINT_MERGE_HOLD_REF}" ] &&
+   [ "$3" = "0000000000000000000000000000000000000000" ] &&
+   [ "$FIXTURE_REJECT_HOLD_RELEASE" = 1 ]; then
+  echo 'fixture rejected checkpoint hold release' >&2
+  exit 1
+fi
+`,
+        { mode: 0o755 },
+      );
+      const args = ["--push-tags", "--promote"];
+      const result = checkpoint(fixture, args, {
+        ...environment,
+        FIXTURE_REJECT_HOLD_RELEASE: "1",
+      });
+      assert.notEqual(result.status, 0);
+      assert.include(result.stderr, "Main promotion is complete.");
+      assert.include(result.stderr, "fixture rejected checkpoint hold release");
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), false);
+      const tag = `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`;
+      const promoted = remoteCommit(fixture.origin, tag);
+      assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), promoted);
+
+      const retry = checkpoint(fixture, args, environment);
+      assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+      assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), promoted);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
+    } finally {
+      NodeFS.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
 
   it("prepares the candidate from its pinned source when the tracking ref changes", () => {
     const { fixture, source, merged, environment } = historicalFixture();
@@ -530,8 +601,10 @@ exec "$FIXTURE_REAL_GIT" "$@"
         assert.equal(result.status, 0, result.stderr || result.stdout);
         assert.match(result.stdout, /leaving promotion to a later admitted run/u);
         assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), merged);
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), false);
         const retry = checkpoint(fixture, ["--push-tags", "--promote"], environment);
         assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), true);
         const promoted = remoteCommit(fixture.origin, "refs/heads/lastcode/main");
         assert.equal(
           git(fixture.repo, ["show", `${promoted}:merged-during-checkpoint.txt`]),
@@ -585,6 +658,7 @@ exec "$FIXTURE_REAL_GIT" "$@"
         );
         assert.notEqual(result.status, 0, result.stderr || result.stdout);
         assert.match(result.stderr, /refusing stale promotion/u);
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), false);
         assert.notMatch(result.stdout, /leaving promotion to a later admitted run/u);
         assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), rewritten);
         assert.equal(remoteMissing(fixture.origin, "refs/lastcode/main-write-lock"), true);
@@ -645,6 +719,7 @@ exec "$FIXTURE_REAL_GIT" "$@"
         assert.equal(NodeFS.existsSync(raceEnvironment.FIXTURE_MERGE_MARKER), true);
         assert.notEqual(result.status, 0, result.stderr || result.stdout);
         assert.match(result.stderr, /refusing stale promotion/u);
+        assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), false);
         const tagRef = `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`;
         const sourceRef = `refs/lastcode/sources/${NIGHTLY_B}`;
         assert.equal(remoteCommit(fixture.origin, tagRef), repaired);
@@ -727,7 +802,7 @@ exec "$FIXTURE_REAL_GIT" "$@"
       const ssh = NodePath.join(fixture.root, "bin", "ssh");
       NodeFS.writeFileSync(
         ssh,
-        `#!/bin/sh\nfor last; do :; done\ncase "$last" in git-receive-pack*) exec git receive-pack "${fixture.origin}";; esac\nexit 1\n`,
+        `#!/bin/sh\nfor last; do :; done\ncase "$last" in\n  git-receive-pack*) exec git receive-pack "${fixture.origin}";;\n  git-upload-pack*) exec git upload-pack "${fixture.origin}";;\nesac\nexit 1\n`,
         { mode: 0o755 },
       );
       NodeFS.writeFileSync(
@@ -748,14 +823,15 @@ exec "$FIXTURE_REAL_GIT" "$@"
         FIXTURE_MERGE_COMMIT: descendant,
         GIT_SSH_COMMAND: ssh,
       });
-      assert.equal(NodeFS.existsSync(raceEnvironment.FIXTURE_MERGE_MARKER), true);
       assert.equal(result.status, 0, result.stderr || result.stdout);
+      assert.equal(NodeFS.existsSync(raceEnvironment.FIXTURE_MERGE_MARKER), true);
       assert.match(result.stdout, /leaving promotion to a later admitted run/u);
       assert.equal(
         remoteMissing(fixture.origin, `refs/tags/lastcode/checkpoint/${NIGHTLY_B}`),
         false,
       );
       assert.equal(remoteCommit(fixture.origin, "refs/heads/lastcode/main"), descendant);
+      assert.equal(remoteMissing(fixture.origin, CHECKPOINT_MERGE_HOLD_REF), false);
       assert.equal(remoteMissing(fixture.origin, "refs/lastcode/main-write-lock"), true);
       const candidate = remoteCommit(fixture.origin, "refs/lastcode/main-write-candidate");
       assert.deepEqual(

@@ -217,7 +217,6 @@ export function pruneUnpublishedInstallableTags(repoRoot: string, pushRemote: st
 }
 
 export function checkpointInputs(repoRoot: string, options: CheckpointOptions) {
-  const sourceCommit = git(repoRoot, ["rev-parse", `${options.sourceRef}^{commit}`]);
   const allCheckpoints = listCheckpointRefs(repoRoot);
   const allInstallables = listInstallableRefs(repoRoot);
   const installables = options.revisionOnly
@@ -227,5 +226,5 @@ export function checkpointInputs(repoRoot: string, options: CheckpointOptions) {
   const checkpoints = options.revisionOnly
     ? allCheckpoints.filter(({ checkpointTag }) => publishedInstallableTags.has(checkpointTag))
     : allCheckpoints;
-  return { sourceCommit, checkpoints, installables };
+  return { checkpoints, installables };
 }
