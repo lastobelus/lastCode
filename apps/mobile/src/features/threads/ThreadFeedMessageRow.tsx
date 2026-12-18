@@ -119,6 +119,14 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
     );
   }
   if (isUser) return renderUserMessage(entry, props, presentation);
+  return renderAssistantMessage(message, props, presentation.text);
+}
+
+function renderAssistantMessage(
+  message: MessageRow["message"],
+  props: ThreadFeedRowRenderProps,
+  fallbackText: string,
+) {
   const assistantTurnStillInProgress =
     message.role === "assistant" &&
     props.unsettledTurnId !== null &&
@@ -132,7 +140,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
     <AssistantMessageRow
       message={message}
       detailRef={props.detailRef}
-      fallbackText={presentation.text}
+      fallbackText={fallbackText}
       showAssistantMeta={showAssistantMeta}
       failedRun={message.runId != null && props.failedRunIds.has(message.runId)}
       environmentId={props.environmentId}
@@ -140,7 +148,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
       threadTitle={props.threadTitle}
       workspaceRoot={props.workspaceRoot}
       markdownContentWidth={props.markdownContentWidth}
-      markdownStyles={markdownStyles.assistant}
+      markdownStyles={props.markdownStyles.assistant}
       markdownLinkHandlers={props.markdownLinkHandlers}
       renderMarkdownImage={props.renderMarkdownImage}
       skills={props.skills}
@@ -150,7 +158,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
       onPlaybackStart={props.onPlaybackStart}
       onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
       formatMessageTime={props.formatMessageTime}
-      iconSubtleColor={iconSubtleColor}
+      iconSubtleColor={props.iconSubtleColor}
       replyActionSize={props.replyActionSize}
     />
   );
