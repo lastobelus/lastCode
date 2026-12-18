@@ -24,6 +24,20 @@ import * as ProjectionStore from "../../ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../ProviderRuntimeRecoveryService.ts";
 import { type FoundationTests, providerInstanceId, makeThread } from "./fixtures.ts";
 
+function layerWorkerWithExecutor(
+  outbox: EffectOutbox.EffectOutboxV2["Service"],
+  options: EffectWorker.OrchestrationEffectWorkerOptions,
+  execute: EffectWorker.OrchestrationEffectExecutorV2["Service"]["execute"],
+) {
+  const layerExecutor = Layer.succeed(
+    EffectWorker.OrchestrationEffectExecutorV2,
+    EffectWorker.OrchestrationEffectExecutorV2.of({ execute }),
+  );
+  return EffectWorker.layerWithOptions(options).pipe(
+    Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+  );
+}
+
 const preserveRunningLease = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -50,25 +64,19 @@ const preserveRunningLease = () =>
       },
     ]);
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          Ref.update(executions, (current) => [...current, effect.id]).pipe(
-            Effect.andThen(
-              effect.id === firstEffectId
-                ? Deferred.succeed(firstStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseFirst)),
-                  )
-                : Effect.void,
-            ),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "no-live-reclaim-worker" },
+      (effect) =>
+        Ref.update(executions, (current) => [...current, effect.id]).pipe(
+          Effect.andThen(
+            effect.id === firstEffectId
+              ? Deferred.succeed(firstStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFirst)),
+                )
+              : Effect.void,
           ),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "no-live-reclaim-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+        ),
     );
 
     yield* Effect.gen(function* () {
@@ -112,19 +120,13 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
       assert.equal((yield* outbox.reconcileAfterProcessLoss).requeued, 1);
     }
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          effect.request.type === "delegated-tasks.stop"
-            ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-            : Deferred.succeed(turnStarted, undefined),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "hung-delegated-stop-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "hung-delegated-stop-worker" },
+      (effect) =>
+        effect.request.type === "delegated-tasks.stop"
+          ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
+          : Deferred.succeed(turnStarted, undefined),
     );
 
     yield* Effect.gen(function* () {
@@ -193,26 +195,20 @@ const bypassHungStarts = () =>
       })),
     );
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          effect.threadId === otherThreadId
-            ? Deferred.succeed(otherStarted, undefined)
-            : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
-                Effect.flatMap((count) =>
-                  count === wedgedThreadIds.length
-                    ? Deferred.succeed(wedgedStarted, undefined)
-                    : Effect.void,
-                ),
-                Effect.andThen(Effect.never),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "hung-provider-starts-worker" },
+      (effect) =>
+        effect.threadId === otherThreadId
+          ? Deferred.succeed(otherStarted, undefined)
+          : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
+              Effect.flatMap((count) =>
+                count === wedgedThreadIds.length
+                  ? Deferred.succeed(wedgedStarted, undefined)
+                  : Effect.void,
               ),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "hung-provider-starts-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+              Effect.andThen(Effect.never),
+            ),
     );
 
     yield* Effect.gen(function* () {
