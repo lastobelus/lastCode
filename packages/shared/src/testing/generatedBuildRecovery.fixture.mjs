@@ -17,6 +17,19 @@ const noSpace = () =>
 let hits = 0;
 let stage;
 
+const installsPreparedFile = (source, destination) =>
+  prepared(source) && String(destination).startsWith(`${output}${NodePath.sep}`);
+
+const pauseAfterInstall = (source, destination) => {
+  if (fault !== "death" || !installsPreparedFile(source, destination) || hits++ !== 0) return;
+
+  send({ kind: "installed", path: NodePath.relative(output, destination) });
+  NodeProcess.stdin._handle.setBlocking(true);
+  const command = Buffer.alloc(1);
+  if (NodeFS.readSync(0, command, 0, 1, null) !== 1)
+    throw new Error("Missing publication resume command");
+};
+
 const installFault = () => {
   const copy = fs.copyFileSync;
   const chmod = fs.chmodSync;
@@ -56,8 +69,7 @@ const installFault = () => {
     // Simulate a repository whose Git metadata is on another filesystem. A
     // verified replacement must be staged beside its destination parent.
     if (
-      prepared(source) &&
-      String(destination).startsWith(`${output}${NodePath.sep}`) &&
+      installsPreparedFile(source, destination) &&
       NodePath.dirname(NodePath.dirname(String(source))) !== NodePath.dirname(String(destination))
     )
       throw Object.assign(new Error("Publication crossed a filesystem boundary"), {
@@ -71,18 +83,7 @@ const installFault = () => {
     )
       throw noSpace();
     const result = rename(source, destination);
-    if (
-      fault === "death" &&
-      prepared(source) &&
-      String(destination).startsWith(`${output}${NodePath.sep}`) &&
-      hits++ === 0
-    ) {
-      send({ kind: "installed", path: NodePath.relative(output, destination) });
-      NodeProcess.stdin._handle.setBlocking(true);
-      const command = Buffer.alloc(1);
-      if (NodeFS.readSync(0, command, 0, 1, null) !== 1)
-        throw new Error("Missing publication resume command");
-    }
+    pauseAfterInstall(source, destination);
     return result;
   };
   fs.unlinkSync = (target) => {
