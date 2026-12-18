@@ -35,7 +35,7 @@ import { hasWideThreadMessageBlock, isFreshTimestamp } from "./threadFeedUserMes
 type MessageRow = Extract<ThreadFeedRow, { type: "message" }>;
 
 export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderProps) {
-  const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+  const { iconSubtleColor } = props;
   const { message } = entry;
   const actionFollowUp = parseActionResumeResultMessage(message);
   if (actionFollowUp) {
@@ -57,68 +57,104 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
   }
   const isUser = message.role === "user";
   const presentation = resolveUserMessagePresentation(message);
-  if (isUser && props.workflowOpening?.messageId === message.id) {
+  const openingRow = isUser ? renderThreadOpeningRow(message, props) : null;
+  if (openingRow !== null) return openingRow;
+  if (isCompactionCommandFeedEntry(entry)) {
+    return renderCompactionCommandRow(message, props);
+  }
+  if (isUser && presentation.attribution === "automation") {
+    return renderAutomationMessage(entry, props, presentation);
+  }
+  if (isUser) return renderUserMessage(entry, props, presentation);
+  return renderAssistantMessage(message, props, presentation.text);
+}
+
+function renderThreadOpeningRow(message: MessageRow["message"], props: ThreadFeedRowRenderProps) {
+  const { workflowOpening, environmentId, threadId, iconSubtleColor } = props;
+  if (workflowOpening?.messageId === message.id) {
     return (
       <ThreadWorkflowOpening
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        opening={props.workflowOpening}
+        environmentId={environmentId}
+        threadId={threadId}
+        opening={workflowOpening}
       />
     );
   }
-  if (isUser && isThreadMoveMessage(message)) {
+  if (isThreadMoveMessage(message)) {
     return (
       <ThreadMovedDivider
         fromEnvironmentId={message.linkedSender?.environmentId}
-        toEnvironmentId={props.environmentId}
+        toEnvironmentId={environmentId}
         iconColor={iconSubtleColor}
       />
     );
   }
-  if (isCompactionCommandFeedEntry(entry)) {
-    // Stands in for the compaction item until the provider reports it.
-    const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
-    const reason = idleCompactionOf(message);
-    return (
-      <ThreadContextDivider
-        label={
-          !active
-            ? m(msg("Context compaction"))
-            : reason === undefined
-              ? m(msg("Compacting context"))
-              : props.m(IDLE_COMPACTING_LABELS[reason])
-        }
-        icon="arrow.down.right.and.arrow.up.left"
-        iconColor={iconSubtleColor}
-        active={active}
-      />
-    );
+  return null;
+}
+
+function renderAutomationMessage(
+  entry: MessageRow,
+  props: ThreadFeedRowRenderProps,
+  presentation: ReturnType<typeof resolveUserMessagePresentation>,
+) {
+  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+  const { message } = entry;
+  const rowId = `automation:${message.id}`;
+  return (
+    <ThreadAutomationMessageRow
+      environmentId={props.environmentId}
+      text={presentation.text}
+      context={message.context}
+      scheduledTaskId={presentation.scheduledTaskId}
+      timestampLabel={props.formatMessageTime(message.createdAt)}
+      expanded={props.expandedWorkRows[rowId] ?? false}
+      onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+      bubbleColor={userBubbleColor}
+      bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+      contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+      iconSubtleColor={iconSubtleColor}
+      markdownStyles={markdownStyles.user}
+      reviewCommentColors={props.reviewCommentColors}
+      skills={props.skills}
+      linkHandlers={props.markdownLinkHandlers}
+      renderImage={props.renderMarkdownImage}
+      onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+    />
+  );
+}
+
+// Stands in for the compaction item until the provider reports it.
+function renderCompactionCommandRow(
+  message: MessageRow["message"],
+  props: ThreadFeedRowRenderProps,
+) {
+  const { iconSubtleColor, m, unsettledTurnId } = props;
+  const active = unsettledTurnId !== null && message.runId === unsettledTurnId;
+  const reason = idleCompactionOf(message);
+  let label;
+  if (!active) {
+    label = m(msg("Context compaction"));
+  } else if (reason === undefined) {
+    label = m(msg("Compacting context"));
+  } else {
+    label = m(IDLE_COMPACTING_LABELS[reason]);
   }
-  if (isUser && presentation.attribution === "automation") {
-    const rowId = `automation:${message.id}`;
-    return (
-      <ThreadAutomationMessageRow
-        environmentId={props.environmentId}
-        text={presentation.text}
-        context={message.context}
-        scheduledTaskId={presentation.scheduledTaskId}
-        timestampLabel={props.formatMessageTime(message.createdAt)}
-        expanded={props.expandedWorkRows[rowId] ?? false}
-        onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-        bubbleColor={userBubbleColor}
-        bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-        contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-        iconSubtleColor={iconSubtleColor}
-        markdownStyles={markdownStyles.user}
-        reviewCommentColors={props.reviewCommentColors}
-        skills={props.skills}
-        linkHandlers={props.markdownLinkHandlers}
-        renderImage={props.renderMarkdownImage}
-        onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-      />
-    );
-  }
-  if (isUser) return renderUserMessage(entry, props, presentation);
+
+  return (
+    <ThreadContextDivider
+      label={label}
+      icon="arrow.down.right.and.arrow.up.left"
+      iconColor={iconSubtleColor}
+      active={active}
+    />
+  );
+}
+
+function renderAssistantMessage(
+  message: MessageRow["message"],
+  props: ThreadFeedRowRenderProps,
+  fallbackText: string,
+) {
   const assistantTurnStillInProgress =
     message.role === "assistant" &&
     props.unsettledTurnId !== null &&
@@ -132,7 +168,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
     <AssistantMessageRow
       message={message}
       detailRef={props.detailRef}
-      fallbackText={presentation.text}
+      fallbackText={fallbackText}
       showAssistantMeta={showAssistantMeta}
       failedRun={message.runId != null && props.failedRunIds.has(message.runId)}
       environmentId={props.environmentId}
@@ -140,7 +176,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
       threadTitle={props.threadTitle}
       workspaceRoot={props.workspaceRoot}
       markdownContentWidth={props.markdownContentWidth}
-      markdownStyles={markdownStyles.assistant}
+      markdownStyles={props.markdownStyles.assistant}
       markdownLinkHandlers={props.markdownLinkHandlers}
       renderMarkdownImage={props.renderMarkdownImage}
       skills={props.skills}
@@ -150,7 +186,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
       onPlaybackStart={props.onPlaybackStart}
       onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
       formatMessageTime={props.formatMessageTime}
-      iconSubtleColor={iconSubtleColor}
+      iconSubtleColor={props.iconSubtleColor}
       replyActionSize={props.replyActionSize}
     />
   );
@@ -159,6 +195,18 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
 const EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM = Atom.make<string | null>(null).pipe(
   Atom.withLabel("mobile-assistant-message-text:empty"),
 );
+
+function useAssistantMessageLiveText(
+  message: MessageRow["message"],
+  detailRef: ThreadFeedRowRenderProps["detailRef"],
+) {
+  const itemId = message.projectedItem?.item.id;
+  const textAtom =
+    message.streaming && detailRef !== null && itemId !== undefined
+      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
+      : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM;
+  return useAtomValue(textAtom);
+}
 
 type AssistantMessageRowProps = Pick<
   ThreadFeedRowRenderProps,
@@ -192,12 +240,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   const { message, detailRef, showAssistantMeta, failedRun, iconSubtleColor } = props;
   const m = useMessages();
   const parentGallery = useContext(FilePreviewGallery);
-  const itemId = message.projectedItem?.item.id;
-  const liveText = useAtomValue(
-    message.streaming && detailRef !== null && itemId !== undefined
-      ? environmentThreadDetails.assistantMessageTextAtom(detailRef, itemId)
-      : EMPTY_ASSISTANT_MESSAGE_TEXT_ATOM,
-  );
+  const liveText = useAssistantMessageLiveText(message, detailRef);
   const renderedText = liveText ?? props.fallbackText;
   const attachments = message.attachments ?? [];
   if (renderedText.trim().length === 0 && attachments.length === 0) {
@@ -240,56 +283,70 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
-      {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
-          <CopyTextButton
-            accessibilityLabel={m(msg("Copy message"))}
-            text={renderedText}
-            onBeforeCopy={props.onCancelPendingWorkRowCopy}
-            tintColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <AssistantShareButton
-            text={renderedText}
-            iconColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          {message.projectedItem ? (
-            <AssistantForkButton
-              environmentId={props.environmentId}
-              iconColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-              projectedItem={message.projectedItem}
-              sourceTitle={props.threadTitle}
-            />
-          ) : null}
-          <ReadAloudButton
-            id={readAloudId}
-            text={renderedText}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(message.updatedAt)}
-          </Text>
-        </View>
-      ) : null}
+      {showAssistantMeta ? renderAssistantMessageFooter(props, renderedText, readAloudId, m) : null}
     </Animated.View>
   );
 
-  const gallery =
-    liveText !== null && liveText !== message.text
-      ? messageImageGallery(
-          { ...message, text: renderedText },
-          {
-            environmentId: props.environmentId,
-            threadId: props.threadId,
-            workspaceRoot: props.workspaceRoot,
-          },
-        )
-      : parentGallery;
+  const gallery = liveAssistantMessageGallery(message, liveText, props) ?? parentGallery;
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
+
+function liveAssistantMessageGallery(
+  message: MessageRow["message"],
+  liveText: string | null,
+  scope: Pick<ThreadFeedRowRenderProps, "environmentId" | "threadId" | "workspaceRoot">,
+) {
+  if (liveText === null || liveText === message.text) return undefined;
+  const { environmentId, threadId, workspaceRoot } = scope;
+  return messageImageGallery(
+    { ...message, text: liveText },
+    { environmentId, threadId, workspaceRoot },
+  );
+}
+
+function renderAssistantMessageFooter(
+  props: AssistantMessageRowProps,
+  renderedText: string,
+  readAloudId: string,
+  m: ReturnType<typeof useMessages>,
+) {
+  const { message, iconSubtleColor, replyActionSize } = props;
+  const { button: buttonSize, icon: iconSize } = replyActionSize;
+  return (
+    <View className="mt-1 flex-row items-center gap-1">
+      <CopyTextButton
+        accessibilityLabel={m(msg("Copy message"))}
+        text={renderedText}
+        onBeforeCopy={props.onCancelPendingWorkRowCopy}
+        tintColor={iconSubtleColor}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      <AssistantShareButton
+        text={renderedText}
+        iconColor={iconSubtleColor}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      {message.projectedItem ? (
+        <AssistantForkButton
+          environmentId={props.environmentId}
+          iconColor={iconSubtleColor}
+          buttonSize={buttonSize}
+          iconSize={iconSize}
+          projectedItem={message.projectedItem}
+          sourceTitle={props.threadTitle}
+        />
+      ) : null}
+      <ReadAloudButton
+        id={readAloudId}
+        text={renderedText}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+        {props.formatMessageTime(message.updatedAt)}
+      </Text>
+    </View>
+  );
+}
