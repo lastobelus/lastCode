@@ -7,15 +7,15 @@ import {
   redirect,
   type ParsedLocation,
 } from "@tanstack/react-router";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
+import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 import {
   redirectSettingsEntry,
   retainSettingsScope,
   validateSettingsRouteSearch,
 } from "./settingsScopeNavigation";
-
-import { Route as ProvidersRoute } from "../../routes/_chat.settings.providers";
-import { validateScheduledTasksSearch } from "./scheduledTasksSettings.logic";
 
 const checkoutSearch = {
   project: "repository:t3code",
@@ -24,6 +24,7 @@ const checkoutSearch = {
 };
 
 function createSettingsRouter(initialEntry = "/settings/general") {
+  const redirectSpy = vi.fn((value: ReturnType<typeof redirect>) => value);
   const root = createRootRoute();
   const settings = createRoute({
     getParentRoute: () => root,
@@ -32,10 +33,11 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     search: { middlewares: [retainSettingsScope] },
     beforeLoad: ({ location }) => {
       if (location.pathname === "/settings") {
-        throw redirect({ to: "/settings/general", replace: true });
+        throw redirectSpy(redirect({ to: "/settings/general", replace: true }));
       }
     },
   });
+  const archived = createRoute({ getParentRoute: () => settings, path: "archived" });
   const general = createRoute({ getParentRoute: () => settings, path: "general" });
   const projects = createRoute({ getParentRoute: () => settings, path: "projects" });
   const integrations = createRoute({ getParentRoute: () => settings, path: "integrations" });
@@ -54,14 +56,16 @@ function createSettingsRouter(initialEntry = "/settings/general") {
     getParentRoute: () => root,
     path: "projects/$projectKey",
     beforeLoad: ({ params }) => {
-      throw redirect({
-        to: "/settings/projects",
-        search: { project: params.projectKey, machine: undefined },
-        replace: true,
-      });
+      throw redirectSpy(
+        redirect({
+          to: "/settings/projects",
+          search: { project: params.projectKey, machine: undefined },
+          replace: true,
+        }),
+      );
     },
   });
-  return createRouter({
+  const router = createRouter({
     routeTree: root.addChildren([
       settings.addChildren([
         general,
@@ -70,11 +74,13 @@ function createSettingsRouter(initialEntry = "/settings/general") {
         sourceControl,
         providers,
         scheduledTasks,
+        archived,
       ]),
       legacyProject,
     ]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
+  return Object.assign(router, { redirectSpy });
 }
 
 describe("settings scope navigation", () => {
@@ -87,6 +93,30 @@ describe("settings scope navigation", () => {
     expect(() => redirectSettingsEntry({ location })).toThrow(
       expect.objectContaining({ options: expect.objectContaining({ to }) }),
     );
+  });
+
+  it("keeps Archive scope through search navigation and clears only the selected project", async () => {
+    const router = createSettingsRouter();
+    await router.load();
+    await router.navigate({ to: "/settings/general", search: checkoutSearch });
+    await router.navigate({ to: "/settings/archived", hash: "archive" });
+    expect(router.state.location.search).toEqual(checkoutSearch);
+
+    await router.navigate({
+      from: "/settings",
+      to: "/settings/archived",
+      search: () => ({ project: undefined, checkout: undefined, machine: "remote-server" }),
+      hash: "",
+    });
+    expect(router.state.location.pathname).toBe("/settings/archived");
+    expect(router.state.location.search).toEqual({ machine: "remote-server" });
+
+    await router.navigate({
+      from: "/settings",
+      to: "/settings/archived",
+      search: () => ({ project: undefined, checkout: undefined, machine: undefined }),
+    });
+    expect(router.state.location.search).toEqual({});
   });
 
   it("clears a checkout when selecting all environments and all projects", async () => {
@@ -114,7 +144,7 @@ describe("settings scope navigation", () => {
     expect(router.state.location.search).toEqual(checkoutSearch);
   });
 
-  it.each(["/settings/scheduled-tasks"] as const)(
+  it.each(["/settings/scheduled-tasks", "/settings/archived"] as const)(
     "keeps %s when regrouping or selecting a target from the shared settings layout",
     async (to) => {
       const router = createSettingsRouter();
@@ -130,7 +160,7 @@ describe("settings scope navigation", () => {
       });
       expect(router.state.location.pathname).toBe(to);
       expect(router.state.location.search).toEqual(regroupedCheckout);
-      expect(router.state.redirect).toBeUndefined();
+      expect(router.redirectSpy.mock.results.at(-1)?.value).toBeUndefined();
 
       await router.navigate({
         from: "/settings",
