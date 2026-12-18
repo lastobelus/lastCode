@@ -9,3 +9,5 @@ packages/issue-tracker-linear/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
 packages/shared/src/htmlRender/assets.generated.ts linguist-generated
+# Unified patch context prefixes preserve blank lines and upstream tab indentation.
+patches/*.patch whitespace=-space-before-tab,-blank-at-eol

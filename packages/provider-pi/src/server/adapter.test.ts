@@ -50,7 +50,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
-import { PI_PROVIDER } from "./adapter.ts";
+import { PI_PROVIDER, PiAdapterV2Driver } from "./adapter.ts";
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -442,6 +442,43 @@ describe("PiAdapter", () => {
         { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
       ]);
     }),
+  );
+
+  it.effect("binds spawned provider shells to the host's custom settings path", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi();
+      const host = yield* ProviderHost.ProviderHost;
+      const settingsPath = `${host.paths.stateDir}/custom-settings.json`;
+      const adapter = yield* PiAdapterV2Driver.create({
+        instanceId: PI_INSTANCE_ID,
+        displayName: undefined,
+        enabled: true,
+        environment: [
+          {
+            name: "T3CODE_LOCAL_CI_SETTINGS_PATH",
+            value: "/other-instance/settings.json",
+            sensitive: false,
+          },
+        ],
+        config: { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner),
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_LOCAL_CI_SETTINGS_PATH: "/inherited/settings.json",
+        }),
+        Effect.provideService(ProviderHost.ProviderHost, {
+          ...host,
+          paths: { ...host.paths, settingsPath },
+        }),
+      );
+      yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: sel("default"),
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(BASE_POLICY),
+      });
+      assert.equal(fake.lastSpawn().env.T3CODE_LOCAL_CI_SETTINGS_PATH, settingsPath);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   piEach(

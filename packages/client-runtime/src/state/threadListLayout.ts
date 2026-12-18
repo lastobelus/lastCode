@@ -295,8 +295,11 @@ export function changeThreadSwipe(
   };
 }
 
-export function resolveThreadSwipeButtons(
-  defaults: ReturnType<typeof resolveThreadListSwipeActions>,
+export function resolveThreadSwipeButtons<Secondary extends "snooze" | "archive" | null>(
+  defaults: {
+    readonly primary: Exclude<ThreadListSwipeAction, "snooze">;
+    readonly secondary: Secondary;
+  },
   preferences: ThreadSwipePreferences = DEFAULT_THREAD_SWIPES,
   thread: Pick<EnvironmentThreadShell, "pinnedAt" | "latestRun" | "runtime" | "source">,
   canOperate: boolean,
