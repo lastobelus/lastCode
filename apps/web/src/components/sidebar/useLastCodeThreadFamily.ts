@@ -34,8 +34,11 @@ export function useLastCodeThreadFamily(
   const relationshipDescription = creatorDescription ?? subagentLabel;
   const hoverHeading = subagentLabel
     ? { label: subagentLabel, kind: "subagent" as const }
-    : creatorDetails.parentLabel
-      ? { label: creatorDetails.parentLabel, kind: "parent" as const }
+    : family.parent
+      ? {
+          label: family.parent.title ?? gt`Creator unavailable (${{ id: family.parent.id }})`,
+          kind: "parent" as const,
+        }
       : null;
   const relationshipLabel = subagentLabel ?? (isAgentCreated ? gt`Agent-created` : null);
   const relationshipUnavailableLabel =
