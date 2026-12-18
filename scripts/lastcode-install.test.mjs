@@ -38,12 +38,14 @@ import {
 } from "./lastcode-install.mjs";
 import {
   beginInstallOutcome,
+  pruneAfterBackendReady,
   pruneLocalArtifacts,
   readDesktopInstallOutcome,
   recordDesktopPackageSelection,
   recordReplacementBackend,
   retainedBundlePath,
 } from "./lastcode-install-outcome.mjs";
+import { acquireBuildLock } from "./lastcode-local-update.mjs";
 
 const temporaryDirectories = [];
 
@@ -220,21 +222,27 @@ describe("local checkpoint retention", () => {
     expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "7.4", "9"]);
   });
 
-  itMacOnly(
-    "preserves a retained bundle referenced by a process with no open bundle files",
-    async () => {
+  itMacOnly.each(["already retained", "before the swap"])(
+    "preserves a bundle referenced by a process started %s with no open bundle files",
+    async (when) => {
       const root = temporaryDirectory();
       const previous = checkpointVersion("1");
-      recordReplacementBackend(swapFixture(root, previous).installed, true);
-      const current = swapFixture(root, checkpointVersion("1.1"), previous);
-      recordReplacementBackend(current.installed, true);
+      const initial = swapFixture(root, previous);
+      recordReplacementBackend(initial.installed, true);
+      let current;
+      const swap = () => {
+        current = swapFixture(root, checkpointVersion("1.1"), previous);
+        recordReplacementBackend(current.installed, true);
+      };
+      if (when === "already retained") swap();
+      const path = current?.backup ?? initial.targetPath;
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
           "--eval",
           "process.stdout.write('ready'); process.stdin.resume()",
           "--",
-          NodePath.join(current.backup, "Contents", "fixture.js"),
+          NodePath.join(path, "Contents", "fixture.js"),
         ],
         { stdio: ["pipe", "pipe", "inherit"] },
       );
@@ -247,6 +255,7 @@ describe("local checkpoint retention", () => {
         });
       try {
         await NodeEvents.once(child.stdout, "data");
+        if (when === "before the swap") swap();
         await prune();
         expect(NodeFS.existsSync(current.backup)).toBe(true);
       } finally {
@@ -257,6 +266,24 @@ describe("local checkpoint retention", () => {
       expect(NodeFS.existsSync(current.backup)).toBe(false);
     },
   );
+
+  it("retries backend-ready pruning once a concurrent build releases its lock", async () => {
+    const root = temporaryDirectory();
+    const current = swapFixture(root, checkpointVersion("4"));
+    recordReplacementBackend(current.installed, true);
+    const old = packageFixture(root, "1");
+    packageFixture(root, "2");
+    packageFixture(root, "3");
+    const release = acquireBuildLock(root);
+    const pruning = pruneAfterBackendReady(current.installed);
+    try {
+      expect(NodeFS.existsSync(old)).toBe(true);
+    } finally {
+      release();
+    }
+    await pruning;
+    expect(NodeFS.existsSync(old)).toBe(false);
+  });
 });
 
 describe("LastCode userland install command", () => {

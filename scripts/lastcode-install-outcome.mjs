@@ -544,20 +544,40 @@ export function processesReferenceBundle(processes, paths) {
   if (!processes.trim()) throw new Error("Could not inspect running processes for bundle use.");
   for (const line of processes.trimEnd().split("\n")) {
     if (!/^\s*\d+\s+\S/u.test(line)) throw new Error("Invalid process inspection output.");
-    if (paths.some((path) => line.includes(`${path}/`) || line.trimEnd().endsWith(path))) {
+    if (referencesBundle(line, paths)) {
       return true;
     }
   }
   return false;
 }
 
-async function retainedBundleInUse(path) {
+function referencesBundle(command, paths) {
+  return paths.some((path) => command.includes(`${path}/`) || command.trimEnd().endsWith(path));
+}
+
+async function retainedBundleInUse(path, { record, outcomePath }) {
   const paths = [path, physicalFS.realpathSync(path)];
-  const processes = await execFile("/bin/ps", ["-ww", "-axo", "pid=,command="], {
+  const formerPaths = [record.targetPath, physicalFS.realpathSync(record.targetPath)];
+  const processes = await execFile("/bin/ps", ["-ww", "-axo", "pid=,lstart=,command="], {
     timeout: 10_000,
+    env: { ...NodeProcess.env, LC_ALL: "C", TZ: "UTC" },
   });
   if (processes.stderr.trim()) throw new Error(processes.stderr.trim());
-  if (processesReferenceBundle(processes.stdout, paths)) return true;
+  if (!processes.stdout.trim())
+    throw new Error("Could not inspect running processes for bundle use.");
+  // The healthy outcome was written after the swap. A process dating to that
+  // swap or earlier may still have the previous bundle's old path in argv.
+  const confirmedAt = physicalFS.statSync(outcomePath).mtimeMs;
+  for (const line of processes.stdout.trimEnd().split("\n")) {
+    const match = /^\s*\d+\s+(\w{3} \w{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(\S.*)$/u.exec(line);
+    if (!match) throw new Error("Invalid process inspection output.");
+    const [, started, command] = match;
+    if (referencesBundle(command, paths)) return true;
+    if (referencesBundle(command, formerPaths)) {
+      const startedAt = Date.parse(`${started} UTC`);
+      if (!Number.isFinite(startedAt) || startedAt <= confirmedAt) return true;
+    }
+  }
   const device = physicalFS.statSync(path).dev;
   let stdout;
   let stderr;
@@ -579,7 +599,7 @@ function retainedBundles(targetPath, outcomes, readVersion) {
   const unresolved = outcomes.filter(({ record }) => record.phase !== "healthy");
   const candidates = [];
   const failures = [];
-  for (const { record } of outcomes) {
+  for (const { record, path: outcomePath } of outcomes) {
     if (record.phase !== "healthy") continue;
     const path = retainedBundlePath(targetPath, record.id);
     try {
@@ -596,7 +616,7 @@ function retainedBundles(targetPath, outcomes, readVersion) {
       const complete =
         version && physicalFS.lstatSync(archive, { throwIfNoEntry: false })?.isFile();
       if (complete && !parseNightlyVersion(version)) continue;
-      candidates.push({ path, record, version: complete ? version : undefined });
+      candidates.push({ path, record, outcomePath, version: complete ? version : undefined });
     } catch (error) {
       failures.push(error);
     }
@@ -610,11 +630,12 @@ function retainedBundles(targetPath, outcomes, readVersion) {
 }
 
 async function pruneRetainedBundles(candidates, keep, failures, isInUse) {
-  for (const { path, record, version } of candidates) {
+  for (const candidate of candidates) {
+    const { path, record, version } = candidate;
     const checkpoint = version && parseNightlyVersion(version).nightlyTag;
     if (checkpoint && keep.delete(checkpoint)) continue;
     try {
-      if (await isInUse(path)) continue;
+      if (await isInUse(path, candidate)) continue;
       if (matchesRecordedDirectory(path, record.previous, record.previousBirthtime)) {
         await physicalFS.promises.rm(path, { recursive: true, force: true });
       }
@@ -631,6 +652,7 @@ export async function pruneLocalArtifacts(updateDirectory, options = {}) {
     targetPath = DEFAULT_APP_PATH,
     installedVersion = readAppVersion(targetPath),
     builtPath,
+    failedVersion,
     stateDir,
     readVersion = readAppVersion,
     isInUse = retainedBundleInUse,
@@ -664,6 +686,7 @@ export async function pruneLocalArtifacts(updateDirectory, options = {}) {
     installed?.tag,
   );
   const exact = new Set(installed ? [installed.tag] : []);
+  if (failedVersion) exact.add(failedVersion);
   try {
     if (protectRecoveryPackages(exact, outcomes, targetPath)) {
       const selected = desktopPackageSelections(updateDirectory);
@@ -689,10 +712,13 @@ export async function pruneAfterBackendReady(outcome) {
   // Readiness can arrive while the installer is still checking that launch
   // stuck. Wait for the swap and the installer's final filesystem work to finish.
   for (let attempt = 0; attempt < 120; attempt += 1) {
-    let release;
+    let releaseInstall;
+    let releaseBuild;
     try {
-      release = acquirePortableLock(updateDirectory, INSTALL_LOCK_NAME, "install");
+      releaseInstall = acquirePortableLock(updateDirectory, INSTALL_LOCK_NAME, "install");
+      releaseBuild = acquirePortableLock(updateDirectory, BUILD_LOCK_NAME, "local build");
     } catch (error) {
+      releaseInstall?.();
       if (!(error instanceof PortableLockContentionError)) throw error;
       await NodeTimersPromises.setTimeout(250);
       continue;
@@ -709,24 +735,15 @@ export async function pruneAfterBackendReady(outcome) {
         )
       )
         return;
-      try {
-        const releaseBuild = acquirePortableLock(updateDirectory, BUILD_LOCK_NAME, "local build");
-        try {
-          await pruneLocalArtifacts(updateDirectory, {
-            targetPath: current.targetPath,
-            installedVersion: current.version,
-            stateDir: current.stateDir,
-          });
-        } finally {
-          releaseBuild();
-        }
-      } catch (error) {
-        if (!(error instanceof PortableLockContentionError)) throw error;
-        // The active build will make its own retention pass.
-      }
+      await pruneLocalArtifacts(updateDirectory, {
+        targetPath: current.targetPath,
+        installedVersion: current.version,
+        stateDir: current.stateDir,
+      });
       return;
     } finally {
-      release();
+      releaseBuild();
+      releaseInstall();
     }
   }
 }

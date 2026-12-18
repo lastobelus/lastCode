@@ -977,7 +977,8 @@ export function completeLocalBuild(options, checkpointCommit, artifact, override
 }
 
 async function build(options) {
-  if (!parseInstallableTag(options.checkpointTag)) {
+  const installable = parseInstallableTag(options.checkpointTag);
+  if (!installable) {
     throw new Error(`Invalid installable tag '${options.checkpointTag}'.`);
   }
   const updateRoot = NodePath.join(options.home, ".lastcode", "local-updates");
@@ -996,11 +997,17 @@ async function build(options) {
     result = buildUnlocked(options, updateRoot);
     const selectionPid = desktopSelectionPid();
     if (selectionPid) recordDesktopPackageSelection(updateRoot, selectionPid, result.outputDir);
+  } catch (error) {
+    buildError = error;
+  } finally {
+    // The desktop may have deferred pruning while we held the build lock.
+    // Make the pass even if this build failed, preserving its own artifacts.
     try {
       const releaseInstall = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
       try {
         await pruneLocalArtifacts(updateRoot, {
-          builtPath: result.outputDir,
+          builtPath: result?.outputDir,
+          failedVersion: buildError === undefined ? undefined : installable.version.tag,
         });
       } finally {
         releaseInstall();
@@ -1011,11 +1018,9 @@ async function build(options) {
           `[lastcode:local-update] Could not prune local artifacts: ${error.message}\n`,
         );
       }
+    } finally {
+      releaseLock();
     }
-  } catch (error) {
-    buildError = error;
-  } finally {
-    releaseLock();
   }
   if (buildError !== undefined) {
     reportLocalBuildFailure(options, buildError);
