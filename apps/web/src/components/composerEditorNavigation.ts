@@ -10,17 +10,25 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 type SelectionBoundary = "lineboundary" | "documentboundary";
 
-const macCommandBoundaries = new Map<string, SelectionBoundary>([
-  ["ArrowLeft", "lineboundary"],
-  ["ArrowRight", "lineboundary"],
-  ["ArrowUp", "documentboundary"],
-  ["ArrowDown", "documentboundary"],
+type MacBoundary = {
+  metaKey: boolean;
+  unit: SelectionBoundary;
+  direction: "backward" | "forward" | "horizontal";
+};
+
+const macBoundaries = new Map<string, MacBoundary>([
+  ["Home", { metaKey: false, unit: "lineboundary", direction: "backward" }],
+  ["End", { metaKey: false, unit: "lineboundary", direction: "forward" }],
+  ["ArrowLeft", { metaKey: true, unit: "lineboundary", direction: "horizontal" }],
+  ["ArrowRight", { metaKey: true, unit: "lineboundary", direction: "horizontal" }],
+  ["ArrowUp", { metaKey: true, unit: "documentboundary", direction: "backward" }],
+  ["ArrowDown", { metaKey: true, unit: "documentboundary", direction: "forward" }],
 ]);
 
-function macBoundaryForKey(event: KeyboardEvent): SelectionBoundary | undefined {
+function macBoundaryForKey(event: KeyboardEvent): MacBoundary | undefined {
   if (event.altKey || event.ctrlKey || event.isComposing) return;
-  if (event.metaKey) return macCommandBoundaries.get(event.key);
-  if (event.key === "Home" || event.key === "End") return "lineboundary";
+  const boundary = macBoundaries.get(event.key);
+  if (boundary?.metaKey === event.metaKey) return boundary;
 }
 
 function backwardArrow(view: EditorView) {
@@ -58,7 +66,7 @@ function modifyBoundarySelection(
 function moveToMacBoundary(
   view: EditorView,
   event: KeyboardEvent,
-  boundary: SelectionBoundary,
+  boundary: MacBoundary,
   richText: boolean,
 ): boolean | undefined {
   if (
@@ -73,14 +81,16 @@ function moveToMacBoundary(
   if (typeof selection.modify !== "function") return;
 
   const backward =
-    event.key === "Home" || event.key === "ArrowUp" || event.key === backwardArrow(view);
+    boundary.direction === "horizontal"
+      ? event.key === backwardArrow(view)
+      : boundary.direction === "backward";
   event.preventDefault();
   event.stopPropagation();
   modifyBoundarySelection(
     selection,
     event.shiftKey ? "extend" : "move",
     backward ? "backward" : "forward",
-    boundary,
+    boundary.unit,
   );
   if (selection.anchorNode && selection.focusNode) {
     const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
