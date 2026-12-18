@@ -57,24 +57,8 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
   }
   const isUser = message.role === "user";
   const presentation = resolveUserMessagePresentation(message);
-  if (isUser && props.workflowOpening?.messageId === message.id) {
-    return (
-      <ThreadWorkflowOpening
-        environmentId={props.environmentId}
-        threadId={props.threadId}
-        opening={props.workflowOpening}
-      />
-    );
-  }
-  if (isUser && isThreadMoveMessage(message)) {
-    return (
-      <ThreadMovedDivider
-        fromEnvironmentId={message.linkedSender?.environmentId}
-        toEnvironmentId={props.environmentId}
-        iconColor={iconSubtleColor}
-      />
-    );
-  }
+  const openingRow = isUser ? renderThreadOpeningRow(message, props) : null;
+  if (openingRow !== null) return openingRow;
   if (isCompactionCommandFeedEntry(entry)) {
     return renderCompactionCommandRow(message, props);
   }
@@ -83,6 +67,29 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
   }
   if (isUser) return renderUserMessage(entry, props, presentation);
   return renderAssistantMessage(message, props, presentation.text);
+}
+
+function renderThreadOpeningRow(message: MessageRow["message"], props: ThreadFeedRowRenderProps) {
+  const { workflowOpening, environmentId, threadId, iconSubtleColor } = props;
+  if (workflowOpening?.messageId === message.id) {
+    return (
+      <ThreadWorkflowOpening
+        environmentId={environmentId}
+        threadId={threadId}
+        opening={workflowOpening}
+      />
+    );
+  }
+  if (isThreadMoveMessage(message)) {
+    return (
+      <ThreadMovedDivider
+        fromEnvironmentId={message.linkedSender?.environmentId}
+        toEnvironmentId={environmentId}
+        iconColor={iconSubtleColor}
+      />
+    );
+  }
+  return null;
 }
 
 function renderAutomationMessage(
