@@ -7,13 +7,20 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-const PRODUCT = "LastCode";
 const ARCH = "x64";
 const BUNDLE_ID = "codes.lastobelus.lastcode";
-const APP_DIRECTORY = "LastCode.app";
-const EXECUTABLE_PATH = "LastCode.app/Contents/MacOS/LastCode";
-const APP_ASAR_PATH = "LastCode.app/Contents/Resources/app.asar";
-const SERVER_ENTRY_PATH = "LastCode.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs";
+const FIXED_DESCRIPTOR_FIELDS = Object.entries({
+  schemaVersion: 1,
+  product: "LastCode",
+  platform: "darwin",
+  arch: ARCH,
+  bundleId: BUNDLE_ID,
+  application: "LastCode.app",
+  executable: "LastCode.app/Contents/MacOS/LastCode",
+  appAsar: "LastCode.app/Contents/Resources/app.asar",
+  serverEntry: "LastCode.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs",
+});
+const DESCRIPTOR_CHECKSUM_FIELDS = ["executableSha256", "appAsarSha256", "serverEntrySha256"];
 const SENTINEL_PATH = ".lastcode-packaged-runtime-complete.json";
 const SHA1_PATTERN = /^[a-f0-9]{40}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
@@ -89,8 +96,7 @@ function runChecked(command, args, environment) {
 function decodeDescriptor(value) {
   if (
     !isRecord(value) ||
-    value.schemaVersion !== 1 ||
-    value.product !== PRODUCT ||
+    FIXED_DESCRIPTOR_FIELDS.some(([field, expected]) => value[field] !== expected) ||
     typeof value.version !== "string" ||
     !EXACT_VERSION_PATTERN.test(value.version) ||
     typeof value.serverVersion !== "string" ||
@@ -101,17 +107,8 @@ function decodeDescriptor(value) {
     !value.buildTag.startsWith("lastcode/build/") ||
     typeof value.commit !== "string" ||
     !SHA1_PATTERN.test(value.commit) ||
-    value.platform !== "darwin" ||
-    value.arch !== ARCH ||
-    value.bundleId !== BUNDLE_ID ||
-    value.application !== APP_DIRECTORY ||
-    value.executable !== EXECUTABLE_PATH ||
-    value.appAsar !== APP_ASAR_PATH ||
-    value.serverEntry !== SERVER_ENTRY_PATH ||
     !isRecord(value.checksums) ||
-    !SHA256_PATTERN.test(value.checksums.executableSha256) ||
-    !SHA256_PATTERN.test(value.checksums.appAsarSha256) ||
-    !SHA256_PATTERN.test(value.checksums.serverEntrySha256)
+    DESCRIPTOR_CHECKSUM_FIELDS.some((field) => !SHA256_PATTERN.test(value.checksums[field]))
   ) {
     fail("Packaged LastCode runtime descriptor is invalid or unsupported.");
   }
