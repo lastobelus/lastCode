@@ -486,17 +486,12 @@ function lineStartAt(value: string, index: number): number {
   return start;
 }
 
-// Applies a one-line edit to every list line the selection touches, as a single edit. A line
-// whose parent is also selected moves by its parent's shift, keeping nesting inside the
-// selection. The other lines are edited shallowest first: a deeper one can only sit above a
-// shallower one, so each still finds its original siblings and parent above it.
-function editSelectedLines(
+function scanSelectedListLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number) => ComposerListEdit | null,
-): ComposerListEdit | null {
-  const tokens = inlineTokenRanges(value);
+  tokens: ReturnType<typeof inlineTokenRanges>,
+) {
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -530,6 +525,22 @@ function editSelectedLines(
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
+  return { roots, children, flatBullets, endLine, endFromLineEnd, endAtLineStart };
+}
+
+// Applies a one-line edit to every list line the selection touches, as a single edit. A line
+// whose parent is also selected moves by its parent's shift, keeping nesting inside the
+// selection. The other lines are edited shallowest first: a deeper one can only sit above a
+// shallower one, so each still finds its original siblings and parent above it.
+function editSelectedLines(
+  value: string,
+  start: number,
+  end: number,
+  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+): ComposerListEdit | null {
+  const tokens = inlineTokenRanges(value);
+  const { roots, children, flatBullets, endLine, endFromLineEnd, endAtLineStart } =
+    scanSelectedListLines(value, start, end, tokens);
   let next = value;
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
