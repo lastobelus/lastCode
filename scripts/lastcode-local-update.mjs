@@ -977,8 +977,7 @@ export function completeLocalBuild(options, checkpointCommit, artifact, override
 }
 
 async function build(options) {
-  const installable = parseInstallableTag(options.checkpointTag);
-  if (!installable) {
+  if (!parseInstallableTag(options.checkpointTag)) {
     throw new Error(`Invalid installable tag '${options.checkpointTag}'.`);
   }
   const updateRoot = NodePath.join(options.home, ".lastcode", "local-updates");
@@ -997,17 +996,11 @@ async function build(options) {
     result = buildUnlocked(options, updateRoot);
     const selectionPid = desktopSelectionPid();
     if (selectionPid) recordDesktopPackageSelection(updateRoot, selectionPid, result.outputDir);
-  } catch (error) {
-    buildError = error;
-  } finally {
-    // The desktop may have deferred pruning while we held the build lock.
-    // Make the pass even if this build failed, preserving its own artifacts.
     try {
       const releaseInstall = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
       try {
         await pruneLocalArtifacts(updateRoot, {
-          builtPath: result?.outputDir,
-          failedVersion: buildError === undefined ? undefined : installable.version.tag,
+          builtPath: result.outputDir,
         });
       } finally {
         releaseInstall();
@@ -1018,9 +1011,11 @@ async function build(options) {
           `[lastcode:local-update] Could not prune local artifacts: ${error.message}\n`,
         );
       }
-    } finally {
-      releaseLock();
     }
+  } catch (error) {
+    buildError = error;
+  } finally {
+    releaseLock();
   }
   if (buildError !== undefined) {
     reportLocalBuildFailure(options, buildError);
@@ -1049,19 +1044,30 @@ function inspectForDesktopSelection(options) {
   const selectionPid = desktopSelectionPid();
   if (!selectionPid || (!result.build && result.status !== "up-to-date")) return result;
   const updateRoot = NodePath.join(options.home, ".lastcode", "local-updates");
-  const release = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
-  try {
-    // A collector may have run since inspect checked this package, but cannot
-    // run between this recheck and recording the selection under the lock.
-    if (result.build && !NodeFS.existsSync(result.build.dmgPath)) {
-      const { build: _build, ...available } = result;
-      return available;
+  const { build, ...available } = result;
+  // The collector needs both locks; selection can use either. An installer
+  // finishing launch or a builder publishing alone needn't block inspection.
+  for (const [lockName, activity] of [
+    [INSTALL_LOCK_NAME, "install"],
+    [BUILD_LOCK_NAME, "local build"],
+  ]) {
+    let release;
+    try {
+      release = acquirePortableLock(updateRoot, lockName, activity);
+    } catch (error) {
+      if (!(error instanceof PortableLockContentionError)) throw error;
+      continue;
     }
-    recordDesktopPackageSelection(updateRoot, selectionPid, result.build?.outputDir);
-    return result;
-  } finally {
-    release();
+    try {
+      if (build && !NodeFS.existsSync(build.dmgPath)) return available;
+      recordDesktopPackageSelection(updateRoot, selectionPid, build?.outputDir);
+      return result;
+    } finally {
+      release();
+    }
   }
+  // Report availability without claiming a cached download we couldn't pin.
+  return available;
 }
 
 async function main(argv) {

@@ -203,15 +203,8 @@ describe("local checkpoint retention", () => {
     const settings = { installedVersion: checkpointVersion("7.1"), targetPath };
     const remaining = () =>
       [...paths].filter(([, path]) => NodeFS.existsSync(path)).map(([number]) => number);
-    const oldQuarantine = `${paths.get("8.1")}.incomplete-2026-10-01T010000000Z-10`;
-    const newQuarantine = `${paths.get("8.1")}.incomplete-2026-10-01T020000000Z-11`;
-    const recoveryQuarantine = `${paths.get("2.2")}.incomplete-2026-10-01T010000000Z-12`;
-    for (const path of [oldQuarantine, newQuarantine, recoveryQuarantine]) NodeFS.mkdirSync(path);
     await pruneLocalArtifacts(root, { ...settings, builtPath: paths.get("4") });
     expect(remaining()).toEqual(["1.1", "2.2", "4", "5.1", "6.1", "7.1", "7.3", "8.1"]);
-    expect(
-      [oldQuarantine, newQuarantine, recoveryQuarantine].map((path) => NodeFS.existsSync(path)),
-    ).toEqual([false, true, true]);
     recordDesktopPackageSelection(root, process.pid, paths.get("8.1"));
     paths.set("7.4", packageFixture(root, "7.4"));
     paths.set("9", packageFixture(root, "9"));
@@ -222,27 +215,21 @@ describe("local checkpoint retention", () => {
     expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "7.4", "9"]);
   });
 
-  itMacOnly.each(["already retained", "before the swap"])(
-    "preserves a bundle referenced by a process started %s with no open bundle files",
-    async (when) => {
+  itMacOnly(
+    "preserves a retained bundle referenced by a process with no open bundle files",
+    async () => {
       const root = temporaryDirectory();
       const previous = checkpointVersion("1");
-      const initial = swapFixture(root, previous);
-      recordReplacementBackend(initial.installed, true);
-      let current;
-      const swap = () => {
-        current = swapFixture(root, checkpointVersion("1.1"), previous);
-        recordReplacementBackend(current.installed, true);
-      };
-      if (when === "already retained") swap();
-      const path = current?.backup ?? initial.targetPath;
+      recordReplacementBackend(swapFixture(root, previous).installed, true);
+      const current = swapFixture(root, checkpointVersion("1.1"), previous);
+      recordReplacementBackend(current.installed, true);
       const child = NodeChildProcess.spawn(
         process.execPath,
         [
           "--eval",
           "process.stdout.write('ready'); process.stdin.resume()",
           "--",
-          NodePath.join(path, "Contents", "fixture.js"),
+          NodePath.join(current.backup, "Contents", "fixture.js"),
         ],
         { stdio: ["pipe", "pipe", "inherit"] },
       );
@@ -255,7 +242,6 @@ describe("local checkpoint retention", () => {
         });
       try {
         await NodeEvents.once(child.stdout, "data");
-        if (when === "before the swap") swap();
         await prune();
         expect(NodeFS.existsSync(current.backup)).toBe(true);
       } finally {

@@ -327,44 +327,6 @@ async function pruneCheckpointPackages(packages, keep, exact, installedVersion, 
   if (failures.length > 0) throw new AggregateError(failures, "Could not prune local packages.");
 }
 
-async function pruneQuarantinedPackages(updateDirectory, exact) {
-  const root = NodePath.join(updateDirectory, "artifacts");
-  if (!physicalFS.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
-  const quarantines = directoryEntries(root)
-    .flatMap((version) => {
-      if (
-        !version.isDirectory() ||
-        !version.name.startsWith("v") ||
-        !parseNightlyVersion(version.name)
-      )
-        return [];
-      const directory = NodePath.join(root, version.name);
-      return directoryEntries(directory).flatMap((entry) => {
-        const match = /^[a-f0-9]{10}\.incomplete-(\d{4}-\d{2}-\d{2}T\d{9}Z)-[1-9]\d*$/u.exec(
-          entry.name,
-        );
-        return entry.isDirectory() && match
-          ? [
-              {
-                version: version.name,
-                timestamp: match[1],
-                path: NodePath.join(directory, entry.name),
-              },
-            ]
-          : [];
-      });
-    })
-    .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
-  // Keep the newest quarantine for diagnosis and the latest from each exact
-  // revision still needed by the installed app or an unfinished recovery.
-  const protectedVersions = new Set(exact);
-  for (const [index, quarantine] of quarantines.entries()) {
-    const protectedVersion = protectedVersions.delete(quarantine.version);
-    if (index === 0 || protectedVersion) continue;
-    await physicalFS.promises.rm(quarantine.path, { recursive: true, force: true });
-  }
-}
-
 export function retainedBundlePath(targetPath, id) {
   return NodePath.join(NodePath.dirname(targetPath), `.LastCode.retained-${id}.app`);
 }
@@ -544,40 +506,20 @@ export function processesReferenceBundle(processes, paths) {
   if (!processes.trim()) throw new Error("Could not inspect running processes for bundle use.");
   for (const line of processes.trimEnd().split("\n")) {
     if (!/^\s*\d+\s+\S/u.test(line)) throw new Error("Invalid process inspection output.");
-    if (referencesBundle(line, paths)) {
+    if (paths.some((path) => line.includes(`${path}/`) || line.trimEnd().endsWith(path))) {
       return true;
     }
   }
   return false;
 }
 
-function referencesBundle(command, paths) {
-  return paths.some((path) => command.includes(`${path}/`) || command.trimEnd().endsWith(path));
-}
-
-async function retainedBundleInUse(path, { record, outcomePath }) {
+async function retainedBundleInUse(path) {
   const paths = [path, physicalFS.realpathSync(path)];
-  const formerPaths = [record.targetPath, physicalFS.realpathSync(record.targetPath)];
-  const processes = await execFile("/bin/ps", ["-ww", "-axo", "pid=,lstart=,command="], {
+  const processes = await execFile("/bin/ps", ["-ww", "-axo", "pid=,command="], {
     timeout: 10_000,
-    env: { ...NodeProcess.env, LC_ALL: "C", TZ: "UTC" },
   });
   if (processes.stderr.trim()) throw new Error(processes.stderr.trim());
-  if (!processes.stdout.trim())
-    throw new Error("Could not inspect running processes for bundle use.");
-  // The healthy outcome was written after the swap. A process dating to that
-  // swap or earlier may still have the previous bundle's old path in argv.
-  const confirmedAt = physicalFS.statSync(outcomePath).mtimeMs;
-  for (const line of processes.stdout.trimEnd().split("\n")) {
-    const match = /^\s*\d+\s+(\w{3} \w{3}\s+\d{1,2} \d{2}:\d{2}:\d{2} \d{4})\s+(\S.*)$/u.exec(line);
-    if (!match) throw new Error("Invalid process inspection output.");
-    const [, started, command] = match;
-    if (referencesBundle(command, paths)) return true;
-    if (referencesBundle(command, formerPaths)) {
-      const startedAt = Date.parse(`${started} UTC`);
-      if (!Number.isFinite(startedAt) || startedAt <= confirmedAt) return true;
-    }
-  }
+  if (processesReferenceBundle(processes.stdout, paths)) return true;
   const device = physicalFS.statSync(path).dev;
   let stdout;
   let stderr;
@@ -599,7 +541,7 @@ function retainedBundles(targetPath, outcomes, readVersion) {
   const unresolved = outcomes.filter(({ record }) => record.phase !== "healthy");
   const candidates = [];
   const failures = [];
-  for (const { record, path: outcomePath } of outcomes) {
+  for (const { record } of outcomes) {
     if (record.phase !== "healthy") continue;
     const path = retainedBundlePath(targetPath, record.id);
     try {
@@ -616,7 +558,7 @@ function retainedBundles(targetPath, outcomes, readVersion) {
       const complete =
         version && physicalFS.lstatSync(archive, { throwIfNoEntry: false })?.isFile();
       if (complete && !parseNightlyVersion(version)) continue;
-      candidates.push({ path, record, outcomePath, version: complete ? version : undefined });
+      candidates.push({ path, record, version: complete ? version : undefined });
     } catch (error) {
       failures.push(error);
     }
@@ -630,12 +572,11 @@ function retainedBundles(targetPath, outcomes, readVersion) {
 }
 
 async function pruneRetainedBundles(candidates, keep, failures, isInUse) {
-  for (const candidate of candidates) {
-    const { path, record, version } = candidate;
+  for (const { path, record, version } of candidates) {
     const checkpoint = version && parseNightlyVersion(version).nightlyTag;
     if (checkpoint && keep.delete(checkpoint)) continue;
     try {
-      if (await isInUse(path, candidate)) continue;
+      if (await isInUse(path)) continue;
       if (matchesRecordedDirectory(path, record.previous, record.previousBirthtime)) {
         await physicalFS.promises.rm(path, { recursive: true, force: true });
       }
@@ -652,7 +593,6 @@ export async function pruneLocalArtifacts(updateDirectory, options = {}) {
     targetPath = DEFAULT_APP_PATH,
     installedVersion = readAppVersion(targetPath),
     builtPath,
-    failedVersion,
     stateDir,
     readVersion = readAppVersion,
     isInUse = retainedBundleInUse,
@@ -686,12 +626,10 @@ export async function pruneLocalArtifacts(updateDirectory, options = {}) {
     installed?.tag,
   );
   const exact = new Set(installed ? [installed.tag] : []);
-  if (failedVersion) exact.add(failedVersion);
   try {
     if (protectRecoveryPackages(exact, outcomes, targetPath)) {
       const selected = desktopPackageSelections(updateDirectory);
       if (builtPath) selected.add(builtPath);
-      await pruneQuarantinedPackages(updateDirectory, exact);
       await pruneCheckpointPackages(packages, new Set(keep), exact, installed?.tag, selected);
     }
   } catch (error) {

@@ -110,6 +110,8 @@ most recent older checkpoints. It also keeps the next available package and any
 exact packages still needed by the desktop's selection, the installed app, or a
 pending recovery. Rebuilds of a checkpoint share a slot. The updater keeps up to
 two older checkpoint bundles and preserves bundles in use or needed for recovery.
+When another operation holds the required locks, pruning can wait for the next
+successful build or backend startup.
 
 The DMG serves as both the manual artifact and the in-app install source.
 The paired ZIP and `nightly-mac.yml` remain part of the complete
