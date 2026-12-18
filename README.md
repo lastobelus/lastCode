@@ -18,7 +18,7 @@ LastCode is built for one person overseeing many agents at once: agents that lau
 
 ### OpenDocket
 
-A thread that coordinates other agents usually reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
+A thread that coordinates other agents usually reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one agent-summarized line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
 
 OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you. [Get started with open asks](./docs/user/open-asks.md#get-started) covers setup and basic use.
 
