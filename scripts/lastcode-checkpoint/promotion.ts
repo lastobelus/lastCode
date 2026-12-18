@@ -98,6 +98,7 @@ export function promoteCheckpoint(
       `refs/remotes/${options.pushRemote}/lastcode/main`,
     ]);
     if (!promotionNeeded(expected, commit)) {
+      options.mergeHold?.promotionFinished();
       console.log(
         `[lastcode:checkpoint] ${options.pushRemote}/lastcode/main is already at ${commit}.`,
       );
@@ -143,6 +144,7 @@ export function promoteCheckpoint(
       deferPromotion(repoRoot, sourceCommit, current);
       return false;
     }
+    options.mergeHold?.promotionFinished();
     console.log(`[lastcode:checkpoint] Promoted ${commit} to ${options.pushRemote}/lastcode/main.`);
     return true;
   } finally {

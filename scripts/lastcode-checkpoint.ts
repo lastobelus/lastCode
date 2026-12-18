@@ -7,6 +7,10 @@ import * as NodePath from "node:path";
 import { postPublishGateForRun } from "./lastcode-checkpoint/tag-publication.ts";
 import { CheckpointPostPublishError } from "./lastcode-checkpoint-post-publish.ts";
 import { runCheckpoint } from "./lastcode-checkpoint/run.ts";
+import {
+  type CheckpointMergeHold,
+  withCheckpointMergeHold,
+} from "./lastcode-checkpoint-merge-hold.ts";
 
 export type { PromotionMode } from "./lastcode-checkpoint/options.ts";
 export {
@@ -93,8 +97,20 @@ function main(argv: ReadonlyArray<string>): void {
   );
   try {
     const selectionPath = NodePath.join(commonDirectory, "lastcode-recovery-selection.json");
-    const postPublish = postPublishGateForRun(repoRoot, commonDirectory, options, selectionPath);
-    runCheckpoint(repoRoot, { ...options, ...(postPublish ? { postPublish } : {}) }, selectionPath);
+    const execute = (register?: (sourceCommit: string) => CheckpointMergeHold) => {
+      const postPublish = postPublishGateForRun(repoRoot, commonDirectory, options, selectionPath);
+      runCheckpoint(
+        repoRoot,
+        { ...options, ...(postPublish ? { postPublish } : {}) },
+        selectionPath,
+        register,
+      );
+    };
+    if (!options.dryRun && !options.selectRecovery && options.promotion === "always") {
+      withCheckpointMergeHold(repoRoot, options.pushRemote, execute);
+    } else {
+      execute();
+    }
   } finally {
     release();
   }
