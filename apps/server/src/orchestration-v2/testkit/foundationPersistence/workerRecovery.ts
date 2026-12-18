@@ -182,6 +182,18 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
     );
   });
 
+function makeProviderTurnStart(
+  threadId: ThreadId,
+  key: string,
+): EffectOutbox.PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${key}`,
+    commandId: CommandId.make(`command:${key}`),
+    threadId,
+    request: { type: "provider-turn.start", runId: RunId.make(`run:${key}`) },
+  };
+}
+
 const bypassHungStarts = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -192,15 +204,9 @@ const bypassHungStarts = () =>
     const otherStarted = yield* Deferred.make<void>();
     const wedgedCount = yield* Ref.make(0);
     yield* outbox.enqueue(
-      wedgedThreadIds.map((threadId, index) => ({
-        id: `effect:${key}:wedged:${index}`,
-        commandId: CommandId.make(`command:${key}:wedged:${index}`),
-        threadId,
-        request: {
-          type: "provider-turn.start",
-          runId: RunId.make(`run:${key}:wedged:${index}`),
-        },
-      })),
+      wedgedThreadIds.map((threadId, index) =>
+        makeProviderTurnStart(threadId, `${key}:wedged:${index}`),
+      ),
     );
 
     const layerWorker = layerWorkerWithExecutor(
@@ -224,14 +230,7 @@ const bypassHungStarts = () =>
         lanes: { turns: { concurrency: wedgedThreadIds.length } },
       }).pipe(Effect.forkScoped);
       yield* Deferred.await(wedgedStarted);
-      yield* outbox.enqueue([
-        {
-          id: `effect:${key}:other`,
-          commandId: CommandId.make(`command:${key}:other`),
-          threadId: otherThreadId,
-          request: { type: "provider-turn.start", runId: RunId.make(`run:${key}:other`) },
-        },
-      ]);
+      yield* outbox.enqueue([makeProviderTurnStart(otherThreadId, `${key}:other`)]);
       yield* outbox.notifyAvailable();
 
       yield* assertTurnStarts(
