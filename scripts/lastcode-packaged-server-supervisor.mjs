@@ -32,6 +32,12 @@ const DESCRIPTOR_STRING_PATTERNS = Object.entries({
   buildTag: /^lastcode\/build\//,
   commit: /^[a-f0-9]{40}$/,
 });
+const LAUNCH_AGENT_IDENTITY_PINS = Object.entries({
+  version: "LASTCODE_PACKAGED_RUNTIME_VERSION",
+  tag: "LASTCODE_PACKAGED_RUNTIME_TAG",
+  buildTag: "LASTCODE_PACKAGED_RUNTIME_BUILD_TAG",
+  commit: "LASTCODE_PACKAGED_RUNTIME_COMMIT",
+});
 const IDENTITY_PROBE = `
 const crypto = await import("node:crypto");
 const fs = await import("node:fs");
@@ -135,12 +141,7 @@ export function validatePackagedRuntime(descriptorPath, expected) {
     fail("Packaged LastCode runtime does not match the LaunchAgent descriptor pin.");
   }
   const descriptor = decodeDescriptor(JSON.parse(rawDescriptor));
-  if (
-    descriptor.version !== expected.version ||
-    descriptor.tag !== expected.tag ||
-    descriptor.buildTag !== expected.buildTag ||
-    descriptor.commit !== expected.commit
-  ) {
+  if (LAUNCH_AGENT_IDENTITY_PINS.some(([field]) => descriptor[field] !== expected[field])) {
     fail("Packaged LastCode runtime identity does not match the LaunchAgent pin.");
   }
   const sentinel = readJson(
@@ -247,10 +248,9 @@ async function supervise(descriptorPath) {
   const runtime = validatePackagedRuntime(descriptorPath, {
     descriptorPath: process.env.LASTCODE_PACKAGED_RUNTIME_DESCRIPTOR,
     descriptorSha256: process.env.LASTCODE_PACKAGED_RUNTIME_DESCRIPTOR_SHA256,
-    version: process.env.LASTCODE_PACKAGED_RUNTIME_VERSION,
-    tag: process.env.LASTCODE_PACKAGED_RUNTIME_TAG,
-    buildTag: process.env.LASTCODE_PACKAGED_RUNTIME_BUILD_TAG,
-    commit: process.env.LASTCODE_PACKAGED_RUNTIME_COMMIT,
+    ...Object.fromEntries(
+      LAUNCH_AGENT_IDENTITY_PINS.map(([field, envName]) => [field, process.env[envName]]),
+    ),
   });
   const environment = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete environment.NODE_OPTIONS;
