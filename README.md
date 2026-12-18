@@ -18,7 +18,9 @@ LastCode is built for one person overseeing many agents at once: agents that lau
 
 ### OpenDocket
 
-A thread that coordinates other agents reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you.
+A thread that coordinates other agents reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
+
+OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you. [Get started with open asks](./docs/user/open-asks.md#get-started) covers setup and basic use.
 
 - **Recording.** The agent opens an ask with a tool, marks it ready or waiting on something, and updates or closes it as things change. It is given its current list and told to leave unchanged asks out of its reports. If it repeats a request without recording it, LastCode can draft the ask for it to keep, rewrite or drop.
 - **Answering.** Opening an ask shows the exchange it came from, and your next message goes to the agent as a reply to that ask. **Yes** and **No** send just that word and leave your draft alone.
@@ -26,10 +28,10 @@ A thread that coordinates other agents reports each time one of them finishes or
 It is meant to be used with other parts of LastCode and T3 Code:
 
 - **Agents running other agents.** When one thread is waiting on an approval in another, such as a thread it launched, its ask can link to that approval, even on a linked machine. If your connection can answer it, you approve or decline from the ask without switching threads.
-- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks and lets you answer many of them there.
+- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks and lets you answer many of them there, or open a particular ask in the thread.
 - **Side chats.** Start a message with `/btw` or `/side` to ask about an open ask in a [side chat](./docs/user/thread-sidebar.md#side-chats). The ask stays open for your answer.
 - **Dashboards.** A dashboard suits progress you want to follow and has to be set up. Open asks cover decisions and are there in every thread.
-- **A reporting rule.** It works best when your agent instructions have every report end with a short labelled list of what the agent needs from you. LastCode only looks for repeated requests in that list.
+- **A reporting rule.** OpenDocket is tuned to work with guidance in your `AGENTS.md` that has every report end with a short labelled list of what the agent needs from you. LastCode only looks for repeated requests in that list. The guide has [example guidance](./docs/user/open-asks.md#add-a-reporting-rule) to copy.
 
 OpenDocket depends on the agent recording its asks. In small tests, the larger models used for coordinating threads usually did this, and the cheapest models at low effort did not open one before their first report. The mobile clients in this repository show asks but can't answer them.
 
