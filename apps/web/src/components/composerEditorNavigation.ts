@@ -10,10 +10,17 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 type SelectionBoundary = "lineboundary" | "documentboundary";
 
+const selectionDirections = {
+  backward: { adjacentNodeKey: "nodeBefore", step: -1 },
+  forward: { adjacentNodeKey: "nodeAfter", step: 1 },
+} as const;
+
+type SelectionDirection = keyof typeof selectionDirections;
+
 type MacBoundary = {
   metaKey: boolean;
   unit: SelectionBoundary;
-  direction: "backward" | "forward" | "horizontal";
+  direction: SelectionDirection | "horizontal";
 };
 
 const macBoundaries = new Map<string, MacBoundary>([
@@ -31,14 +38,15 @@ function macBoundaryForKey(event: KeyboardEvent): MacBoundary | undefined {
   if (boundary?.metaKey === event.metaKey) return boundary;
 }
 
-function backwardArrow(view: EditorView) {
-  return caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+function horizontalArrowDirection(view: EditorView, key: string): SelectionDirection {
+  const backwardArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+  return key === backwardArrow ? "backward" : "forward";
 }
 
 function modifyBoundarySelection(
   selection: Selection,
   alter: "extend" | "move",
-  direction: "backward" | "forward",
+  direction: SelectionDirection,
   boundary: SelectionBoundary,
 ) {
   for (;;) {
@@ -85,18 +93,13 @@ function moveToMacBoundary(
     return;
   }
 
-  const backward =
+  const direction =
     boundary.direction === "horizontal"
-      ? event.key === backwardArrow(view)
-      : boundary.direction === "backward";
+      ? horizontalArrowDirection(view, event.key)
+      : boundary.direction;
   event.preventDefault();
   event.stopPropagation();
-  modifyBoundarySelection(
-    selection,
-    event.shiftKey ? "extend" : "move",
-    backward ? "backward" : "forward",
-    boundary.unit,
-  );
+  modifyBoundarySelection(selection, event.shiftKey ? "extend" : "move", direction, boundary.unit);
 
   const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
   if (!anchorNode || !focusNode) return true;
@@ -107,7 +110,7 @@ function moveToMacBoundary(
   // A marker has two caret stops at one document position. Keep the outer stop.
   if (richText && tr.selection.empty) {
     const { $head } = tr.selection;
-    tr.setStoredMarks((backward ? $head.nodeBefore : $head.nodeAfter)?.marks ?? []);
+    tr.setStoredMarks($head[selectionDirections[direction].adjacentNodeKey]?.marks ?? []);
   }
   view.dispatch(tr.scrollIntoView());
   return true;
@@ -117,13 +120,13 @@ function stepAcrossChip(view: EditorView, event: KeyboardEvent): true | undefine
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 
   const { $from } = view.state.selection;
-  const direction = event.key === backwardArrow(view) ? -1 : 1;
-  const adjacent = direction === -1 ? $from.nodeBefore : $from.nodeAfter;
+  const { adjacentNodeKey, step } = selectionDirections[horizontalArrowDirection(view, event.key)];
+  const adjacent = $from[adjacentNodeKey];
   if (!adjacent?.type.name.startsWith("composer-")) return;
 
   event.preventDefault();
   event.stopPropagation();
-  const target = $from.pos + direction * adjacent.nodeSize;
+  const target = $from.pos + step * adjacent.nodeSize;
   const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, target));
   view.dispatch(tr.scrollIntoView());
   return true;
