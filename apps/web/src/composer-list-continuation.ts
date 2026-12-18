@@ -544,6 +544,25 @@ function scanSelectedListLines(
   return { roots, children, flatBullets, endLine, endFromLineEnd, endAtLineStart };
 }
 
+function minimalListEdit(value: string, next: string, cursorAfter: number): ComposerListEdit {
+  const shorterLength = Math.min(value.length, next.length);
+  let prefix = 0;
+  while (prefix < shorterLength && value[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shorterLength - prefix &&
+    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    start: prefix,
+    end: value.length - suffix,
+    replacement: next.slice(prefix, next.length - suffix),
+    cursorAfter,
+  };
+}
+
 // Applies a one-line edit to every list line the selection touches, as a single edit. A line
 // whose parent is also selected moves by its parent's shift, keeping nesting inside the
 // selection. The other lines are edited shallowest first: a deeper one can only sit above a
@@ -621,27 +640,13 @@ function editSelectedLines(
     for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   }
   if (next === value) return null;
-  let prefix = 0;
-  while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < value.length - prefix &&
-    suffix < next.length - prefix &&
-    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
   const endLineStart = lineStartAt(next, endLine);
   const endLineBreak = next.indexOf("\n", endLineStart);
   const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
-  return {
-    start: prefix,
-    end: value.length - suffix,
-    replacement: next.slice(prefix, next.length - suffix),
-    cursorAfter: endAtLineStart
-      ? endLineStart
-      : Math.max(endLineStart, endLineEnd - endFromLineEnd),
-  };
+  const cursorAfter = endAtLineStart
+    ? endLineStart
+    : Math.max(endLineStart, endLineEnd - endFromLineEnd);
+  return minimalListEdit(value, next, cursorAfter);
 }
 
 export function listIndentForTab(
