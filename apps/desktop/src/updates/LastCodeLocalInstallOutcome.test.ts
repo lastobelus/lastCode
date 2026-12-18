@@ -24,7 +24,7 @@ import {
 } from "./LastCodeLocalInstallOutcome.ts";
 
 it.live(
-  "waits for the replacement backend's real readiness pipe before retiring the old bundle",
+  "waits for the replacement backend's real readiness pipe before marking the install healthy",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -130,6 +130,6 @@ it.live(
       yield* Deferred.succeed(allowStartup, undefined);
       yield* Deferred.await(confirmed);
       assert.equal((yield* read)?.status, "healthy");
-      assert.isFalse(yield* fs.exists(backup));
+      assert.isTrue(yield* fs.exists(backup));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

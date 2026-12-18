@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
+import { acquirePortableLock } from "./lastcode-lock.mjs";
 import {
   acquireBuildLock,
   boundedLocalBuildDiagnostic,
@@ -58,6 +59,7 @@ function inspectRepository(
   currentVersion: string,
   grouped: boolean,
   requestCheckpoint = false,
+  trackSelection = false,
 ): unknown {
   const output = NodeChildProcess.execFileSync(
     process.execPath,
@@ -73,7 +75,10 @@ function inspectRepository(
       ...(grouped ? ["--release-notes-format", "grouped-v1"] : []),
       ...(requestCheckpoint ? ["--request-checkpoint"] : []),
     ],
-    { encoding: "utf8" },
+    {
+      encoding: "utf8",
+      env: { ...process.env, LASTCODE_TRACK_UPDATE_SELECTION: trackSelection ? "1" : "0" },
+    },
   );
   const resultLine = output
     .split(/\r?\n/)
@@ -1106,6 +1111,30 @@ describe("lastcode-local-update", () => {
         inspectRepository(repo, root, "0.0.34-nightly.20260813.1088", false),
         "build",
       );
+      const updateRoot = NodePath.join(root, ".lastcode", "local-updates");
+      const trackedInspect = () =>
+        inspectRepository(repo, root, "0.0.34-nightly.20260813.1088", true, false, true);
+      const releaseInstall = acquirePortableLock(updateRoot, "install.lock", "install");
+      try {
+        assert.nestedPropertyVal(trackedInspect(), "build.dmgPath", dmgPath);
+        const selectionPath = NodePath.join(
+          updateRoot,
+          "package-selections",
+          `${process.pid}.json`,
+        );
+        assert.deepEqual(JSON.parse(NodeFS.readFileSync(selectionPath, "utf8")), { outputDir });
+        const releaseBuild = acquireBuildLock(updateRoot);
+        try {
+          const busy = trackedInspect();
+          assert.propertyVal(busy, "status", "available");
+          assert.notProperty(busy, "build");
+          assert.deepEqual(JSON.parse(NodeFS.readFileSync(selectionPath, "utf8")), { outputDir });
+        } finally {
+          releaseBuild();
+        }
+      } finally {
+        releaseInstall();
+      }
       const cachePath = NodePath.join(outputDir, ".dmg-verification.json");
       const verifiedCache = NodeFS.readFileSync(cachePath, "utf8");
       const cacheMtime = NodeFS.statSync(cachePath, { bigint: true }).mtimeNs;

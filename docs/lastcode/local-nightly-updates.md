@@ -99,14 +99,22 @@ picker.
    backends and transfer commit ownership to the helper. The current app quits,
    then the helper swaps the staged bundle with rollback protection. It launches
    the requested version without Electron's helper-only Node mode, retries a
-   forced new app launch when macOS accepts but drops the request, and requires
-   the process to remain running before deleting the previous bundle.
+   forced new app launch when macOS accepts but drops the request. The new app
+   confirms backend readiness before pruning retained bundles.
    When the replacement has a different macOS code requirement, the installer
    resets LastCode's stale Screen Recording entry after the replacement passes
    its launch check. A failed swap leaves the old grant intact.
 
-The DMG is retained as both the inspectable manual artifact and the in-app
-install source. The paired ZIP and `nightly-mac.yml` remain part of the complete
+The local cache keeps a usable package for the installed checkpoint and the two
+most recent older checkpoints. It also keeps the next available package and any
+exact packages still needed by the desktop's selection, the installed app, or a
+pending recovery. Rebuilds of a checkpoint share a slot. The updater keeps up to
+two older checkpoint bundles and preserves bundles in use or needed for recovery.
+When another operation holds the required locks, pruning can wait for the next
+successful build or backend startup.
+
+The DMG serves as both the manual artifact and the in-app install source.
+The paired ZIP and `nightly-mac.yml` remain part of the complete
 desktop build output, but the certificate-free local channel does not hand them
 to Squirrel. Hosted signed releases continue to use `electron-updater`.
 
