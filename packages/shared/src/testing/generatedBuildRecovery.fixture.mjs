@@ -33,22 +33,28 @@ const pauseAfterInstall = (source, destination) => {
     throw new Error("Missing publication resume command");
 };
 
-const installFault = () => {
+const installCopyFault = (write) => {
+  if (!["copy", "partial-write"].includes(fault)) return;
+
   const copy = fs.copyFileSync;
-  const chmod = fs.chmodSync;
-  const read = fs.readFileSync;
-  const write = fs.writeFileSync;
-  const rename = fs.renameSync;
-  const unlink = fs.unlinkSync;
   let copies = 0;
   fs.copyFileSync = (source, destination, flags) => {
-    if (prepared(destination) && ++copies === 2 && ["copy", "partial-write"].includes(fault)) {
+    if (prepared(destination) && ++copies === 2) {
       hits++;
       if (fault === "partial-write") write(destination, "partial", { flag: "wx" });
       throw noSpace();
     }
     return copy(source, destination, flags);
   };
+};
+
+const installFault = () => {
+  const chmod = fs.chmodSync;
+  const read = fs.readFileSync;
+  const write = fs.writeFileSync;
+  const rename = fs.renameSync;
+  const unlink = fs.unlinkSync;
+  installCopyFault(write);
   fs.chmodSync = (target, mode) => {
     if (recordMatchingHit(prepared(target) && fault === "chmod")) throw noSpace();
     return chmod(target, mode);
