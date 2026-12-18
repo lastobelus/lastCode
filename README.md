@@ -25,13 +25,13 @@ A thread that coordinates other agents reports each time one of them finishes or
 
 It is meant to be used with other parts of LastCode and T3 Code:
 
-- **Agents running other agents.** When one thread is waiting on an approval in another, such as a thread it launched, its ask can link to that approval, even on a linked machine. You can approve or decline from the ask without switching threads.
-- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks with **Yes** and **No**.
+- **Agents running other agents.** When one thread is waiting on an approval in another, such as a thread it launched, its ask can link to that approval, even on a linked machine. If your connection can answer it, you approve or decline from the ask without switching threads.
+- **The LastCode sidebar.** Each thread shows how many asks are ready for you, a filter shows only those threads, and a thread's hover card lists its asks and lets you answer many of them there.
 - **Side chats.** Start a message with `/btw` or `/side` to ask about an open ask in a [side chat](./docs/user/thread-sidebar.md#side-chats). The ask stays open for your answer.
 - **Dashboards.** A dashboard suits progress you want to follow and has to be set up. Open asks cover decisions and are there in every thread.
 - **A reporting rule.** It works best when your agent instructions have every report end with a short labelled list of what the agent needs from you. LastCode only looks for repeated requests in that list.
 
-OpenDocket depends on the agent recording its asks. In small tests, the larger models used for coordinating threads usually did this, and the cheapest models at low effort did not. The mobile apps can show asks but not answer them.
+OpenDocket depends on the agent recording its asks. In small tests, the larger models used for coordinating threads usually did this, and the cheapest models at low effort did not open one before their first report. The mobile clients in this repository show asks but can't answer them.
 
 ## Before you use it
 
