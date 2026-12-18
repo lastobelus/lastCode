@@ -1959,10 +1959,9 @@ const make = Effect.gen(function* () {
     scope?: OwnershipScope,
   ) {
     if (scope !== undefined) {
-      // Core events also carry visits, metadata and PR updates. Compare their
-      // ownership fields rather than treating ordinary conversation activity as
-      // a workspace change. Keep all observed transitions, including a new owner
-      // that moves away again before the final check.
+      // Visit receipts and PR link events cannot change ownership and carry no
+      // checkout fields. Keep all observed ownership transitions from the other
+      // events, including a new owner that moves away before the final check.
       const rows = yield* sql<{
         kind: string;
         id: string;
@@ -1981,7 +1980,7 @@ const make = Effect.gen(function* () {
         FROM orchestration_events
         WHERE sequence > ${sequence}
           AND (aggregate_kind = 'project' OR event_type LIKE 'thread.%')
-          AND event_type != 'thread.pull-request-link-updated'
+          AND event_type NOT IN ('thread.pull-request-link-updated', 'thread.visit-recorded')
         LIMIT 1001
       `;
       if (rows.length > 1000) return true;

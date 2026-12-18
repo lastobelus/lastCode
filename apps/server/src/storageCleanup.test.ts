@@ -3069,7 +3069,7 @@ describe("cleanup ownership event revalidation", () => {
       ),
   );
 
-  it.live.each(["unrelated visit", "new owner"] as const)(
+  it.live.each(["unrelated visit", "new owner", "temporary owner"] as const)(
     "revalidates whole-checkout ownership after %s during measurement",
     (change) =>
       runCleanupTest(
@@ -3080,22 +3080,31 @@ describe("cleanup ownership event revalidation", () => {
           const other = shell({
             id: ThreadId.make("other-thread"),
             branch: "other-feature",
-            worktreePath: change === "new owner" ? fixture.worktree : `${fixture.repo}/elsewhere`,
+            worktreePath: fixture.worktree,
           });
           const run = yield* Effect.forkChild(fixture.service.runNow);
           yield* Deferred.await(fixture.measuring);
-          if (change === "new owner") fixture.setThreads([owner, other]);
           yield* append(
-            change === "new owner" ? "thread.created" : "thread.visited",
-            other,
-            other.id,
+            "thread.visit-recorded",
+            { lastVisitedAt: DateTime.formatIso(fixture.at(0)) },
+            "visitor-thread",
           );
+          if (change === "new owner") fixture.setThreads([owner, other]);
+          if (change !== "unrelated visit") yield* append("thread.created", other, other.id);
+          if (change === "temporary owner") {
+            const moved = { ...other, worktreePath: `${fixture.repo}/elsewhere` };
+            yield* append("thread.metadata-updated", moved, moved.id);
+            fixture.setThreads([owner, moved]);
+          }
           yield* Deferred.succeed(fixture.resume, undefined);
           const report = yield* Fiber.join(run);
-          expect(checkoutEntries(report)[0]?.outcome).toBe(
-            change === "new owner" ? "kept" : "removed",
+          const kept = change !== "unrelated visit";
+          expect(checkoutEntries(report)[0]).toMatchObject(
+            kept
+              ? { outcome: "kept", reason: "Thread or project ownership changed since check" }
+              : { outcome: "removed" },
           );
-          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(change === "new owner");
+          expect(yield* fixture.fs.exists(fixture.worktree)).toBe(kept);
           expect(report.counts.failed).toBe(0);
         }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
       ),
