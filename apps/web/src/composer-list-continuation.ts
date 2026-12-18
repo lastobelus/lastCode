@@ -56,30 +56,22 @@ function parseListMarker(line: string): ParsedListMarker | null {
       contentColumn: contentColumn(indent, ordered[1].length + 1, space),
     };
   }
-  // The checkbox is item content, so a task's content starts after its bullet.
-  const task = rest.match(/^([-*+])([ \t]{1,4})\[[ xX]\]((?:[ \t]+)|\s*$)/);
-  if (
-    task &&
-    task[1] !== undefined &&
-    task[2] !== undefined &&
-    indentWidth(task[2], indentWidth(indent) + 1) <= 4
-  ) {
-    return {
-      marker: { kind: "task", indent, bullet: task[1], space: task[3] ?? "" },
-      markerEnd: indent.length + task[0].length,
-      contentColumn: contentColumn(indent, 1, task[2]),
-    };
-  }
   const bullet = rest.match(/^([-*+])((?:[ \t]+)|\s*$)/);
-  if (bullet && bullet[1] !== undefined) {
-    const space = bullet[2] ?? "";
-    return {
-      marker: { kind: "bullet", indent, bullet: bullet[1], space },
-      markerEnd: indent.length + bullet[0].length,
-      contentColumn: contentColumn(indent, 1, space),
-    };
-  }
-  return null;
+  if (!bullet || bullet[1] === undefined) return null;
+  const space = bullet[2] ?? "";
+  const checkbox = space === "" ? null : rest.slice(bullet[0].length).match(TASK_CHECKBOX);
+  const task = checkbox !== null && indentWidth(space, indentWidth(indent) + 1) <= 4;
+  return {
+    marker: {
+      kind: task ? "task" : "bullet",
+      indent,
+      bullet: bullet[1],
+      space: task ? (checkbox[1] ?? "") : space,
+    },
+    markerEnd: indent.length + bullet[0].length + (task ? checkbox[0].length : 0),
+    // The checkbox is item content, so a task's content starts after its bullet.
+    contentColumn: contentColumn(indent, 1, space),
+  };
 }
 
 // CommonMark content follows 1-4 columns of padding; wider padding is code, so the content
@@ -132,6 +124,11 @@ export function indentWidth(line: string, fromColumn = 0): number {
   return column - fromColumn;
 }
 
+interface RenumberedItems {
+  end: number;
+  text: string;
+}
+
 function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
@@ -139,7 +136,7 @@ function renumberFollowingItems(
   tokens: ReturnType<typeof inlineTokenRanges>,
   quote: string,
   startExpected = Number.parseInt(marker.numberText, 10) + 2,
-): { end: number; text: string } | null {
+): RenumberedItems | null {
   const baseWidth = indentWidth(marker.indent);
   const parts: string[] = [];
   // Track the original content columns: a tab after a marker can absorb a width change.
@@ -209,6 +206,20 @@ function renumberFollowingItems(
     expected += 1;
   }
   return parts.length === 0 ? null : { end: copiedUntil, text: parts.join("") };
+}
+
+function includeRenumberedItems(
+  value: string,
+  lineEnd: number,
+  edit: ComposerListEdit,
+  following: RenumberedItems | null,
+): ComposerListEdit {
+  if (!following) return edit;
+  return {
+    ...edit,
+    end: following.end,
+    replacement: edit.replacement + value.slice(edit.end, lineEnd) + following.text,
+  };
 }
 
 function inlineTokenRanges(value: string): Array<{ start: number; end: number }> {
@@ -315,51 +326,35 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
       parent?.kind === "ordered"
         ? renumberFollowingItems(value, line.end, parent, tokens, quote)
         : null;
-    if (renumbered) {
-      return {
-        start: editStart,
-        end: renumbered.end,
-        replacement: replacement + value.slice(end, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-    return { start: editStart, end, replacement, cursorAfter };
+    return includeRenumberedItems(
+      value,
+      line.end,
+      { start: editStart, end, replacement, cursorAfter },
+      renumbered,
+    );
   }
   const insertion = `\n${quote}${parsed ? nextMarkerText(parsed.marker) : ""}`;
   const cursorAfter = cursor + insertion.length;
   const marker = parsed?.marker;
-  if (marker?.kind === "ordered") {
-    const renumbered = renumberFollowingItems(value, line.end, marker, tokens, quote);
-    if (renumbered) {
-      return {
-        start: cursor,
-        end: renumbered.end,
-        replacement: insertion + value.slice(cursor, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-  }
-  return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
+  const renumbered =
+    marker?.kind === "ordered"
+      ? renumberFollowingItems(value, line.end, marker, tokens, quote)
+      : null;
+  return includeRenumberedItems(
+    value,
+    line.end,
+    { start: cursor, end: cursor, replacement: insertion, cursorAfter },
+    renumbered,
+  );
 }
 
-/** Paste several lines at an item's content start, where this editor stores the markers as text. */
-export function listPasteAtContentStart(
-  value: string,
-  from: number,
-  to: number,
+function formatListPaste(
   text: string,
-): ComposerListEdit | null {
-  const lines = text.split("\n");
-  if (lines.length < 2) return null;
-  const line = currentLine(value, from);
-  const quote = quotePrefix(line.text) ?? "";
-  const parsed = parseListMarker(line.text.slice(quote.length));
-  if (!parsed || from !== line.start + quote.length + parsed.markerEnd || to > line.end) {
-    return null;
-  }
-  const { marker } = parsed;
-  if (marker.space === "") return null;
-
+  lines: readonly string[],
+  target: ParsedListMarker,
+  quote: string,
+): { replacement: string; itemCount: number } | null {
+  const { marker } = target;
   const first = parseListMarker(lines[0]!);
   const sameKind = (candidate: ListMarker) =>
     candidate.kind === marker.kind &&
@@ -372,7 +367,7 @@ export function listPasteAtContentStart(
   let itemCount = 1;
   let previous = marker;
   let pastedContentColumn = first?.contentColumn;
-  let targetContentColumn = parsed.contentColumn;
+  let targetContentColumn = target.contentColumn;
   const lastContentLine = lines.findLastIndex((part) => part.trim() !== "");
   let replacement = pastedList ? lines[0]!.slice(first.markerEnd) : lines[0]!;
   for (const [index, part] of lines.entries()) {
@@ -404,7 +399,30 @@ export function listPasteAtContentStart(
     itemCount++;
   }
   if (itemCount < 2) return null;
+  return { replacement, itemCount };
+}
 
+/** Paste several lines at an item's content start, where this editor stores the markers as text. */
+export function listPasteAtContentStart(
+  value: string,
+  from: number,
+  to: number,
+  text: string,
+): ComposerListEdit | null {
+  const lines = text.split("\n");
+  if (lines.length < 2) return null;
+  const line = currentLine(value, from);
+  const quote = quotePrefix(line.text) ?? "";
+  const parsed = parseListMarker(line.text.slice(quote.length));
+  if (!parsed || from !== line.start + quote.length + parsed.markerEnd || to > line.end) {
+    return null;
+  }
+  const { marker } = parsed;
+  if (marker.space === "") return null;
+
+  const paste = formatListPaste(text, lines, parsed, quote);
+  if (!paste) return null;
+  const { replacement, itemCount } = paste;
   const cursorAfter = from + replacement.length;
   const renumbered =
     marker.kind === "ordered"
@@ -417,14 +435,12 @@ export function listPasteAtContentStart(
           Number.parseInt(marker.numberText, 10) + itemCount,
         )
       : null;
-  return {
-    start: from,
-    end: renumbered?.end ?? to,
-    replacement: renumbered
-      ? replacement + value.slice(to, line.end) + renumbered.text
-      : replacement,
-    cursorAfter,
-  };
+  return includeRenumberedItems(
+    value,
+    line.end,
+    { start: from, end: to, replacement, cursorAfter },
+    renumbered,
+  );
 }
 
 /** Backspace at the content start lifts a nested item and adopts its later siblings. */
@@ -486,17 +502,12 @@ function lineStartAt(value: string, index: number): number {
   return start;
 }
 
-// Applies a one-line edit to every list line the selection touches, as a single edit. A line
-// whose parent is also selected moves by its parent's shift, keeping nesting inside the
-// selection. The other lines are edited shallowest first: a deeper one can only sit above a
-// shallower one, so each still finds its original siblings and parent above it.
-function editSelectedLines(
+function scanSelectedListLines(
   value: string,
   start: number,
   end: number,
-  editLine: (value: string, cursor: number) => ComposerListEdit | null,
-): ComposerListEdit | null {
-  const tokens = inlineTokenRanges(value);
+  tokens: ReturnType<typeof inlineTokenRanges>,
+) {
   const roots: Array<{ index: number; width: number }> = [];
   const children: Array<{ index: number; width: number; parent: number; root: number }> = [];
   const open: Array<{ index: number; width: number; root: number }> = [];
@@ -530,6 +541,41 @@ function editSelectedLines(
     if (nextBreak === -1 || lineStart > end) break;
     lineStart = nextBreak + 1;
   }
+  return { roots, children, flatBullets, endLine, endFromLineEnd, endAtLineStart };
+}
+
+function minimalListEdit(value: string, next: string, cursorAfter: number): ComposerListEdit {
+  const shorterLength = Math.min(value.length, next.length);
+  let prefix = 0;
+  while (prefix < shorterLength && value[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < shorterLength - prefix &&
+    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    start: prefix,
+    end: value.length - suffix,
+    replacement: next.slice(prefix, next.length - suffix),
+    cursorAfter,
+  };
+}
+
+// Applies a one-line edit to every list line the selection touches, as a single edit. A line
+// whose parent is also selected moves by its parent's shift, keeping nesting inside the
+// selection. The other lines are edited shallowest first: a deeper one can only sit above a
+// shallower one, so each still finds its original siblings and parent above it.
+function editSelectedLines(
+  value: string,
+  start: number,
+  end: number,
+  editLine: (value: string, cursor: number) => ComposerListEdit | null,
+): ComposerListEdit | null {
+  const tokens = inlineTokenRanges(value);
+  const { roots, children, flatBullets, endLine, endFromLineEnd, endAtLineStart } =
+    scanSelectedListLines(value, start, end, tokens);
   let next = value;
   const shifts = new Map<number, number>();
   // Children follow their parent's content column, which moves further than its indent when
@@ -594,27 +640,13 @@ function editSelectedLines(
     for (const child of children) if (!movedDeeper(child.root)) moveChild(child);
   }
   if (next === value) return null;
-  let prefix = 0;
-  while (prefix < value.length && value[prefix] === next[prefix]) prefix += 1;
-  let suffix = 0;
-  while (
-    suffix < value.length - prefix &&
-    suffix < next.length - prefix &&
-    value[value.length - 1 - suffix] === next[next.length - 1 - suffix]
-  ) {
-    suffix += 1;
-  }
   const endLineStart = lineStartAt(next, endLine);
   const endLineBreak = next.indexOf("\n", endLineStart);
   const endLineEnd = endLineBreak === -1 ? next.length : endLineBreak;
-  return {
-    start: prefix,
-    end: value.length - suffix,
-    replacement: next.slice(prefix, next.length - suffix),
-    cursorAfter: endAtLineStart
-      ? endLineStart
-      : Math.max(endLineStart, endLineEnd - endFromLineEnd),
-  };
+  const cursorAfter = endAtLineStart
+    ? endLineStart
+    : Math.max(endLineStart, endLineEnd - endFromLineEnd);
+  return minimalListEdit(value, next, cursorAfter);
 }
 
 export function listIndentForTab(
@@ -635,6 +667,20 @@ export function listOutdentForTab(
   if (!isValidRange(value, start, end)) return null;
   if (start !== end) return editSelectedLines(value, start, end, outdentListLine);
   return outdentListLine(value, start);
+}
+
+function listIndentEdit(
+  lineStart: number,
+  cursor: number,
+  oldIndent: string,
+  indent: string,
+  number: ReturnType<typeof nestedNumber>,
+): ComposerListEdit {
+  const end = lineStart + oldIndent.length + number.replacedLength;
+  const replacement = indent + number.text;
+  const cursorAfter =
+    cursor < end ? lineStart + indent.length : cursor - end + lineStart + replacement.length;
+  return { start: lineStart, end, replacement, cursorAfter };
 }
 
 function indentListLine(value: string, start: number): ComposerListEdit | null {
@@ -658,12 +704,7 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
     const indent =
       previousChild?.indent ?? above.marker.indent + " ".repeat(above.contentColumn - aboveWidth);
     const number = nestedNumber(marker, previousChild);
-    const replacedEnd = line.start + marker.indent.length + number.replacedLength;
-    const replacement = indent + number.text;
-    const cursorAfter =
-      start < replacedEnd
-        ? line.start + indent.length
-        : start - replacedEnd + line.start + replacement.length;
+    const edit = listIndentEdit(line.start, start, marker.indent, indent, number);
     const renumbered =
       marker.kind === "ordered"
         ? renumberFollowingItems(
@@ -675,15 +716,7 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
             Number.parseInt(marker.numberText, 10),
           )
         : null;
-    if (renumbered) {
-      return {
-        start: line.start,
-        end: renumbered.end,
-        replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-    return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+    return includeRenumberedItems(value, line.end, edit, renumbered);
   }
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
@@ -703,12 +736,7 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
     marker.kind === "ordered" &&
     parent.delimiter === marker.delimiter;
   const number = continues ? nestedNumber(marker, parent) : { replacedLength: 0, text: "" };
-  const replacedEnd = line.start + marker.indent.length + number.replacedLength;
-  const replacement = indent + number.text;
-  const cursorAfter =
-    start < replacedEnd
-      ? line.start + indent.length
-      : start - replacedEnd + line.start + replacement.length;
+  const edit = listIndentEdit(line.start, start, marker.indent, indent, number);
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens, "") : null;
   // The lifted item's later siblings now nest under it and restart at 1.
   const leftBehind = continues
@@ -721,13 +749,5 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
           text: leftBehind.text + renumbered.text.slice(leftBehind.end - line.end),
         }
       : (leftBehind ?? renumbered);
-  if (following) {
-    return {
-      start: line.start,
-      end: following.end,
-      replacement: replacement + value.slice(replacedEnd, line.end) + following.text,
-      cursorAfter,
-    };
-  }
-  return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+  return includeRenumberedItems(value, line.end, edit, following);
 }
