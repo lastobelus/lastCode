@@ -16,6 +16,7 @@ export interface LastCodeSidebarFamilyRow {
   key: string;
   depth: number;
   parentKey: string | null;
+  parent: { id: ScopedThreadRef["threadId"]; title: string | null } | null;
   unavailableParentLabel: string | null;
   descendantCount: number;
   descendantsStatus: ThreadStatusPill | null;
@@ -169,13 +170,6 @@ export function lastcodeSidebarCreatorDetails(
       ? resolve(msg`Creator: ${{ title }}`)
       : (unavailableLabel ??
         (lastcodeSidebarIsAgentCreated(thread) ? resolve(msg("Creator unknown")) : null)),
-    parentLabel:
-      title ??
-      (ref
-        ? resolve(msg`Unavailable thread (${{ id: ref.threadId }})`)
-        : lastcodeSidebarIsAgentCreated(thread)
-          ? resolve(msg("Creator unknown"))
-          : null),
     unavailableLabel: thread.creatorGrouping === "grouped" ? unavailableLabel : null,
     groupingEligible:
       eligible && (!knownGroupingCreator || knownGroupingCreator.projectId === thread.projectId),
@@ -483,11 +477,19 @@ function buildFamilyRows(
       continue;
     }
     const selectedDescendant = selectedPath.has(key) && key !== input.activeThreadKey;
+    const parentKey = parentByKey.get(key) ?? null;
+    const parent = parentKey ? byKey.get(parentKey) : undefined;
+    const ownerGroup = parentKey ? graph.ownerGroups.get(parentKey) : undefined;
     allRows.push({
       thread: byKey.get(key)!,
       key,
       depth,
-      parentKey: parentByKey.get(key) ?? null,
+      parentKey,
+      parent: parent
+        ? { id: parent.id, title: parent.title }
+        : ownerGroup
+          ? { id: ownerGroup.ownerId, title: ownerGroup.title }
+          : null,
       unavailableParentLabel: unavailableByKey.get(key) ?? null,
       descendantCount: 0,
       descendantsStatus: null,
