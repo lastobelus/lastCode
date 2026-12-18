@@ -144,6 +144,7 @@ describe("chat math parsing", () => {
 
   it.each([
     ["$org-$repo.ts", "/r/$org-$repo.ts", "$org-$repo.ts"],
+    ["build$$.ts", "/r/build$$.ts", "build$$.ts"],
     ["\\_app.$org.$repo.tsx", "/r/_app.%24org.%24repo.tsx:6", "_app.$org.$repo.tsx"],
     ["$org/$repo.ts", "/r/$org/$repo.ts", "$org/$repo.ts"],
     ["routes/$id/[slug].tsx", "/r/routes/$id/[slug].tsx", "routes/$id/[slug].tsx"],

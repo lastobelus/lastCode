@@ -292,6 +292,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
       rows: [
         serverPage("SettingsEnvironmentMaintenance", "arrow.clockwise", gt`Maintenance`),
         page("SettingsLabs", "flask", gt`Labs`),
+        page("SettingsLastCode", "gearshape", "LastCode"),
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],

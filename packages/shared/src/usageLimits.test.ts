@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type UsageLimitSourceConfig,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -18,6 +19,7 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
+  externalQuotaRefreshEnvironmentIds,
   paceOf,
   paceRemainingPercent,
   usageLimitDisplayPercent,
@@ -52,6 +54,37 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+it("offers external quota refresh only for selected connected environments with an enabled source", () => {
+  const http = EnvironmentId.make("http");
+  const hub = EnvironmentId.make("hub");
+  const disabled = EnvironmentId.make("disabled");
+  const offline = EnvironmentId.make("offline");
+  const unselected = EnvironmentId.make("unselected");
+  const sourceId = UsageLimitSourceId.make("source");
+  const httpSource = {
+    kind: "http",
+    url: "https://usage.example",
+    managementKey: "",
+    enabled: true,
+  } as const;
+  const hubSource = { ...httpSource, kind: "cliproxy" } as const;
+  const presentation = (source: UsageLimitSourceConfig, phase = "connected") => ({
+    connection: { phase },
+    serverConfig: { settings: { usageLimitSources: { [sourceId]: source } } },
+  });
+  const presentations = new Map([
+    [http, presentation(httpSource)],
+    [hub, presentation(hubSource)],
+    [disabled, presentation({ ...httpSource, enabled: false })],
+    [offline, presentation(hubSource, "disconnected")],
+    [unselected, presentation(hubSource)],
+  ]);
+
+  expect(
+    externalQuotaRefreshEnvironmentIds(presentations, new Set([http, hub, disabled, offline])),
+  ).toEqual([http, hub]);
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };

@@ -1,4 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -191,6 +193,8 @@ const makeRealGitRollbackLayer = (options: {
     Layer.provide(NodeServices.layer),
   );
   const workflowLayer = GitWorkflowService.layerGitOnly.pipe(
+    Layer.provide(WorkspaceAcquisitionTestkit.layer),
+    Layer.provide(WorktreeSuspensionRegistryTestkit.layer),
     Layer.provide(vcsLayer),
     Layer.provide(gitDriverLayer),
     Layer.provide(NodeServices.layer),

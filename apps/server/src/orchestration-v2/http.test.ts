@@ -54,6 +54,10 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerRuntimeStartup from "../serverRuntimeStartup.ts";
+import * as ThreadWait from "../threadTools/ThreadWait.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import {
@@ -237,6 +241,10 @@ const serveOrchestrationHttp = (
           }),
         ),
       ),
+      Layer.provide(Layer.mock(ServerRuntimeStartup.ServerRuntimeStartup)({})),
+      Layer.provide(Layer.mock(ThreadWait.ThreadWait)({})),
+      Layer.provide(DocumentText.layer.pipe(Layer.provide(NodeServices.layer))),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-transcript-http-" })),
       Layer.provide(HttpPlatform.layer),
       Layer.provide(Etag.layerWeak),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest)),
@@ -245,6 +253,52 @@ const serveOrchestrationHttp = (
     yield* Effect.addFinalizer(() => Effect.promise(dispose));
     return { services, eventSink, handler };
   });
+
+it.effect("reads one exact send target and requires orchestration read scope", () =>
+  Effect.gen(function* () {
+    let allowed = true;
+    const { eventSink, handler } = yield* serveOrchestrationHttp(() => allowed);
+    const archivedThreadId = ThreadId.make(`${thread.id}-archived`);
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("create-archived-send-target"),
+          type: "thread.created",
+          threadId: archivedThreadId,
+          occurredAt: now,
+          payload: { ...thread, id: archivedThreadId, archivedAt: now },
+        },
+      ],
+    });
+    const read = (threadId: string) =>
+      Effect.promise(() =>
+        handler(
+          new Request(`http://localhost/api/orchestration/threads/${threadId}/send-target`, {
+            headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+          }),
+        ),
+      );
+
+    const active = yield* read(thread.id);
+    expect(active.status).toBe(200);
+    expect(yield* Effect.promise(() => active.json())).toEqual({
+      id: thread.id,
+      activeRunId: null,
+      active: true,
+    });
+    const archived = yield* read(archivedThreadId);
+    expect(archived.status).toBe(200);
+    expect(yield* Effect.promise(() => archived.json())).toEqual({
+      id: archivedThreadId,
+      activeRunId: null,
+      active: false,
+    });
+    expect((yield* read("source")).status).toBe(404);
+
+    allowed = false;
+    expect((yield* read(thread.id)).status).toBe(403);
+  }),
+);
 
 it.effect("exports full history with size, scope, and missing-thread checks", () =>
   Effect.gen(function* () {

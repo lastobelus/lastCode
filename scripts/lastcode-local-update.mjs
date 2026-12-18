@@ -11,7 +11,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { requestCheckpointServiceRunNow } from "./lib/lastcode-checkpoint-service-run-now.mjs";
+import {
+  readCheckpointPostPublishPending,
+  requestCheckpointServiceRunNow,
+} from "./lib/lastcode-checkpoint-service-run-now.mjs";
 import { triggerIntelBuild } from "./lib/lastcode-intel-build-trigger.mjs";
 
 import { acquirePortableLock, PortableLockContentionError } from "./lastcode-lock.mjs";
@@ -80,7 +83,7 @@ export function localBuildFailureMessage(failure, fingerprint) {
     `Retained build worktree: ${failure.worktreePath}`,
     "Inspect the retained worktree and build log, address the concrete failure, and leave a working up-to-date LastCode build.",
     "Use this persistent maintenance thread for the recovery; do not create a new thread and do not only report the alert.",
-    "For an authorized replacement build, read the Resumable local builds section in docs/lastcode/release.md, select the exact installable tag, and launch the eligible Build Local Package action (lc-build-local-package) with run_project_action_and_resume. End the turn immediately instead of running the helper directly or polling logs. If a prior Action continuation is pending, end the turn for its delivery before launching another Action.",
+    "For an authorized replacement build, follow Resumable local builds in docs/lastcode/release.md and run ./scripts/lc-run package --tag <tag> with the exact installable tag. Follow the wrapper's wait instructions.",
   ].join("\n");
 }
 
@@ -201,6 +204,15 @@ function run(cwd, command, args, options = {}) {
 
 function git(repoRoot, args) {
   return run(repoRoot, "git", args);
+}
+
+function pendingPostPublishTag(repoRoot) {
+  const commonDirectory = git(repoRoot, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  return readCheckpointPostPublishPending(commonDirectory)?.tag;
 }
 
 function splitLines(value) {
@@ -713,7 +725,7 @@ export function inspect(options, overrides = {}) {
     );
     checkpointRequested = request.status === "requested";
   }
-  const installableTags = splitLines(
+  const localTags = splitLines(
     git(options.repoRoot, [
       "tag",
       "--list",
@@ -721,6 +733,8 @@ export function inspect(options, overrides = {}) {
       `${REVISION_PREFIX}v*-nightly.*`,
     ]),
   );
+  const pending = pendingPostPublishTag(options.repoRoot);
+  const installableTags = localTags.filter((tag) => tag !== pending);
   const checkpointTag = resolveLatestInstallableTag(installableTags);
   if (!checkpointTag) {
     if (checkpointRequested) return { schemaVersion: 2, status: "checkpoint-requested" };
@@ -824,6 +838,9 @@ function buildUnlocked(options, updateRoot) {
     "rev-parse",
     `${options.checkpointTag}^{commit}`,
   ]);
+  if (options.checkpointTag === pendingPostPublishTag(options.repoRoot)) {
+    throw new Error(`Checkpoint ${options.checkpointTag} is waiting for its post-publish command.`);
+  }
   const outputRoot = NodePath.join(updateRoot, "artifacts");
   let existing;
   let incompleteBuildError;

@@ -9,10 +9,15 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
+import type * as EnvironmentRegistry from "../connection/registry.ts";
+import { createLastUserMessageTargetAtoms } from "./lastUserMessageTarget.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 
 export function createEnvironmentThreadStateAtoms<R, E>(
-  runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
+  runtime: Atom.AtomRuntime<
+    EnvironmentThreads.EnvironmentThreads | EnvironmentRegistry.EnvironmentRegistry | R,
+    E
+  >,
   threadExistsAtom?: (ref: ScopedThreadRef) => Atom.Atom<boolean>,
 ) {
   const family = Atom.family((key: string) => {
@@ -41,9 +46,13 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
 
+  const stateAtom = (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+    family(threadKey({ environmentId, threadId }));
   return {
-    stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
-      family(threadKey({ environmentId, threadId })),
+    stateAtom,
+    lastUserMessageTargetAtom: createLastUserMessageTargetAtoms(runtime, (ref) =>
+      stateAtom(ref.environmentId, ref.threadId),
+    ),
   };
 }
 
@@ -61,6 +70,7 @@ export * from "./threadHistoryMerge.ts";
 export * from "./threadSnapshotHttp.ts";
 export * from "./composerPathSearch.ts";
 export * from "./threadCommands.ts";
+export type { RepairThreadNotLoadedError } from "./threadShellAvailability.ts";
 export * from "./threadFeedback.ts";
 export * from "./threadDetail.ts";
 export * from "./threadFamilies.ts";

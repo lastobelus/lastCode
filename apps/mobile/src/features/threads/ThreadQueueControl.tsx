@@ -1,3 +1,7 @@
+import {
+  queuedRunSendAction,
+  queuedRunSendLabel,
+} from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
@@ -51,6 +55,10 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
+import {
+  LastCodeQueuedRunSendButton,
+  LastCodeQueuedRunStatus,
+} from "./LastCodeQueuedRunPresentation";
 import { assetImageSource } from "../../lib/assetImageSource";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
@@ -150,6 +158,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const workflow = useThreadQueueWorkflow(target);
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
+  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
@@ -172,7 +181,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const [previewFile, setPreviewFile] = useState<FilePreviewSource | null>(null);
   const busyRef = useRef(false);
   const queuedRuns = workflow?.queuedRuns ?? [];
-  const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
 
   const hadQueuedRuns = useRef(queuedRuns.length > 0);
@@ -186,12 +194,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
-    if (busyRef.current) return;
+    if (!canOperate || busyRef.current) return;
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
+    const entry = queuedRuns[index]!;
+    const sendAction = queuedRunSendAction(entry);
+    if (action === "steer" && (sendAction === null || editing?.runId === runId)) return;
     if (action === "edit") {
       if (editBlockedReason !== null) return;
-      const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       beginQueuedRunEdit(
         threadKey,
@@ -233,9 +243,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           })
         : action === "remove"
           ? await cancel(buildCancelQueuedRunCommand({ ...target, runId }))
-          : workflow?.canSendNow
+          : sendAction === "start"
             ? await resume({ ...target, input: { threadId: target.threadId, runId } })
-            : workflow?.activeRun && workflow.canPromoteToSteer
+            : workflow?.activeRun
               ? await promote({
                   ...target,
                   input: {
@@ -267,7 +277,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerClassName="pb-6"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      {workflow?.isHeld && queuedRuns.length > 0 ? (
+      {workflow?.isHeld && queuedRuns.length > 0 && canOperate ? (
         <View className="gap-2 px-5 py-3">
           <Text className="text-sm text-foreground-muted">
             <T>Queue paused</T>
@@ -315,15 +325,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map((entry, index) => {
+        const { run, text, attachments, context, message, waitReason, steerScheduled } = entry;
+        const sendAction = canOperate && !workspaceMissing ? queuedRunSendAction(entry) : null;
+        const sendLabel = sendAction === null ? null : queuedRunSendLabel(sendAction, m);
         const controls = resolveThreadQueueRowControls({
-          busy: busyRunId !== null,
-          canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          busy: busyRunId !== null || !canOperate,
+          canPromoteToSteer: sendAction !== null && sendAction !== "start",
+          canSendNow: sendAction === "start",
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
@@ -344,11 +353,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...(sendLabel !== null
                       ? [
                           {
                             id: "steer",
-                            title: gt`Send now`,
+                            title: sendLabel,
                             attributes: { disabled: !controls.canSend },
                             image: "arrow.up",
                           },
@@ -379,8 +388,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   }
                 >
                   <Pressable
+                    accessible
                     accessibilityRole="button"
-                    accessibilityLabel={title}
                     accessibilityHint={
                       controls.canEdit
                         ? gt`Opens this message in the composer for editing`
@@ -414,6 +423,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      <LastCodeQueuedRunStatus
+                        environmentId={target.environmentId}
+                        requestedAt={run.requestedAt}
+                        reason={waitReason}
+                        steerScheduled={steerScheduled}
+                      />
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
@@ -424,26 +439,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
-                  // Outside the edit row and full row height, so a near miss never opens the editor.
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
+                {sendLabel !== null && !controls.isEditing ? (
+                  <LastCodeQueuedRunSendButton
+                    label={sendLabel}
+                    number={index + 1}
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
-                    className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
-                  >
-                    <View className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-primary px-4">
-                      <SymbolView
-                        name="arrow.up"
-                        size={13}
-                        tintColorClassName="accent-primary-foreground"
-                      />
-                      <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
-                      </Text>
-                    </View>
-                  </Pressable>
+                  />
                 ) : null}
               </View>
             </QueueRowSwipeable>

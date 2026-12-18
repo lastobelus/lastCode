@@ -144,20 +144,31 @@
   "936b24e87270b744": "Nightly",
   "e0b83984bb26f730": "Stable",
   "401d077e95c45668": "Vous êtes à jour !",
-  "8fad8b3d58041567": ["T3 Code ", ["version"], " est actuellement la version la plus récente."],
+  "92254e5f903f9fb6": [
+    ["appName"],
+    " ",
+    ["version"],
+    " est actuellement la version la plus récente."
+  ],
   "bc180ba81f137d59": "Mise à jour disponible",
-  "a26766a65f6111e3": "Une nouvelle version de T3 Code est disponible.",
-  "e63b9fa18a099b0c": ["T3 Code ", ["version"], " est disponible."],
-  "ea99dc48faea2f7d": ["Vous utilisez T3 Code ", ["version"], "."],
+  "230f9f5c34363742": ["Une nouvelle version de ", ["appName"], " est disponible."],
+  "b4e22d0d92679803": ["Vous utilisez ", ["appName"], " ", ["version"], "."],
   "716c7a6c7bba40ad": "Télécharger",
   "e821adbeb7085e2f": "Plus tard",
   "6b1b0f96f8c91702": "Téléchargement de la mise à jour",
-  "c9d7dc5db1cde9e3": "Une nouvelle version de T3 Code est déjà en cours de téléchargement.",
-  "5145d26d268fab9c": ["T3 Code ", ["version"], " est déjà en cours de téléchargement."],
+  "c51760e2290d7f04": [
+    "Une nouvelle version de ",
+    ["appName"],
+    " est déjà en cours de téléchargement."
+  ],
+  "93a39494d5d371fc": [["appName"], " ", ["version"], " est déjà en cours de téléchargement."],
   "e53efea34895f488": "Mise à jour prête",
-  "5565c71b971fc3dd": "Une nouvelle version de T3 Code est prête à être installée.",
-  "302750b9666e25e9": ["T3 Code ", ["version"], " est prêt à être installé."],
-  "20e91b9d22c2f46f": "T3 Code va redémarrer pour l’installer. Les tâches en cours seront interrompues.",
+  "74f47fb1cc69e54b": ["Une nouvelle version de ", ["appName"], " est prête à être installée."],
+  "81ebc27c4e7ed076": [["appName"], " ", ["version"], " est prêt à être installé."],
+  "bf9b1af0f57128a6": [
+    ["appName"],
+    " va redémarrer pour l’installer. Les tâches en cours seront interrompues."
+  ],
   "2a756fa33474e953": "Redémarrer",
   "ff98238d55935e08": "Échec de la recherche de mises à jour",
   "fd5639b545281ae6": "Impossible de rechercher des mises à jour.",
@@ -172,7 +183,7 @@
     ["saved"],
     "."
   ],
-  "1f5f812f6dfbddce": "Une erreur inconnue s’est produite. Veuillez réessayer plus tard.",
+  "1f5f812f6dfbddce": "An unknown error occurred. Please try again later.",
   "21f3082feec7a4a3": "Mises à jour indisponibles",
   "f50c240922fc42a6": "Les mises à jour automatiques ne sont pas disponibles pour le moment.",
   "461d2709ee66419a": ["À propos de ", ["appName"]],
@@ -238,6 +249,9 @@
   "a99041bf11de0677": "Configuration du bureau",
   "4188ef53a7b02ef1": "Images",
   "c38ec1ad5100c82e": "Mise à jour manuelle requise",
+  "4d3a55cba6d64c35": [["appName"], " ", ["version"], " est disponible."],
   "50423d47fe8e463f": "Cette copie ne peut pas installer les mises à jour. Lancez directement l’AppImage ou installez le paquet .deb sous Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Voir les téléchargements"
+  "9836bb67559ddebc": "Voir les téléchargements",
+  "306ea3173e15bcfd": "Point de contrôle demandé. Relancez la recherche de mises à jour plus tard pour récupérer le résultat.",
+  "525c6569f66b8f04": "Guide du produit"
 }

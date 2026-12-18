@@ -17,6 +17,8 @@ import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
+export { makeMissingLimitsRefresh } from "./lastcode-missing-limits.ts";
+
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 /** The Usage tab asks each environment with that environment's configured model filter. */
