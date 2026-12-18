@@ -77,8 +77,13 @@ function moveToMacBoundary(
     return false;
   }
   const selection = view.dom.ownerDocument.getSelection();
-  if (!selection?.anchorNode || !view.dom.contains(selection.anchorNode)) return;
-  if (typeof selection.modify !== "function") return;
+  if (
+    !selection ||
+    !view.dom.contains(selection.anchorNode) ||
+    typeof selection.modify !== "function"
+  ) {
+    return;
+  }
 
   const backward =
     boundary.direction === "horizontal"
@@ -92,17 +97,19 @@ function moveToMacBoundary(
     backward ? "backward" : "forward",
     boundary.unit,
   );
-  if (selection.anchorNode && selection.focusNode) {
-    const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
-    const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
-    const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head));
-    // A marker has two caret stops at one document position. Keep the outer stop.
-    if (richText && tr.selection.empty) {
-      const { $head } = tr.selection;
-      tr.setStoredMarks((backward ? $head.nodeBefore : $head.nodeAfter)?.marks ?? []);
-    }
-    view.dispatch(tr.scrollIntoView());
+
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (!anchorNode || !focusNode) return true;
+
+  const anchor = view.posAtDOM(anchorNode, anchorOffset);
+  const head = view.posAtDOM(focusNode, focusOffset);
+  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head));
+  // A marker has two caret stops at one document position. Keep the outer stop.
+  if (richText && tr.selection.empty) {
+    const { $head } = tr.selection;
+    tr.setStoredMarks((backward ? $head.nodeBefore : $head.nodeAfter)?.marks ?? []);
   }
+  view.dispatch(tr.scrollIntoView());
   return true;
 }
 
