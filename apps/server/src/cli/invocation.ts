@@ -182,7 +182,7 @@ const resolveInstallLauncher = Effect.gen(function* () {
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
   subcommand: string,
   args: ReadonlyArray<string> = [],
-  systemPathOnly = false,
+  options: { readonly preferLauncher?: boolean; readonly systemPathOnly?: boolean } = {},
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
@@ -190,7 +190,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
   if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const onPath = yield* resolveCommandPath("t3");
+  const onPath = options.preferLauncher ? null : yield* resolveCommandPath("t3");
   if (onPath !== null) {
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
@@ -214,7 +214,7 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
         searchPath.length > 0 &&
         searchPath.split(":").some((entry) => !path.isAbsolute(entry));
       const outsideSystemPath =
-        systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
+        options.systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
       if (!cwdDependent && !outsideSystemPath)
         return { command: withArgs(command), launcher: false };
       const quoted = hostShellWord(platform, path.resolve(onPath));
@@ -254,7 +254,9 @@ export const resolveRootCliCommand = Effect.fn("invocation.resolveRootCliCommand
   const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
     executablePath.startsWith(`${directory}/`),
   );
-  const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
+  const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, {
+    systemPathOnly: systemNode,
+  });
   return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
 });
 

@@ -4,8 +4,11 @@ import {
   CheckpointScopeId,
   CommandId,
   ProviderInstanceId,
+  MessageId,
+  ProviderSessionId,
   ProviderThreadId,
   RunAttemptId,
+  ProviderTurnId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -36,6 +39,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -44,13 +48,34 @@ import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
+const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
+const providerTurnId = ProviderTurnId.make("provider-turn:effect-worker-restart");
 const runId = RunId.make("run:effect-worker-restart");
 const { layerAll: layerPersistence } = makePersistenceLayers();
+
+function runningEffect(now: DateTime.Utc): Omit<EffectOutbox.OrchestrationEffectV2, "request"> {
+  const timestamp = DateTime.formatIso(now);
+  return {
+    id: "effect:executor",
+    commandId: CommandId.make("command:executor"),
+    threadId,
+    status: "running",
+    attemptCount: 1,
+    availableAt: timestamp,
+    leaseOwner: "test-worker",
+    createdAt: timestamp,
+    updatedAt: timestamp,
+    completedAt: null,
+    lastError: null,
+  };
+}
 
 function makeExecutorLayer(input: {
   readonly continueAfterRestart?: boolean;
   readonly rollback?: CheckpointRollbackService.CheckpointRollbackServiceV2Shape["execute"];
-  readonly decorateThreads: (
+  readonly steer?: ProviderTurnControlService.ProviderTurnControlServiceV2Shape["steer"];
+  readonly cleanup?: Layer.Layer<never>;
+  readonly decorateThreads?: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
 }) {
@@ -69,18 +94,29 @@ function makeExecutorLayer(input: {
     ThreadManagementService.ThreadManagementService,
     Effect.gen(function* () {
       const threads = yield* ThreadManagementService.ThreadManagementService;
-      return ThreadManagementService.ThreadManagementService.of(input.decorateThreads(threads));
+      return ThreadManagementService.ThreadManagementService.of(input.decorateThreads?.(threads) ?? threads);
     }),
   ).pipe(Layer.provide(baseRuntime));
+  const layerTurnControl = ProviderTurnControlService.layer.pipe(
+    Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provide(baseRuntime),
+  );
+  const steer = input.steer;
   const overrides = Layer.mergeAll(
+    input.cleanup ?? Layer.empty,
     decoratedThreads,
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
     ),
-    ProviderTurnControlService.layer.pipe(
-      Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provide(baseRuntime),
-    ),
+    steer === undefined
+      ? layerTurnControl
+      : Layer.effect(
+          ProviderTurnControlService.ProviderTurnControlServiceV2,
+          Effect.map(ProviderTurnControlService.ProviderTurnControlServiceV2, (control) => ({
+            ...control,
+            steer,
+          })),
+        ).pipe(Layer.provide(layerTurnControl)),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
@@ -184,6 +220,151 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect.each([
+  { type: "terminal.archive-cleanup", retained: "archive" },
+  { type: "terminal.cleanup", retained: "delete" },
+] as const)("$type releases devices even when terminal cleanup fails", (scenario) =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const now = yield* DateTime.now;
+    const cleanupError = new ResourceCleanupService.ResourceCleanupError({
+      operation: "terminal",
+      threadId,
+      cause: "terminal cleanup failed",
+    });
+    const record = (event: string) => Ref.update(events, (current) => [...current, event]);
+    const terminal = (kind: string) => record(kind).pipe(Effect.andThen(Effect.fail(cleanupError)));
+    const cleanup = Layer.succeed(ResourceCleanupService.ResourceCleanupService, {
+      cleanupScheduledTasks: () => Effect.void,
+      cleanupTerminals: () => terminal("delete"),
+      cleanupArchivedTerminals: () => terminal("archive"),
+      cleanupDevices: () => record("devices"),
+      cleanupPreviews: () => Effect.die("Terminal cleanup owns the browser retention decision"),
+      cleanupAttachments: () => Effect.void,
+    });
+    const result = yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+      Effect.flatMap((executor) =>
+        executor.execute({
+          ...runningEffect(now),
+          request: { type: scenario.type },
+        }),
+      ),
+      Effect.provide(makeExecutorLayer({ cleanup })),
+      Effect.result,
+    );
+    assert.deepEqual(yield* Ref.get(events), [scenario.retained, "devices"]);
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") assert.strictEqual(result.failure.cause, cleanupError);
+  }),
+);
+
+it.effect.each([
+  { label: "the target completes", fields: { turnCompleted: true } },
+  {
+    label: "the active target rejects steering",
+    fields: { turnCompleted: false, deliveryRejected: true },
+  },
+])("settles native-only steering without a follow-up when $label", (rejection) =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const layerExecutor = makeExecutorLayer({
+      steer: () =>
+        Effect.fail(
+          new ProviderTurnControlService.ProviderTurnControlError({
+            threadId,
+            operation: "steer",
+            providerTurnId,
+            ...rejection.fields,
+          }),
+        ),
+      decorateThreads: (threads) => ({
+        ...threads,
+        getThreadRecords: () => Effect.die("strict steering must not read follow-up state"),
+        dispatch: () => Effect.die("strict steering must not dispatch a follow-up"),
+      }),
+    });
+    const now = yield* DateTime.now;
+    const effect: EffectOutbox.OrchestrationEffectV2 = {
+      ...runningEffect(now),
+      request: {
+        type: "provider-turn.steer",
+        nativeOnly: true,
+        providerSessionId: oldSessionId,
+        providerThreadId,
+        providerTurnId,
+        messageId: MessageId.make("native-only-steer"),
+      },
+    };
+    const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      claimNext: () => Effect.succeedSome(effect),
+      get: () => Effect.succeedSome(effect),
+      awaitCancellation: () => Effect.never,
+      clearCancellation: () => Effect.void,
+      succeed: () =>
+        Ref.update(events, (existing) => [...existing, "succeeded"]).pipe(Effect.as(true)),
+      retry: () => Effect.die("a terminal non-delivery must not retry"),
+      fail: () => Effect.die("a terminal non-delivery must not leave a failed outbox row"),
+    });
+    yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(
+        EffectWorker.layerWithOptions({ workerId: "test-worker" }).pipe(
+          Layer.provide(Layer.merge(layerOutbox, layerExecutor)),
+        ),
+      ),
+    );
+    assert.deepEqual(yield* Ref.get(events), ["succeeded"]);
+  }),
+);
+
+it.effect("preserves an unclassified native steering failure", () =>
+  Effect.gen(function* () {
+    const events = yield* Ref.make<ReadonlyArray<string>>([]);
+    const executor = yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+      Effect.provide(
+        makeExecutorLayer({
+          decorateThreads: (threads) => ({
+            ...threads,
+            getThreadRecords: () =>
+              Ref.update(events, (current) => [...current, "read follow-up state"]).pipe(
+                Effect.andThen(Effect.die("unclassified steering must not read follow-up state")),
+              ),
+            dispatch: () =>
+              Ref.update(events, (current) => [...current, "dispatch follow-up"]).pipe(
+                Effect.andThen(Effect.die("unclassified steering must not dispatch a follow-up")),
+              ),
+          }),
+          steer: () =>
+            Effect.fail(
+              new ProviderTurnControlService.ProviderTurnControlError({
+                threadId,
+                operation: "steer",
+                providerTurnId,
+                turnCompleted: false,
+                cause: "transient connection failure",
+              }),
+            ),
+        }),
+      ),
+    );
+    const error = yield* executor
+      .execute({
+        ...runningEffect(yield* DateTime.now),
+        request: {
+          type: "provider-turn.steer",
+          nativeOnly: true,
+          providerSessionId: oldSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId: MessageId.make("native-transient-steer"),
+        },
+      })
+      .pipe(Effect.flip);
+    assert.instanceOf(error, EffectWorker.OrchestrationEffectExecutionError);
+    assert.deepEqual(yield* Ref.get(events), []);
+  }),
 );
 
 const lockedIndexMessage =

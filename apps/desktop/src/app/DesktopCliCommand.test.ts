@@ -239,10 +239,24 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const launcher = path.join(home, ".t3", "bin", "t3");
       yield* fs.writeFileString(launcher, "npm's t3\n");
       env.PATH = path.dirname(launcher);
-      expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: launcher });
+      expect(yield* command.state).toMatchObject({
+        onPath: false,
+        shadowedBy: launcher,
+        launcherPath: null,
+      });
       expect((yield* Effect.flip(command.install)).message).toContain("Could not set up");
       yield* command.uninstall;
       expect(yield* fs.readFileString(launcher)).toBe("npm's t3\n");
+      yield* fs.remove(launcher);
+      yield* fs.makeDirectory(launcher);
+      expect((yield* command.state).launcherPath).toBeNull();
+      yield* fs.remove(launcher, { recursive: true });
+      yield* fs.writeFileString(launcher, `#!/bin/sh\n# ${DesktopCliShim.MARKER}\n`, {
+        mode: 0o644,
+      });
+      expect((yield* command.state).launcherPath).toBeNull();
+      yield* fs.chmod(launcher, 0o755);
+      expect((yield* command.state).launcherPath).toBe(launcher);
     }),
   );
 
@@ -345,7 +359,24 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         const home = yield* fs.makeTempDirectoryScoped();
         const linuxHome = yield* fs.makeTempDirectoryScoped();
         const distroPath = `${linuxHome}/.local/bin:/usr/bin:/bin`;
-        const distroEnv = { HOME: linuxHome, PATH: distroPath, WSL_DISTRO_NAME: "Ubuntu" };
+        const fixtureBin = path.join(linuxHome, "fixture-bin");
+        yield* fs.makeDirectory(fixtureBin);
+        // A real host login shell would read its system profile and expose host executables.
+        yield* fs.writeFileString(
+          path.join(fixtureBin, "getent"),
+          '#!/bin/sh\nprintf "%s\\n" "fixture:x:1:1::$HOME:$HOME/login-shell"\n',
+          { mode: 0o755 },
+        );
+        yield* fs.writeFileString(
+          path.join(linuxHome, "login-shell"),
+          '#!/bin/sh\n. "$HOME/.profile"\nexec /bin/sh -c "$2"\n',
+          { mode: 0o755 },
+        );
+        const distroEnv = {
+          HOME: linuxHome,
+          PATH: `${fixtureBin}:${distroPath}`,
+          WSL_DISTRO_NAME: "Ubuntu",
+        };
         for (const profile of [".profile", ".zprofile"]) {
           yield* fs.writeFileString(path.join(linuxHome, profile), "echo 'Welcome to Ubuntu'\n");
         }
