@@ -22,10 +22,16 @@ const FIXED_DESCRIPTOR_FIELDS = Object.entries({
 });
 const DESCRIPTOR_CHECKSUM_FIELDS = ["executableSha256", "appAsarSha256", "serverEntrySha256"];
 const SENTINEL_PATH = ".lastcode-packaged-runtime-complete.json";
-const SHA1_PATTERN = /^[a-f0-9]{40}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const EXACT_VERSION_PATTERN =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const DESCRIPTOR_STRING_PATTERNS = Object.entries({
+  version: EXACT_VERSION_PATTERN,
+  serverVersion: EXACT_VERSION_PATTERN,
+  tag: /^lastcode\//,
+  buildTag: /^lastcode\/build\//,
+  commit: /^[a-f0-9]{40}$/,
+});
 const IDENTITY_PROBE = `
 const crypto = await import("node:crypto");
 const fs = await import("node:fs");
@@ -97,16 +103,10 @@ function decodeDescriptor(value) {
   if (
     !isRecord(value) ||
     FIXED_DESCRIPTOR_FIELDS.some(([field, expected]) => value[field] !== expected) ||
-    typeof value.version !== "string" ||
-    !EXACT_VERSION_PATTERN.test(value.version) ||
-    typeof value.serverVersion !== "string" ||
-    !EXACT_VERSION_PATTERN.test(value.serverVersion) ||
-    typeof value.tag !== "string" ||
-    !value.tag.startsWith("lastcode/") ||
-    typeof value.buildTag !== "string" ||
-    !value.buildTag.startsWith("lastcode/build/") ||
-    typeof value.commit !== "string" ||
-    !SHA1_PATTERN.test(value.commit) ||
+    DESCRIPTOR_STRING_PATTERNS.some(([field, pattern]) => {
+      const fieldValue = value[field];
+      return typeof fieldValue !== "string" || !pattern.test(fieldValue);
+    }) ||
     !isRecord(value.checksums) ||
     DESCRIPTOR_CHECKSUM_FIELDS.some((field) => !SHA256_PATTERN.test(value.checksums[field]))
   ) {
