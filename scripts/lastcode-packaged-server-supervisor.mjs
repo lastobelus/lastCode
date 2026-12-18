@@ -7,18 +7,37 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-const PRODUCT = "LastCode";
 const ARCH = "x64";
 const BUNDLE_ID = "codes.lastobelus.lastcode";
-const APP_DIRECTORY = "LastCode.app";
-const EXECUTABLE_PATH = "LastCode.app/Contents/MacOS/LastCode";
-const APP_ASAR_PATH = "LastCode.app/Contents/Resources/app.asar";
-const SERVER_ENTRY_PATH = "LastCode.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs";
+const FIXED_DESCRIPTOR_FIELDS = Object.entries({
+  schemaVersion: 1,
+  product: "LastCode",
+  platform: "darwin",
+  arch: ARCH,
+  bundleId: BUNDLE_ID,
+  application: "LastCode.app",
+  executable: "LastCode.app/Contents/MacOS/LastCode",
+  appAsar: "LastCode.app/Contents/Resources/app.asar",
+  serverEntry: "LastCode.app/Contents/Resources/app.asar/apps/server/dist/bin.mjs",
+});
+const DESCRIPTOR_CHECKSUM_FIELDS = ["executableSha256", "appAsarSha256", "serverEntrySha256"];
 const SENTINEL_PATH = ".lastcode-packaged-runtime-complete.json";
-const SHA1_PATTERN = /^[a-f0-9]{40}$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
 const EXACT_VERSION_PATTERN =
   /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
+const DESCRIPTOR_STRING_PATTERNS = Object.entries({
+  version: EXACT_VERSION_PATTERN,
+  serverVersion: EXACT_VERSION_PATTERN,
+  tag: /^lastcode\//,
+  buildTag: /^lastcode\/build\//,
+  commit: /^[a-f0-9]{40}$/,
+});
+const LAUNCH_AGENT_IDENTITY_PINS = Object.entries({
+  version: "LASTCODE_PACKAGED_RUNTIME_VERSION",
+  tag: "LASTCODE_PACKAGED_RUNTIME_TAG",
+  buildTag: "LASTCODE_PACKAGED_RUNTIME_BUILD_TAG",
+  commit: "LASTCODE_PACKAGED_RUNTIME_COMMIT",
+});
 const IDENTITY_PROBE = `
 const crypto = await import("node:crypto");
 const fs = await import("node:fs");
@@ -89,29 +108,13 @@ function runChecked(command, args, environment) {
 function decodeDescriptor(value) {
   if (
     !isRecord(value) ||
-    value.schemaVersion !== 1 ||
-    value.product !== PRODUCT ||
-    typeof value.version !== "string" ||
-    !EXACT_VERSION_PATTERN.test(value.version) ||
-    typeof value.serverVersion !== "string" ||
-    !EXACT_VERSION_PATTERN.test(value.serverVersion) ||
-    typeof value.tag !== "string" ||
-    !value.tag.startsWith("lastcode/") ||
-    typeof value.buildTag !== "string" ||
-    !value.buildTag.startsWith("lastcode/build/") ||
-    typeof value.commit !== "string" ||
-    !SHA1_PATTERN.test(value.commit) ||
-    value.platform !== "darwin" ||
-    value.arch !== ARCH ||
-    value.bundleId !== BUNDLE_ID ||
-    value.application !== APP_DIRECTORY ||
-    value.executable !== EXECUTABLE_PATH ||
-    value.appAsar !== APP_ASAR_PATH ||
-    value.serverEntry !== SERVER_ENTRY_PATH ||
+    FIXED_DESCRIPTOR_FIELDS.some(([field, expected]) => value[field] !== expected) ||
+    DESCRIPTOR_STRING_PATTERNS.some(([field, pattern]) => {
+      const fieldValue = value[field];
+      return typeof fieldValue !== "string" || !pattern.test(fieldValue);
+    }) ||
     !isRecord(value.checksums) ||
-    !SHA256_PATTERN.test(value.checksums.executableSha256) ||
-    !SHA256_PATTERN.test(value.checksums.appAsarSha256) ||
-    !SHA256_PATTERN.test(value.checksums.serverEntrySha256)
+    DESCRIPTOR_CHECKSUM_FIELDS.some((field) => !SHA256_PATTERN.test(value.checksums[field]))
   ) {
     fail("Packaged LastCode runtime descriptor is invalid or unsupported.");
   }
@@ -126,8 +129,7 @@ function decodeDescriptor(value) {
   return value;
 }
 
-export function validatePackagedRuntime(descriptorPath, expected) {
-  const versionDir = NodePath.dirname(NodePath.resolve(descriptorPath));
+function readRuntimeDescriptor(versionDir, descriptorPath, expected) {
   const rawDescriptor = NodeFS.readFileSync(descriptorPath, "utf8");
   if (
     !isRecord(expected) ||
@@ -138,12 +140,7 @@ export function validatePackagedRuntime(descriptorPath, expected) {
     fail("Packaged LastCode runtime does not match the LaunchAgent descriptor pin.");
   }
   const descriptor = decodeDescriptor(JSON.parse(rawDescriptor));
-  if (
-    descriptor.version !== expected.version ||
-    descriptor.tag !== expected.tag ||
-    descriptor.buildTag !== expected.buildTag ||
-    descriptor.commit !== expected.commit
-  ) {
+  if (LAUNCH_AGENT_IDENTITY_PINS.some(([field]) => descriptor[field] !== expected[field])) {
     fail("Packaged LastCode runtime identity does not match the LaunchAgent pin.");
   }
   const sentinel = readJson(
@@ -157,46 +154,55 @@ export function validatePackagedRuntime(descriptorPath, expected) {
   ) {
     fail("Packaged LastCode runtime completion sentinel does not match its descriptor.");
   }
-  const executablePath = NodePath.join(versionDir, ...descriptor.executable.split("/"));
-  const appAsarPath = NodePath.join(versionDir, ...descriptor.appAsar.split("/"));
-  const serverEntryPath = NodePath.join(versionDir, ...descriptor.serverEntry.split("/"));
+  return descriptor;
+}
+
+function verifyRuntimePayload(versionDir, descriptor) {
+  const executablePath = NodePath.join(versionDir, descriptor.executable);
+  const appAsarPath = NodePath.join(versionDir, descriptor.appAsar);
   if (
     hashFile(executablePath) !== descriptor.checksums.executableSha256 ||
     hashFile(appAsarPath) !== descriptor.checksums.appAsarSha256
   ) {
     fail("Packaged LastCode runtime payload checksums do not match its descriptor.");
   }
-  const appPath = NodePath.join(versionDir, descriptor.application);
-  const bundleId = runChecked("/usr/bin/plutil", [
-    "-extract",
-    "CFBundleIdentifier",
-    "raw",
-    "-o",
-    "-",
-    NodePath.join(appPath, "Contents", "Info.plist"),
-  ]);
-  const bundleVersion = runChecked("/usr/bin/plutil", [
-    "-extract",
-    "CFBundleShortVersionString",
-    "raw",
-    "-o",
-    "-",
-    NodePath.join(appPath, "Contents", "Info.plist"),
-  ]);
+  return {
+    executablePath,
+    appAsarPath,
+    serverEntryPath: NodePath.join(versionDir, descriptor.serverEntry),
+  };
+}
+
+function readBundleValue(plistPath, key) {
+  return runChecked("/usr/bin/plutil", ["-extract", key, "raw", "-o", "-", plistPath]);
+}
+
+function verifyAppBundle(appPath, executablePath, version) {
+  const plistPath = NodePath.join(appPath, "Contents", "Info.plist");
+  const bundleId = readBundleValue(plistPath, "CFBundleIdentifier");
+  const bundleVersion = readBundleValue(plistPath, "CFBundleShortVersionString");
   const architectures = runChecked("/usr/bin/lipo", ["-archs", executablePath])
     .split(/\s+/)
     .filter(Boolean)
     .map((architecture) => (architecture === "x86_64" ? "x64" : architecture));
-  if (bundleId !== BUNDLE_ID || bundleVersion !== descriptor.version) {
+  if (bundleId !== BUNDLE_ID || bundleVersion !== version) {
     fail("Packaged LastCode bundle identity does not match its runtime descriptor.");
   }
   if (architectures.length !== 1 || architectures[0] !== ARCH) {
     fail("Packaged LastCode runtime is not an exact x64 executable.");
   }
   runChecked("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath]);
-  const environment = { ...process.env };
+}
+
+function packagedNodeEnvironment() {
+  const environment = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
   delete environment.NODE_OPTIONS;
   delete environment.NODE_PATH;
+  return environment;
+}
+
+function verifyPackagedServer(descriptor, { executablePath, appAsarPath, serverEntryPath }) {
+  const environment = packagedNodeEnvironment();
   const packagedIdentity = readJsonFromOutput(
     runChecked(
       executablePath,
@@ -208,29 +214,47 @@ export function validatePackagedRuntime(descriptorPath, expected) {
         NodePath.join(appAsarPath, "package.json"),
         serverEntryPath,
       ],
-      { ...environment, ELECTRON_RUN_AS_NODE: "1", NODE_PATH: "" },
+      { ...environment, NODE_PATH: "" },
     ),
     "packaged identity probe",
   );
+  const expectedPackagedIdentity = {
+    name: "lastcode",
+    version: descriptor.version,
+    buildVersion: descriptor.version,
+    commit: descriptor.commit.slice(0, 12),
+    serverEntrySha256: descriptor.checksums.serverEntrySha256,
+  };
   if (
     !isRecord(packagedIdentity) ||
-    packagedIdentity.name !== "lastcode" ||
-    packagedIdentity.version !== descriptor.version ||
-    packagedIdentity.buildVersion !== descriptor.version ||
-    packagedIdentity.commit !== descriptor.commit.slice(0, 12) ||
-    packagedIdentity.serverEntrySha256 !== descriptor.checksums.serverEntrySha256
+    Object.entries(expectedPackagedIdentity).some(
+      ([field, expectedValue]) => packagedIdentity[field] !== expectedValue,
+    )
   ) {
     fail("Packaged LastCode embedded identity does not match its runtime descriptor.");
   }
-  const versionOutput = runChecked(executablePath, [serverEntryPath, "--version"], {
-    ...environment,
-    ELECTRON_RUN_AS_NODE: "1",
-  });
+  const versionOutput = runChecked(executablePath, [serverEntryPath, "--version"], environment);
   const serverVersion = /\bv(\S+)\s*$/.exec(versionOutput)?.[1];
   if (serverVersion !== descriptor.serverVersion) {
     fail("Packaged LastCode server preflight disagrees with its runtime descriptor.");
   }
-  return { descriptor, executablePath, serverEntryPath };
+}
+
+export function validatePackagedRuntime(descriptorPath, expected) {
+  const versionDir = NodePath.dirname(NodePath.resolve(descriptorPath));
+  const descriptor = readRuntimeDescriptor(versionDir, descriptorPath, expected);
+  const payload = verifyRuntimePayload(versionDir, descriptor);
+  verifyAppBundle(
+    NodePath.join(versionDir, descriptor.application),
+    payload.executablePath,
+    descriptor.version,
+  );
+  verifyPackagedServer(descriptor, payload);
+  return {
+    descriptor,
+    executablePath: payload.executablePath,
+    serverEntryPath: payload.serverEntryPath,
+  };
 }
 
 function readJsonFromOutput(value, label) {
@@ -245,19 +269,15 @@ async function supervise(descriptorPath) {
   const runtime = validatePackagedRuntime(descriptorPath, {
     descriptorPath: process.env.LASTCODE_PACKAGED_RUNTIME_DESCRIPTOR,
     descriptorSha256: process.env.LASTCODE_PACKAGED_RUNTIME_DESCRIPTOR_SHA256,
-    version: process.env.LASTCODE_PACKAGED_RUNTIME_VERSION,
-    tag: process.env.LASTCODE_PACKAGED_RUNTIME_TAG,
-    buildTag: process.env.LASTCODE_PACKAGED_RUNTIME_BUILD_TAG,
-    commit: process.env.LASTCODE_PACKAGED_RUNTIME_COMMIT,
+    ...Object.fromEntries(
+      LAUNCH_AGENT_IDENTITY_PINS.map(([field, envName]) => [field, process.env[envName]]),
+    ),
   });
-  const environment = { ...process.env, ELECTRON_RUN_AS_NODE: "1" };
-  delete environment.NODE_OPTIONS;
-  delete environment.NODE_PATH;
   const child = NodeChildProcess.spawn(
     runtime.executablePath,
     [runtime.serverEntryPath, "serve", "--no-browser", "--host", "127.0.0.1"],
     {
-      env: environment,
+      env: packagedNodeEnvironment(),
       stdio: "inherit",
     },
   );
