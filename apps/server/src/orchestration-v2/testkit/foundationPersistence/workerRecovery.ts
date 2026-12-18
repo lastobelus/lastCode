@@ -24,6 +24,33 @@ import * as ProjectionStore from "../../ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "../../ProviderRuntimeRecoveryService.ts";
 import { type FoundationTests, providerInstanceId, makeThread } from "./fixtures.ts";
 
+function layerWorkerWithExecutor(
+  outbox: EffectOutbox.EffectOutboxV2["Service"],
+  options: EffectWorker.OrchestrationEffectWorkerOptions,
+  execute: EffectWorker.OrchestrationEffectExecutorV2["Service"]["execute"],
+) {
+  const layerExecutor = Layer.succeed(
+    EffectWorker.OrchestrationEffectExecutorV2,
+    EffectWorker.OrchestrationEffectExecutorV2.of({ execute }),
+  );
+  return EffectWorker.layerWithOptions(options).pipe(
+    Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+  );
+}
+
+const assertTurnStarts = Effect.fnUntraced(function* (
+  started: Deferred.Deferred<void>,
+  message: string,
+) {
+  const deadline = "1 hour";
+  const turn = yield* Deferred.await(started).pipe(
+    Effect.timeoutOption(deadline),
+    Effect.forkChild,
+  );
+  yield* TestClock.adjust(deadline);
+  assert.isTrue(Option.isSome(yield* Fiber.join(turn)), message);
+});
+
 const preserveRunningLease = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -50,25 +77,19 @@ const preserveRunningLease = () =>
       },
     ]);
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          Ref.update(executions, (current) => [...current, effect.id]).pipe(
-            Effect.andThen(
-              effect.id === firstEffectId
-                ? Deferred.succeed(firstStarted, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseFirst)),
-                  )
-                : Effect.void,
-            ),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "no-live-reclaim-worker" },
+      (effect) =>
+        Ref.update(executions, (current) => [...current, effect.id]).pipe(
+          Effect.andThen(
+            effect.id === firstEffectId
+              ? Deferred.succeed(firstStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseFirst)),
+                )
+              : Effect.void,
           ),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "no-live-reclaim-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+        ),
     );
 
     yield* Effect.gen(function* () {
@@ -112,19 +133,13 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
       assert.equal((yield* outbox.reconcileAfterProcessLoss).requeued, 1);
     }
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          effect.request.type === "delegated-tasks.stop"
-            ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-            : Deferred.succeed(turnStarted, undefined),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "hung-delegated-stop-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "hung-delegated-stop-worker" },
+      (effect) =>
+        effect.request.type === "delegated-tasks.stop"
+          ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
+          : Deferred.succeed(turnStarted, undefined),
     );
 
     yield* Effect.gen(function* () {
@@ -142,13 +157,8 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
       ]);
       yield* outbox.notifyAvailable();
 
-      const turn = yield* Deferred.await(turnStarted).pipe(
-        Effect.timeoutOption("1 hour"),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("1 hour");
-      assert.isTrue(
-        Option.isSome(yield* Fiber.join(turn)),
+      yield* assertTurnStarts(
+        turnStarted,
         "provider-turn.start never ran behind the hung delegated-tasks.stop",
       );
       const stop = yield* outbox.get(stopEffectId);
@@ -172,6 +182,18 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
     );
   });
 
+function makeProviderTurnStart(
+  threadId: ThreadId,
+  key: string,
+): EffectOutbox.PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:${key}`,
+    commandId: CommandId.make(`command:${key}`),
+    threadId,
+    request: { type: "provider-turn.start", runId: RunId.make(`run:${key}`) },
+  };
+}
+
 const bypassHungStarts = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -182,37 +204,25 @@ const bypassHungStarts = () =>
     const otherStarted = yield* Deferred.make<void>();
     const wedgedCount = yield* Ref.make(0);
     yield* outbox.enqueue(
-      wedgedThreadIds.map((threadId, index) => ({
-        id: `effect:${key}:wedged:${index}`,
-        commandId: CommandId.make(`command:${key}:wedged:${index}`),
-        threadId,
-        request: {
-          type: "provider-turn.start",
-          runId: RunId.make(`run:${key}:wedged:${index}`),
-        },
-      })),
+      wedgedThreadIds.map((threadId, index) =>
+        makeProviderTurnStart(threadId, `${key}:wedged:${index}`),
+      ),
     );
 
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) =>
-          effect.threadId === otherThreadId
-            ? Deferred.succeed(otherStarted, undefined)
-            : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
-                Effect.flatMap((count) =>
-                  count === wedgedThreadIds.length
-                    ? Deferred.succeed(wedgedStarted, undefined)
-                    : Effect.void,
-                ),
-                Effect.andThen(Effect.never),
+    const layerWorker = layerWorkerWithExecutor(
+      outbox,
+      { workerId: "hung-provider-starts-worker" },
+      (effect) =>
+        effect.threadId === otherThreadId
+          ? Deferred.succeed(otherStarted, undefined)
+          : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
+              Effect.flatMap((count) =>
+                count === wedgedThreadIds.length
+                  ? Deferred.succeed(wedgedStarted, undefined)
+                  : Effect.void,
               ),
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "hung-provider-starts-worker",
-    }).pipe(
-      Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+              Effect.andThen(Effect.never),
+            ),
     );
 
     yield* Effect.gen(function* () {
@@ -220,23 +230,11 @@ const bypassHungStarts = () =>
         lanes: { turns: { concurrency: wedgedThreadIds.length } },
       }).pipe(Effect.forkScoped);
       yield* Deferred.await(wedgedStarted);
-      yield* outbox.enqueue([
-        {
-          id: `effect:${key}:other`,
-          commandId: CommandId.make(`command:${key}:other`),
-          threadId: otherThreadId,
-          request: { type: "provider-turn.start", runId: RunId.make(`run:${key}:other`) },
-        },
-      ]);
+      yield* outbox.enqueue([makeProviderTurnStart(otherThreadId, `${key}:other`)]);
       yield* outbox.notifyAvailable();
 
-      const other = yield* Deferred.await(otherStarted).pipe(
-        Effect.timeoutOption("1 hour"),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("1 hour");
-      assert.isTrue(
-        Option.isSome(yield* Fiber.join(other)),
+      yield* assertTurnStarts(
+        otherStarted,
         "another thread's provider-turn.start never ran behind starts that never return",
       );
     }).pipe(
@@ -257,48 +255,52 @@ const bypassHungStarts = () =>
     );
   });
 
+function makeShutdownRecoveryFixture(now: DateTime.Utc) {
+  const threadId = ThreadId.make("thread:shutdown-prepare");
+  const runId = RunId.make("run:shutdown-prepare");
+  const providerThreadId = ProviderThreadId.make("provider-thread:shutdown-prepare");
+  const sessionId = ProviderSessionId.make("session:shutdown-prepare");
+  const attemptId = RunAttemptId.make("attempt:shutdown-prepare");
+  const projection = {
+    thread: makeThread(threadId, now),
+    runs: [
+      {
+        id: runId,
+        ordinal: 1,
+        status: "running",
+        providerInstanceId,
+        providerThreadId,
+        activeAttemptId: attemptId,
+      },
+    ],
+    providerThreads: [
+      {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver: "codex",
+        providerInstanceId,
+        providerSessionId: sessionId,
+        status: "active",
+        nativeThreadRef: {
+          driver: "codex",
+          nativeId: "saved-native-thread",
+          strength: "strong",
+        },
+      },
+    ],
+    providerSessions: [{ id: sessionId, driver: "codex", providerInstanceId, status: "running" }],
+    providerTurns: [{ providerThreadId, runAttemptId: attemptId, status: "running" }],
+    runtimeRequests: [],
+    turnItems: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+  return { threadId, runId, projection };
+}
+
 const persistShutdownIntent = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:shutdown-prepare");
-    const runId = RunId.make("run:shutdown-prepare");
-    const providerThreadId = ProviderThreadId.make("provider-thread:shutdown-prepare");
-    const sessionId = ProviderSessionId.make("session:shutdown-prepare");
-    const attemptId = RunAttemptId.make("attempt:shutdown-prepare");
-    const projection = {
-      thread: makeThread(threadId, now),
-      runs: [
-        {
-          id: runId,
-          ordinal: 1,
-          status: "running",
-          providerInstanceId,
-          providerThreadId,
-          activeAttemptId: attemptId,
-        },
-      ],
-      providerThreads: [
-        {
-          id: providerThreadId,
-          appThreadId: threadId,
-          ownerNodeId: null,
-          driver: "codex",
-          providerInstanceId,
-          providerSessionId: sessionId,
-          status: "active",
-          nativeThreadRef: {
-            driver: "codex",
-            nativeId: "saved-native-thread",
-            strength: "strong",
-          },
-        },
-      ],
-      providerSessions: [{ id: sessionId, driver: "codex", providerInstanceId, status: "running" }],
-      providerTurns: [{ providerThreadId, runAttemptId: attemptId, status: "running" }],
-      runtimeRequests: [],
-      turnItems: [],
-    } as unknown as OrchestrationV2ThreadProjection;
+    const { threadId, runId, projection } = makeShutdownRecoveryFixture(yield* DateTime.now);
     const recovery = yield* ProviderRuntimeRecovery.make.pipe(
       Effect.provide(
         Layer.mergeAll(
