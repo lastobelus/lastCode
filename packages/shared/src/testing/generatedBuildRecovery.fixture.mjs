@@ -11,83 +11,93 @@ const [cwd, root, operation, fault, serializedFiles = "{}"] = NodeProcess.argv.s
 const send = (message) => NodeProcess.send(message);
 const fs = (await import("node:fs")).default;
 const prepared = (target) => String(target).includes(`${NodePath.sep}.t3-build-publication-`);
+const isPendingJournal = (target) => String(target).endsWith(".json.pending");
 const output = NodePath.join(cwd, root);
 const noSpace = () =>
   Object.assign(new Error(`Injected ENOSPC during ${fault}`), { code: "ENOSPC" });
 let hits = 0;
 let stage;
 
-const installFault = () => {
+// Count every match and trigger the fault on the first.
+const recordMatchingHit = (matches) => matches && hits++ === 0;
+
+const installsPreparedFile = (source, destination) =>
+  prepared(source) && String(destination).startsWith(`${output}${NodePath.sep}`);
+
+const pauseAfterInstall = (source, destination) => {
+  if (!recordMatchingHit(fault === "death" && installsPreparedFile(source, destination))) return;
+
+  send({ kind: "installed", path: NodePath.relative(output, destination) });
+  NodeProcess.stdin._handle.setBlocking(true);
+  const command = Buffer.alloc(1);
+  if (NodeFS.readSync(0, command, 0, 1, null) !== 1)
+    throw new Error("Missing publication resume command");
+};
+
+const installCopyFault = (write) => {
+  if (!["copy", "partial-write"].includes(fault)) return;
+
   const copy = fs.copyFileSync;
-  const chmod = fs.chmodSync;
-  const read = fs.readFileSync;
-  const write = fs.writeFileSync;
-  const rename = fs.renameSync;
-  const unlink = fs.unlinkSync;
   let copies = 0;
   fs.copyFileSync = (source, destination, flags) => {
-    if (prepared(destination) && ++copies === 2 && ["copy", "partial-write"].includes(fault)) {
+    if (prepared(destination) && ++copies === 2) {
       hits++;
       if (fault === "partial-write") write(destination, "partial", { flag: "wx" });
       throw noSpace();
     }
     return copy(source, destination, flags);
   };
+};
+
+const installFault = () => {
+  const chmod = fs.chmodSync;
+  const read = fs.readFileSync;
+  const write = fs.writeFileSync;
+  const rename = fs.renameSync;
+  const unlink = fs.unlinkSync;
+  installCopyFault(write);
   fs.chmodSync = (target, mode) => {
-    if (prepared(target) && fault === "chmod" && hits++ === 0) throw noSpace();
+    if (recordMatchingHit(prepared(target) && fault === "chmod")) throw noSpace();
     return chmod(target, mode);
   };
   fs.readFileSync = (target, ...options) => {
-    if (prepared(target) && fault === "hash" && hits++ === 0) throw noSpace();
+    if (recordMatchingHit(prepared(target) && fault === "hash")) throw noSpace();
     return read(target, ...options);
   };
   fs.writeFileSync = (target, ...options) => {
     if (
-      ["ledger-write", "ledger-partial-write", "watch-ledger"].includes(fault) &&
-      /^t3-build-[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(NodePath.basename(String(target))) &&
-      hits++ === 0
+      recordMatchingHit(
+        ["ledger-write", "ledger-partial-write", "watch-ledger"].includes(fault) &&
+          /^t3-build-[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(
+            NodePath.basename(String(target)),
+          ),
+      )
     ) {
       if (fault === "ledger-partial-write") write(target, "partial record", { flag: "wx" });
       throw noSpace();
     }
     return write(target, ...options);
   };
+  const commitsPendingJournal = (source, destination) =>
+    isPendingJournal(destination) && JSON.parse(read(source, "utf8")).phase === "committed";
   fs.renameSync = (source, destination) => {
     // Simulate a repository whose Git metadata is on another filesystem. A
     // verified replacement must be staged beside its destination parent.
     if (
-      prepared(source) &&
-      String(destination).startsWith(`${output}${NodePath.sep}`) &&
+      installsPreparedFile(source, destination) &&
       NodePath.dirname(NodePath.dirname(String(source))) !== NodePath.dirname(String(destination))
     )
       throw Object.assign(new Error("Publication crossed a filesystem boundary"), {
         code: "EXDEV",
       });
-    if (
-      fault === "commit-journal" &&
-      String(destination).endsWith(".json.pending") &&
-      JSON.parse(read(source, "utf8")).phase === "committed" &&
-      hits++ === 0
-    )
+    if (recordMatchingHit(fault === "commit-journal" && commitsPendingJournal(source, destination)))
       throw noSpace();
     const result = rename(source, destination);
-    if (
-      fault === "death" &&
-      prepared(source) &&
-      String(destination).startsWith(`${output}${NodePath.sep}`) &&
-      hits++ === 0
-    ) {
-      send({ kind: "installed", path: NodePath.relative(output, destination) });
-      NodeProcess.stdin._handle.setBlocking(true);
-      const command = Buffer.alloc(1);
-      if (NodeFS.readSync(0, command, 0, 1, null) !== 1)
-        throw new Error("Missing publication resume command");
-    }
+    pauseAfterInstall(source, destination);
     return result;
   };
   fs.unlinkSync = (target) => {
-    if (fault === "remove-journal" && String(target).endsWith(".json.pending") && hits++ === 0)
-      throw noSpace();
+    if (recordMatchingHit(fault === "remove-journal" && isPendingJournal(target))) throw noSpace();
     return unlink(target);
   };
   NodeModule.syncBuiltinESMExports();
