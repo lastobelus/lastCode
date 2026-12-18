@@ -280,63 +280,75 @@ const preserveRetryOrder = () =>
     yield* outbox.succeed({ effectId: "effect:foundation-retry-order:b-title", workerId });
   }).pipe(Effect.provide(Layer.fresh(layerEffectOutboxProvided)));
 
+function layerSchedulingWorker(
+  outbox: EffectOutbox.EffectOutboxV2["Service"],
+  workerId: string,
+  execute: EffectWorker.OrchestrationEffectExecutorV2["Service"]["execute"],
+) {
+  const layerExecutor = Layer.succeed(
+    EffectWorker.OrchestrationEffectExecutorV2,
+    EffectWorker.OrchestrationEffectExecutorV2.of({ execute }),
+  );
+  return EffectWorker.layerWithOptions({ workerId }).pipe(
+    Layer.provide(Layer.merge(Layer.succeed(EffectOutbox.EffectOutboxV2, outbox), layerExecutor)),
+  );
+}
+
+const makeGatedTurn = Effect.fnUntraced(function* (
+  commandId: CommandId,
+  threadId: ThreadId,
+  suffix: string,
+) {
+  const key = `foundation-concurrent-effects:${suffix}`;
+  return {
+    effect: {
+      id: `effect:${key}`,
+      commandId,
+      threadId,
+      request: { type: "provider-turn.start" as const, runId: RunId.make(`run:${key}`) },
+    },
+    started: yield* Deferred.make<void>(),
+    release: yield* Deferred.make<void>(),
+  };
+});
+
 const serializeWithinThread = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
     const commandId = CommandId.make("command:foundation-concurrent-effects");
     const threadA = ThreadId.make("thread:foundation-concurrent-effects:a");
     const threadB = ThreadId.make("thread:foundation-concurrent-effects:b");
-    const effectA1 = "effect:foundation-concurrent-effects:a1";
-    const effectA2 = "effect:foundation-concurrent-effects:a2";
-    const effectB1 = "effect:foundation-concurrent-effects:b1";
-    const startedA1 = yield* Deferred.make<void>();
-    const startedA2 = yield* Deferred.make<void>();
-    const startedB1 = yield* Deferred.make<void>();
-    const releaseA1 = yield* Deferred.make<void>();
-    const releaseA2 = yield* Deferred.make<void>();
-    const releaseB1 = yield* Deferred.make<void>();
+    const turnA1 = yield* makeGatedTurn(commandId, threadA, "a1");
+    const turnA2 = yield* makeGatedTurn(commandId, threadA, "a2");
+    const turnB1 = yield* makeGatedTurn(commandId, threadB, "b1");
+    const turns = [turnA1, turnA2, turnB1];
+    const gates = new Map(turns.map((turn) => [turn.effect.id, turn]));
     const settled = yield* Deferred.make<void>();
     const completed = yield* Ref.make(0);
-    const gates = new Map([
-      [effectA1, { started: startedA1, release: releaseA1 }],
-      [effectA2, { started: startedA2, release: releaseA2 }],
-      [effectB1, { started: startedB1, release: releaseB1 }],
-    ]);
-    const layerExecutor = Layer.succeed(
-      EffectWorker.OrchestrationEffectExecutorV2,
-      EffectWorker.OrchestrationEffectExecutorV2.of({
-        execute: (effect) => {
-          const gate = gates.get(effect.id);
-          if (gate === undefined) return Effect.die(`Missing gate for ${effect.id}`);
-          return Deferred.succeed(gate.started, undefined).pipe(
-            Effect.andThen(Deferred.await(gate.release)),
-          );
-        },
-      }),
-    );
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "concurrency-worker",
-    }).pipe(
-      Layer.provide(
-        Layer.merge(
-          Layer.succeed(EffectOutbox.EffectOutboxV2, {
-            ...outbox,
-            succeed: (input) =>
-              outbox
-                .succeed(input)
-                .pipe(
-                  Effect.tap(() =>
-                    Ref.updateAndGet(completed, (count) => count + 1).pipe(
-                      Effect.flatMap((count) =>
-                        count === 3 ? Deferred.succeed(settled, undefined) : Effect.void,
-                      ),
-                    ),
+    const layerWorker = layerSchedulingWorker(
+      {
+        ...outbox,
+        succeed: (input) =>
+          outbox
+            .succeed(input)
+            .pipe(
+              Effect.tap(() =>
+                Ref.updateAndGet(completed, (count) => count + 1).pipe(
+                  Effect.flatMap((count) =>
+                    count === turns.length ? Deferred.succeed(settled, undefined) : Effect.void,
                   ),
                 ),
-          }),
-          layerExecutor,
-        ),
-      ),
+              ),
+            ),
+      },
+      "concurrency-worker",
+      (effect) => {
+        const gate = gates.get(effect.id);
+        if (gate === undefined) return Effect.die(`Missing gate for ${effect.id}`);
+        return Deferred.succeed(gate.started, undefined).pipe(
+          Effect.andThen(Deferred.await(gate.release)),
+        );
+      },
     );
 
     yield* Effect.gen(function* () {
@@ -345,44 +357,16 @@ const serializeWithinThread = () =>
       );
       yield* Effect.yieldNow;
       yield* Effect.yieldNow;
-      yield* outbox.enqueue([
-        {
-          id: effectA1,
-          commandId,
-          threadId: threadA,
-          request: {
-            type: "provider-turn.start",
-            runId: RunId.make("run:foundation-concurrent-effects:a1"),
-          },
-        },
-        {
-          id: effectA2,
-          commandId,
-          threadId: threadA,
-          request: {
-            type: "provider-turn.start",
-            runId: RunId.make("run:foundation-concurrent-effects:a2"),
-          },
-        },
-        {
-          id: effectB1,
-          commandId,
-          threadId: threadB,
-          request: {
-            type: "provider-turn.start",
-            runId: RunId.make("run:foundation-concurrent-effects:b1"),
-          },
-        },
-      ]);
-      yield* outbox.notifyAvailable(undefined, 3);
+      yield* outbox.enqueue(turns.map((turn) => turn.effect));
+      yield* outbox.notifyAvailable(undefined, turns.length);
 
-      yield* Effect.all([Deferred.await(startedA1), Deferred.await(startedB1)]);
-      assert.isFalse(yield* Deferred.isDone(startedA2));
+      yield* Effect.all([Deferred.await(turnA1.started), Deferred.await(turnB1.started)]);
+      assert.isFalse(yield* Deferred.isDone(turnA2.started));
 
-      yield* Deferred.succeed(releaseA1, undefined);
-      yield* Deferred.succeed(releaseB1, undefined);
-      yield* Deferred.await(startedA2);
-      yield* Deferred.succeed(releaseA2, undefined);
+      yield* Deferred.succeed(turnA1.release, undefined);
+      yield* Deferred.succeed(turnB1.release, undefined);
+      yield* Deferred.await(turnA2.started);
+      yield* Deferred.succeed(turnA2.release, undefined);
       yield* Deferred.await(settled);
       assert.isTrue(
         (yield* outbox.listByCommandId(commandId)).every((effect) => effect.status === "succeeded"),
@@ -399,23 +383,8 @@ const startTurnDuringTitles = () =>
     );
     const started = yield* Queue.unbounded<EffectOutbox.OrchestrationEffectRequestV2["type"]>();
     const release = yield* Deferred.make<void>();
-    const layerWorker = EffectWorker.layerWithOptions({
-      workerId: "title-starvation-worker",
-    }).pipe(
-      Layer.provide(
-        Layer.merge(
-          Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
-          Layer.succeed(
-            EffectWorker.OrchestrationEffectExecutorV2,
-            EffectWorker.OrchestrationEffectExecutorV2.of({
-              execute: (effect) =>
-                Queue.offer(started, effect.request.type).pipe(
-                  Effect.andThen(Deferred.await(release)),
-                ),
-            }),
-          ),
-        ),
-      ),
+    const layerWorker = layerSchedulingWorker(outbox, "title-starvation-worker", (effect) =>
+      Queue.offer(started, effect.request.type).pipe(Effect.andThen(Deferred.await(release))),
     );
 
     yield* Effect.gen(function* () {
