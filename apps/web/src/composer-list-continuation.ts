@@ -56,30 +56,22 @@ function parseListMarker(line: string): ParsedListMarker | null {
       contentColumn: contentColumn(indent, ordered[1].length + 1, space),
     };
   }
-  // The checkbox is item content, so a task's content starts after its bullet.
-  const task = rest.match(/^([-*+])([ \t]{1,4})\[[ xX]\]((?:[ \t]+)|\s*$)/);
-  if (
-    task &&
-    task[1] !== undefined &&
-    task[2] !== undefined &&
-    indentWidth(task[2], indentWidth(indent) + 1) <= 4
-  ) {
-    return {
-      marker: { kind: "task", indent, bullet: task[1], space: task[3] ?? "" },
-      markerEnd: indent.length + task[0].length,
-      contentColumn: contentColumn(indent, 1, task[2]),
-    };
-  }
   const bullet = rest.match(/^([-*+])((?:[ \t]+)|\s*$)/);
-  if (bullet && bullet[1] !== undefined) {
-    const space = bullet[2] ?? "";
-    return {
-      marker: { kind: "bullet", indent, bullet: bullet[1], space },
-      markerEnd: indent.length + bullet[0].length,
-      contentColumn: contentColumn(indent, 1, space),
-    };
-  }
-  return null;
+  if (!bullet || bullet[1] === undefined) return null;
+  const space = bullet[2] ?? "";
+  const checkbox = space === "" ? null : rest.slice(bullet[0].length).match(TASK_CHECKBOX);
+  const task = checkbox !== null && indentWidth(space, indentWidth(indent) + 1) <= 4;
+  return {
+    marker: {
+      kind: task ? "task" : "bullet",
+      indent,
+      bullet: bullet[1],
+      space: task ? (checkbox[1] ?? "") : space,
+    },
+    markerEnd: indent.length + bullet[0].length + (task ? checkbox[0].length : 0),
+    // The checkbox is item content, so a task's content starts after its bullet.
+    contentColumn: contentColumn(indent, 1, space),
+  };
 }
 
 // CommonMark content follows 1-4 columns of padding; wider padding is code, so the content
