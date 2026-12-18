@@ -11,6 +11,7 @@ const [cwd, root, operation, fault, serializedFiles = "{}"] = NodeProcess.argv.s
 const send = (message) => NodeProcess.send(message);
 const fs = (await import("node:fs")).default;
 const prepared = (target) => String(target).includes(`${NodePath.sep}.t3-build-publication-`);
+const isPendingJournal = (target) => String(target).endsWith(".json.pending");
 const output = NodePath.join(cwd, root);
 const noSpace = () =>
   Object.assign(new Error(`Injected ENOSPC during ${fault}`), { code: "ENOSPC" });
@@ -77,6 +78,8 @@ const installFault = () => {
     }
     return write(target, ...options);
   };
+  const commitsPendingJournal = (source, destination) =>
+    isPendingJournal(destination) && JSON.parse(read(source, "utf8")).phase === "committed";
   fs.renameSync = (source, destination) => {
     // Simulate a repository whose Git metadata is on another filesystem. A
     // verified replacement must be staged beside its destination parent.
@@ -87,21 +90,14 @@ const installFault = () => {
       throw Object.assign(new Error("Publication crossed a filesystem boundary"), {
         code: "EXDEV",
       });
-    if (
-      recordMatchingHit(
-        fault === "commit-journal" &&
-          String(destination).endsWith(".json.pending") &&
-          JSON.parse(read(source, "utf8")).phase === "committed",
-      )
-    )
+    if (recordMatchingHit(fault === "commit-journal" && commitsPendingJournal(source, destination)))
       throw noSpace();
     const result = rename(source, destination);
     pauseAfterInstall(source, destination);
     return result;
   };
   fs.unlinkSync = (target) => {
-    if (recordMatchingHit(fault === "remove-journal" && String(target).endsWith(".json.pending")))
-      throw noSpace();
+    if (recordMatchingHit(fault === "remove-journal" && isPendingJournal(target))) throw noSpace();
     return unlink(target);
   };
   NodeModule.syncBuiltinESMExports();
