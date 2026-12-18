@@ -73,13 +73,21 @@ function findIndexById<T extends { readonly id: unknown }>(
 function replaceAt<T>(items: ReadonlyArray<T>, index: number, item: T): ReadonlyArray<T> {
   const next = items.slice();
   next[index] = item;
+  recordShellArrayReplacement(items, next, index);
+  return next;
+}
+
+function recordShellArrayReplacement(
+  items: ReadonlyArray<unknown>,
+  next: ReadonlyArray<unknown>,
+  index: number,
+): void {
   let transitions = shellArrayReplacements.get(items);
   if (transitions === undefined) {
     transitions = new WeakMap();
     shellArrayReplacements.set(items, transitions);
   }
   transitions.set(next, index);
-  return next;
 }
 
 function removeById<T extends { readonly id: unknown }>(
@@ -240,25 +248,52 @@ export function applyShellStreamEvent(
         projects: removeById(snapshot.projects, event.projectId),
         snapshotSequence: event.sequence,
       };
-    case "thread.updated": {
-      const existingIndex =
-        event.location === "active" ? findIndexById(snapshot.threads, event.thread.id) : -1;
-      const existing = existingIndex === -1 ? undefined : snapshot.threads[existingIndex];
-      if (existing !== undefined && sameData(existing, event.thread)) {
-        return { ...snapshot, snapshotSequence: event.sequence };
+    case "thread.updated":
+    case "thread.removed": {
+      const updates = [
+        ...(event.kind === "thread.updated" && event.location === "active" ? [event.thread] : []),
+        ...(event.relatedThreads ?? []),
+      ];
+      const removedIds = new Set([
+        ...(event.kind === "thread.removed"
+          ? [event.threadId]
+          : event.location === "archive"
+            ? [event.thread.id]
+            : []),
+        ...(event.relatedRemovedThreadIds ?? []),
+      ]);
+      const withoutIds = (
+        threads: OrchestrationV2ShellSnapshot["threads"],
+        ids: ReadonlySet<OrchestrationV2ThreadShell["id"]>,
+      ) =>
+        ids.size > 0 && threads.some((thread) => ids.has(thread.id))
+          ? threads.filter((thread) => !ids.has(thread.id))
+          : threads;
+      const threads = withoutIds(snapshot.threads, removedIds);
+      let updatedThreads: OrchestrationV2ThreadShell[] | undefined;
+      let replacementIndex: number | undefined;
+      for (const update of updates) {
+        const current = updatedThreads ?? threads;
+        const index = findIndexById(current, update.id);
+        const existing = current[index];
+        // Unchanged shells retain their objects and list; only the cursor moves.
+        if (existing !== undefined && sameData(existing, update)) continue;
+        replacementIndex = updatedThreads === undefined && index !== -1 ? index : undefined;
+        updatedThreads ??= threads.slice();
+        if (index === -1) updatedThreads.push(update);
+        else updatedThreads[index] = update;
       }
+      if (updatedThreads !== undefined && replacementIndex !== undefined) {
+        recordShellArrayReplacement(threads, updatedThreads, replacementIndex);
+      }
+      const archiveRemovedIds = new Set([...removedIds, ...updates.map((thread) => thread.id)]);
       return {
         ...snapshot,
-        threads:
-          event.location === "active"
-            ? existingIndex === -1
-              ? [...snapshot.threads, event.thread]
-              : replaceAt(snapshot.threads, existingIndex, event.thread)
-            : removeById(snapshot.threads, event.thread.id),
+        threads: updatedThreads ?? threads,
         // The archive has its own bounded query/subscription. Older servers may
         // still send archive-located deltas here; remove them from the normal
         // shell instead of growing its persisted cache again.
-        archivedThreads: removeById(snapshot.archivedThreads, event.thread.id),
+        archivedThreads: withoutIds(snapshot.archivedThreads, archiveRemovedIds),
         snapshotSequence: event.sequence,
       };
     }
@@ -273,13 +308,6 @@ export function applyShellStreamEvent(
       }
       return applyActiveThreadPatch(snapshot, event) ?? snapshot;
     }
-    case "thread.removed":
-      return {
-        ...snapshot,
-        threads: removeById(snapshot.threads, event.threadId),
-        archivedThreads: removeById(snapshot.archivedThreads, event.threadId),
-        snapshotSequence: event.sequence,
-      };
     default:
       return snapshot;
   }
@@ -352,17 +380,31 @@ export function applyShellStreamEventsWithStatus(
       case "project.removed":
         projects.remove(event.projectId);
         break;
-      case "thread.updated": {
-        const id = event.thread.id;
-        if (event.location === "active") {
-          const previous = threads.get(id);
-          if (previous !== undefined && sameData(previous, event.thread)) break;
-          threads.set(event.thread);
-        } else {
-          threads.remove(id);
+      case "thread.updated":
+      case "thread.removed": {
+        const removedId =
+          event.kind === "thread.removed"
+            ? event.threadId
+            : event.location === "archive"
+              ? event.thread.id
+              : undefined;
+        if (removedId !== undefined) {
+          threads.remove(removedId);
+          archivedThreads.remove(removedId);
         }
-        // Legacy archive deltas remove rows from the shell; the archive is queried separately.
-        archivedThreads.remove(id);
+        for (const id of event.relatedRemovedThreadIds ?? []) {
+          threads.remove(id);
+          archivedThreads.remove(id);
+        }
+        const updates =
+          event.kind === "thread.updated" && event.location === "active"
+            ? [event.thread, ...(event.relatedThreads ?? [])]
+            : (event.relatedThreads ?? []);
+        for (const update of updates) {
+          const previous = threads.get(update.id);
+          if (previous === undefined || !sameData(previous, update)) threads.set(update);
+          archivedThreads.remove(update.id);
+        }
         break;
       }
       case "thread.patched": {
@@ -381,10 +423,6 @@ export function applyShellStreamEventsWithStatus(
         archivedThreads.remove(id);
         break;
       }
-      case "thread.removed":
-        threads.remove(event.threadId);
-        archivedThreads.remove(event.threadId);
-        break;
       default:
         continue;
     }

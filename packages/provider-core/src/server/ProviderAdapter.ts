@@ -121,6 +121,8 @@ export const ProviderAdapterEvent = Schema.Union([
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
     /** Persist idle background snapshots before a run subscriber exists. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    /** A session-scoped write of the background roster alone. */
+    backgroundRosterOnly: Schema.optional(Schema.Literal(true)),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
   /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
@@ -272,7 +274,14 @@ export const ProviderAdapterEvent = Schema.Union([
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
 ]);
-export type ProviderAdapterEvent = typeof ProviderAdapterEvent.Type;
+export type ProviderAdapterEvent =
+  | typeof ProviderAdapterEvent.Type
+  | {
+      /** Internal stream ordering marker. Never persisted or sent to clients. */
+      readonly type: "events.barrier";
+      readonly driver: ProviderDriverKind;
+      readonly after: Effect.Effect<void>;
+    };
 
 export class ProviderAdapterCapabilitiesError extends Schema.TaggedError<ProviderAdapterCapabilitiesError>()(
   "ProviderAdapterCapabilitiesError",
@@ -627,6 +636,8 @@ export interface ProviderAdapterTurnInput {
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly message: ProviderAdapterTurnMessage;
+  /** The app-owned child is receiving its original task assignment or another turn. */
+  readonly appOwnedTaskPrompt?: "assignment" | "other";
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
@@ -746,9 +757,19 @@ export interface ProviderAdapterPreparedCompaction {
   readonly isInstalled?: () => boolean;
 }
 
+export type ProviderBackgroundWorkObservation = "pending" | "drained" | "unknown";
+
+export interface ProviderEventsBarrierInput {
+  /** Evaluated under the native publication permit, before enqueueing the marker. */
+  readonly observe: Effect.Effect<ProviderBackgroundWorkObservation>;
+  readonly after: (observation: ProviderBackgroundWorkObservation) => Effect.Effect<void>;
+}
+
 export interface ProviderAdapterEventSubscription {
   readonly events: Stream.Stream<ProviderAdapterEvent, ProviderAdapterError>;
   readonly close: Effect.Effect<void>;
+  /** Orders a marker after native emission, manager fanout, and earlier subscriber events. */
+  readonly requestDrain?: (input: ProviderEventsBarrierInput) => Effect.Effect<void>;
 }
 
 export interface ProviderAdapterHistoricalContext {
@@ -823,6 +844,23 @@ export type ProviderAdapterSubagentOutcome = {
   readonly result: OrchestrationV2Subagent["result"];
 };
 
+export type ProviderAdapterTurnInspection =
+  | { readonly status: "active" }
+  | {
+      readonly status: "terminal";
+      readonly event: Extract<ProviderAdapterEvent, { type: "turn.terminal" }>;
+      /** The manager no longer owns the exact runtime that retained this terminal. */
+      readonly runtimeReleased?: true;
+    }
+  | {
+      /** Manager evidence of lost runtime ownership, not proof of native completion. */
+      readonly status: "released";
+      readonly driver: ProviderDriverKind;
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerTurnId: ProviderTurnId;
+    }
+  | { readonly status: "unknown" };
+
 export interface ProviderAdapterSessionRuntime {
   readonly instanceId: ProviderInstanceId;
   readonly driver: ProviderDriverKind;
@@ -841,6 +879,29 @@ export interface ProviderAdapterSessionRuntime {
   readonly subscribeEvents?: (
     accept?: (event: ProviderAdapterEvent) => boolean,
   ) => Effect.Effect<ProviderAdapterEventSubscription>;
+  /** Manager lifecycle hook: startup recovery owns cancellation during server shutdown. */
+  readonly isShuttingDown?: Effect.Effect<boolean>;
+  /** Internal manager hook; serialized with native completion event publication. */
+  readonly publishEventsBarrier?: (input: ProviderEventsBarrierInput) => Effect.Effect<void>;
+  /** Exact-turn evidence only: missing adapter state never proves a turn has ended. */
+  readonly inspectTurn?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly providerTurnId: ProviderTurnId;
+  }) => Effect.Effect<ProviderAdapterTurnInspection, ProviderAdapterError>;
+  /**
+   * Call after durable root finalization to discard matching cached terminal
+   * evidence. An acknowledgement for an older turn must preserve a newer
+   * terminal for the same provider thread.
+   */
+  readonly acknowledgeTurnTerminal?: (input: {
+    readonly providerThreadId: ProviderThreadId;
+    readonly providerTurnId: ProviderTurnId;
+  }) => Effect.Effect<void>;
+  /**
+   * Adapters whose native runtime can hold pending work outside an active
+   * turn (for example Claude background tasks and their wake turns) report it
+   * here so the session manager defers idle release while it is pending.
+   */
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /** Root-subscription probe; replacement checks opt in to subagents owned by the live process. */
   readonly hasPendingBackgroundWorkForThread?: (

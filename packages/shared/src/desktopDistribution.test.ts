@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Checks shell expansion without invoking an installed app.
+// oxlint-disable effecttsgo/node-builtin-import -- Checks shell expansion without invoking an installed app.
 import * as NodeChildProcess from "node:child_process";
 
 import { expect, it } from "vite-plus/test";

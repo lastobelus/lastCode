@@ -2,6 +2,9 @@ import { readHtmlRenderContentHeight } from "@t3tools/shared/htmlRender";
 
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import { registerCommands } from "../../shortcuts/dispatcher";
+import { getClientSettings } from "../../hooks/useSettings";
+import { registerScrollKeyOwner } from "../../lastcodeScrollKeys";
+import { getTimelinePageScrollDistancePx } from "./pageScrollController";
 import {
   eventPathContainsSelector,
   TYPE_TO_FOCUS_EDITABLE_SELECTOR,
@@ -216,6 +219,23 @@ export function attachTimelineViewport(
   view.addEventListener("pointerup", releaseMouse, true);
   view.addEventListener("pointercancel", releaseMouse, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
+  // LastCode routes arrow and page keys here from elsewhere (docs/lastcode/keyboard-scrolling.md).
+  const unregisterScrollKeys = registerScrollKeyOwner(scrollNode, {
+    beforeScroll: (key) =>
+      emit({
+        source: "key",
+        key,
+        direction: key === "PageUp" || key === "ArrowUp" ? "up" : "down",
+      }),
+    pageDistancePx: () =>
+      getTimelinePageScrollDistancePx(
+        scrollNode,
+        scrollNode
+          .closest('[data-workspace-area="conversation"]')
+          ?.parentElement?.querySelector("[data-chat-composer-overlay]") ?? null,
+        getClientSettings().pageScrollOverlapEnabled,
+      ),
+  });
   return {
     scrollNode,
     subscribe: (listener) => {
@@ -250,6 +270,7 @@ export function attachTimelineViewport(
       view.removeEventListener("pointerup", releaseMouse, true);
       view.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
+      unregisterScrollKeys();
     },
   };
 }

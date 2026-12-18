@@ -31,6 +31,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodePath from "@effect/platform-node/NodePath";
 
 import * as ProviderTurnStartServiceTestkit from "../testkit/ProviderTurnStartFixtures.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -61,9 +62,11 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as Sqlite from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as PreviewAgentActivity from "./preview/PreviewAgentActivity.ts";
+import * as ThreadRecovery from "./orchestration-v2/ThreadRecoveryService.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
+import * as AutoPullStatus from "./project/AutoPullStatus.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "./project/ProjectSetupScriptRunner.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
@@ -83,6 +86,8 @@ import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import { ThreadWorktreeRestore } from "./workspace/restoreMissingWorktree.ts";
+import * as WorkspaceAcquisitionTestkit from "./workspace/WorkspaceAcquisition.testkit.ts";
+import * as SuspensionRegistryTestkit from "./workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 
 const layerUnusedVcsProcess = Layer.succeed(
@@ -315,7 +320,10 @@ const layerStartupDependencies = (options: {
           Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
         ),
         ProviderTurnStartServiceTestkit.layer,
-        UpdateDrainAdmissionTestkit.layerOpen,
+      ).pipe(
+        Layer.provideMerge(UpdateDrainAdmissionTestkit.layerOpen),
+        Layer.provide(SuspensionRegistryTestkit.layer),
+        Layer.provide(WorkspaceAcquisitionTestkit.layer),
       ),
     ),
     Layer.provideMerge(
@@ -364,11 +372,11 @@ const layerStartupDependencies = (options: {
   );
 
   return Layer.mergeAll(
-    layerCoreBase,
     layerProjectService,
     layerAuth,
     layerServerEnvironment,
     ServerLifecycleEvents.layer,
+    Layer.mock(ThreadRecovery.ThreadRecoveryService)({ reconcile: Effect.void }),
     layerGit,
     layerWorkflow,
     Keybindings.layer.pipe(Layer.provide(layerCoreBase)),
@@ -417,6 +425,9 @@ const layerStartupDependencies = (options: {
             }),
           ),
         prepareRun: () => Effect.void,
+        settleLaunch: () => Effect.die("Unexpected launch settlement in startup test"),
+        retryPreparationAutomatically: () =>
+          Effect.die("Unexpected automatic launch preparation in startup test"),
       }),
     ),
     Layer.succeed(
@@ -447,6 +458,10 @@ const layerStartupDependencies = (options: {
         serve: () => Effect.void,
       }),
     ),
+  ).pipe(
+    Layer.provideMerge(layerCoreBase),
+    Layer.provideMerge(WorkspaceAcquisitionTestkit.layer),
+    Layer.provideMerge(SuspensionRegistryTestkit.layer),
   );
 };
 
@@ -653,6 +668,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     let slowFails = true;
     let bigScan = Duration.seconds(20);
     const git = layerGitVcsDriver({
+      statusFetchState: () => Effect.succeed("fetched"),
       statusDetailsRemote: (cwd: string) =>
         Effect.suspend(() => {
           attempts.push(cwd);
@@ -679,6 +695,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
             : Effect.succeed(remoteStatusDetails());
         }),
     });
+    const statusStore = AutoPullStatus.make();
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
         git,
@@ -698,7 +715,10 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projects,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(
+      Effect.provide([git, workflow]),
+      Effect.provideService(AutoPullStatus.AutoPullStatus, statusStore),
+    );
     const passAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -724,7 +744,10 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       projectsBig,
       { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
       pacing,
-    ).pipe(Effect.provide([git, workflow]));
+    ).pipe(
+      Effect.provide([git, workflow]),
+      Effect.provideService(AutoPullStatus.AutoPullStatus, statusStore),
+    );
     const bigPassAfter = (seconds: number) =>
       Effect.gen(function* () {
         attempts.length = 0;
@@ -739,19 +762,26 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.strictEqual(yield* bigPassAfter(30), 1);
     // Once the scan is fast again, it runs on every pass.
     assert.strictEqual(yield* bigPassAfter(30), 1);
-  }),
+  }).pipe(
+    Effect.provide([
+      NodePath.layer,
+      WorkspaceAcquisitionTestkit.layer,
+      SuspensionRegistryTestkit.layer,
+    ]),
+  ),
 );
 
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
     const pulled: string[] = [];
+    const dirty = new Set(["/dirty"]);
     const workingTreeReads: string[] = [];
     const remoteFacts = (cwd: string) =>
       remoteStatusDetails({
-        branch: cwd === "/feature" ? "feature" : "main",
+        branch: cwd === "/feature" ? "lastcode/telemetry-copy" : "main",
         isDefaultBranch: cwd !== "/feature",
-        aheadCount: cwd === "/ahead" ? 1 : 0,
-        behindCount: cwd === "/current" ? 0 : 1,
+        aheadCount: cwd === "/ahead" ? 3 : 0,
+        behindCount: ["/current", "/offline", "/slow"].includes(cwd) ? 0 : 1,
       });
     const git = layerGitVcsDriver({
       statusDetailsRemote: (cwd: string) =>
@@ -770,20 +800,38 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
             isDefaultBranch: cwd === "/switched" ? false : remote.isDefaultBranch,
             aheadCount: remote.aheadCount,
             behindCount: remote.behindCount,
-            hasWorkingTreeChanges: cwd === "/dirty",
+            hasWorkingTreeChanges: dirty.has(cwd),
           });
         }),
-      pullCurrentBranch: (cwd) =>
-        Effect.sync(() => {
-          pulled.push(cwd);
-          return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
-        }),
+      statusFetchState: (cwd: string) =>
+        Effect.succeed(
+          cwd === "/offline"
+            ? ("failed" as const)
+            : cwd === "/slow"
+              ? ("pending" as const)
+              : ("fetched" as const),
+        ),
+      pullCurrentBranch: (cwd: string) =>
+        cwd === "/broken"
+          ? Effect.fail({
+              message: "fatal: Not possible to fast-forward, aborting.\nmore",
+            } as never)
+          : Effect.sync(() => {
+              pulled.push(cwd);
+              return {
+                status: "pulled" as const,
+                refName: "main",
+                upstreamRef: "origin/main",
+              };
+            }),
     });
+    const statusStore = AutoPullStatus.make();
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
         git,
         layerStubVcsDriverRegistry,
         FileSystem.layerNoop({ realPath: Effect.succeed }),
+        NodePath.layer,
       ]),
     );
     const project = (workspaceRoot: string) => ({
@@ -799,8 +847,17 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         ]),
       ),
     });
+    const run = (...args: Parameters<typeof ServerRuntimeStartup.autoPullProjects>) =>
+      ServerRuntimeStartup.autoPullProjects(...args).pipe(
+        Effect.provide([git, workflow]),
+        Effect.provideService(AutoPullStatus.AutoPullStatus, statusStore),
+      );
+    const outcome = (root: string) =>
+      statusStore
+        .get(root)
+        .pipe(Effect.map((status) => status && { result: status.result, reason: status.reason }));
 
-    yield* ServerRuntimeStartup.autoPullProjects(
+    yield* run(
       [
         project("/clean"),
         project("/current"),
@@ -808,6 +865,9 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         project("/ahead"),
         project("/feature"),
         project("/switched"),
+        project("/broken"),
+        project("/offline"),
+        project("/slow"),
         project("/disabled"),
       ],
       overrides({
@@ -817,18 +877,68 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/ahead": true,
         "/feature": true,
         "/switched": true,
+        "/broken": true,
+        "/offline": true,
+        "/slow": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provide([git, workflow]));
+    );
 
     assert.deepStrictEqual(pulled, ["/clean"]);
-    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty", "/switched"]);
+    assert.deepStrictEqual(workingTreeReads.toSorted(), [
+      "/broken",
+      "/clean",
+      "/dirty",
+      "/switched",
+    ]);
+    assert.deepStrictEqual(yield* outcome("/clean"), { result: "pulled", reason: null });
+    assert.deepStrictEqual(yield* outcome("/current"), { result: "up-to-date", reason: null });
+    assert.deepStrictEqual(yield* outcome("/dirty"), {
+      result: "skipped",
+      reason: "uncommitted changes",
+    });
+    assert.deepStrictEqual(yield* outcome("/switched"), {
+      result: "skipped",
+      reason: "checkout changed during automatic pull",
+    });
+    assert.deepStrictEqual(yield* outcome("/ahead"), {
+      result: "skipped",
+      reason: "3 local commits",
+    });
+    assert.deepStrictEqual(yield* outcome("/feature"), {
+      result: "skipped",
+      reason: "on branch lastcode/telemetry-copy, not the default branch",
+    });
+    assert.deepStrictEqual(yield* outcome("/broken"), {
+      result: "failed",
+      reason: "fatal: Not possible to fast-forward, aborting.",
+    });
+    assert.deepStrictEqual(yield* outcome("/offline"), {
+      result: "failed",
+      reason: AutoPullStatus.AUTO_PULL_FETCH_FAILED,
+    });
+    assert.deepStrictEqual(yield* outcome("/slow"), {
+      result: "skipped",
+      reason: "remote fetch still running",
+    });
+    assert.isNull(yield* statusStore.get("/disabled"));
+
+    // A later skip keeps the time the checkout was last current.
+    const firstPull = (yield* statusStore.get("/clean"))?.lastSuccessAt;
+    yield* TestClock.adjust("1 hour");
+    dirty.add("/clean");
+    yield* run([project("/clean")], overrides({ "/clean": true }));
+    const skipped = yield* statusStore.get("/clean");
+    assert.equal(skipped?.result, "skipped");
+    assert.equal(skipped?.lastSuccessAt, firstPull);
+    assert.notEqual(skipped?.lastAttemptAt, firstPull);
+    dirty.delete("/clean");
 
     pulled.length = 0;
-    yield* ServerRuntimeStartup.autoPullProjects(
-      [project("/inherited"), project("/opted-out"), project("/dirty")],
-      { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provide([git, workflow]));
+    yield* run([project("/inherited"), project("/opted-out"), project("/dirty")], {
+      ...overrides({ "/opted-out": false }),
+      defaultAutoPull: true,
+    });
     assert.deepStrictEqual(pulled, ["/inherited"]);
-  }),
+  }).pipe(Effect.provide([WorkspaceAcquisitionTestkit.layer, SuspensionRegistryTestkit.layer])),
 );

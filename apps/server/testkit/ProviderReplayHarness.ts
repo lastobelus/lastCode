@@ -38,9 +38,11 @@ import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegis
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
-import * as UpdateDrainAdmission from "../src/updateDrain/UpdateDrainAdmission.ts";
+import type * as UpdateDrainAdmission from "../src/updateDrain/UpdateDrainAdmission.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
+import * as WorkspaceAcquisitionTestkit from "../src/workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../src/workspace/WorktreeSuspensionRegistry.testkit.ts";
 import {
   layerThreadWorktreeRestore,
   ThreadWorktreeRestore,
@@ -58,6 +60,7 @@ import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts
 import * as RuntimeLayer from "../src/orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "../src/orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../src/orchestration-v2/ThreadCommandExecutor.ts";
+import * as UpdateDrainAdmissionTestkit from "../src/updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as CommandOutputRecorder from "./CommandOutputRecorder.ts";
 import {
   runOrchestratorV2Scenario,
@@ -394,11 +397,9 @@ export function layerWithRegistry<Error, SettingsError = never>(
     ).pipe(Layer.provide(layerProvidedRegistry), Layer.orDie);
   const layerLeaves = Layer.mergeAll(
     layerProvidedRegistry,
-    options.admissionLayer ??
-      Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
-        admit: (_kind, effect) => effect,
-        admitOrElse: (_kind, effect) => effect,
-      }),
+    WorkspaceAcquisitionTestkit.layer,
+    WorktreeSuspensionRegistryTestkit.layer,
+    options.admissionLayer ?? UpdateDrainAdmissionTestkit.layerOpen,
     layerContinuationRequests,
     RuntimePolicy.layerEnforcingCeiling.pipe(
       Layer.provide(

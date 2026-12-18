@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind, ProviderInstanceId, ScheduledTaskId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Provider Switch & Context Handoff", () => {
@@ -639,4 +640,52 @@ describe("Regressions: Provider Switch & Fork Recovery", () => {
       );
     },
   );
+  it.effect("rejects merge-back into an archived or deleted fork", () => {
+    const parent = Thread.ref("archived-merge-parent");
+    const fork = Thread.ref("archived-merge-fork");
+    const child = Thread.ref("archived-merge-child");
+
+    return story(
+      Story.runningTurn(parent, "Start a branch"),
+      Story.emit(Provider.turnCompleted(parent)),
+      Story.when(Thread.fork(parent, fork, { title: "Fork" })),
+      Story.when(Thread.send(fork, "Work on the fork")),
+      Story.call(Provider.forkThread, { threadId: fork }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(fork, "Work on the fork"),
+      Story.emit(Provider.turnCompleted(fork)),
+      Story.when(Thread.fork(fork, child, { title: "Nested fork" })),
+      Story.when(Thread.send(child, "Develop the nested change")),
+      Story.call(Provider.forkThread, { threadId: child }),
+      Story.succeed(Provider.forkThread),
+      Story.turnStarts(child, "Develop the nested change"),
+      Story.emit(Provider.assistantMessage(child, "Nested work completed.")),
+      Story.emit(Provider.turnCompleted(child)),
+
+      Story.when({
+        ...Thread.archive(fork),
+        build: (context, threadId) =>
+          Effect.succeed({
+            type: "thread.archive" as const,
+            commandId: context.nextCommandId("archive"),
+            threadId,
+            childDisposition: "archive_after_review" as const,
+            expectedChildThreadIds: [],
+            expectedArchiveThreadIds: [threadId],
+          }),
+      }),
+      Story.call(Provider.unloadThread, { threadId: fork }),
+      Story.succeed(Provider.unloadThread),
+      Story.projection(fork, (projection) => assert.isNotNull(projection.thread.archivedAt)),
+      Story.projection(child, (projection) => assert.isNull(projection.thread.archivedAt)),
+      Story.when(Thread.mergeBack(child, fork)),
+      Story.rejected("OrchestratorDispatchError", /archived or deleted/),
+
+      Story.when(Thread.delete(fork)),
+      Story.call(Provider.unloadThread, { threadId: fork }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.mergeBack(child, fork)),
+      Story.rejected("OrchestratorDispatchError", /deleted|not found/),
+    );
+  });
 });

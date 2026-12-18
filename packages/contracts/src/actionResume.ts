@@ -1,5 +1,9 @@
 import * as Schema from "effect/Schema";
 import {
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  RunId,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -7,6 +11,23 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
+
+const LegacyActionResumeOwner = Schema.Struct({
+  parentEnvironmentId: EnvironmentId,
+  parentThreadId: ThreadId,
+  taskId: NodeId,
+  sourceRunId: RunId,
+  delegationId: Schema.optional(TrimmedNonEmptyString),
+});
+
+/** Historical run provenance kept for thread-read authority across an upgrade. */
+export const LegacyActionReadObligation = Schema.Struct({
+  actionRunId: TrimmedNonEmptyString,
+  messageId: MessageId,
+  owner: LegacyActionResumeOwner,
+  state: Schema.Literals(["waiting", "transferred", "disposed"]),
+  continuationRunId: Schema.optional(RunId),
+});
 
 export const ActionResumeOutcome = Schema.Literals([
   "running",
@@ -153,21 +174,40 @@ export const ActionProtocolEvent = ActionProtocolEventFields.check(
 );
 export type ActionProtocolEvent = typeof ActionProtocolEvent.Type;
 
+export const ActionCheckoutHead = Schema.Struct({
+  head: TrimmedNonEmptyString,
+  /** Null when HEAD is detached. */
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+});
+export type ActionCheckoutHead = typeof ActionCheckoutHead.Type;
+
+/** The checkout an Action launched on, so a later result can't pass for a newer head. */
+export const ActionRunCheckout = Schema.Struct({
+  ...ActionCheckoutHead.fields,
+  cwd: TrimmedNonEmptyString,
+  pullRequest: Schema.optional(Schema.Struct({ number: PositiveInt, url: TrimmedNonEmptyString })),
+});
+export type ActionRunCheckout = typeof ActionRunCheckout.Type;
+
 /**
- * Durable one-shot state for one Project Action process and its follow-up.
- * The thread shell exposes the latest run; retained runs preserve their output.
+ * Persisted lifecycle data read by the historical Action run migration.
  */
 export const ActionResumeState = Schema.Struct({
   runId: TrimmedNonEmptyString,
+  owner: Schema.optional(LegacyActionResumeOwner),
   threadId: ThreadId,
   projectId: ProjectId,
   actionId: TrimmedNonEmptyString,
   actionName: TrimmedNonEmptyString,
   /** Exact command captured at launch; absent on states persisted by older servers. */
   command: Schema.optional(TrimmedNonEmptyString),
+  /** Absent when the Action's directory isn't a Git checkout, or on older rows. */
+  checkout: Schema.optional(ActionRunCheckout),
   terminalId: TrimmedNonEmptyString,
   outcome: ActionResumeOutcome,
   delivery: ActionResumeDelivery,
+  /** Retains automatic delivery intent across restart after environment Resume. */
+  heldByEnvironmentPause: Schema.optional(Schema.Boolean),
   startedAt: IsoDateTime,
   finishedAt: Schema.NullOr(IsoDateTime),
   exitCode: Schema.NullOr(Schema.Int),
@@ -180,32 +220,3 @@ export const ActionResumeState = Schema.Struct({
   report: Schema.optional(ActionReport),
 });
 export type ActionResumeState = typeof ActionResumeState.Type;
-
-export const ActionRunInspection = Schema.Struct({
-  runId: TrimmedNonEmptyString,
-  actionName: TrimmedNonEmptyString,
-  lifecycleOutcome: ActionResumeOutcome,
-  exitCode: Schema.NullOr(Schema.Int),
-  exitSignal: Schema.NullOr(Schema.Int),
-  outputTail: Schema.String.check(Schema.isMaxLength(12_000)),
-});
-export type ActionRunInspection = typeof ActionRunInspection.Type;
-
-export class ActionResumeError extends Schema.TaggedError<ActionResumeError>()(
-  "ActionResumeError",
-  {
-    reason: Schema.Literals([
-      "unsupported_provider",
-      "thread_not_found",
-      "project_not_found",
-      "action_not_found",
-      "action_run_not_found",
-      "action_not_enabled",
-      "action_already_running",
-      "action_not_recoverable",
-      "launch_failed",
-      "internal_error",
-    ]),
-    message: Schema.String,
-  },
-) {}

@@ -1,3 +1,4 @@
+import * as ThreadReadBroker from "../mcp/ThreadReadBroker.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -144,6 +145,7 @@ const makeLaptop = Effect.gen(function* () {
     Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
   );
   const layerHere = McpHttpServer.layerOrchestratorToolkit.pipe(
+    Layer.provide(ThreadReadBroker.layer),
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provideMerge(PeerLinkRequests.layer),
     Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
@@ -384,8 +386,8 @@ const restartRun = (a: Laptop) =>
 const storedText = (a: Laptop) =>
   Effect.gen(function* () {
     const tables = yield* a.sql<{ name: string }>`
-      SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
-    `;
+SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+`;
     const rows = yield* Effect.forEach(tables, ({ name }) =>
       a.sql.unsafe<Record<string, unknown>>(`SELECT * FROM "${name}"`),
     );

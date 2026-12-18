@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Publication fixtures use disposable directories and controlled host seams.
+// oxlint-disable effecttsgo/node-builtin-import -- Publication fixtures use disposable directories and controlled host seams.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

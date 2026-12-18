@@ -22,6 +22,19 @@ export const isProviderDriverKind = Schema.is(ProviderDriverKind);
 export const ProviderInstanceId = slugSchema.pipe(Schema.brand("ProviderInstanceId"));
 export type ProviderInstanceId = typeof ProviderInstanceId.Type;
 
+export const OrchestrationV2ThreadCapabilities = Schema.Struct({
+  canCreateEmptyThread: Schema.Boolean,
+  canReadThreadSnapshot: Schema.Boolean,
+  canRollbackThread: Schema.Boolean,
+  canForkThread: Schema.Boolean,
+  canForkFromTurn: Schema.Boolean,
+  // Fork from a completed turn while a later turn in the source is still running.
+  canForkWhileSourceRunning: Schema.optional(Schema.Boolean),
+  canForkFromSubagentThread: Schema.Boolean,
+  exposesNativeThreadId: Schema.Boolean,
+});
+export type OrchestrationV2ThreadCapabilities = typeof OrchestrationV2ThreadCapabilities.Type;
+
 export const ProviderInstanceEnvironmentVariableName = TrimmedNonEmptyString.check(
   Schema.isMaxLength(ENVIRONMENT_VARIABLE_NAME_MAX_CHARS),
   Schema.isPattern(ENVIRONMENT_VARIABLE_NAME_PATTERN),

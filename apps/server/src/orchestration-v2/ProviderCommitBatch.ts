@@ -458,6 +458,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       | Effect.Effect<boolean, never, R2>
       | ((event: A) => Effect.Effect<boolean, never, R2>) = Effect.succeed(true),
     priority?: StreamPriority,
+    batchableSnapshot: (event: A) => boolean = isSnapshot,
   ) {
     const batches = Effect.isEffect(canBatch) ? () => canBatch : canBatch;
     if (!enabled)
@@ -491,7 +492,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
           let reply: Effect.Effect<boolean, E | E2 | CommitBatchError, R2>;
           let check = false;
           const snapshot =
-            signal._tag === "Event" && isSnapshot(signal.event) && (yield* batches(signal.event))
+            signal._tag === "Event" &&
+            isSnapshot(signal.event) &&
+            batchableSnapshot(signal.event) &&
+            (yield* batches(signal.event))
               ? signal.event
               : undefined;
           if (snapshot !== undefined) {

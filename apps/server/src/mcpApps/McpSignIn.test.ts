@@ -288,7 +288,7 @@ const withHarness = <A, E>(
     {
       databaseLayer: layerDb,
       runEffectWorker: false,
-      settings: { providerInstances: { [claude]: { driver, enabled: true } } },
+      serverSettingsLayer: layerSettings,
     },
   );
   const layerOAuth = Layer.succeed(
@@ -320,23 +320,12 @@ const withHarness = <A, E>(
   const layerGateway = McpGateway.layer.pipe(Layer.provide(layerOAuth));
   const layerNotices = Layer.fresh(McpSignInNotices.layer).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        layerCore,
-        layerSettings,
-        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
-      ),
+      Layer.mergeAll(layerCore, IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
     ),
   );
   const layerSignIn = Layer.fresh(McpSignIn.layer).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        McpProviderSessions.layer,
-        layerNotices,
-        layerGateway,
-        layerOAuth,
-        layerSettings,
-        layerCore,
-      ),
+      Layer.mergeAll(McpProviderSessions.layer, layerNotices, layerGateway, layerOAuth, layerCore),
     ),
   );
   const layerAll = Layer.mergeAll(layerCore, layerGateway, layerSignIn);
@@ -572,7 +561,7 @@ const withToolsHarness = <A, E, R = never>(
     {
       databaseLayer: layerDb,
       runEffectWorker: false,
-      settings: { providerInstances: { [claude]: { driver, enabled: true } } },
+      serverSettingsLayer: layerSettings,
     },
   );
   const layerOAuth = Layer.succeed(
@@ -620,11 +609,7 @@ const withToolsHarness = <A, E, R = never>(
   ).pipe(Layer.provide(layerRealGateway));
   const layerNotices = Layer.fresh(McpSignInNotices.layer).pipe(
     Layer.provide(
-      Layer.mergeAll(
-        layerCore,
-        layerSettings,
-        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
-      ),
+      Layer.mergeAll(layerCore, IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer))),
     ),
   );
   const layerSessions = McpProviderSessions.layer;

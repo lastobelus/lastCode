@@ -202,9 +202,10 @@ const NOT_WAL = "ERR_SQLITE_NOT_WAL";
 const incrementalVacuum = /^\s*PRAGMA\s+incremental_vacuum\s*\(\s*[1-9]\d{0,3}\s*\)/i;
 
 // Inline worker source also runs in bundles and single-executable builds without module files.
+// Workers inherit --input-type, so builtin loading must also work in ESM eval mode.
 const workerSource = `
-const { parentPort, workerData } = require("node:worker_threads");
-const { DatabaseSync } = require("node:sqlite");
+const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
+const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 const describe = (error) => ({
   message: String(error && error.message ? error.message : error),
   code: error && error.code,
@@ -811,8 +812,8 @@ const CHECKPOINT_NOTIFY_MS = 50;
 const WRITER_BACKSTOP_FRAMES = 20_000;
 
 const checkpointWorkerSource = `
-const { parentPort, workerData } = require("node:worker_threads");
-const { DatabaseSync } = require("node:sqlite");
+const { parentPort, workerData } = process.getBuiltinModule("node:worker_threads");
+const { DatabaseSync } = process.getBuiltinModule("node:sqlite");
 let db;
 let frames;
 let passive;

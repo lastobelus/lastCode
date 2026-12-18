@@ -69,6 +69,13 @@ import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
 import * as ServerHttp from "../src/http.ts";
 import { subscribeOrchestrationV2Thread, subscribeOrchestrationV2Shell } from "../src/ws.ts";
+import * as DocumentText from "../src/provider/DocumentText.ts";
+import * as ThreadWait from "../src/threadTools/ThreadWait.ts";
+import * as UpdateDrainAdmissionTestkit from "../src/updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
+import * as ProjectRootGuard from "../src/vcs/ProjectRootGuard.ts";
+import * as VcsProcess from "../src/vcs/VcsProcess.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../src/workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import {
   measureHttpGet,
@@ -77,6 +84,7 @@ import {
   type MeasuredWsClient,
 } from "./NetworkTransferMeasurement.integration.ts";
 import { makeSqlStatementCounter } from "./SqlStatementCounter.integration.ts";
+import { layerBenchmarkReadyServer } from "./WireTransferBenchmarkLayers.integration.ts";
 import {
   formatTransferBudgetReport,
   formatTransferBudgetResult,
@@ -191,6 +199,9 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
     prefix: `transfer-budget-v2-${provider}-`,
   });
   const layerSettings = ServerSettings.layerTest({});
+  const layerEnvironmentIdentity = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
+  });
   const layerEnrichment = Layer.effect(
     ProjectEnrichmentService.ProjectEnrichmentService,
     Effect.gen(function* () {
@@ -231,8 +242,12 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
         IdAllocator.layer,
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerRuntime)),
         layerRuntime,
+        UpdateDrainAdmissionTestkit.layerOpen,
+        ProjectRootGuard.layer.pipe(
+          Layer.provide(GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer))),
+        ),
+        WorktreeSuspensionRegistryTestkit.layer,
         layerSettings,
-        layerConfig,
       ),
     ),
   );
@@ -241,12 +256,14 @@ const makeLayerServices = (provider: ProviderDriverKind) => {
     layerProjectService,
     layerEnrichment,
     layerRuntime,
+    DocumentText.layer,
+    layerBenchmarkReadyServer,
+    ThreadWait.layer.pipe(Layer.provide(Layer.merge(layerEnvironmentIdentity, layerRuntime))),
     ProjectStore.layer,
     OrchestrationEventStore.layer,
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(EnvironmentId.make("transfer-test")),
-    }),
+    layerEnvironmentIdentity,
   ).pipe(
+    Layer.provideMerge(layerConfig),
     Layer.provideMerge(layerDb),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

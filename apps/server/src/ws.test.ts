@@ -1,3 +1,22 @@
+import * as PeerLinks from "./peer/PeerLinks.ts";
+import { CommandId } from "@t3tools/contracts";
+import { ThreadReadRequest } from "@t3tools/contracts";
+import { ThreadReadResponse } from "@t3tools/contracts";
+import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import { type OrchestratorMcpThreadReadResult } from "@t3tools/contracts";
+import * as Scope from "effect/Scope";
+import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
+import * as PeerForwarding from "./peer/PeerForwarding.ts";
+import { liveThreadShell } from "./mcp/McpToolAccess.testkit.ts";
+import { idleThreadProjection } from "./mcp/McpToolAccess.testkit.ts";
+import * as ThreadReadBroker from "./mcp/ThreadReadBroker.ts";
+import { admitAcceptedInput } from "./threadReadAuthority/Admission.ts";
+import * as OrchestratorMcpService from "./mcp/OrchestratorMcpService.ts";
+import * as ThreadWorkspaceService from "./project/ThreadWorkspaceService.ts";
+import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -89,7 +108,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { Headers, HttpRouter, HttpServer } from "effect/http";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import { type Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -132,6 +151,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as EventSink from "./orchestration-v2/EventSink.ts";
 import { projectIdentitiesDigest } from "./orchestration-v2/ShellStream.ts";
+import * as AuthSessions from "./persistence/AuthSessions.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
@@ -5175,4 +5195,356 @@ it.effect(
         assert.strictEqual(omittedVisibleCheckpointItem.filesOmitted, true);
       }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect(
+  "thread resume refreshes the local creator for clients that cannot apply a repair event",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:creator-repaired");
+      yield* sql`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        'creator-replay:1', 'thread', ${threadId}, 1, 'thread.creator-repaired',
+        '2026-10-13T00:00:00.000Z', 'server',
+        '{"kind":"local","creatorThreadId":"creator","origin":{"kind":"thread_launch","environmentId":"local","threadId":"creator"}}',
+        '{}', 2
+      )
+    `;
+      const exit = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
+        Effect.provideService(ThreadManagement.ThreadManagementService, {
+          ensureLegacyTranscript: () => Effect.void,
+          getThreadSnapshot: () => Effect.die("snapshot"),
+        } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+        Effect.exit,
+      );
+      assert.equal(Exit.isFailure(exit) ? Cause.squash(exit.cause) : null, "snapshot");
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect("disconnects a pending remote read through the public RPC transport and recovers", () =>
+  Effect.gen(function* () {
+    const sourceId = ThreadId.make("pending-read-source");
+    const messageId = MessageId.make("pending-read-message");
+    const runId = RunId.make("pending-read-run");
+    const destinationId = EnvironmentId.make("remote-example");
+    const remoteId = ThreadId.make("remote-thread");
+    const projection = idleThreadProjection(liveThreadShell(sourceId));
+    const runs: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
+    const threadRecords = Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadRecords: () => Effect.succeed({ ...projection, runs }),
+      hasThreadReadAuthorization: (_id, authorizationId) =>
+        Effect.succeed(runs.some((run) => run.userMessageId === authorizationId)),
+    });
+    const dependencies = Layer.mergeAll(
+      Layer.fresh(layerConfigSources),
+      threadRecords,
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: process.cwd() }),
+      Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
+      Layer.mock(ExternalLauncher.ExternalLauncher)({}),
+      Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({}),
+      Layer.mock(DirectEndpoints.DirectEndpoints)({}),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({}),
+      Layer.mock(ServerEnvironment.ServerEnvironment)({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("local-example")),
+      }),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({}),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(ScheduledTasks.ScheduledTaskService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      Layer.mock(PeerLinks.PeerLinks)({ get: () => Effect.succeedNone }),
+      Layer.mock(PeerForwarding.PeerForwarding)({}),
+    );
+    // The returned broker retains SQL services, so its database shares the test's outer scope.
+    const context = yield* Layer.build(
+      Layer.merge(ThreadReadBroker.layer, AuthSessions.layer).pipe(
+        Layer.provideMerge(dependencies),
+      ),
+    );
+    const broker = Context.get(context, ThreadReadBroker.ThreadReadBroker);
+    const sql = Context.get(context, SqlClient.SqlClient);
+    const sessions = Context.get(context, AuthSessions.AuthSessionRepository);
+    const reads = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+      Effect.provide(
+        OrchestratorMcpService.layer.pipe(
+          Layer.provide(Layer.succeed(ThreadReadBroker.ThreadReadBroker, broker)),
+          Layer.provide(Layer.succeedContext(context)),
+        ),
+      ),
+    );
+    const now = yield* DateTime.now;
+    for (const sessionId of ["origin", "foreign"]) {
+      yield* sessions.create({
+        sessionId: AuthSessionId.make(sessionId),
+        subject: sessionId,
+        method: "browser-session-cookie",
+        scopes: ["orchestration:read"],
+        issuedAt: now,
+        expiresAt: DateTime.add(now, { days: 1 }),
+        client: {
+          label: null,
+          ipAddress: null,
+          userAgent: null,
+          deviceType: "unknown",
+          os: null,
+          browser: null,
+        },
+      });
+    }
+    const intent = yield* broker.forSession("origin").authorize(sourceId, messageId);
+    assert.isDefined(intent);
+    assert.isDefined(intent?.authority);
+    const acceptedRun: OrchestrationV2ThreadProjection["runs"][number] = {
+      id: runId,
+      threadId: sourceId,
+      userMessageId: messageId,
+      status: "running",
+      ordinal: 1,
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "test-model" },
+      providerThreadId: null,
+      rootNodeId: null,
+      activeAttemptId: null,
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    };
+    yield* admitAcceptedInput({
+      threadId: sourceId,
+      commandId: CommandId.make("accepted-remote-read-input"),
+      commandType: "message.dispatch",
+      ...(intent === undefined ? {} : { threadReadIntent: intent }),
+      events: [
+        {
+          id: EventId.make("remote-read-message"),
+          type: "message.updated",
+          threadId: sourceId,
+          occurredAt: now,
+          payload: {
+            id: messageId,
+            threadId: sourceId,
+            runId,
+            nodeId: null,
+            role: "user",
+            text: "Read the remote thread.",
+            attachments: [],
+            streaming: false,
+            createdBy: "user",
+            creationSource: "web",
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          id: EventId.make("remote-read-run"),
+          type: "run.created",
+          threadId: sourceId,
+          occurredAt: now,
+          payload: acceptedRun,
+        },
+      ],
+    }).pipe(sql.withTransaction, Effect.provideContext(context));
+    runs.push(acceptedRun);
+    const read = reads.readThread(
+      {
+        environmentId: EnvironmentId.make("local-example"),
+        requestNamespace: "pending-read-native-caller",
+        thread: {
+          threadId: sourceId,
+          providerSessionId: "provider-example",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+      },
+      { threadId: remoteId, environmentId: destinationId, via: "client" },
+    );
+
+    // The authenticated session is injected like the other no-serialization RPC fixtures.
+    const group = RpcGroup.make(
+      Rpc.make(WS_METHODS.threadReadConnect, {
+        payload: {},
+        success: ThreadReadRequest,
+        stream: true,
+      }),
+      Rpc.make(WS_METHODS.threadReadRespond, {
+        payload: ThreadReadResponse,
+        error: OrchestratorMcpFailure,
+      }),
+    );
+    const transport = (sessionId: string) =>
+      Effect.gen(function* () {
+        const scope = yield* Scope.make();
+        yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
+        const connected = yield* Deferred.make<void>();
+        const disconnected = yield* Deferred.make<void>();
+        const requests = yield* Queue.unbounded<ThreadReadRequest>();
+        const replies = yield* Queue.unbounded<Exit.Exit<unknown, unknown>>();
+        const server = yield* RpcServer.makeNoSerialization(group, {
+          ...WS_RPC_SERVER_OPTIONS,
+          onFromServer: (response) =>
+            response._tag === "Chunk"
+              ? Effect.forEach(response.values, (request) => Queue.offer(requests, request), {
+                  discard: true,
+                })
+              : response._tag === "Exit"
+                ? Queue.offer(replies, response.exit).pipe(Effect.asVoid)
+                : Effect.void,
+        }).pipe(
+          Effect.provide(
+            Ws.layerThreadReadWsRpc(AuthSessionId.make(sessionId)).pipe(
+              Layer.provide(Layer.succeed(OrchestratorMcpService.OrchestratorMcpService, reads)),
+              Layer.provide(
+                Layer.succeed(ThreadReadBroker.ThreadReadBroker, {
+                  ...broker,
+                  connect: (id) =>
+                    Effect.addFinalizer(() => Deferred.succeed(disconnected, undefined)).pipe(
+                      Effect.andThen(broker.connect(id)),
+                      Effect.tap(() => Deferred.succeed(connected, undefined)),
+                    ),
+                }),
+              ),
+              Layer.provide(Layer.succeedContext(context)),
+            ),
+          ),
+          Effect.provideService(Scope.Scope, scope),
+        );
+        yield* server.write(0, {
+          _tag: "Request",
+          id: RpcMessage.RequestId("connect"),
+          tag: WS_METHODS.threadReadConnect,
+          payload: {},
+          headers: Headers.empty,
+        });
+        yield* Deferred.await(connected);
+        let responseOrdinal = 0;
+        const respond = (
+          request: ThreadReadRequest,
+          result: OrchestratorMcpThreadReadResult | null = null,
+        ) =>
+          Effect.gen(function* () {
+            yield* server.write(0, {
+              _tag: "Request",
+              id: RpcMessage.RequestId(`response-${++responseOrdinal}`),
+              tag: WS_METHODS.threadReadRespond,
+              payload: { ...request, result, unavailableEnvironmentIds: [] },
+              headers: Headers.empty,
+            });
+            return yield* Queue.take(replies);
+          });
+        const disconnect = server.disconnect(0).pipe(Effect.andThen(Deferred.await(disconnected)));
+        return { requests, respond, disconnect };
+      });
+    const first = yield* transport("origin");
+    const last = yield* transport("origin");
+    const foreign = yield* transport("foreign");
+    const completed = yield* Deferred.make<void>();
+    const reading = yield* read.pipe(
+      Effect.onExit(() => Deferred.succeed(completed, undefined)),
+      Effect.flip,
+      Effect.forkScoped,
+    );
+    const firstRequest = yield* Effect.raceFirst(
+      Queue.take(first.requests),
+      Fiber.await(reading).pipe(
+        Effect.flatMap((exit) =>
+          Effect.die(Exit.isSuccess(exit) ? exit.value : Cause.squash(exit.cause)),
+        ),
+      ),
+    );
+    const lastRequest = yield* Queue.take(last.requests);
+    assert.equal(firstRequest.requestId, lastRequest.requestId);
+    assert.isFalse(yield* Deferred.isDone(completed));
+    const denied = yield* foreign.respond(lastRequest);
+    assert.isTrue(Exit.isFailure(denied));
+    if (Exit.isFailure(denied))
+      assert.equal(
+        (Cause.squash(denied.cause) as OrchestratorMcpFailure).code,
+        "capability_denied",
+      );
+    assert.equal(yield* Queue.size(foreign.requests), 0);
+    assert.isFalse(yield* Deferred.isDone(completed));
+    yield* first.disconnect;
+    assert.isFalse(yield* Deferred.isDone(completed));
+    yield* last.disconnect;
+    const disconnected = yield* Fiber.join(reading);
+    assert.equal(disconnected.code, "environment_unavailable");
+    assert.equal((yield* read.pipe(Effect.flip)).code, "environment_unavailable");
+    assert.isTrue(Exit.isSuccess(yield* foreign.respond(lastRequest)));
+    assert.isTrue(Exit.isSuccess(yield* foreign.respond(firstRequest)));
+
+    const remoteResult: OrchestratorMcpThreadReadResult = {
+      readVia: "client",
+      thread: {
+        threadId: remoteId,
+        environmentId: destinationId,
+        link: "[Example](t3-thread://v2/remote-environment/thread-remote-example)",
+        projectId: ProjectId.make("example-project"),
+        title: "Example",
+        createdBy: "user",
+        creationSource: "web",
+        status: "idle",
+        latestRunId: null,
+        activeRunId: null,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        model: "example-model",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        linkedPullRequest: null,
+        titleRegeneration: null,
+        branch: null,
+        worktreePath: null,
+        parentThreadId: null,
+        relationshipToParent: null,
+        runCount: 0,
+        itemCount: 0,
+        pendingRequestCount: 0,
+        archived: true,
+        settled: false,
+        settledAt: null,
+        snoozed: false,
+        snoozedUntil: null,
+        createdAt: "2026-10-08T12:00:00Z",
+        updatedAt: "2026-10-08T12:00:00Z",
+      },
+      recentRuns: [],
+      items: [],
+      nextPosition: 42,
+      hasMore: true,
+    };
+
+    const reconnected = yield* transport("origin");
+    const recoveryCompleted = yield* Deferred.make<void>();
+    const recovering = yield* read.pipe(
+      Effect.onExit(() => Deferred.succeed(recoveryCompleted, undefined)),
+      Effect.forkScoped,
+    );
+    const fresh = yield* Queue.take(reconnected.requests);
+    assert.notEqual(fresh.requestId, lastRequest.requestId);
+    assert.notEqual(fresh.connectionId, lastRequest.connectionId);
+    assert.isTrue(Exit.isSuccess(yield* reconnected.respond(lastRequest)));
+    assert.isFalse(yield* Deferred.isDone(recoveryCompleted));
+    const staleConnection = yield* reconnected.respond({
+      ...fresh,
+      connectionId: lastRequest.connectionId,
+    });
+    assert.isTrue(Exit.isFailure(staleConnection));
+    if (Exit.isFailure(staleConnection))
+      assert.equal(
+        (Cause.squash(staleConnection.cause) as OrchestratorMcpFailure).code,
+        "capability_denied",
+      );
+    assert.isFalse(yield* Deferred.isDone(recoveryCompleted));
+    assert.isTrue(Exit.isSuccess(yield* reconnected.respond(fresh, remoteResult)));
+    assert.deepEqual(yield* Fiber.join(recovering), remoteResult);
+  }).pipe(Effect.scoped),
 );

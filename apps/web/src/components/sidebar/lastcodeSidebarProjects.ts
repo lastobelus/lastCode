@@ -8,8 +8,11 @@ import {
 import { threadShellIsVisible } from "@t3tools/client-runtime/state/models";
 import type { Project, SidebarThreadSummary } from "../../types";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { derivePhysicalProjectKey } from "../../logicalProject";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
+
+export const TEMPORARY_PROJECTS_SECTION_KEY = "builtin:temporary-projects";
+
 /** Pre-resolve known scoped projects once; retain physical-key fallback for missing project records. */
 export function createLastCodeSidebarProjectLookup(
   projects: readonly Project[],
@@ -35,6 +38,7 @@ export function createLastCodeSidebarProjectLookup(
 export function indexLastCodeSidebarThreads(
   threads: readonly SidebarThreadSummary[],
   projectKey: ReturnType<typeof createLastCodeSidebarProjectLookup>,
+  hiddenThreadKeys: ReadonlySet<string> = new Set(),
 ) {
   const byThreadKey = new Map<string, SidebarThreadSummary>();
   const byProjectKey = new Map<string, SidebarThreadSummary[]>();
@@ -45,7 +49,7 @@ export function indexLastCodeSidebarThreads(
     if (members) members.push(thread);
     else byProjectKey.set(key, [thread]);
   }
-  return { byThreadKey, byProjectKey };
+  return { byThreadKey, byProjectKey, hiddenThreadKeys };
 }
 export function sortLastCodeSidebarProjects(
   groups: readonly SidebarProjectSnapshot[],

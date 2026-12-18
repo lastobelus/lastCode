@@ -24,6 +24,7 @@ export type T3McpToolSummaryAction =
   | "workflow-stop"
   | "background-wait"
   | "thread-configuration"
+  | "thread-archive-family"
   | "thread-configure"
   | "thread-fork"
   | "thread-merge"
@@ -31,6 +32,8 @@ export type T3McpToolSummaryAction =
   | "thread-transfers"
   | "thread-organize"
   | "thread-update"
+  | "thread-recover"
+  | "thread-repair"
   | "queue-list"
   | "queue-read"
   | "queue-edit"
@@ -63,6 +66,10 @@ export type T3McpToolSummaryAction =
   | "mcp-server-list"
   | "mcp-server-update"
   | "mcp-server-remove"
+  | "environment-pause-status"
+  | "environment-pause-start"
+  | "environment-pause-retry"
+  | "environment-pause-resume"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -103,12 +110,12 @@ export interface T3McpToolDefinition {
   readonly displayName: string;
   readonly labels: readonly [action: string, running: string, completed: string, detail: string];
   readonly icon: "t3-code" | "browser" | "device" | "pull-request";
-  readonly summaryAction: T3McpToolSummaryAction;
+  readonly summaryAction: T3McpToolSummaryAction | null;
 }
 
 function tool(
   labels: T3McpToolDefinition["labels"],
-  summaryAction: T3McpToolSummaryAction,
+  summaryAction: T3McpToolDefinition["summaryAction"],
   icon: T3McpToolDefinition["icon"] = "t3-code",
   displayName = `${labels[0]} ${labels[3]}`,
 ): T3McpToolDefinition {
@@ -230,6 +237,7 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Get", "Getting", "Got", "orchestration capabilities"],
     "capabilities",
   ),
+  usage_check: tool(["Check", "Checking", "Checked", "provider quota"], "capabilities"),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
@@ -247,10 +255,20 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "schedule-delete",
   ),
   request_secret: tool(["Ask for", "Asking for", "Asked for", "a secret"], "secret-request"),
+  t3_ask: tool(["Ask", "Asking", "Asked", "a question"], null),
+  t3_owner_activity: tool(["Read", "Reading", "Read", "owner activity"], null),
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
+  t3_thread_recover: tool(
+    ["Recover", "Recovering", "Requested recovery of", "a T3 thread"],
+    "thread-recover",
+  ),
+  t3_thread_repair: tool(
+    ["Open", "Opening", "Opened", "a thread repair conversation"],
+    "thread-repair",
+  ),
   t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
   t3_thread_wait: tool(["Wait", "Waiting", "Waited", "for a T3 thread"], "thread-wait"),
   t3_workflow_stop: tool(
@@ -274,7 +292,28 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "worktree-handoff",
   ),
   t3_worktree_status: tool(["Get", "Getting", "Got", "thread worktree status"], "worktree-status"),
+  t3_worktree_saved_list: tool(["List", "Listing", "Listed", "saved worktrees"], null),
+  t3_worktree_suspend_preview: tool(
+    ["Preview", "Previewing", "Previewed", "worktree suspension"],
+    null,
+  ),
+  t3_worktree_suspend: tool(["Suspend", "Suspending", "Suspended", "a worktree"], null),
+  t3_worktree_restore: tool(["Restore", "Restoring", "Restored", "a saved worktree"], null),
+  t3_worktree_discard_preview: tool(
+    ["Preview", "Previewing", "Previewed", "discarding saved worktrees"],
+    null,
+  ),
+  t3_worktree_discard_saved: tool(["Discard", "Discarding", "Discarded", "saved worktrees"], null),
+  t3_worktree_keep: tool(["Keep", "Keeping", "Kept", "a saved worktree"], null),
+  t3_worktree_create_fresh: tool(["Create", "Creating", "Created", "a fresh worktree"], null),
+  preview_host: tool(["Host", "Hosting", "Hosted", "a preview server"], "browser", "browser"),
+  preview_stop_thread: tool(
+    ["Stop", "Stopping", "Stopped", "thread previews and processes"],
+    "browser",
+    "browser",
+  ),
   preview_status: tool(["Get", "Getting", "Got", "preview browser status"], "browser", "browser"),
+  preview_profiles: tool(["List", "Listing", "Listed", "browser profiles"], "browser", "browser"),
   preview_open: tool(
     ["Open", "Opening", "Opened", "a page in the preview browser"],
     "browser",
@@ -411,6 +450,10 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",
   ),
+  t3_thread_archive_family: tool(
+    ["Inspect", "Inspecting", "Inspected", "thread archive choices"],
+    "thread-archive-family",
+  ),
   t3_thread_configure: tool(["Use", "Using", "Used", "thread model settings"], "thread-configure"),
   t3_thread_transfer: tool(["Use", "Using", "Used", "thread transfers"], "thread-fork"),
   t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
@@ -463,6 +506,22 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Set up", "Setting up", "Set up", "an MCP server"],
     "mcp-server-update",
   ),
+  t3_environment_pause_status: tool(
+    ["Check", "Checking", "Checked", "environment pause status"],
+    "environment-pause-status",
+  ),
+  t3_environment_pause_start: tool(
+    ["Pause", "Pausing", "Requested a pause of", "this environment"],
+    "environment-pause-start",
+  ),
+  t3_environment_pause_retry: tool(
+    ["Retry", "Retrying", "Retried", "environment pause deliveries"],
+    "environment-pause-retry",
+  ),
+  t3_environment_pause_resume: tool(
+    ["Resume", "Resuming", "Requested Resume for", "this environment"],
+    "environment-pause-resume",
+  ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_thread_import: tool(
     ["Import", "Importing", "Imported", "a thread from another environment"],
@@ -486,11 +545,17 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_preview: tool(["Preview", "Previewing", "Previewed", "an HTML page"], "html-preview"),
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
+  prompt_snippets_save: tool(["Save", "Saving", "Saved", "a prompt snippet"], null),
+  prompt_snippets_list: tool(["List", "Listing", "Listed", "prompt snippets"], null),
+  prompt_snippets_discover: tool(["Find", "Finding", "Found", "prompt snippets"], null),
+  prompt_snippets_record_use: tool(["Record", "Recording", "Recorded", "prompt snippet use"], null),
+  prompt_snippets_dismiss: tool(["Dismiss", "Dismissing", "Dismissed", "a prompt snippet"], null),
+  prompt_snippets_restore: tool(["Restore", "Restoring", "Restored", "a prompt snippet"], null),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),
 } satisfies Record<string, T3McpToolDefinition>;
 
-/** Every T3 MCP tool with row and summary copy; the server type-checks its toolkits against it. */
+/** The server type-checks that each served T3 MCP tool has a row presentation. */
 export type T3McpToolId = keyof typeof T3_MCP_TOOL_DEFINITIONS;
 
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = T3_MCP_TOOL_DEFINITIONS;
