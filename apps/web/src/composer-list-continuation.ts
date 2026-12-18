@@ -652,6 +652,20 @@ export function listOutdentForTab(
   return outdentListLine(value, start);
 }
 
+function listIndentEdit(
+  lineStart: number,
+  cursor: number,
+  oldIndent: string,
+  indent: string,
+  number: ReturnType<typeof nestedNumber>,
+): ComposerListEdit {
+  const end = lineStart + oldIndent.length + number.replacedLength;
+  const replacement = indent + number.text;
+  const cursorAfter =
+    cursor < end ? lineStart + indent.length : cursor - end + lineStart + replacement.length;
+  return { start: lineStart, end, replacement, cursorAfter };
+}
+
 function indentListLine(value: string, start: number): ComposerListEdit | null {
   const line = currentLine(value, start);
   const parsed = parseListMarker(line.text);
@@ -673,12 +687,7 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
     const indent =
       previousChild?.indent ?? above.marker.indent + " ".repeat(above.contentColumn - aboveWidth);
     const number = nestedNumber(marker, previousChild);
-    const replacedEnd = line.start + marker.indent.length + number.replacedLength;
-    const replacement = indent + number.text;
-    const cursorAfter =
-      start < replacedEnd
-        ? line.start + indent.length
-        : start - replacedEnd + line.start + replacement.length;
+    const edit = listIndentEdit(line.start, start, marker.indent, indent, number);
     const renumbered =
       marker.kind === "ordered"
         ? renumberFollowingItems(
@@ -690,12 +699,7 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
             Number.parseInt(marker.numberText, 10),
           )
         : null;
-    return includeRenumberedItems(
-      value,
-      line.end,
-      { start: line.start, end: replacedEnd, replacement, cursorAfter },
-      renumbered,
-    );
+    return includeRenumberedItems(value, line.end, edit, renumbered);
   }
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
@@ -715,12 +719,7 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
     marker.kind === "ordered" &&
     parent.delimiter === marker.delimiter;
   const number = continues ? nestedNumber(marker, parent) : { replacedLength: 0, text: "" };
-  const replacedEnd = line.start + marker.indent.length + number.replacedLength;
-  const replacement = indent + number.text;
-  const cursorAfter =
-    start < replacedEnd
-      ? line.start + indent.length
-      : start - replacedEnd + line.start + replacement.length;
+  const edit = listIndentEdit(line.start, start, marker.indent, indent, number);
   const renumbered = continues ? renumberFollowingItems(value, line.end, parent, tokens, "") : null;
   // The lifted item's later siblings now nest under it and restart at 1.
   const leftBehind = continues
@@ -733,10 +732,5 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
           text: leftBehind.text + renumbered.text.slice(leftBehind.end - line.end),
         }
       : (leftBehind ?? renumbered);
-  return includeRenumberedItems(
-    value,
-    line.end,
-    { start: line.start, end: replacedEnd, replacement, cursorAfter },
-    following,
-  );
+  return includeRenumberedItems(value, line.end, edit, following);
 }
