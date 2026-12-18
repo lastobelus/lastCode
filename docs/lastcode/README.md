@@ -27,6 +27,9 @@ directories.
   for the unfinished public site release.
 - [Message timestamp research](message-timestamp-research.md): delivery probes and
   cache measurements for Codex and Claude Code.
+- [Complexity accretion guidance](2026-12-13__complexity-accretion-guidance.md):
+  dated analysis of how review, planning and churn rules keep agent changes from
+  growing round after round, with evidence and limits.
 - [Glossary](glossary.md): preferred LastCode fork-maintenance terms and their
   relationship to the current workflow.
 - [Set up alongside T3 Code](setup.md): prerequisites, guarded bootstrap,
