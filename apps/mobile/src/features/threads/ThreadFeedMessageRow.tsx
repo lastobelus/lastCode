@@ -35,7 +35,7 @@ import { hasWideThreadMessageBlock, isFreshTimestamp } from "./threadFeedUserMes
 type MessageRow = Extract<ThreadFeedRow, { type: "message" }>;
 
 export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderProps) {
-  const { markdownStyles, iconSubtleColor, userBubbleColor, m } = props;
+  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
   const { message } = entry;
   const actionFollowUp = parseActionResumeResultMessage(message);
   if (actionFollowUp) {
@@ -76,23 +76,7 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
     );
   }
   if (isCompactionCommandFeedEntry(entry)) {
-    // Stands in for the compaction item until the provider reports it.
-    const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
-    const reason = idleCompactionOf(message);
-    return (
-      <ThreadContextDivider
-        label={
-          !active
-            ? m(msg("Context compaction"))
-            : reason === undefined
-              ? m(msg("Compacting context"))
-              : props.m(IDLE_COMPACTING_LABELS[reason])
-        }
-        icon="arrow.down.right.and.arrow.up.left"
-        iconColor={iconSubtleColor}
-        active={active}
-      />
-    );
+    return renderCompactionCommandRow(message, props);
   }
   if (isUser && presentation.attribution === "automation") {
     const rowId = `automation:${message.id}`;
@@ -120,6 +104,33 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
   }
   if (isUser) return renderUserMessage(entry, props, presentation);
   return renderAssistantMessage(message, props, presentation.text);
+}
+
+// Stands in for the compaction item until the provider reports it.
+function renderCompactionCommandRow(
+  message: MessageRow["message"],
+  props: ThreadFeedRowRenderProps,
+) {
+  const { iconSubtleColor, m, unsettledTurnId } = props;
+  const active = unsettledTurnId !== null && message.runId === unsettledTurnId;
+  const reason = idleCompactionOf(message);
+  let label;
+  if (!active) {
+    label = m(msg("Context compaction"));
+  } else if (reason === undefined) {
+    label = m(msg("Compacting context"));
+  } else {
+    label = m(IDLE_COMPACTING_LABELS[reason]);
+  }
+
+  return (
+    <ThreadContextDivider
+      label={label}
+      icon="arrow.down.right.and.arrow.up.left"
+      iconColor={iconSubtleColor}
+      active={active}
+    />
+  );
 }
 
 function renderAssistantMessage(
