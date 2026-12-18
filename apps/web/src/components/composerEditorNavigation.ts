@@ -27,6 +27,34 @@ function backwardArrow(view: EditorView) {
   return caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
 }
 
+function modifyBoundarySelection(
+  selection: Selection,
+  alter: "extend" | "move",
+  direction: "backward" | "forward",
+  boundary: SelectionBoundary,
+) {
+  for (;;) {
+    const { focusNode, focusOffset } = selection;
+    selection.modify(alter, direction, boundary);
+    if (
+      direction === "backward" ||
+      !focusNode ||
+      selection.focusNode !== focusNode ||
+      selection.focusOffset !== focusOffset
+    ) {
+      return;
+    }
+
+    // Chromium can stall just before a chip at the start of a line.
+    const chip = focusNode.childNodes.item(focusOffset);
+    if (!isElementOfAnyWindow(chip) || !("isContentEditable" in chip) || chip.isContentEditable) {
+      return;
+    }
+    if (alter === "extend") selection.extend(focusNode, focusOffset + 1);
+    else selection.collapse(focusNode, focusOffset + 1);
+  }
+}
+
 function moveToMacBoundary(
   view: EditorView,
   event: KeyboardEvent,
@@ -48,27 +76,12 @@ function moveToMacBoundary(
     event.key === "Home" || event.key === "ArrowUp" || event.key === backwardArrow(view);
   event.preventDefault();
   event.stopPropagation();
-  const alter = event.shiftKey ? "extend" : "move";
-  for (;;) {
-    const { focusNode, focusOffset } = selection;
-    selection.modify(alter, backward ? "backward" : "forward", boundary);
-    // Chromium can stall just before a chip at the start of a line.
-    const chip = focusNode?.childNodes[focusOffset];
-    if (
-      backward ||
-      !focusNode ||
-      selection.focusNode !== focusNode ||
-      selection.focusOffset !== focusOffset ||
-      chip === undefined ||
-      !isElementOfAnyWindow(chip) ||
-      !("isContentEditable" in chip) ||
-      chip.isContentEditable
-    ) {
-      break;
-    }
-    if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
-    else selection.collapse(focusNode, focusOffset + 1);
-  }
+  modifyBoundarySelection(
+    selection,
+    event.shiftKey ? "extend" : "move",
+    backward ? "backward" : "forward",
+    boundary,
+  );
   if (selection.anchorNode && selection.focusNode) {
     const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
     const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
