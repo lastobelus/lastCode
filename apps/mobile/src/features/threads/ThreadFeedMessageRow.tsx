@@ -35,7 +35,7 @@ import { hasWideThreadMessageBlock, isFreshTimestamp } from "./threadFeedUserMes
 type MessageRow = Extract<ThreadFeedRow, { type: "message" }>;
 
 export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderProps) {
-  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+  const { iconSubtleColor } = props;
   const { message } = entry;
   const actionFollowUp = parseActionResumeResultMessage(message);
   if (actionFollowUp) {
@@ -79,31 +79,41 @@ export function renderMessageRow(entry: MessageRow, props: ThreadFeedRowRenderPr
     return renderCompactionCommandRow(message, props);
   }
   if (isUser && presentation.attribution === "automation") {
-    const rowId = `automation:${message.id}`;
-    return (
-      <ThreadAutomationMessageRow
-        environmentId={props.environmentId}
-        text={presentation.text}
-        context={message.context}
-        scheduledTaskId={presentation.scheduledTaskId}
-        timestampLabel={props.formatMessageTime(message.createdAt)}
-        expanded={props.expandedWorkRows[rowId] ?? false}
-        onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
-        bubbleColor={userBubbleColor}
-        bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
-        contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
-        iconSubtleColor={iconSubtleColor}
-        markdownStyles={markdownStyles.user}
-        reviewCommentColors={props.reviewCommentColors}
-        skills={props.skills}
-        linkHandlers={props.markdownLinkHandlers}
-        renderImage={props.renderMarkdownImage}
-        onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-      />
-    );
+    return renderAutomationMessage(entry, props, presentation);
   }
   if (isUser) return renderUserMessage(entry, props, presentation);
   return renderAssistantMessage(message, props, presentation.text);
+}
+
+function renderAutomationMessage(
+  entry: MessageRow,
+  props: ThreadFeedRowRenderProps,
+  presentation: ReturnType<typeof resolveUserMessagePresentation>,
+) {
+  const { markdownStyles, iconSubtleColor, userBubbleColor } = props;
+  const { message } = entry;
+  const rowId = `automation:${message.id}`;
+  return (
+    <ThreadAutomationMessageRow
+      environmentId={props.environmentId}
+      text={presentation.text}
+      context={message.context}
+      scheduledTaskId={presentation.scheduledTaskId}
+      timestampLabel={props.formatMessageTime(message.createdAt)}
+      expanded={props.expandedWorkRows[rowId] ?? false}
+      onToggle={() => props.onToggleWorkRow(rowId, entry.id)}
+      bubbleColor={userBubbleColor}
+      bubbleMaxWidth={props.duoColumns ? "85%" : props.userBubbleMaxWidth}
+      contentMaxWidth={props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2}
+      iconSubtleColor={iconSubtleColor}
+      markdownStyles={markdownStyles.user}
+      reviewCommentColors={props.reviewCommentColors}
+      skills={props.skills}
+      linkHandlers={props.markdownLinkHandlers}
+      renderImage={props.renderMarkdownImage}
+      onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+    />
+  );
 }
 
 // Stands in for the compaction item until the provider reports it.
