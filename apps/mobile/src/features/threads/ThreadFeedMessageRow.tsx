@@ -280,19 +280,22 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     </Animated.View>
   );
 
-  const gallery =
-    liveText !== null && liveText !== message.text
-      ? messageImageGallery(
-          { ...message, text: renderedText },
-          {
-            environmentId: props.environmentId,
-            threadId: props.threadId,
-            workspaceRoot: props.workspaceRoot,
-          },
-        )
-      : parentGallery;
+  const gallery = liveAssistantMessageGallery(message, liveText, props) ?? parentGallery;
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
+
+function liveAssistantMessageGallery(
+  message: MessageRow["message"],
+  liveText: string | null,
+  scope: Pick<ThreadFeedRowRenderProps, "environmentId" | "threadId" | "workspaceRoot">,
+) {
+  if (liveText === null || liveText === message.text) return undefined;
+  const { environmentId, threadId, workspaceRoot } = scope;
+  return messageImageGallery(
+    { ...message, text: liveText },
+    { environmentId, threadId, workspaceRoot },
+  );
+}
 
 function renderAssistantMessageFooter(
   props: AssistantMessageRowProps,
