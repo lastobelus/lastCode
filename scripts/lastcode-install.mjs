@@ -17,6 +17,7 @@ import {
   INSTALL_LOCK_NAME,
   INSTALL_OUTCOME_MANAGED_MARKER,
   markInstallFailure,
+  processesReferenceBundle,
   readAppVersion,
   recoverRecordedSwap,
   retainedBundlePath,
@@ -646,13 +647,7 @@ export function appBundleIsInUse(targetPath, options = {}) {
     rejectStderr: true,
     timeoutMs: 10_000,
   });
-  if (!processes.trim()) throw new Error("Could not inspect running processes for bundle use.");
-  for (const line of processes.split("\n")) {
-    if (!/^\s*\d+\s+\S/u.test(line)) throw new Error("Invalid process inspection output.");
-    if (paths.some((path) => line.includes(`${path}/`) || line.trimEnd().endsWith(path))) {
-      return true;
-    }
-  }
+  if (processesReferenceBundle(processes, paths)) return true;
   if (!NodeFS.existsSync(resolved)) return false;
   const bundleDevice = NodeFS.statSync(resolved).dev;
   const files = runCommand("/usr/sbin/lsof", ["-nP", "-Fpn", "+D", resolved], {

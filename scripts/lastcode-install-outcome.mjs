@@ -121,6 +121,41 @@ function directoryEntries(directory) {
   }
 }
 
+// The desktop keeps its selected DMG in memory. Its helper records the same
+// selection on disk so a separate builder can see it before pruning.
+export function recordDesktopPackageSelection(updateDirectory, pid, outputDir) {
+  const directory = NodePath.join(updateDirectory, "package-selections");
+  const path = NodePath.join(directory, `${pid}.json`);
+  if (outputDir) {
+    NodeFS.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    writeRecord(path, { outputDir });
+  } else {
+    NodeFS.rmSync(path, { force: true });
+  }
+}
+
+function desktopPackageSelections(updateDirectory) {
+  const directory = NodePath.join(updateDirectory, "package-selections");
+  const selections = new Set();
+  for (const entry of directoryEntries(directory)) {
+    const pid = /^[1-9]\d*\.json$/u.test(entry.name) ? Number(entry.name.slice(0, -5)) : 0;
+    if (!Number.isSafeInteger(pid) || !pid || !entry.isFile()) continue;
+    const path = NodePath.join(directory, entry.name);
+    try {
+      NodeProcess.kill(pid, 0);
+    } catch (error) {
+      if (error.code === "ESRCH") {
+        NodeFS.rmSync(path, { force: true });
+        continue;
+      }
+      if (error.code !== "EPERM") throw error;
+    }
+    const { outputDir } = JSON.parse(NodeFS.readFileSync(path, "utf8"));
+    selections.add(outputDir);
+  }
+  return selections;
+}
+
 function readOutcomes(updateDirectory, targetPath) {
   const directory = outcomeDirectory(updateDirectory);
   let entries;
@@ -249,7 +284,7 @@ function localPackages(updateDirectory) {
   });
 }
 
-async function pruneCheckpointPackages(packages, keep, exact, installedVersion, builtPath) {
+async function pruneCheckpointPackages(packages, keep, exact, installedVersion, selected) {
   // A complete newer package is the next update candidate and must not
   // displace either rollback checkpoint.
   if (installedVersion) {
@@ -258,7 +293,6 @@ async function pruneCheckpointPackages(packages, keep, exact, installedVersion, 
     );
     if (next) keep.add(next.checkpoint);
   }
-  const selected = new Set([builtPath]);
   for (const artifact of packages) {
     if (artifact.complete && keep.delete(artifact.checkpoint)) selected.add(artifact.path);
     if (artifact.complete && exact.delete(artifact.version)) selected.add(artifact.path);
@@ -291,6 +325,44 @@ async function pruneCheckpointPackages(packages, keep, exact, installedVersion, 
     }
   }
   if (failures.length > 0) throw new AggregateError(failures, "Could not prune local packages.");
+}
+
+async function pruneQuarantinedPackages(updateDirectory, exact) {
+  const root = NodePath.join(updateDirectory, "artifacts");
+  if (!physicalFS.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return;
+  const quarantines = directoryEntries(root)
+    .flatMap((version) => {
+      if (
+        !version.isDirectory() ||
+        !version.name.startsWith("v") ||
+        !parseNightlyVersion(version.name)
+      )
+        return [];
+      const directory = NodePath.join(root, version.name);
+      return directoryEntries(directory).flatMap((entry) => {
+        const match = /^[a-f0-9]{10}\.incomplete-(\d{4}-\d{2}-\d{2}T\d{9}Z)-[1-9]\d*$/u.exec(
+          entry.name,
+        );
+        return entry.isDirectory() && match
+          ? [
+              {
+                version: version.name,
+                timestamp: match[1],
+                path: NodePath.join(directory, entry.name),
+              },
+            ]
+          : [];
+      });
+    })
+    .sort((left, right) => right.timestamp.localeCompare(left.timestamp));
+  // Keep the newest quarantine for diagnosis and the latest from each exact
+  // revision still needed by the installed app or an unfinished recovery.
+  const protectedVersions = new Set(exact);
+  for (const [index, quarantine] of quarantines.entries()) {
+    const protectedVersion = protectedVersions.delete(quarantine.version);
+    if (index === 0 || protectedVersion) continue;
+    await physicalFS.promises.rm(quarantine.path, { recursive: true, force: true });
+  }
 }
 
 export function retainedBundlePath(targetPath, id) {
@@ -468,7 +540,24 @@ function matchesRecordedDirectory(path, identity, birthtime) {
   );
 }
 
+export function processesReferenceBundle(processes, paths) {
+  if (!processes.trim()) throw new Error("Could not inspect running processes for bundle use.");
+  for (const line of processes.trimEnd().split("\n")) {
+    if (!/^\s*\d+\s+\S/u.test(line)) throw new Error("Invalid process inspection output.");
+    if (paths.some((path) => line.includes(`${path}/`) || line.trimEnd().endsWith(path))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function retainedBundleInUse(path) {
+  const paths = [path, physicalFS.realpathSync(path)];
+  const processes = await execFile("/bin/ps", ["-ww", "-axo", "pid=,command="], {
+    timeout: 10_000,
+  });
+  if (processes.stderr.trim()) throw new Error(processes.stderr.trim());
+  if (processesReferenceBundle(processes.stdout, paths)) return true;
   const device = physicalFS.statSync(path).dev;
   let stdout;
   let stderr;
@@ -480,7 +569,7 @@ async function retainedBundleInUse(path) {
     if (error.code !== 1) throw error;
     ({ stdout, stderr } = error);
   }
-  if (stderr.trim() && !unrelatedApfsMountWarnings(stderr.trim(), [path], device))
+  if (stderr.trim() && !unrelatedApfsMountWarnings(stderr.trim(), paths, device))
     throw new Error(stderr.trim());
   if (stdout && !/^p\d+$/mu.test(stdout)) throw new Error("Invalid bundle file inspection output.");
   return Boolean(stdout);
@@ -577,7 +666,10 @@ export async function pruneLocalArtifacts(updateDirectory, options = {}) {
   const exact = new Set(installed ? [installed.tag] : []);
   try {
     if (protectRecoveryPackages(exact, outcomes, targetPath)) {
-      await pruneCheckpointPackages(packages, new Set(keep), exact, installed?.tag, builtPath);
+      const selected = desktopPackageSelections(updateDirectory);
+      if (builtPath) selected.add(builtPath);
+      await pruneQuarantinedPackages(updateDirectory, exact);
+      await pruneCheckpointPackages(packages, new Set(keep), exact, installed?.tag, selected);
     }
   } catch (error) {
     failures.push(error);

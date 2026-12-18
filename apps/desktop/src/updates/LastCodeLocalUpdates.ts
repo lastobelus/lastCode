@@ -486,7 +486,11 @@ function makeLive(
             {
               cwd: repoRoot,
               detached: usesDetachedHelperProcessGroup(environment.platform),
-              env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+              env: {
+                ...process.env,
+                ELECTRON_RUN_AS_NODE: "1",
+                LASTCODE_TRACK_UPDATE_SELECTION: "1",
+              },
               stdio: ["ignore", "pipe", "pipe"],
             },
           );

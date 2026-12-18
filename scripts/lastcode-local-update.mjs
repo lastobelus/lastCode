@@ -23,6 +23,7 @@ import {
   INSTALL_LOCK_NAME,
   parseNightlyVersion,
   pruneLocalArtifacts,
+  recordDesktopPackageSelection,
 } from "./lastcode-install-outcome.mjs";
 import { acquirePortableLock, PortableLockContentionError } from "./lastcode-lock.mjs";
 
@@ -38,6 +39,8 @@ const MAX_RELEASE_NOTE_GROUPS = 6;
 const MAX_RELEASE_NOTE_ITEMS = 8;
 const BUILD_LOG_TAIL_MAX_BYTES = 64 * 1024;
 const BUILD_DIAGNOSTIC_MAX_CHARACTERS = 1_200;
+const desktopSelectionPid = () =>
+  process.env.LASTCODE_TRACK_UPDATE_SELECTION === "1" ? process.ppid : undefined;
 
 function readJson(path) {
   return JSON.parse(NodeFS.readFileSync(path, "utf8"));
@@ -991,6 +994,8 @@ async function build(options) {
   let buildError;
   try {
     result = buildUnlocked(options, updateRoot);
+    const selectionPid = desktopSelectionPid();
+    if (selectionPid) recordDesktopPackageSelection(updateRoot, selectionPid, result.outputDir);
     try {
       const releaseInstall = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
       try {
@@ -1034,9 +1039,30 @@ function reportLocalBuildFailure(options, buildError) {
   }
 }
 
+function inspectForDesktopSelection(options) {
+  const result = inspect(options);
+  const selectionPid = desktopSelectionPid();
+  if (!selectionPid || (!result.build && result.status !== "up-to-date")) return result;
+  const updateRoot = NodePath.join(options.home, ".lastcode", "local-updates");
+  const release = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
+  try {
+    // A collector may have run since inspect checked this package, but cannot
+    // run between this recheck and recording the selection under the lock.
+    if (result.build && !NodeFS.existsSync(result.build.dmgPath)) {
+      const { build: _build, ...available } = result;
+      return available;
+    }
+    recordDesktopPackageSelection(updateRoot, selectionPid, result.build?.outputDir);
+    return result;
+  } finally {
+    release();
+  }
+}
+
 async function main(argv) {
   const options = parseOptions(argv);
-  const result = options.command === "inspect" ? inspect(options) : await build(options);
+  const result =
+    options.command === "inspect" ? inspectForDesktopSelection(options) : await build(options);
   process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(result)}\n`);
 }
 

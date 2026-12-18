@@ -106,10 +106,10 @@ picker.
    its launch check. A failed swap leaves the old grant intact.
 
 The local cache keeps a usable package for the installed checkpoint and the two
-most recent older checkpoints, plus a prepared update and any exact packages
-still needed by the installed app or a pending recovery. Rebuilds of a checkpoint
-share a slot. The updater keeps up to two older checkpoint bundles and preserves
-bundles that are in use or needed for recovery.
+most recent older checkpoints. It also keeps the next available package and any
+exact packages still needed by the desktop's selection, the installed app, or a
+pending recovery. Rebuilds of a checkpoint share a slot. The updater keeps up to
+two older checkpoint bundles and preserves bundles in use or needed for recovery.
 
 The DMG serves as both the manual artifact and the in-app install source.
 The paired ZIP and `nightly-mac.yml` remain part of the complete

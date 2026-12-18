@@ -1,5 +1,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
+import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -39,6 +40,7 @@ import {
   beginInstallOutcome,
   pruneLocalArtifacts,
   readDesktopInstallOutcome,
+  recordDesktopPackageSelection,
   recordReplacementBackend,
   retainedBundlePath,
 } from "./lastcode-install-outcome.mjs";
@@ -199,12 +201,62 @@ describe("local checkpoint retention", () => {
     const settings = { installedVersion: checkpointVersion("7.1"), targetPath };
     const remaining = () =>
       [...paths].filter(([, path]) => NodeFS.existsSync(path)).map(([number]) => number);
+    const oldQuarantine = `${paths.get("8.1")}.incomplete-2026-10-01T010000000Z-10`;
+    const newQuarantine = `${paths.get("8.1")}.incomplete-2026-10-01T020000000Z-11`;
+    const recoveryQuarantine = `${paths.get("2.2")}.incomplete-2026-10-01T010000000Z-12`;
+    for (const path of [oldQuarantine, newQuarantine, recoveryQuarantine]) NodeFS.mkdirSync(path);
     await pruneLocalArtifacts(root, { ...settings, builtPath: paths.get("4") });
     expect(remaining()).toEqual(["1.1", "2.2", "4", "5.1", "6.1", "7.1", "7.3", "8.1"]);
+    expect(
+      [oldQuarantine, newQuarantine, recoveryQuarantine].map((path) => NodeFS.existsSync(path)),
+    ).toEqual([false, true, true]);
+    recordDesktopPackageSelection(root, process.pid, paths.get("8.1"));
     paths.set("7.4", packageFixture(root, "7.4"));
+    paths.set("9", packageFixture(root, "9"));
+    await pruneLocalArtifacts(root, { ...settings, builtPath: paths.get("9") });
+    expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "8.1", "7.4", "9"]);
+    recordDesktopPackageSelection(root, process.pid, undefined);
     await pruneLocalArtifacts(root, settings);
-    expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "8.1", "7.4"]);
+    expect(remaining()).toEqual(["1.1", "2.2", "5.1", "6.1", "7.1", "7.4", "9"]);
   });
+
+  itMacOnly(
+    "preserves a retained bundle referenced by a process with no open bundle files",
+    async () => {
+      const root = temporaryDirectory();
+      const previous = checkpointVersion("1");
+      recordReplacementBackend(swapFixture(root, previous).installed, true);
+      const current = swapFixture(root, checkpointVersion("1.1"), previous);
+      recordReplacementBackend(current.installed, true);
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        [
+          "--eval",
+          "process.stdout.write('ready'); process.stdin.resume()",
+          "--",
+          NodePath.join(current.backup, "Contents", "fixture.js"),
+        ],
+        { stdio: ["pipe", "pipe", "inherit"] },
+      );
+      const exited = NodeEvents.once(child, "exit");
+      const prune = () =>
+        pruneLocalArtifacts(root, {
+          targetPath: current.targetPath,
+          installedVersion: checkpointVersion("1.1"),
+          readVersion: () => previous,
+        });
+      try {
+        await NodeEvents.once(child.stdout, "data");
+        await prune();
+        expect(NodeFS.existsSync(current.backup)).toBe(true);
+      } finally {
+        child.stdin.end();
+        await exited;
+      }
+      await prune();
+      expect(NodeFS.existsSync(current.backup)).toBe(false);
+    },
+  );
 });
 
 describe("LastCode userland install command", () => {
