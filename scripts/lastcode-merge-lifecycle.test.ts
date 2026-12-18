@@ -8,6 +8,7 @@ import * as NodeURL from "node:url";
 import { describe, expect, it } from "vite-plus/test";
 
 import { githubCiRunTitle } from "./lastcode-github-ci.ts";
+import { CHECKPOINT_MERGE_HOLD_REF } from "./lastcode-checkpoint-merge-hold.ts";
 import { MAIN_WRITE_LOCK_REF } from "./lastcode-main-write-lock.ts";
 import { validateCarrySourceRange } from "./lastcode-carry-delivery.ts";
 import { compileCarrySetSameBase } from "./lastcode-carry-replay.ts";
@@ -47,6 +48,15 @@ describe("guarded merge lifecycle", () => {
       behind: undefined,
       guard: false,
       statusFails: false,
+    },
+    {
+      scenario: "a checkpoint hold appears after the first check",
+      advanceBase: false,
+      carryGroup: undefined,
+      behind: undefined,
+      guard: true,
+      statusFails: false,
+      checkpointHold: true,
     },
     {
       scenario: "base stays unchanged",
@@ -114,7 +124,8 @@ describe("guarded merge lifecycle", () => {
     },
   ] as const)(
     "guards the final write without requesting a checkpoint: $scenario",
-    ({ advanceBase, carryGroup, behind, guard, statusFails }) => {
+    ({ advanceBase, carryGroup, behind, guard, statusFails, ...scenario }) => {
+      const checkpointHold = "checkpointHold" in scenario;
       const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "lastcode-merge-lifecycle-"));
       try {
         const repo = NodePath.join(root, "repo");
@@ -233,6 +244,10 @@ describe("guarded merge lifecycle", () => {
           `#!/bin/sh
 while read old new ref; do
   if [ "$ref" = "${MAIN_WRITE_LOCK_REF}" ] && [ "$old" = "0000000000000000000000000000000000000000" ]; then
+    if [ "${checkpointHold}" = "true" ] && [ ! -f "$TEST_LOCK_MARKER" ]; then
+      unset GIT_QUARANTINE_PATH
+      git update-ref ${CHECKPOINT_MERGE_HOLD_REF} ${base} || exit 1
+    fi
     printf 'called\\n' >> "$TEST_LOCK_MARKER"
     if [ "${advanceBase}" = "true" ]; then
       unset GIT_QUARANTINE_PATH
@@ -367,34 +382,39 @@ process.stdout.write(JSON.stringify(result));
           { mode: 0o755 },
         );
         const node = fixtureNodeExecutable();
-        const result = NodeChildProcess.spawnSync(
-          node,
-          [
-            "--import",
-            NO_INSTALLED_DEPENDENCIES_IMPORT,
-            NodeURL.fileURLToPath(new URL("./lastcode-merge.ts", import.meta.url)),
-          ],
-          {
-            cwd: repo,
-            encoding: "utf8",
-            env: {
-              ...env,
-              PATH: [bin, NodePath.dirname(node), process.env.PATH ?? ""].join(NodePath.delimiter),
-              LASTCODE_GITHUB_REPOSITORY: "example/repository",
-              TEST_RESPONSES: responsesPath,
-              TEST_MERGE_MARKER: marker,
-              TEST_LOCK_MARKER: lockMarker,
-              TEST_SOURCE_MARKER: sourceMarker,
-              TEST_CHECKPOINT_MARKER: checkpointMarker,
-              TEST_STATUS_LOG: statusLog,
+        const runMerge = () =>
+          NodeChildProcess.spawnSync(
+            node,
+            [
+              "--import",
+              NO_INSTALLED_DEPENDENCIES_IMPORT,
+              NodeURL.fileURLToPath(new URL("./lastcode-merge.ts", import.meta.url)),
+            ],
+            {
+              cwd: repo,
+              encoding: "utf8",
+              env: {
+                ...env,
+                PATH: [bin, NodePath.dirname(node), process.env.PATH ?? ""].join(
+                  NodePath.delimiter,
+                ),
+                LASTCODE_GITHUB_REPOSITORY: "example/repository",
+                TEST_RESPONSES: responsesPath,
+                TEST_MERGE_MARKER: marker,
+                TEST_LOCK_MARKER: lockMarker,
+                TEST_SOURCE_MARKER: sourceMarker,
+                TEST_CHECKPOINT_MARKER: checkpointMarker,
+                TEST_STATUS_LOG: statusLog,
+              },
             },
-          },
-        );
+          );
+        const result = runMerge();
         const compilationConflict = carryGroup === "build-ci";
         const refused = behind === "conflict" || behind === "rewritten";
-        const merged = !advanceBase && !compilationConflict && !refused;
+        const merged = !advanceBase && !compilationConflict && !refused && !checkpointHold;
         expect(result.status, result.stderr).toBe(merged ? 0 : 1);
         if (advanceBase) expect(result.stderr).toContain(`moved from ${main} to ${advanced}`);
+        else if (checkpointHold) expect(result.stderr).toContain("Retry after the checkpoint");
         else if (behind === "conflict") expect(result.stderr).toContain("conflicts with origin");
         else if (behind === "rewritten")
           expect(result.stderr).toContain(`tested against ${base}, which is no longer in`);
@@ -442,6 +462,16 @@ process.stdout.write(JSON.stringify(result));
             MAIN_WRITE_LOCK_REF,
           ]),
         ).toBe("");
+        if (checkpointHold) {
+          const refusedAgain = runMerge();
+          expect(refusedAgain.status).toBe(1);
+          expect(refusedAgain.stderr).toContain(CHECKPOINT_MERGE_HOLD_REF);
+          expect(NodeFS.readFileSync(lockMarker, "utf8")).toBe("called\n");
+          git(root, ["--git-dir", origin, "update-ref", "-d", CHECKPOINT_MERGE_HOLD_REF, base]);
+          const retried = runMerge();
+          expect(retried.status, retried.stderr).toBe(0);
+          expect(NodeFS.readFileSync(statusLog, "utf8")).toBe(`success ${head}\n`);
+        }
       } finally {
         NodeFS.rmSync(root, { recursive: true, force: true });
       }

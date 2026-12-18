@@ -52,6 +52,7 @@ export function publishRevisionIfNeeded(
   });
   if (plan.kind === "unavailable") return { handled: false };
   if (plan.kind === "represented") {
+    options.mergeHold?.trackTag(plan.installable.tag);
     promoteCheckpoint(repoRoot, plan.installable.commit, options, sourceCommit, options.pushTags);
     console.log(
       `[lastcode:checkpoint] ${plan.installable.tag} already represents current LastCode main.`,

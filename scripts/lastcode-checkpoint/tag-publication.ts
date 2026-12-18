@@ -173,9 +173,10 @@ export function retryCheckpointPostPublish(repoRoot: string, options: Checkpoint
   const postPublish = options.postPublish;
   if (!postPublish) return;
   const started = Date.now();
-  const pending = postPublish.retry((tag) =>
-    publishedCheckpointCommit(repoRoot, options.pushRemote, tag),
-  );
+  const pending = postPublish.retry((tag) => {
+    options.mergeHold?.trackTag(tag);
+    return publishedCheckpointCommit(repoRoot, options.pushRemote, tag);
+  });
   if (!pending) return;
   const nightly = parseLastCodeInstallableTag(pending.tag)!.nightly;
   const contents = git(repoRoot, [
@@ -378,6 +379,7 @@ function writeInstallableTag(
     if (sourceRefCreated) git(repoRoot, ["update-ref", "-d", canonicalSourceRef, sourceCommit]);
     throw error;
   }
+  if (options.pushTags) options.mergeHold?.trackTag(installableTag);
   return installableTag;
 }
 

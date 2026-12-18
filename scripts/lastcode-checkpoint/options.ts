@@ -1,5 +1,6 @@
 import type { CheckpointReplayMode } from "../lastcode-carry-checkpoint.ts";
 import type { checkpointPostPublishGate } from "../lastcode-checkpoint-post-publish.ts";
+import type { CheckpointMergeHold } from "../lastcode-checkpoint-merge-hold.ts";
 
 const DEFAULT_SOURCE_REF = "refs/remotes/origin/lastcode/main";
 
@@ -26,6 +27,7 @@ export interface CheckpointOptions {
   readonly replayMode?: CheckpointReplayMode;
   readonly rollbackReason?: string;
   readonly postPublish?: ReturnType<typeof checkpointPostPublishGate>;
+  readonly mergeHold?: CheckpointMergeHold;
 }
 
 const defaults: CheckpointOptions = {

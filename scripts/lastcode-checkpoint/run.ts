@@ -45,6 +45,7 @@ import { prepareCheckpointCandidate } from "./carry-compilation.ts";
 import { publishBootstrap } from "./bootstrap.ts";
 import { finishWithoutNewNightlies } from "./carry-revision.ts";
 import { checkpointMissingNightlies } from "./nightly.ts";
+import type { CheckpointMergeHold } from "../lastcode-checkpoint-merge-hold.ts";
 
 const CARRY_MANIFEST_PATH = "scripts/lastcode-carry-set.json";
 
@@ -152,7 +153,6 @@ function prepareCheckpointRepository(
   git(repoRoot, ["config", "rerere.enabled", "true"]);
   git(repoRoot, ["config", "rerere.autoupdate", "true"]);
 
-  if (options.fetch) fetchCheckpointRefs(repoRoot, options, replay);
   retryCheckpointPostPublish(repoRoot, options);
 
   if (replay.mode === "carry" && replay.bootstrap) {
@@ -188,6 +188,7 @@ export function runCheckpoint(
   repoRoot: string,
   options: CheckpointOptions,
   selectionPath: string,
+  register?: (sourceCommit: string) => CheckpointMergeHold,
 ): void {
   const hostPlatform = Effect.runSync(HostProcess.Platform);
   const automationWorktreeName = options.revisionOnly
@@ -211,11 +212,37 @@ export function runCheckpoint(
   const replay = selection
     ? selectedRecoveryReplay(repoRoot, options, requestedReplay, selection)
     : requestedReplay;
+  if (options.fetch) fetchCheckpointRefs(repoRoot, options, replay);
+  const sourceCommit = git(repoRoot, ["rev-parse", `${options.sourceRef}^{commit}`]);
+  const mergeHold = register?.(sourceCommit);
+  runPinnedCheckpoint(
+    {
+      repoRoot,
+      options: mergeHold ? { ...options, mergeHold } : options,
+      replay,
+      hostPlatform,
+      sourceCommit,
+      automationWorktree,
+    },
+    { automationWorktreeName, selection, selectionPath },
+  );
+}
+
+interface CheckpointSelection {
+  readonly automationWorktreeName: string | undefined;
+  readonly selection: RecoverySelection | undefined;
+  readonly selectionPath: string;
+}
+
+function runPinnedCheckpoint(context: CheckpointContext, input: CheckpointSelection): void {
+  const { repoRoot, options, replay, sourceCommit } = context;
+  const { selection, selectionPath } = input;
   prepareCheckpointRepository(repoRoot, options, replay);
-  const { sourceCommit, checkpoints, installables } = checkpointInputs(repoRoot, options);
-  const context = { repoRoot, options, replay, hostPlatform, sourceCommit, automationWorktree };
+  const { checkpoints, installables } = checkpointInputs(repoRoot, options);
   // A published immutable tag preserves a selected repair even if its selection still exists.
-  if (selection && publishedRecoveryInstallable(installables, selection)) {
+  const publishedRecovery = selection && publishedRecoveryInstallable(installables, selection);
+  if (selection && publishedRecovery) {
+    options.mergeHold?.trackTag(publishedRecovery.tag);
     resumePublishedRecovery(context, selectionPath, selection);
     return;
   }
@@ -226,17 +253,10 @@ export function runCheckpoint(
   const execution = { ...context, plan, checkpoints, installables };
   printCheckpointPlan(execution);
   if (options.dryRun) return;
-  executeCheckpointPlan(execution, { automationWorktreeName, selection, selectionPath });
+  executeCheckpointPlan(execution, input);
 }
 
-function executeCheckpointPlan(
-  execution: CheckpointExecution,
-  input: {
-    readonly automationWorktreeName: string | undefined;
-    readonly selection: RecoverySelection | undefined;
-    readonly selectionPath: string;
-  },
-): void {
+function executeCheckpointPlan(execution: CheckpointExecution, input: CheckpointSelection): void {
   const { automationWorktreeName, selection, selectionPath } = input;
   const { repoRoot, options, automationWorktree, installables, plan } = execution;
   if (options.revisionOnly) {
