@@ -26,7 +26,7 @@ const macBoundaries = new Map<string, MacBoundary>([
 ]);
 
 function macBoundaryForKey(event: KeyboardEvent): MacBoundary | undefined {
-  if (event.altKey || event.ctrlKey || event.isComposing) return;
+  if (event.isComposing) return;
   const boundary = macBoundaries.get(event.key);
   if (boundary?.metaKey === event.metaKey) return boundary;
 }
@@ -150,6 +150,8 @@ export function handleComposerNavigationKey(
   event: KeyboardEvent,
   richText: boolean,
 ): boolean | undefined {
+  if (event.altKey || event.ctrlKey) return;
+
   const boundary = macBoundaryForKey(event);
   if (
     boundary &&
@@ -157,8 +159,7 @@ export function handleComposerNavigationKey(
   )
     return moveToMacBoundary(view, event, boundary, richText);
 
-  if (event.altKey || event.metaKey || event.ctrlKey) return;
-  if (!view.state.selection.empty) return;
+  if (event.metaKey || !view.state.selection.empty) return;
   // Native tab order skips citation comment buttons inside the editor.
   if (event.shiftKey) return focusPreviousCitationComment(view, event);
   if (event.isComposing) return;
