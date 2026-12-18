@@ -32,6 +32,35 @@ import {
   threadCreatedEvent,
 } from "./fixtures.ts";
 
+function makeOversizedTool(threadId: ThreadId, now: DateTime.Utc) {
+  return {
+    id: TurnItemId.make("tool:large-stream-body"),
+    type: "dynamic_tool",
+    threadId,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: "Large tool",
+    toolName: "mcp__large_tool",
+    input: { query: "details" },
+    output: { content: [{ type: "text", text: "first line\n" + "x".repeat(9 * 1024 * 1024) }] },
+    startedAt: now,
+    completedAt: null,
+    updatedAt: now,
+  } satisfies OrchestrationV2TurnItem;
+}
+
+function requireDynamicToolUpdate(event: OrchestrationV2DomainEvent) {
+  assert(event.type === "turn-item.updated", `Expected turn-item.updated, got ${event.type}`);
+  assert(event.payload.type === "dynamic_tool", `Expected dynamic_tool, got ${event.payload.type}`);
+  return event.payload;
+}
+
 const projectOversizedToolBodies = () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -39,29 +68,7 @@ const projectOversizedToolBodies = () =>
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const thread = makeThread(ThreadId.make("thread:large-stream-body"), now);
-    const output = {
-      content: [{ type: "text", text: "first line\n" + "x".repeat(9 * 1024 * 1024) }],
-    };
-    const tool: OrchestrationV2TurnItem = {
-      id: TurnItemId.make("tool:large-stream-body"),
-      type: "dynamic_tool",
-      threadId: thread.id,
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "running",
-      title: "Large tool",
-      toolName: "mcp__large_tool",
-      input: { query: "details" },
-      output,
-      startedAt: now,
-      completedAt: null,
-      updatedAt: now,
-    };
+    const tool = makeOversizedTool(thread.id, now);
     const [created] = yield* sink.write({
       events: [
         threadCreatedEvent({ id: "event:large-stream-body:created", thread, now }),
@@ -130,24 +137,16 @@ const projectOversizedToolBodies = () =>
     );
     assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
     for (const stored of [...replay, ...live]) {
-      assert.equal(stored.event.type, "turn-item.updated");
-      if (stored.event.type !== "turn-item.updated") return;
-      assert.equal(stored.event.payload.type, "dynamic_tool");
-      if (stored.event.payload.type !== "dynamic_tool") return;
-      assert.notProperty(stored.event.payload, "output");
+      assert.notProperty(requireDynamicToolUpdate(stored.event), "output");
     }
     const persisted = yield* store.read({ threadId: thread.id }).pipe(Stream.runCollect);
     const fullEvent = persisted.find((stored) => stored.sequence === completed!.sequence)!.event;
-    assert.equal(fullEvent.type, "turn-item.updated");
-    if (fullEvent.type !== "turn-item.updated") return;
-    assert.equal(fullEvent.payload.type, "dynamic_tool");
-    if (fullEvent.payload.type !== "dynamic_tool") return;
-    assert.deepEqual(fullEvent.payload.output, output);
+    assert.deepEqual(requireDynamicToolUpdate(fullEvent).output, tool.output);
     const detail = (yield* projections.getThreadProjection(thread.id)).turnItems.find(
       (item) => item.id === tool.id,
     )!;
-    assert.equal(detail.type, "dynamic_tool");
-    if (detail.type === "dynamic_tool") assert.deepEqual(detail.output, output);
+    assert(detail.type === "dynamic_tool", `Expected dynamic_tool, got ${detail.type}`);
+    assert.deepEqual(detail.output, tool.output);
   });
 
 const boundLiveEvents = (phase: "high-water" | "replay") =>
