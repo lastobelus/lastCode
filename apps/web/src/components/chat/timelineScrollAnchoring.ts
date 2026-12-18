@@ -96,21 +96,38 @@ export interface RememberedTimelinePosition {
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
   readonly atEnd: boolean;
-  readonly disclosures?: {
-    readonly runs: ReadonlySet<RunId>;
-    readonly workGroups: ReadonlySet<string>;
-    readonly attempts: ReadonlySet<RunAttemptId>;
-    readonly workGroupState: {
-      scrollPositions: Map<string, { readonly entryId: string; readonly offset: number }>;
-      expandedEntries: Set<string>;
-    };
+}
+
+export interface RememberedTimelineDisclosures {
+  readonly runs: ReadonlySet<RunId>;
+  readonly workGroups: ReadonlySet<string>;
+  readonly attempts: ReadonlySet<RunAttemptId>;
+  readonly workGroupState: {
+    scrollPositions: Map<string, { readonly entryId: string; readonly offset: number }>;
+    expandedEntries: Set<string>;
   };
 }
 
-const rememberedTimelinePositions = new Map<string, RememberedTimelinePosition>();
+interface RememberedTimelineState {
+  readonly position?: RememberedTimelinePosition;
+  readonly disclosures?: RememberedTimelineDisclosures;
+}
+
+const rememberedTimelineStates = new Map<string, RememberedTimelineState>();
 
 export function readTimelinePosition(threadKey: string) {
-  return rememberedTimelinePositions.get(threadKey);
+  return rememberedTimelineStates.get(threadKey)?.position;
+}
+
+export function readTimelineDisclosures(threadKey: string) {
+  return rememberedTimelineStates.get(threadKey)?.disclosures;
+}
+
+export function rememberTimelineDisclosures(
+  threadKey: string,
+  disclosures: RememberedTimelineDisclosures,
+) {
+  rememberTimelineState(threadKey, { disclosures });
 }
 
 export function rememberTimelinePosition(
@@ -118,13 +135,17 @@ export function rememberTimelinePosition(
   position: RememberedTimelinePosition,
   liveFollowEnabled: boolean,
 ) {
-  rememberedTimelinePositions.delete(threadKey);
-  rememberedTimelinePositions.set(threadKey, {
-    ...position,
-    atEnd: liveFollowEnabled || position.atEnd,
+  rememberTimelineState(threadKey, {
+    position: { ...position, atEnd: liveFollowEnabled || position.atEnd },
   });
-  if (rememberedTimelinePositions.size > 100) {
-    const oldest = rememberedTimelinePositions.keys().next().value;
-    if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);
+}
+
+function rememberTimelineState(threadKey: string, update: RememberedTimelineState) {
+  const previous = rememberedTimelineStates.get(threadKey);
+  rememberedTimelineStates.delete(threadKey);
+  rememberedTimelineStates.set(threadKey, { ...previous, ...update });
+  if (rememberedTimelineStates.size > 100) {
+    const oldest = rememberedTimelineStates.keys().next().value;
+    if (oldest !== undefined) rememberedTimelineStates.delete(oldest);
   }
 }

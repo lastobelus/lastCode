@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 
 const EPOCH = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
 
@@ -72,6 +73,15 @@ export const liveThreadsLayer = Layer.effect(
   Layer.provide(McpToolkitSupport.makeMcpTestBaseLayer({ name: "mcp-tool-access-live-threads" })),
 );
 
+/** Flat thread reader for capability checks that need the current project and deletion state. */
+export const liveThreadProjectionsLayer = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+  getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+});
+
+/**
+ * The thread of `shell` with no runs, messages or other records: what a
+ * caller looks like once its turn has ended.
+ */
 export const idleThreadProjection = (
   shell: OrchestrationV2ThreadShell,
 ): OrchestrationV2ThreadProjection => {

@@ -1,5 +1,6 @@
 import { useLocale, useMessages } from "gt-react";
 import { useState } from "react";
+import { shallow } from "zustand/vanilla/shallow";
 import {
   deriveTimelineEntriesFromVisibleTurnItemsWithState,
   type TimelineEntriesInput,
@@ -11,25 +12,28 @@ function sameOptionalArray<T>(
   left: ReadonlyArray<T> | undefined,
   right: ReadonlyArray<T> | undefined,
 ): boolean {
-  return left === right || ((left?.length ?? 0) === 0 && (right?.length ?? 0) === 0);
+  return ((left?.length ?? 0) === 0 && (right?.length ?? 0) === 0) || shallow(left, right);
 }
 
 function sameOptionalMap<K, V>(
   left: ReadonlyMap<K, V> | undefined,
   right: ReadonlyMap<K, V> | undefined,
 ): boolean {
-  return left === right || ((left?.size ?? 0) === 0 && (right?.size ?? 0) === 0);
+  return ((left?.size ?? 0) === 0 && (right?.size ?? 0) === 0) || shallow(left, right);
 }
 
 function sameInput(left: TimelineEntriesInput, right: TimelineEntriesInput): boolean {
+  // Asset hooks can return fresh but equivalent collections on a render retry.
+  // Reuse the projection while its inputs still describe the same timeline.
   return (
-    left.visibleTurnItems === right.visibleTurnItems &&
-    sameOptionalArray(left.optimisticMessages, right.optimisticMessages) &&
+    left.visibleTurnItems.length === right.visibleTurnItems.length &&
+    shallow(left.visibleTurnItems, right.visibleTurnItems) &&
+    shallow(left.optimisticMessages, right.optimisticMessages) &&
     sameOptionalArray(left.anchoredMessages, right.anchoredMessages) &&
     sameOptionalMap(left.attachmentUrlById, right.attachmentUrlById) &&
-    left.attempts === right.attempts &&
-    left.nodes === right.nodes &&
-    left.plans === right.plans
+    shallow(left.attempts, right.attempts) &&
+    shallow(left.nodes, right.nodes) &&
+    shallow(left.plans, right.plans)
   );
 }
 
