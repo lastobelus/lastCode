@@ -30,6 +30,19 @@ import {
 } from "./DelegatedCompletionDelivery.watch.testkit.ts";
 import { layerTest } from "./DelegatedCompletionDelivery.layers.testkit.ts";
 
+const makeWatchWakeDispatcher =
+  (orchestrator: Orchestrator.OrchestratorV2Shape, threadId: ThreadId, generation: string) =>
+  (commandId: CommandId, messageId: MessageId) =>
+    orchestrator
+      .dispatch({
+        type: "thread.pull-request-watch.deliver",
+        commandId,
+        threadId,
+        generation,
+        messageId,
+      })
+      .pipe(Effect.provideService(Orchestrator.PullRequestWatchDeliveryAuthorization, generation));
+
 const reserveTerminalWatchWithRejectedDelivery = Effect.fnUntraced(function* () {
   const f = yield* seedWatchContinuation("recovery");
   yield* f.register(1, "one");
@@ -72,25 +85,11 @@ const reserveTerminalWatchWithRejectedDelivery = Effect.fnUntraced(function* () 
           )
         : commit(input),
     );
-    assert.equal(
-      (yield* Effect.result(
-        f.orchestrator
-          .dispatch({
-            type: "thread.pull-request-watch.deliver",
-            commandId: CommandId.make("watch-first-failed-admission"),
-            threadId: f.childThreadId,
-            generation: watch.generation!,
-            messageId: eventId,
-          })
-          .pipe(
-            Effect.provideService(
-              Orchestrator.PullRequestWatchDeliveryAuthorization,
-              watch.generation!,
-            ),
-          ),
-      ))._tag,
-      "Failure",
+    const deliver = makeWatchWakeDispatcher(f.orchestrator, f.childThreadId, watch.generation!);
+    const result = yield* Effect.result(
+      deliver(CommandId.make("watch-first-failed-admission"), eventId),
     );
+    assert.equal(result._tag, "Failure");
   }
   return { f, source, watch, eventId, saved };
 });
@@ -194,28 +193,14 @@ const retainPendingWatchUpdateAndRacingFinalEvent = () =>
     assert.equal(retained.pending?.messageId, first);
     assert.isDefined(retained.terminalEvent);
     const final = retained.terminalEvent!.messageId;
-    const deliver = (id: MessageId, suffix: string) =>
-      f.orchestrator
-        .dispatch({
-          type: "thread.pull-request-watch.deliver",
-          commandId: CommandId.make(`watch-pending-deliver-${suffix}`),
-          threadId: f.childThreadId,
-          generation: watch.generation!,
-          messageId: id,
-        })
-        .pipe(
-          Effect.provideService(
-            Orchestrator.PullRequestWatchDeliveryAuthorization,
-            watch.generation!,
-          ),
-        );
-    yield* deliver(first, "update");
+    const deliver = makeWatchWakeDispatcher(f.orchestrator, f.childThreadId, watch.generation!);
+    yield* deliver(CommandId.make("watch-pending-deliver-update"), first);
     retained = (yield* f.orchestrator.getThreadProjection(f.childThreadId)).runs.find(
       (row) => row.id === source.id,
     )!.pullRequestWatchObligations![0]!;
     assert.equal(retained.pending?.messageId, final);
     assert.isUndefined(retained.terminalEvent);
-    yield* deliver(final, "final");
+    yield* deliver(CommandId.make("watch-pending-deliver-final"), final);
     let after = yield* f.orchestrator.getThreadProjection(f.childThreadId);
     const last = after.runs.find((row) => row.userMessageId === final)!;
     assert.equal(last.status, "queued");
