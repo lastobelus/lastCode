@@ -30,69 +30,74 @@ import {
 } from "./DelegatedCompletionDelivery.watch.testkit.ts";
 import { layerTest } from "./DelegatedCompletionDelivery.layers.testkit.ts";
 
+const reserveTerminalWatchWithRejectedDelivery = Effect.fnUntraced(function* () {
+  const f = yield* seedWatchContinuation("recovery");
+  yield* f.register(1, "one");
+  const child = yield* f.orchestrator.getThreadProjection(f.childThreadId);
+  const source = child.runs.find((row) => row.id === f.source.id)!;
+  const watch = child.thread.pullRequests![0]!.watch!;
+  yield* f.finish(source, "source");
+  const eventId = MessageId.make("watch-stable-terminal-message");
+  yield* f.orchestrator.dispatch({
+    type: "thread.pull-request-watch.sync",
+    commandId: CommandId.make("watch-reserve-terminal"),
+    threadId: f.childThreadId,
+    ...f.key,
+    generation: watch.generation,
+    startedAt: watch.startedAt,
+    watch: null,
+    wake: {
+      messageId: eventId,
+      text: "The host read failed; preserve this exact final payload.",
+      notification: {
+        source: { kind: "monitor" },
+        outcome: "failed",
+        summary: "Stopped after failed host reads",
+      },
+    },
+  });
+  const saved = (yield* f.orchestrator.getThreadProjection(f.childThreadId)).runs.find(
+    (row) => row.id === source.id,
+  )!.pullRequestWatchObligations![0]!;
+  const commit = f.sink.commitCommand;
+  {
+    using _failure = vi.spyOn(f.sink, "commitCommand").mockImplementation((input) =>
+      input.commandType === "thread.pull-request-watch.deliver"
+        ? Effect.fail(
+            new EventSink.EventSinkWriteError({
+              eventCount: input.events.length,
+              commandId: input.commandId,
+              cause: "Simulated admission interruption",
+            }),
+          )
+        : commit(input),
+    );
+    assert.equal(
+      (yield* Effect.result(
+        f.orchestrator
+          .dispatch({
+            type: "thread.pull-request-watch.deliver",
+            commandId: CommandId.make("watch-first-failed-admission"),
+            threadId: f.childThreadId,
+            generation: watch.generation!,
+            messageId: eventId,
+          })
+          .pipe(
+            Effect.provideService(
+              Orchestrator.PullRequestWatchDeliveryAuthorization,
+              watch.generation!,
+            ),
+          ),
+      ))._tag,
+      "Failure",
+    );
+  }
+  return { f, source, watch, eventId, saved };
+});
+
 const replayTerminalWatchEventAfterRestart = () =>
   Effect.gen(function* () {
-    const f = yield* seedWatchContinuation("recovery");
-    yield* f.register(1, "one");
-    const child = yield* f.orchestrator.getThreadProjection(f.childThreadId);
-    const source = child.runs.find((row) => row.id === f.source.id)!;
-    const watch = child.thread.pullRequests![0]!.watch!;
-    yield* f.finish(source, "source");
-    const eventId = MessageId.make("watch-stable-terminal-message");
-    yield* f.orchestrator.dispatch({
-      type: "thread.pull-request-watch.sync",
-      commandId: CommandId.make("watch-reserve-terminal"),
-      threadId: f.childThreadId,
-      ...f.key,
-      generation: watch.generation,
-      startedAt: watch.startedAt,
-      watch: null,
-      wake: {
-        messageId: eventId,
-        text: "The host read failed; preserve this exact final payload.",
-        notification: {
-          source: { kind: "monitor" },
-          outcome: "failed",
-          summary: "Stopped after failed host reads",
-        },
-      },
-    });
-    const saved = (yield* f.orchestrator.getThreadProjection(f.childThreadId)).runs.find(
-      (row) => row.id === source.id,
-    )!.pullRequestWatchObligations![0]!;
-    const commit = f.sink.commitCommand;
-    {
-      using _failure = vi.spyOn(f.sink, "commitCommand").mockImplementation((input) =>
-        input.commandType === "thread.pull-request-watch.deliver"
-          ? Effect.fail(
-              new EventSink.EventSinkWriteError({
-                eventCount: input.events.length,
-                commandId: input.commandId,
-                cause: "Simulated admission interruption",
-              }),
-            )
-          : commit(input),
-      );
-      assert.equal(
-        (yield* Effect.result(
-          f.orchestrator
-            .dispatch({
-              type: "thread.pull-request-watch.deliver",
-              commandId: CommandId.make("watch-first-failed-admission"),
-              threadId: f.childThreadId,
-              generation: watch.generation!,
-              messageId: eventId,
-            })
-            .pipe(
-              Effect.provideService(
-                Orchestrator.PullRequestWatchDeliveryAuthorization,
-                watch.generation!,
-              ),
-            ),
-        ))._tag,
-        "Failure",
-      );
-    }
+    const { f, source, watch, eventId, saved } = yield* reserveTerminalWatchWithRejectedDelivery();
     yield* f.orchestrator.recoverDelegatedTasks;
     assert.isNull(
       (yield* f.orchestrator.getThreadProjection(f.parentThreadId)).subagents.find(
