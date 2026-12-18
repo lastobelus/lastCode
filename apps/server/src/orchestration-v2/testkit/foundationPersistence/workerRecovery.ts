@@ -256,48 +256,52 @@ const bypassHungStarts = () =>
     );
   });
 
+function makeShutdownRecoveryFixture(now: DateTime.Utc) {
+  const threadId = ThreadId.make("thread:shutdown-prepare");
+  const runId = RunId.make("run:shutdown-prepare");
+  const providerThreadId = ProviderThreadId.make("provider-thread:shutdown-prepare");
+  const sessionId = ProviderSessionId.make("session:shutdown-prepare");
+  const attemptId = RunAttemptId.make("attempt:shutdown-prepare");
+  const projection = {
+    thread: makeThread(threadId, now),
+    runs: [
+      {
+        id: runId,
+        ordinal: 1,
+        status: "running",
+        providerInstanceId,
+        providerThreadId,
+        activeAttemptId: attemptId,
+      },
+    ],
+    providerThreads: [
+      {
+        id: providerThreadId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        driver: "codex",
+        providerInstanceId,
+        providerSessionId: sessionId,
+        status: "active",
+        nativeThreadRef: {
+          driver: "codex",
+          nativeId: "saved-native-thread",
+          strength: "strong",
+        },
+      },
+    ],
+    providerSessions: [{ id: sessionId, driver: "codex", providerInstanceId, status: "running" }],
+    providerTurns: [{ providerThreadId, runAttemptId: attemptId, status: "running" }],
+    runtimeRequests: [],
+    turnItems: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+  return { threadId, runId, projection };
+}
+
 const persistShutdownIntent = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:shutdown-prepare");
-    const runId = RunId.make("run:shutdown-prepare");
-    const providerThreadId = ProviderThreadId.make("provider-thread:shutdown-prepare");
-    const sessionId = ProviderSessionId.make("session:shutdown-prepare");
-    const attemptId = RunAttemptId.make("attempt:shutdown-prepare");
-    const projection = {
-      thread: makeThread(threadId, now),
-      runs: [
-        {
-          id: runId,
-          ordinal: 1,
-          status: "running",
-          providerInstanceId,
-          providerThreadId,
-          activeAttemptId: attemptId,
-        },
-      ],
-      providerThreads: [
-        {
-          id: providerThreadId,
-          appThreadId: threadId,
-          ownerNodeId: null,
-          driver: "codex",
-          providerInstanceId,
-          providerSessionId: sessionId,
-          status: "active",
-          nativeThreadRef: {
-            driver: "codex",
-            nativeId: "saved-native-thread",
-            strength: "strong",
-          },
-        },
-      ],
-      providerSessions: [{ id: sessionId, driver: "codex", providerInstanceId, status: "running" }],
-      providerTurns: [{ providerThreadId, runAttemptId: attemptId, status: "running" }],
-      runtimeRequests: [],
-      turnItems: [],
-    } as unknown as OrchestrationV2ThreadProjection;
+    const { threadId, runId, projection } = makeShutdownRecoveryFixture(yield* DateTime.now);
     const recovery = yield* ProviderRuntimeRecovery.make.pipe(
       Effect.provide(
         Layer.mergeAll(
