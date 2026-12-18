@@ -348,24 +348,13 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
   );
 }
 
-/** Paste several lines at an item's content start, where this editor stores the markers as text. */
-export function listPasteAtContentStart(
-  value: string,
-  from: number,
-  to: number,
+function formatListPaste(
   text: string,
-): ComposerListEdit | null {
-  const lines = text.split("\n");
-  if (lines.length < 2) return null;
-  const line = currentLine(value, from);
-  const quote = quotePrefix(line.text) ?? "";
-  const parsed = parseListMarker(line.text.slice(quote.length));
-  if (!parsed || from !== line.start + quote.length + parsed.markerEnd || to > line.end) {
-    return null;
-  }
-  const { marker } = parsed;
-  if (marker.space === "") return null;
-
+  lines: readonly string[],
+  target: ParsedListMarker,
+  quote: string,
+): { replacement: string; itemCount: number } | null {
+  const { marker } = target;
   const first = parseListMarker(lines[0]!);
   const sameKind = (candidate: ListMarker) =>
     candidate.kind === marker.kind &&
@@ -378,7 +367,7 @@ export function listPasteAtContentStart(
   let itemCount = 1;
   let previous = marker;
   let pastedContentColumn = first?.contentColumn;
-  let targetContentColumn = parsed.contentColumn;
+  let targetContentColumn = target.contentColumn;
   const lastContentLine = lines.findLastIndex((part) => part.trim() !== "");
   let replacement = pastedList ? lines[0]!.slice(first.markerEnd) : lines[0]!;
   for (const [index, part] of lines.entries()) {
@@ -410,7 +399,30 @@ export function listPasteAtContentStart(
     itemCount++;
   }
   if (itemCount < 2) return null;
+  return { replacement, itemCount };
+}
 
+/** Paste several lines at an item's content start, where this editor stores the markers as text. */
+export function listPasteAtContentStart(
+  value: string,
+  from: number,
+  to: number,
+  text: string,
+): ComposerListEdit | null {
+  const lines = text.split("\n");
+  if (lines.length < 2) return null;
+  const line = currentLine(value, from);
+  const quote = quotePrefix(line.text) ?? "";
+  const parsed = parseListMarker(line.text.slice(quote.length));
+  if (!parsed || from !== line.start + quote.length + parsed.markerEnd || to > line.end) {
+    return null;
+  }
+  const { marker } = parsed;
+  if (marker.space === "") return null;
+
+  const paste = formatListPaste(text, lines, parsed, quote);
+  if (!paste) return null;
+  const { replacement, itemCount } = paste;
   const cursorAfter = from + replacement.length;
   const renumbered =
     marker.kind === "ordered"
