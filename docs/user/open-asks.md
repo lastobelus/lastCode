@@ -50,7 +50,7 @@ A confirmed answer closes the ask and records the decision in History. If severa
 
 ## Find asks in other threads
 
-In the [LastCode sidebar](./thread-sidebar.md#choose-the-lastcode-sidebar), a badge on each thread counts the asks ready for you. Use **Ready asks** at the top of the sidebar to show only those threads. Hover over a thread to see its asks, answer **Yes** or **No**, or select **Open** to go to an ask in its thread.
+In the [LastCode sidebar](./thread-sidebar.md#choose-the-lastcode-sidebar), a badge on each thread counts the asks ready for you. Use **Ready asks** at the top of the sidebar to show only those threads. Hover over a thread to see its asks. You can answer many of them there, with **Yes** and **No** or a linked approval’s own buttons. Select **Open** to go to an ask in its thread, then **Reply** to answer it with the composer.
 
 ## Asks T3 Code drafts for you
 

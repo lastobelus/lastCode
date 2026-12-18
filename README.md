@@ -18,12 +18,12 @@ LastCode is built for one person overseeing many agents at once: agents that lau
 
 ### OpenDocket
 
-A thread that coordinates other agents reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
+A thread that coordinates other agents usually reports each time one of them finishes or sends it a message. The few things it needs from you tend to be repeated at the end of every report, and finding where one came from means scrolling back. This matters even more when other threads are messaging the one you are working in. LastCode collapses each incoming agent message to one line, but the thread's responses to those messages can still put pages of chat between one of your messages and the next.
 
 OpenDocket, labelled **Open asks** in the app, gives each thread a list of what it needs from you. [Get started with open asks](./docs/user/open-asks.md#get-started) covers setup and basic use.
 
 - **Recording.** The agent opens an ask with a tool, marks it ready or waiting on something, and updates or closes it as things change. It is given its current list and told to leave unchanged asks out of its reports. If it repeats a request without recording it, LastCode can draft the ask for it to keep, rewrite or drop.
-- **Answering.** Opening an ask shows the exchange it came from, and your next message goes to the agent as a reply to that ask. **Yes** and **No** send just that word and leave your draft alone.
+- **Answering.** Opening an ask above the composer shows the exchange it came from, and your next message goes to the agent as a reply to that ask. **Yes** and **No** send just that word and leave your draft alone.
 
 It is meant to be used with other parts of LastCode and T3 Code:
 
