@@ -209,13 +209,18 @@ export function validatePackagedRuntime(descriptorPath, expected) {
     ),
     "packaged identity probe",
   );
+  const expectedPackagedIdentity = {
+    name: "lastcode",
+    version: descriptor.version,
+    buildVersion: descriptor.version,
+    commit: descriptor.commit.slice(0, 12),
+    serverEntrySha256: descriptor.checksums.serverEntrySha256,
+  };
   if (
     !isRecord(packagedIdentity) ||
-    packagedIdentity.name !== "lastcode" ||
-    packagedIdentity.version !== descriptor.version ||
-    packagedIdentity.buildVersion !== descriptor.version ||
-    packagedIdentity.commit !== descriptor.commit.slice(0, 12) ||
-    packagedIdentity.serverEntrySha256 !== descriptor.checksums.serverEntrySha256
+    Object.entries(expectedPackagedIdentity).some(
+      ([field, expectedValue]) => packagedIdentity[field] !== expectedValue,
+    )
   ) {
     fail("Packaged LastCode embedded identity does not match its runtime descriptor.");
   }
