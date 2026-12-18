@@ -132,6 +132,11 @@ export function indentWidth(line: string, fromColumn = 0): number {
   return column - fromColumn;
 }
 
+interface RenumberedItems {
+  end: number;
+  text: string;
+}
+
 function renumberFollowingItems(
   value: string,
   afterLineEnd: number,
@@ -139,7 +144,7 @@ function renumberFollowingItems(
   tokens: ReturnType<typeof inlineTokenRanges>,
   quote: string,
   startExpected = Number.parseInt(marker.numberText, 10) + 2,
-): { end: number; text: string } | null {
+): RenumberedItems | null {
   const baseWidth = indentWidth(marker.indent);
   const parts: string[] = [];
   // Track the original content columns: a tab after a marker can absorb a width change.
@@ -209,6 +214,20 @@ function renumberFollowingItems(
     expected += 1;
   }
   return parts.length === 0 ? null : { end: copiedUntil, text: parts.join("") };
+}
+
+function includeRenumberedItems(
+  value: string,
+  lineEnd: number,
+  edit: ComposerListEdit,
+  following: RenumberedItems | null,
+): ComposerListEdit {
+  if (!following) return edit;
+  return {
+    ...edit,
+    end: following.end,
+    replacement: edit.replacement + value.slice(edit.end, lineEnd) + following.text,
+  };
 }
 
 function inlineTokenRanges(value: string): Array<{ start: number; end: number }> {
@@ -315,31 +334,26 @@ export function listContinuationForEnter(value: string, cursor: number): Compose
       parent?.kind === "ordered"
         ? renumberFollowingItems(value, line.end, parent, tokens, quote)
         : null;
-    if (renumbered) {
-      return {
-        start: editStart,
-        end: renumbered.end,
-        replacement: replacement + value.slice(end, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-    return { start: editStart, end, replacement, cursorAfter };
+    return includeRenumberedItems(
+      value,
+      line.end,
+      { start: editStart, end, replacement, cursorAfter },
+      renumbered,
+    );
   }
   const insertion = `\n${quote}${parsed ? nextMarkerText(parsed.marker) : ""}`;
   const cursorAfter = cursor + insertion.length;
   const marker = parsed?.marker;
-  if (marker?.kind === "ordered") {
-    const renumbered = renumberFollowingItems(value, line.end, marker, tokens, quote);
-    if (renumbered) {
-      return {
-        start: cursor,
-        end: renumbered.end,
-        replacement: insertion + value.slice(cursor, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-  }
-  return { start: cursor, end: cursor, replacement: insertion, cursorAfter };
+  const renumbered =
+    marker?.kind === "ordered"
+      ? renumberFollowingItems(value, line.end, marker, tokens, quote)
+      : null;
+  return includeRenumberedItems(
+    value,
+    line.end,
+    { start: cursor, end: cursor, replacement: insertion, cursorAfter },
+    renumbered,
+  );
 }
 
 /** Paste several lines at an item's content start, where this editor stores the markers as text. */
@@ -417,14 +431,12 @@ export function listPasteAtContentStart(
           Number.parseInt(marker.numberText, 10) + itemCount,
         )
       : null;
-  return {
-    start: from,
-    end: renumbered?.end ?? to,
-    replacement: renumbered
-      ? replacement + value.slice(to, line.end) + renumbered.text
-      : replacement,
-    cursorAfter,
-  };
+  return includeRenumberedItems(
+    value,
+    line.end,
+    { start: from, end: to, replacement, cursorAfter },
+    renumbered,
+  );
 }
 
 /** Backspace at the content start lifts a nested item and adopts its later siblings. */
@@ -686,15 +698,12 @@ function indentListLine(value: string, start: number): ComposerListEdit | null {
             Number.parseInt(marker.numberText, 10),
           )
         : null;
-    if (renumbered) {
-      return {
-        start: line.start,
-        end: renumbered.end,
-        replacement: replacement + value.slice(replacedEnd, line.end) + renumbered.text,
-        cursorAfter,
-      };
-    }
-    return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+    return includeRenumberedItems(
+      value,
+      line.end,
+      { start: line.start, end: replacedEnd, replacement, cursorAfter },
+      renumbered,
+    );
   }
   return { start: line.start, end: line.start, replacement: "  ", cursorAfter: start + 2 };
 }
@@ -732,13 +741,10 @@ function outdentListLine(value: string, start: number): ComposerListEdit | null 
           text: leftBehind.text + renumbered.text.slice(leftBehind.end - line.end),
         }
       : (leftBehind ?? renumbered);
-  if (following) {
-    return {
-      start: line.start,
-      end: following.end,
-      replacement: replacement + value.slice(replacedEnd, line.end) + following.text,
-      cursorAfter,
-    };
-  }
-  return { start: line.start, end: replacedEnd, replacement, cursorAfter };
+  return includeRenumberedItems(
+    value,
+    line.end,
+    { start: line.start, end: replacedEnd, replacement, cursorAfter },
+    following,
+  );
 }
