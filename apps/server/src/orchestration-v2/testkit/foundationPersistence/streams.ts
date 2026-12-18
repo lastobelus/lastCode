@@ -2,9 +2,10 @@ import { assert } from "@effect/vitest";
 import {
   EventId,
   MessageId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
+  type OrchestrationV2StoredEvent,
   RunId,
   ThreadId,
   TurnItemId,
@@ -18,6 +19,11 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import { vi } from "vite-plus/test";
+import {
+  makeDynamicToolItem,
+  makeRun,
+  turnItemUpdatedEvent,
+} from "../../../../testkit/PersistenceFixtures.ts";
 import { LIVE_STREAM_MAX_ITEMS } from "../../LiveStreamBudget.ts";
 import * as EventSink from "../../EventSink.ts";
 import * as EventStore from "../../EventStore.ts";
@@ -32,6 +38,47 @@ import {
   threadCreatedEvent,
 } from "./fixtures.ts";
 
+function makeOversizedTool(threadId: ThreadId, now: DateTime.Utc) {
+  return makeDynamicToolItem(threadId, TurnItemId.make("tool:large-stream-body"), now, {
+    status: "running",
+    title: "Large tool",
+    toolName: "mcp__large_tool",
+    input: { query: "details" },
+    output: { content: [{ type: "text", text: "first line\n" + "x".repeat(9 * 1024 * 1024) }] },
+  });
+}
+
+function requireDynamicToolUpdate(event: OrchestrationV2DomainEvent) {
+  assert(event.type === "turn-item.updated", `Expected turn-item.updated, got ${event.type}`);
+  assert(event.payload.type === "dynamic_tool", `Expected dynamic_tool, got ${event.payload.type}`);
+  return event.payload;
+}
+
+const watchLiveProjectionBudget = Effect.fnUntraced(function* () {
+  const stringify = yield* Effect.acquireRelease(
+    Effect.sync(() => vi.spyOn(JSON, "stringify")),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  );
+  const byteLength = yield* Effect.acquireRelease(
+    Effect.sync(() => vi.spyOn(Buffer, "byteLength")),
+    (spy) => Effect.sync(() => spy.mockRestore()),
+  );
+  return (
+    eventId: string,
+    live: OrchestrationV2StoredEvent,
+    otherLive: OrchestrationV2StoredEvent,
+  ) => {
+    // Both subscribers share one projection. The budget measures its event ID once
+    // while estimating the size, without stringifying the whole event.
+    assert.strictEqual(otherLive, live);
+    assert.lengthOf(
+      byteLength.mock.calls.filter(([value]) => value === eventId),
+      1,
+    );
+    assert.isEmpty(stringify.mock.calls.filter(([value]) => value === live || value === otherLive));
+  };
+});
+
 const projectOversizedToolBodies = () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -39,39 +86,11 @@ const projectOversizedToolBodies = () =>
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const now = yield* DateTime.now;
     const thread = makeThread(ThreadId.make("thread:large-stream-body"), now);
-    const output = {
-      content: [{ type: "text", text: "first line\n" + "x".repeat(9 * 1024 * 1024) }],
-    };
-    const tool: OrchestrationV2TurnItem = {
-      id: TurnItemId.make("tool:large-stream-body"),
-      type: "dynamic_tool",
-      threadId: thread.id,
-      runId: null,
-      nodeId: null,
-      providerThreadId: null,
-      providerTurnId: null,
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 1,
-      status: "running",
-      title: "Large tool",
-      toolName: "mcp__large_tool",
-      input: { query: "details" },
-      output,
-      startedAt: now,
-      completedAt: null,
-      updatedAt: now,
-    };
+    const tool = makeOversizedTool(thread.id, now);
     const [created] = yield* sink.write({
       events: [
         threadCreatedEvent({ id: "event:large-stream-body:created", thread, now }),
-        {
-          id: EventId.make("event:large-stream-body:replay"),
-          type: "turn-item.updated",
-          threadId: thread.id,
-          occurredAt: now,
-          payload: tool,
-        },
+        turnItemUpdatedEvent("event:large-stream-body:replay", tool),
       ],
     });
     const subscribe = () =>
@@ -89,27 +108,12 @@ const projectOversizedToolBodies = () =>
     assert.lengthOf(yield* other, 1);
     assert.equal(replay[0]!.event.type, "turn-item.updated");
     assert.isBelow(Buffer.byteLength(yield* encodeJson(replay)), 4_000);
-    const stringify = yield* Effect.acquireRelease(
-      Effect.sync(() => vi.spyOn(JSON, "stringify")),
-      (spy) => Effect.sync(() => spy.mockRestore()),
-    );
-    const byteLength = yield* Effect.acquireRelease(
-      Effect.sync(() => vi.spyOn(Buffer, "byteLength")),
-      (spy) => Effect.sync(() => spy.mockRestore()),
-    );
+    const assertSharedLiveProjection = yield* watchLiveProjectionBudget();
     // A long ASCII ID keeps the byte-length spy on the estimator's Buffer path.
-    const liveEventId = EventId.make(
-      "event:large-stream-body:live:completed-tool-output-for-two-subscribers",
-    );
+    const liveEventId = "event:large-stream-body:live:completed-tool-output-for-two-subscribers";
     const [completed] = yield* sink.write({
       events: [
-        {
-          id: liveEventId,
-          type: "turn-item.updated",
-          threadId: thread.id,
-          occurredAt: now,
-          payload: { ...tool, status: "completed", completedAt: now },
-        },
+        turnItemUpdatedEvent(liveEventId, { ...tool, status: "completed", completedAt: now }),
       ],
     });
     const live = yield* pull;
@@ -118,36 +122,19 @@ const projectOversizedToolBodies = () =>
       live.map((stored) => stored.sequence),
       [completed!.sequence],
     );
-    // Both subscribers share one projection. The budget measures its event ID once
-    // while estimating the size, without stringifying the whole event.
-    assert.strictEqual(otherLive[0], live[0]);
-    assert.lengthOf(
-      byteLength.mock.calls.filter(([value]) => value === liveEventId),
-      1,
-    );
-    assert.isEmpty(
-      stringify.mock.calls.filter(([value]) => value === live[0] || value === otherLive[0]),
-    );
+    assertSharedLiveProjection(liveEventId, live[0]!, otherLive[0]!);
     assert.isBelow(Buffer.byteLength(yield* encodeJson(live)), 4_000);
     for (const stored of [...replay, ...live]) {
-      assert.equal(stored.event.type, "turn-item.updated");
-      if (stored.event.type !== "turn-item.updated") return;
-      assert.equal(stored.event.payload.type, "dynamic_tool");
-      if (stored.event.payload.type !== "dynamic_tool") return;
-      assert.notProperty(stored.event.payload, "output");
+      assert.notProperty(requireDynamicToolUpdate(stored.event), "output");
     }
     const persisted = yield* store.read({ threadId: thread.id }).pipe(Stream.runCollect);
     const fullEvent = persisted.find((stored) => stored.sequence === completed!.sequence)!.event;
-    assert.equal(fullEvent.type, "turn-item.updated");
-    if (fullEvent.type !== "turn-item.updated") return;
-    assert.equal(fullEvent.payload.type, "dynamic_tool");
-    if (fullEvent.payload.type !== "dynamic_tool") return;
-    assert.deepEqual(fullEvent.payload.output, output);
+    assert.deepEqual(requireDynamicToolUpdate(fullEvent).output, tool.output);
     const detail = (yield* projections.getThreadProjection(thread.id)).turnItems.find(
       (item) => item.id === tool.id,
     )!;
-    assert.equal(detail.type, "dynamic_tool");
-    if (detail.type === "dynamic_tool") assert.deepEqual(detail.output, output);
+    assert(detail.type === "dynamic_tool", `Expected dynamic_tool, got ${detail.type}`);
+    assert.deepEqual(detail.output, tool.output);
   });
 
 const boundLiveEvents = (phase: "high-water" | "replay") =>
@@ -246,6 +233,49 @@ const keepInternalSubscription = () =>
     );
   });
 
+function runUpdatedEvent(
+  id: string,
+  payload: OrchestrationV2Run,
+  now: DateTime.Utc,
+): OrchestrationV2DomainEvent {
+  return {
+    id: EventId.make(id),
+    type: "run.updated",
+    threadId: payload.threadId,
+    runId: payload.id,
+    occurredAt: now,
+    payload,
+  };
+}
+
+const seedWorkerQueueHistory = Effect.fnUntraced(function* (
+  thread: OrchestrationV2AppThread,
+  other: OrchestrationV2AppThread,
+  now: DateTime.Utc,
+) {
+  const sink = yield* EventSink.EventSinkV2;
+  const run = makeRun(thread.id, RunId.make("run:filtered-worker"), now, {
+    providerInstanceId,
+    modelSelection,
+    userMessageId: MessageId.make("message:filtered-worker"),
+  });
+  const otherRun = { ...run, id: RunId.make("run:filtered-worker-other"), threadId: other.id };
+  const [created, , workerRunUpdated] = yield* sink.write({
+    events: [
+      threadCreatedEvent({ id: "event:filtered-worker:created", thread, now }),
+      threadCreatedEvent({ id: "event:filtered-worker:other", thread: other, now }),
+      runUpdatedEvent("event:filtered-worker:history", run, now),
+      runUpdatedEvent("event:filtered-worker:other-history", otherRun, now),
+    ],
+  });
+  return {
+    run,
+    otherRun,
+    createdSequence: created!.sequence,
+    runSequence: workerRunUpdated!.sequence,
+  };
+});
+
 const filterWorkerQueues = () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
@@ -253,54 +283,24 @@ const filterWorkerQueues = () =>
     const now = yield* DateTime.now;
     const thread = makeThread(ThreadId.make("thread:filtered-worker"), now);
     const other = makeThread(ThreadId.make("thread:filtered-worker-other"), now);
-    const run: OrchestrationV2Run = {
-      id: RunId.make("run:filtered-worker"),
-      threadId: thread.id,
-      ordinal: 1,
-      providerInstanceId,
-      modelSelection,
-      providerThreadId: null,
-      userMessageId: MessageId.make("message:filtered-worker"),
-      rootNodeId: null,
-      activeAttemptId: null,
-      status: "completed",
-      queuePosition: null,
-      requestedAt: now,
-      startedAt: now,
-      completedAt: now,
-      checkpointId: null,
-      contextHandoffId: null,
-    };
-    const runEvent = (id: string, payload: OrchestrationV2Run): OrchestrationV2DomainEvent => ({
-      id: EventId.make(id),
-      type: "run.updated",
-      threadId: payload.threadId,
-      runId: payload.id,
-      occurredAt: now,
-      payload,
-    });
-    const otherRun = { ...run, id: RunId.make("run:filtered-worker-other"), threadId: other.id };
-    const history = yield* sink.write({
-      events: [
-        threadCreatedEvent({ id: "event:filtered-worker:created", thread, now }),
-        threadCreatedEvent({ id: "event:filtered-worker:other", thread: other, now }),
-        runEvent("event:filtered-worker:history", run),
-        runEvent("event:filtered-worker:other-history", otherRun),
-      ],
-    });
+    const { run, otherRun, createdSequence, runSequence } = yield* seedWorkerQueueHistory(
+      thread,
+      other,
+      now,
+    );
     const original = yield* sql<{ readonly payload_json: string }>`
           SELECT payload_json FROM orchestration_events
-          WHERE sequence = ${history[0]!.sequence}
+          WHERE sequence = ${createdSequence}
         `;
     yield* Effect.acquireRelease(
       sql`
             UPDATE orchestration_events SET payload_json = 'unreadable unrelated payload'
-            WHERE sequence = ${history[0]!.sequence}
+            WHERE sequence = ${createdSequence}
           `,
       () =>
         sql`
               UPDATE orchestration_events SET payload_json = ${original[0]!.payload_json}
-              WHERE sequence = ${history[0]!.sequence}
+              WHERE sequence = ${createdSequence}
             `.pipe(Effect.orDie),
     );
     const pull = yield* Stream.toPull(
@@ -308,11 +308,11 @@ const filterWorkerQueues = () =>
     );
     assert.deepEqual(
       (yield* pull).map((stored) => stored.sequence),
-      [history[2]!.sequence],
+      [runSequence],
     );
     // Closing a viewer must leave the worker subscribed to the same thread.
     yield* sink
-      .stream({ threadId: thread.id, afterSequence: history[0]!.sequence, bounded: true })
+      .stream({ threadId: thread.id, afterSequence: createdSequence, bounded: true })
       .pipe(Stream.runHead);
     yield* sink.write({
       events: Array.from({ length: LIVE_STREAM_MAX_ITEMS + 1 }, (_, index) => ({
@@ -325,9 +325,13 @@ const filterWorkerQueues = () =>
     });
     const live = yield* sink.write({
       events: [
-        runEvent("event:filtered-worker:live:1", { ...run, status: "interrupted" }),
-        runEvent("event:filtered-worker:other-live", { ...otherRun, status: "interrupted" }),
-        runEvent("event:filtered-worker:live:2", { ...run, status: "failed" }),
+        runUpdatedEvent("event:filtered-worker:live:1", { ...run, status: "interrupted" }, now),
+        runUpdatedEvent(
+          "event:filtered-worker:other-live",
+          { ...otherRun, status: "interrupted" },
+          now,
+        ),
+        runUpdatedEvent("event:filtered-worker:live:2", { ...run, status: "failed" }, now),
       ],
     });
     assert.deepEqual(
