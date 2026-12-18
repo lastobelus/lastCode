@@ -567,6 +567,18 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.equal(ClaudeAdapter.claudeResumeSessionAt(messages), head);
   });
 
+  it("omits attached-MCP browser guidance when the T3 server is absent", () => {
+    const options = ClaudeAdapter.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "no-mcp-thread",
+      resume: false,
+      cwd: "/workspace",
+    });
+    const systemPrompt = options.systemPrompt as { readonly append?: string };
+    assert.notInclude(systemPrompt.append ?? "", "T3 Code collaborative browser");
+    assert.notInclude(systemPrompt.append ?? "", "Use `delegate_task`");
+  });
+
   it.each([
     ["--permission-mode acceptEdits", "acceptEdits"],
     ["--dangerously-skip-permissions", "bypassPermissions"],
@@ -913,6 +925,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.include(systemPrompt.append ?? "", "Use `delegate_task`");
     assert.include(systemPrompt.append ?? "", "call `t3_background_wait`");
     assert.notInclude(systemPrompt.append ?? "", "## T3 Code devices");
+    assert.include(systemPrompt.append ?? "", "without a separate browser-permission prompt");
+    assert.include(
+      systemPrompt.append ?? "",
+      "preview_open({ open: false, reuseExistingTab: false })",
+    );
 
     const logged = ClaudeAdapter.loggedClaudeQueryOptions(options);
     assert.equal(logged.hasMcpServers, true);

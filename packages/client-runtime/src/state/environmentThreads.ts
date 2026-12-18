@@ -1676,6 +1676,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
   // A stream defect parks the subscription until something resubscribes it.
   const resubscribes = yield* Queue.unbounded<void>();
+  const waitForRecreatedThread = threadCreated === undefined
+    ? Effect.never
+    : Queue.take(threadCreated).pipe(
+        Effect.andThen(Queue.offer(resubscribes, undefined)),
+        Effect.andThen(Effect.never),
+      );
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
@@ -1788,7 +1794,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               break;
             }
             case "missing": {
-              if (recheckDeletion) return yield* Effect.never;
+              if (recheckDeletion) return yield* waitForRecreatedThread;
               // A lookup can precede creation. Only a deletion event is a durable tombstone.
               retainSnapshot = false;
               if (current.status !== "deleted") yield* setDeleted();
@@ -1803,7 +1809,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               return yield* Effect.never;
             }
             case "unavailable": {
-              if (recheckDeletion) return yield* Effect.never;
+              if (recheckDeletion) return yield* waitForRecreatedThread;
               break;
             }
           }
