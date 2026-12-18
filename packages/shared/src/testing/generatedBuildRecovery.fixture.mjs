@@ -17,11 +17,14 @@ const noSpace = () =>
 let hits = 0;
 let stage;
 
+// Count every match and trigger the fault on the first.
+const recordMatchingHit = (matches) => matches && hits++ === 0;
+
 const installsPreparedFile = (source, destination) =>
   prepared(source) && String(destination).startsWith(`${output}${NodePath.sep}`);
 
 const pauseAfterInstall = (source, destination) => {
-  if (fault !== "death" || !installsPreparedFile(source, destination) || hits++ !== 0) return;
+  if (!recordMatchingHit(fault === "death" && installsPreparedFile(source, destination))) return;
 
   send({ kind: "installed", path: NodePath.relative(output, destination) });
   NodeProcess.stdin._handle.setBlocking(true);
@@ -47,18 +50,21 @@ const installFault = () => {
     return copy(source, destination, flags);
   };
   fs.chmodSync = (target, mode) => {
-    if (prepared(target) && fault === "chmod" && hits++ === 0) throw noSpace();
+    if (recordMatchingHit(prepared(target) && fault === "chmod")) throw noSpace();
     return chmod(target, mode);
   };
   fs.readFileSync = (target, ...options) => {
-    if (prepared(target) && fault === "hash" && hits++ === 0) throw noSpace();
+    if (recordMatchingHit(prepared(target) && fault === "hash")) throw noSpace();
     return read(target, ...options);
   };
   fs.writeFileSync = (target, ...options) => {
     if (
-      ["ledger-write", "ledger-partial-write", "watch-ledger"].includes(fault) &&
-      /^t3-build-[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(NodePath.basename(String(target))) &&
-      hits++ === 0
+      recordMatchingHit(
+        ["ledger-write", "ledger-partial-write", "watch-ledger"].includes(fault) &&
+          /^t3-build-[a-f0-9]{64}\.json\.[a-f0-9-]{36}\.tmp$/.test(
+            NodePath.basename(String(target)),
+          ),
+      )
     ) {
       if (fault === "ledger-partial-write") write(target, "partial record", { flag: "wx" });
       throw noSpace();
@@ -76,10 +82,11 @@ const installFault = () => {
         code: "EXDEV",
       });
     if (
-      fault === "commit-journal" &&
-      String(destination).endsWith(".json.pending") &&
-      JSON.parse(read(source, "utf8")).phase === "committed" &&
-      hits++ === 0
+      recordMatchingHit(
+        fault === "commit-journal" &&
+          String(destination).endsWith(".json.pending") &&
+          JSON.parse(read(source, "utf8")).phase === "committed",
+      )
     )
       throw noSpace();
     const result = rename(source, destination);
@@ -87,7 +94,7 @@ const installFault = () => {
     return result;
   };
   fs.unlinkSync = (target) => {
-    if (fault === "remove-journal" && String(target).endsWith(".json.pending") && hits++ === 0)
+    if (recordMatchingHit(fault === "remove-journal" && String(target).endsWith(".json.pending")))
       throw noSpace();
     return unlink(target);
   };
