@@ -12,6 +12,8 @@ const watch: ThreadPullRequestWatch = {
   passedChecks: [],
   remarksThrough: at,
   remarkIds: [],
+  reactionKeys: [],
+  reactionCounts: {},
   conflicting: false,
   wakes: 0,
 };

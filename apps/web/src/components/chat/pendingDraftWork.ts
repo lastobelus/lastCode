@@ -2,6 +2,7 @@ import { msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { hasPendingKeys } from "./pendingKeys";
 import { toastManager } from "../ui/toast";
+import { notifyDraftWorkComplete } from "~/lastcode/openDocket/draftWorkCompletion";
 import { invalidatePendingSubmit } from "./preparingComposerImages";
 
 // Count per draft so overlapping pastes cannot release each other and strand chips.
@@ -17,8 +18,8 @@ class PendingDraftWork {
   end(draftKey: string): void {
     const remaining = (this.counts.get(draftKey) ?? 0) - 1;
     if (remaining > 0) this.counts.set(draftKey, remaining);
-    else {
-      this.counts.delete(draftKey);
+    else if (this.counts.delete(draftKey)) {
+      notifyDraftWorkComplete(draftKey);
       for (const finish of this.waiters.get(draftKey) ?? []) finish();
     }
   }

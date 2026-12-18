@@ -1,9 +1,8 @@
 import type { AnyRouter } from "@tanstack/react-router";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { dismissContextMenu } from "../contextMenuFallback";
+import { startLastCodeScrollKeys } from "../lastcodeScrollKeys";
 import { useRightPanelStore } from "../rightPanelStore";
-import { getTimelinePageScrollDistancePx } from "../components/chat/pageScrollController";
-import { registerCommands } from "../shortcuts/dispatcher";
 import { threadPopoutWindow } from "../threadPopoutStore";
 
 const AREA_SELECTOR = "[data-workspace-area]";
@@ -142,49 +141,6 @@ export function createWorkspaceFocusController(doc: Document) {
     if (lastFocused.size > 64) lastFocused.delete(lastFocused.keys().next().value!);
   };
   doc.addEventListener("focusin", remember);
-
-  const pageFocusedArea = (event: KeyboardEvent) => {
-    if (
-      (event.key !== "PageUp" && event.key !== "PageDown") ||
-      event.defaultPrevented ||
-      event.isComposing ||
-      event.keyCode === 229 ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.metaKey ||
-      event.shiftKey ||
-      !(event.target instanceof HTMLElement) ||
-      !event.target.matches(AREA_SELECTOR)
-    )
-      return false;
-    const area = event.target;
-    // A focused layout wrapper cannot natively page a scrolling descendant.
-    const viewport = [area, ...area.querySelectorAll<HTMLElement>("*")].find((element) => {
-      if (
-        element.scrollHeight <= element.clientHeight ||
-        workspaceArea(element) !== area ||
-        !isWorkspaceElementVisible(element)
-      )
-        return false;
-      const { overflowY } = getComputedStyle(element);
-      return overflowY === "auto" || overflowY === "scroll";
-    });
-    if (!viewport) return false;
-    const distance =
-      area.dataset.workspaceArea === "conversation"
-        ? getTimelinePageScrollDistancePx(
-            viewport,
-            area.parentElement?.querySelector("[data-chat-composer-overlay]") ?? null,
-          )
-        : viewport.clientHeight * 0.9;
-    event.preventDefault();
-    viewport.scrollBy({
-      top: (event.key === "PageUp" ? -1 : 1) * distance,
-      behavior: "instant",
-    });
-    return true;
-  };
-  const stopPageScroll = registerCommands({}, { fallback: true, onKeyDown: pageFocusedArea });
 
   const focusArea = (area: HTMLElement, restore = true, nested = true, keepScroll = false) => {
     const key = area.dataset.workspaceFocusKey ?? area.dataset.workspaceArea!;
@@ -475,7 +431,6 @@ export function createWorkspaceFocusController(doc: Document) {
       cancelRequest();
       unmarkKeyboardArea();
       doc.removeEventListener("focusin", remember);
-      stopPageScroll();
       doc.removeEventListener("focusout", recover);
       doc.removeEventListener("pointerdown", onPointerDown, true);
       doc.removeEventListener("keydown", onUserInput, true);
@@ -525,7 +480,10 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
 export function startWorkspaceFocusIn(doc: Document): () => void {
   const active = createWorkspaceFocusController(doc);
   controllers.set(doc, active);
+  // The main document starts its router in appInit. Each pop-out owns its own pointer and keys.
+  const stopScrollKeys = doc === document ? undefined : startLastCodeScrollKeys(doc);
   return () => {
+    stopScrollKeys?.();
     active.dispose();
     if (controllers.get(doc) === active) controllers.delete(doc);
   };

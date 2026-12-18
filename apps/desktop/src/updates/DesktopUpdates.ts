@@ -16,6 +16,7 @@ import { errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -57,6 +58,7 @@ import { desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   createInitialDesktopUpdateState,
+  recordSuccessfulDesktopUpdateCheck,
   reduceDesktopUpdateStateOnCheckFailure,
   reduceDesktopUpdateStateOnCheckStart,
   reduceDesktopUpdateStateOnDownloadComplete,
@@ -142,6 +144,7 @@ export function mapLastCodeLocalReleaseNotes(
     groups.push({
       version: inspection.availableVersion,
       heading: "LastCode changes",
+      release: { tag: inspection.checkpointTag },
       items: [],
       totalItems: 0,
       summaries: ["Couldn’t determine changes from this installed build."],
@@ -150,6 +153,7 @@ export function mapLastCodeLocalReleaseNotes(
     groups.push({
       version: inspection.availableVersion,
       heading: "LastCode changes",
+      release: { tag: inspection.checkpointTag },
       items: lastCode.items,
       totalItems: lastCode.items.length + lastCode.omittedItems,
       ...(lastCode.omittedItems > 0
@@ -166,6 +170,7 @@ export function mapLastCodeLocalReleaseNotes(
     (group): DesktopUpdateReleaseNote => ({
       version: group.version,
       heading: group.isTarget ? "Upstream changes" : `Upstream changes in ${group.version}`,
+      release: { upstream: true },
       items: group.items,
       totalItems: group.items.length + group.omittedItems,
       ...(group.omittedItems > 0
@@ -491,8 +496,9 @@ function isArm64HostRunningIntelBuild(runtimeInfo: DesktopRuntimeInfo): boolean 
   return runtimeInfo.hostArch === "arm64" && runtimeInfo.appArch === "x64";
 }
 
-export const checkpointRequestedMessage =
-  "Checkpoint requested. Check again later to pick up the result.";
+const checkpointRequestedMessage = msg(
+  "Checkpoint requested. Check again later to pick up the result.",
+);
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -808,7 +814,7 @@ export const make = Effect.gen(function* () {
     const state = yield* Ref.get(updateStateRef);
     const checkedAt = yield* currentIsoTimestamp;
     yield* setState(reduceDesktopUpdateStateOnCheckStart(state, checkedAt));
-    const requestCheckpoint = reason === "web-ui" || reason === "menu";
+    const requestCheckpoint = reason === "checkpoint-request";
     return yield* localUpdates.inspect(environment.appVersion, requestCheckpoint).pipe(
       Effect.flatMap((inspection) => {
         const checkpointRequested =
@@ -838,6 +844,7 @@ export const make = Effect.gen(function* () {
                   canRetry: false,
                 }
               : { ...state, checkedAt };
+          // Requesting a checkpoint inspects nothing, so the offer's freshness stays as it was.
           return setState(applyRequest(pending)).pipe(Effect.as(result));
         }
         if (inspection.status === "up-to-date") {
@@ -859,7 +866,13 @@ export const make = Effect.gen(function* () {
           state.availableVersion === inspection.availableVersion &&
           (state.errorContext === "install" || !build)
         ) {
-          return setState({ ...state, checkedAt }).pipe(Effect.as(result));
+          const replaceBuild = build
+            ? Ref.set(localBuildRef, Option.some({ build, version: inspection.availableVersion }))
+            : Effect.void;
+          return replaceBuild.pipe(
+            Effect.andThen(setState(recordSuccessfulDesktopUpdateCheck(state, checkedAt))),
+            Effect.as(result),
+          );
         }
         const releaseNotes = mapLastCodeLocalReleaseNotes(inspection);
         const available = reduceDesktopUpdateStateOnUpdateAvailable(
@@ -890,15 +903,16 @@ export const make = Effect.gen(function* () {
           Effect.as(result),
         );
       }),
-      Effect.catchTag("LastCodeLocalUpdateError", (error) =>
-        setState(
-          state.status === "available" ||
-            state.downloadedVersion !== null ||
-            (state.status === "error" && state.errorContext === "download" && state.canRetry)
-            ? { ...state, checkedAt }
-            : reduceDesktopUpdateStateOnCheckFailure(state, error.message, checkedAt),
-        ).pipe(Effect.as({ checked: true, checkpointRequested: false, error: error.message })),
-      ),
+      Effect.catchTags({
+        LastCodeLocalUpdateError: (error) =>
+          setState(
+            state.status === "available" ||
+              state.downloadedVersion !== null ||
+              (state.status === "error" && state.errorContext === "download" && state.canRetry)
+              ? { ...state, checkedAt, refreshFailure: error.message }
+              : reduceDesktopUpdateStateOnCheckFailure(state, error.message, checkedAt),
+          ).pipe(Effect.as({ checked: true, checkpointRequested: false, error: error.message })),
+      }),
     );
   });
 
@@ -915,6 +929,8 @@ export const make = Effect.gen(function* () {
 
     const state = yield* Ref.get(updateStateRef);
     if (state.status === "disabled")
+      return { checked: false, checkpointRequested: false, error: null };
+    if (reason === "local-package-ready" && state.source !== "lastcode-local")
       return { checked: false, checkpointRequested: false, error: null };
     if (state.status === "downloading") {
       yield* logUpdaterInfo("skipping update check while update is active", {
@@ -1037,6 +1053,23 @@ export const make = Effect.gen(function* () {
         ),
       ),
   );
+
+  const refreshLocalPackage = Effect.fn("desktop.updates.refreshLocalPackage")(function* () {
+    const completions = yield* PubSub.subscribe(finishedUpdateActions);
+    const refresh = checkTransitionMutex.withPermit(
+      Effect.acquireUseRelease(
+        tryStartUpdateAction("check"),
+        (acquired) =>
+          acquired
+            ? checkForUpdatesUnlocked("local-package-ready", "held").pipe(Effect.as(true))
+            : Effect.succeed(false),
+        (acquired) => (acquired ? finishUpdateAction("check") : Effect.void),
+      ),
+    );
+    while (!(yield* refresh)) {
+      yield* PubSub.take(completions);
+    }
+  }, Effect.scoped);
 
   // A poll already checked the feed. Only explicit downloads and missing-file recovery refresh it.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
@@ -1376,7 +1409,6 @@ export const make = Effect.gen(function* () {
 
   const resetInstallAction = Effect.all(
     [
-      finishUpdateAction("install"),
       Ref.set(desktopState.quitting, false),
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
@@ -1550,7 +1582,6 @@ export const make = Effect.gen(function* () {
                     ),
                   );
                   yield* electronWindow.destroyAll;
-                  yield* Ref.set(desktopState.installQuitCommitted, true);
                   yield* electronApp.quit;
                   return { accepted: true, completed: false, failed: false };
                 }),
@@ -1611,6 +1642,7 @@ export const make = Effect.gen(function* () {
                 });
                 return { accepted: true, completed: false, failed: true };
               },
+              Effect.ensuring(finishUpdateAction("install")),
             ),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
@@ -1626,7 +1658,9 @@ export const make = Effect.gen(function* () {
               },
             ),
           }),
-          Effect.onInterrupt(() => resetInstallAction),
+          Effect.onInterrupt(() =>
+            resetInstallAction.pipe(Effect.ensuring(finishUpdateAction("install"))),
+          ),
           Effect.catchCause((cause) =>
             Effect.gen(function* () {
               if (Cause.hasInterruptsOnly(cause)) {
@@ -1956,9 +1990,21 @@ export const make = Effect.gen(function* () {
             });
             // Its progress events left the updater "downloading", which would block every check.
             if (state.status === "downloading") {
-              yield* setState(
-                reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp),
-              );
+              // Finishing a download inspected nothing, so the last check's freshness stands.
+              const {
+                checkSucceededAt: _,
+                refreshFailure: __,
+                ...reset
+              } = reduceDesktopUpdateStateOnNoUpdate(state, yield* currentIsoTimestamp);
+              yield* setState({
+                ...reset,
+                ...(state.checkSucceededAt === undefined
+                  ? {}
+                  : { checkSucceededAt: state.checkSucceededAt }),
+                ...(state.refreshFailure === undefined
+                  ? {}
+                  : { refreshFailure: state.refreshFailure }),
+              });
             }
             return;
           }
@@ -2151,8 +2197,21 @@ export const make = Effect.gen(function* () {
       });
 
       yield* startUpdatePollers;
-      if (localEnabled) {
-        yield* checkForUpdates("local-nightlies-enabled");
+      if (localNightliesSupported) {
+        const watching = yield* Deferred.make<void>();
+        yield* localUpdates
+          .packageReady(() => {
+            Deferred.doneUnsafe(watching, Effect.void);
+          })
+          .pipe(
+            Stream.runForEach(refreshLocalPackage),
+            Effect.ensuring(Deferred.succeed(watching, undefined)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+        if (localEnabled) {
+          yield* Deferred.await(watching);
+          yield* checkForUpdates("local-nightlies-enabled");
+        }
       }
     }).pipe(Effect.withSpan("desktop.updates.configure")),
     setChannel: Effect.fn("desktop.updates.setChannel")(function* (

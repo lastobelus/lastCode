@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off -- Host-side CI owns subprocesses and cancellation timers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- Host-side CI owns subprocesses and cancellation timers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -27,13 +27,34 @@ import {
 } from "./lib/lastcode-ci-scope.ts";
 import { CiCommandFailure, runCiProcess } from "./lib/lastcode-ci-process.ts";
 import { runCollectedCiSteps, type CiStepResult } from "./lib/lastcode-ci-collection.ts";
-import { PUBLICATION_CHECKS } from "./lib/lastcode-publication-checks.ts";
-import { pruneCiDiagnostics } from "./lib/lastcode-ci-diagnostics.ts";
+import {
+  CATALOG_ORDER_CHECK,
+  PUBLICATION_CHECKS,
+  pinnedCatalogOrderCheck,
+} from "./lib/lastcode-publication-checks.ts";
+import { pruneCiDiagnostics, writeCiFailingSteps } from "./lib/lastcode-ci-diagnostics.ts";
+import {
+  assertBaseIsAncestor,
+  assertCleanWorktree,
+  assertSupportedNodeVersion,
+  LASTCODE_BASE_BRANCH,
+  LASTCODE_ORIGIN_REMOTE,
+  resolveRepoRoot,
+  runGit,
+  runProcess,
+} from "./lib/lastcode-git.ts";
 import { recordDependencyUse } from "../packages/shared/src/dependencyActivity.ts";
 import { createGeneratedBuildStage } from "../packages/shared/src/generatedBuildOwnership.ts";
 
-export const LASTCODE_BASE_BRANCH = "lastcode/main";
-export const LASTCODE_ORIGIN_REMOTE = "origin";
+export {
+  assertBaseIsAncestor,
+  assertCleanWorktree,
+  assertSupportedNodeVersion,
+  LASTCODE_BASE_BRANCH,
+  LASTCODE_ORIGIN_REMOTE,
+  resolveRepoRoot,
+  runGit,
+};
 export const UPSTREAM_BASE_BRANCH = "main";
 export const UPSTREAM_REMOTE = "upstream";
 
@@ -46,6 +67,7 @@ interface CommandStep {
   readonly args: ReadonlyArray<string>;
   readonly failureHelp?: string;
   readonly idleTimeoutMs?: number;
+  readonly workspaceTask?: WorkspaceCiTask["task"];
   readonly isolatedGitConfig?: boolean;
   readonly rustToolchainPath?: boolean;
   readonly transferBudgetOutput?: boolean;
@@ -153,20 +175,20 @@ export function formatLocalCiFailureSummary(error: unknown): string {
   return `[lastcode:ci] Summary: failed: ${message || "Unknown error."}`;
 }
 
-export function assertSupportedNodeVersion(version = process.versions.node): void {
-  const [major = 0, minor = 0, patch = 0] = version.split(".").map(Number);
-  const supported = major === 24 && (minor > 13 || (minor === 13 && patch >= 1));
-  if (!supported) {
-    throw new Error(
-      `LastCode local CI requires Node ^24.13.1, received ${version}. Run it through the package script so mise selects the project runtime.`,
-    );
-  }
-}
+const FORMAT_AND_LINT_LABEL = "Format and lint";
+const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
+const WORKSPACE_TESTS_LABEL = "Workspace tests";
+const CHECKPOINT_TEST_TIMEOUT_FLOOR_MS = 10 * 60_000;
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
-  { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
-  { kind: "command", label: "Workspace typecheck", command: "vpr", args: ["typecheck"] },
+  {
+    kind: "command",
+    label: FORMAT_AND_LINT_LABEL,
+    command: "vp",
+    args: ["exec", "effect-tsgo", "vp", "check"],
+  },
+  { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
 ];
 
 const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
@@ -176,11 +198,11 @@ const FULL_STEPS: ReadonlyArray<LocalCiStep> = [
     command: "vp",
     args: ["run", "--filter", "@t3tools/desktop", "ensure:electron"],
   },
-  { kind: "command", label: "Format and lint", command: "vp", args: ["check"] },
-  { kind: "command", label: "Workspace typecheck", command: "vpr", args: ["typecheck"] },
+  { kind: "command", label: FORMAT_AND_LINT_LABEL, command: "vp", args: ["check"] },
+  { kind: "command", label: WORKSPACE_TYPECHECK_LABEL, command: "vpr", args: ["typecheck"] },
   {
     kind: "command",
-    label: "Workspace tests",
+    label: WORKSPACE_TESTS_LABEL,
     command: "vp",
     args: [
       "run",
@@ -263,68 +285,84 @@ const PRELOAD_EXPECTED_EXPORTS = [
   "__clerk_internal_electron_passkeys",
 ] as const;
 
-const CANDIDATE_COMMIT_FLAGS = ["--candidate-commit", "--upstream-commit", "--source-commit"];
-const CANDIDATE_FLAGS = new Set(["--candidate", ...CANDIDATE_COMMIT_FLAGS]);
+const CANDIDATE_FLAG_BY_FIELD = {
+  checkpointTag: "--candidate",
+  commit: "--candidate-commit",
+  upstreamCommit: "--upstream-commit",
+  sourceCommit: "--source-commit",
+} satisfies Record<keyof CheckpointCiCandidate, string>;
+const CANDIDATE_FLAGS = Object.values(CANDIDATE_FLAG_BY_FIELD);
+const VALUE_FLAGS = ["--checkpoint", ...CANDIDATE_FLAGS];
+const MODE_BY_FLAG = new Map<string, LocalCiMode>([
+  ["--full", "full"],
+  ["--quick", "quick"],
+]);
+const QUICK_ONLY_FLAGS = [
+  ["--pre-push", "prePush"],
+  ["--require-local", "requireLocal"],
+] as const;
 
 function resolveCheckpointCandidate(
   values: ReadonlyMap<string, string>,
   mode: LocalCiMode,
   checkpointTag: string | undefined,
 ): CheckpointCiCandidate | undefined {
-  if (values.size === 0) return undefined;
+  if (!CANDIDATE_FLAGS.some((flag) => values.has(flag))) return undefined;
   if (mode !== "full" || checkpointTag) {
     throw new Error("--candidate requires --full and cannot be combined with --checkpoint.");
   }
-  for (const flag of CANDIDATE_FLAGS) {
-    if (!values.has(flag)) throw new Error(`--candidate requires ${flag}.`);
-  }
-  const tag = values.get("--candidate")!;
+  return readCheckpointCandidate(values);
+}
+
+function readCheckpointCandidate(values: ReadonlyMap<string, string>): CheckpointCiCandidate {
+  const missingFlag = CANDIDATE_FLAGS.find((flag) => !values.has(flag));
+  if (missingFlag) throw new Error(`--candidate requires ${missingFlag}.`);
+  const tag = values.get(CANDIDATE_FLAG_BY_FIELD.checkpointTag)!;
   if (!parseLastCodeInstallableTag(tag)) {
     throw new Error(`Invalid LastCode candidate tag '${tag}'.`);
   }
-  for (const flag of CANDIDATE_COMMIT_FLAGS) {
-    if (!/^[\da-f]{40}$/i.test(values.get(flag)!)) {
-      throw new Error(`${flag} requires a full commit ID.`);
-    }
-  }
   return {
     checkpointTag: tag,
-    commit: values.get("--candidate-commit")!,
-    upstreamCommit: values.get("--upstream-commit")!,
-    sourceCommit: values.get("--source-commit")!,
+    commit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.commit),
+    upstreamCommit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.upstreamCommit),
+    sourceCommit: readCandidateCommit(values, CANDIDATE_FLAG_BY_FIELD.sourceCommit),
   };
 }
 
-export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
+function readCandidateCommit(values: ReadonlyMap<string, string>, flag: string): string {
+  const commit = values.get(flag)!;
+  if (!/^[\da-f]{40}$/i.test(commit)) {
+    throw new Error(`${flag} requires a full commit ID.`);
+  }
+  return commit;
+}
+
+function requireLocalCiFlagValue(flag: string, value: string | undefined): string {
+  if (!value) throw new Error(`Missing value for ${flag}.`);
+  return value;
+}
+
+function scanLocalCiArguments(argv: ReadonlyArray<string>) {
   let mode: LocalCiMode = "full";
   const flags = { dryRun: false, prePush: false, requireLocal: false };
-  const booleanFlags = new Map<string | undefined, keyof typeof flags>([
+  const booleanFlags = new Map<string, keyof typeof flags>([
     ["--dry-run", "dryRun"],
-    ["--pre-push", "prePush"],
-    ["--require-local", "requireLocal"],
+    ...QUICK_ONLY_FLAGS,
   ]);
-  let checkpointTag: string | undefined;
-  const candidateValues = new Map<string, string>();
+  const values = new Map<string, string>();
 
   // Value options consume the next token even when it looks like a flag. Scan errors
   // take precedence over the final mode restrictions, whose order is intentional.
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index];
-    switch (arg) {
-      case "--":
-        continue;
-      case "--full":
-        mode = "full";
-        continue;
-      case "--quick":
-        mode = "quick";
-        continue;
+    const arg = argv[index]!;
+    if (arg === "--") continue;
+    const requestedMode = MODE_BY_FLAG.get(arg);
+    if (requestedMode) {
+      mode = requestedMode;
+      continue;
     }
-    if (arg === "--checkpoint" || CANDIDATE_FLAGS.has(arg!)) {
-      const value = argv[index + 1];
-      if (!value) throw new Error(`Missing value for ${arg}.`);
-      if (arg === "--checkpoint") checkpointTag = value;
-      else candidateValues.set(arg!, value);
+    if (VALUE_FLAGS.includes(arg)) {
+      values.set(arg, requireLocalCiFlagValue(arg, argv[index + 1]));
       index += 1;
       continue;
     }
@@ -332,16 +370,20 @@ export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions
     if (!flag) throw new Error(`Unknown argument '${arg}'.`);
     flags[flag] = true;
   }
+  return { mode, flags, values };
+}
+
+export function parseLocalCiOptions(argv: ReadonlyArray<string>): LocalCiOptions {
+  const { mode, flags, values } = scanLocalCiArguments(argv);
+  const unsupportedOption =
+    mode === "quick" ? undefined : QUICK_ONLY_FLAGS.find(([, flag]) => flags[flag]);
+  if (unsupportedOption) {
+    throw new Error(`${unsupportedOption[0]} is only supported with --quick.`);
+  }
 
   const { dryRun, prePush, requireLocal } = flags;
-  if (prePush && mode !== "quick") {
-    throw new Error("--pre-push is only supported with --quick.");
-  }
-  if (requireLocal && mode !== "quick") {
-    throw new Error("--require-local is only supported with --quick.");
-  }
-
-  const candidate = resolveCheckpointCandidate(candidateValues, mode, checkpointTag);
+  const checkpointTag = values.get("--checkpoint");
+  const candidate = resolveCheckpointCandidate(values, mode, checkpointTag);
   return {
     mode,
     dryRun,
@@ -389,7 +431,7 @@ function resolveChangedPathsStep(
     .filter((path) => NodeFS.existsSync(NodePath.join(repoRoot, path)))
     .map((path) => `./${path}`);
   if (paths.length === 0) return [];
-  return [{ ...step, args: ["check", "--no-error-on-unmatched-pattern", ...paths] }];
+  return [{ ...step, args: [...step.args, "--no-error-on-unmatched-pattern", ...paths] }];
 }
 
 export function resolveLocalCiSteps(
@@ -397,40 +439,56 @@ export function resolveLocalCiSteps(
   scope?: QuickCiScope,
   policy: LastCodeLocalCiSettings = DEFAULT_LASTCODE_LOCAL_CI_SETTINGS,
   repoRoot = process.cwd(),
+  upstreamCommit?: string,
 ): ReadonlyArray<LocalCiStep> {
   const steps = mode === "quick" ? QUICK_STEPS : FULL_STEPS;
   return steps.flatMap((step): LocalCiStep[] => {
     if (step.kind !== "command") return [step];
-    if (step.label === "Workspace typecheck") {
+    if (step.label === WORKSPACE_TYPECHECK_LABEL) {
       return resolveTypecheckStep(step, mode, scope, policy);
+    }
+    if (step === CATALOG_ORDER_CHECK && upstreamCommit) {
+      return [pinnedCatalogOrderCheck(upstreamCommit)];
     }
     if (mode !== "quick") return [step];
     if (!scope) return [step];
     if (scope.kind === "full") return [step];
-    if (step.label !== "Format and lint") return [step];
+    if (step.label !== FORMAT_AND_LINT_LABEL) return [step];
     return resolveChangedPathsStep(step, scope, repoRoot);
   });
 }
 
+const REQUIRED_WORKSPACE_TASKS = ["typecheck", "test"] as const;
+
 interface WorkspaceCiTask {
   readonly packageName: string;
-  readonly task: "typecheck" | "test";
+  readonly task: (typeof REQUIRED_WORKSPACE_TASKS)[number];
 }
+
+const WORKSPACE_TASK_BY_STEP_LABEL = new Map<string, WorkspaceCiTask["task"]>([
+  [WORKSPACE_TYPECHECK_LABEL, "typecheck"],
+  [WORKSPACE_TESTS_LABEL, "test"],
+]);
 
 // These release-critical workspaces must retain both checks even if discovery drops a task.
 export const FULL_CI_ANCHOR_WORKSPACES = ["t3", "@t3tools/web", "@t3tools/desktop"] as const;
 
-const ROOT_CI_WRAPPERS: Readonly<Record<string, string>> = {
-  typecheck: "vp run -r --cache --concurrency-limit 4 typecheck",
-  test: "vp run -r test",
-};
+const ROOT_CI_WRAPPERS = new Map([
+  ["typecheck", "vp run -r --cache --concurrency-limit 4 typecheck"],
+  ["test", "vp run -r test"],
+]);
 const VITE_TASK_LISTING_TIMEOUT_MS = 30_000;
 
-function readWorkspaceCiTasks(
+interface FullCiTasks {
+  readonly workspaceTasks: WorkspaceCiTask[];
+  readonly usesEffectCheck: boolean;
+}
+
+function readFullCiTasks(
   repoRoot: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
   timeoutMs: number,
-): WorkspaceCiTask[] {
+): FullCiTasks {
   // Bare non-TTY `vp run` uses an undocumented format verified with Vite+ 1.9.0.
   // A cold cache can leave it running after it prints the listing.
   const result = NodeChildProcess.spawnSync("vp", ["run"], {
@@ -451,14 +509,7 @@ function readWorkspaceCiTasks(
   });
   const spawnError = result.error as NodeJS.ErrnoException | undefined;
   if (spawnError?.code === "ETIMEDOUT") {
-    try {
-      return parseViteTaskListing(result.stdout ?? "", workspaceNames);
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error);
-      throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
-        cause: error,
-      });
-    }
+    return parseTimedOutViteTaskListing(result.stdout ?? "", workspaceNames, timeoutMs);
   }
   if (spawnError || result.status !== 0) {
     const detail = spawnError?.message ?? result.signal ?? `exit code ${result.status}`;
@@ -469,7 +520,22 @@ function readWorkspaceCiTasks(
       { cause: spawnError },
     );
   }
-  return parseViteTaskListing(result.stdout, workspaceNames);
+  return parseFullCiTaskListing(result.stdout, workspaceNames);
+}
+
+function parseTimedOutViteTaskListing(
+  listing: string,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+  timeoutMs: number,
+): FullCiTasks {
+  try {
+    return parseFullCiTaskListing(listing, workspaceNames);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(`Full CI Vite+ task listing timed out after ${timeoutMs} ms: ${detail}`, {
+      cause: error,
+    });
+  }
 }
 
 function readViteTaskRows(listing: string) {
@@ -493,63 +559,91 @@ function readViteTaskRows(listing: string) {
   return rows;
 }
 
+function parseWorkspaceCiTask(specifier: string, command: string): WorkspaceCiTask | undefined {
+  const separator = specifier.indexOf("#");
+  if (separator < 0) {
+    const expectedWrapper = ROOT_CI_WRAPPERS.get(specifier);
+    if (expectedWrapper !== undefined && command !== expectedWrapper) {
+      throw new Error(
+        `Full CI found an unsupported root ${specifier} task; collect it explicitly.`,
+      );
+    }
+    return undefined;
+  }
+
+  const taskName = specifier.slice(separator + 1);
+  const task = REQUIRED_WORKSPACE_TASKS.find((name) => name === taskName);
+  if (task === undefined) return undefined;
+  return { packageName: specifier.slice(0, separator), task };
+}
+
 export function parseViteTaskListing(
   listing: string,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
 ): WorkspaceCiTask[] {
-  const tasks: WorkspaceCiTask[] = [];
-  const seen = new Set<string>();
-  for (const { specifier, command } of readViteTaskRows(listing)) {
-    const separator = specifier.indexOf("#");
-    if (separator < 0) {
-      if (
-        (specifier === "typecheck" || specifier === "test") &&
-        command !== ROOT_CI_WRAPPERS[specifier]
-      ) {
-        throw new Error(
-          `Full CI found an unsupported root ${specifier} task; collect it explicitly.`,
-        );
-      }
-      continue;
-    }
-    const packageName = specifier.slice(0, separator);
-    const task = specifier.slice(separator + 1);
-    if (task !== "typecheck" && task !== "test") continue;
-    if (!workspaceNames.has(packageName) || seen.has(specifier)) {
+  return parseFullCiTaskListing(listing, workspaceNames).workspaceTasks;
+}
+
+function parseFullCiTaskListing(
+  listing: string,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+): FullCiTasks {
+  const rows = readViteTaskRows(listing);
+  // Upstream moved workspace type checking into its Effect-wrapped root check.
+  const usesEffectCheck = rows.some(
+    ({ specifier, command }) =>
+      specifier === "check" &&
+      command.split("&&").some((part) => part.trim() === "effect-tsgo vp check"),
+  );
+  const tasks = new Map<string, WorkspaceCiTask>();
+  for (const { specifier, command } of rows) {
+    const task = parseWorkspaceCiTask(specifier, command);
+    if (!task) continue;
+    if (!workspaceNames.has(task.packageName) || tasks.has(specifier)) {
       throw new Error(`Full CI found an unknown or duplicate Vite+ task: ${specifier}.`);
     }
-    seen.add(specifier);
-    tasks.push({ packageName, task });
+    tasks.set(specifier, task);
   }
-  assertWorkspaceTaskCoverage(tasks, workspaceNames, seen);
-  return tasks;
+  assertWorkspaceTaskCoverage(
+    tasks,
+    workspaceNames,
+    usesEffectCheck ? ["test"] : REQUIRED_WORKSPACE_TASKS,
+  );
+  return { workspaceTasks: [...tasks.values()], usesEffectCheck };
 }
 
 function assertWorkspaceTaskCoverage(
-  tasks: ReadonlyArray<WorkspaceCiTask>,
+  tasks: ReadonlyMap<string, WorkspaceCiTask>,
   workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
-  seen: ReadonlySet<string>,
+  requiredTasks: ReadonlyArray<WorkspaceCiTask["task"]>,
 ): void {
-  if (!tasks.length)
+  if (tasks.size === 0)
     throw new Error("Full CI found no workspace typecheck or test tasks in Vite+.");
-  const requiredTasks = ["typecheck", "test"] as const;
-  const missingKind = requiredTasks.find((task) => !tasks.some((entry) => entry.task === task));
+  const listedKinds = new Set(Array.from(tasks.values(), ({ task }) => task));
+  const missingKind = requiredTasks.find((task) => !listedKinds.has(task));
   if (missingKind) {
     throw new Error(`Full CI Vite+ task listing has no workspace ${missingKind} tasks.`);
   }
-  // Manifest scripts are independently known tasks; anchors also cover config-only tasks.
+  assertManifestTaskCoverage(tasks, workspaceNames);
+  // Anchors also cover config-only tasks that aren't in workspace manifests.
+  for (const name of FULL_CI_ANCHOR_WORKSPACES) {
+    const missingTask = requiredTasks.find((task) => !tasks.has(`${name}#${task}`));
+    if (missingTask) {
+      throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
+    }
+  }
+}
+
+function assertManifestTaskCoverage(
+  tasks: ReadonlyMap<string, WorkspaceCiTask>,
+  workspaceNames: ReadonlyMap<string, ReadonlySet<string>>,
+): void {
   for (const [name, scripts] of workspaceNames) {
-    const missingTask = requiredTasks.find(
-      (task) => scripts.has(task) && !seen.has(`${name}#${task}`),
+    const missingTask = REQUIRED_WORKSPACE_TASKS.find(
+      (task) => scripts.has(task) && !tasks.has(`${name}#${task}`),
     );
     if (missingTask) {
       throw new Error(`Full CI Vite+ task listing is missing ${name}#${missingTask}.`);
-    }
-  }
-  for (const name of FULL_CI_ANCHOR_WORKSPACES) {
-    const missingTask = requiredTasks.find((task) => !seen.has(`${name}#${task}`));
-    if (missingTask) {
-      throw new Error(`Full CI Vite+ task listing is missing required ${name}#${missingTask}.`);
     }
   }
 }
@@ -593,6 +687,31 @@ function readWorkspaceManifestScripts(repoRoot: string) {
   return workspaceScripts;
 }
 
+function createWorkspaceCiStep(
+  step: Extract<LocalCiStep, CommandStep>,
+  name: string,
+  task: WorkspaceCiTask["task"],
+): LocalCiStep {
+  const isTest = task === "test";
+  return {
+    ...step,
+    command: "vp",
+    label: `${step.label} (${name})`,
+    workspaceTask: task,
+    args: [
+      "run",
+      "--filter",
+      name,
+      "--fail-if-no-match",
+      "--concurrency-limit",
+      "1",
+      task,
+      ...(isTest ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
+    ],
+    ...(isTest && name === "@t3tools/desktop" ? { dependsOn: ["Ensure Electron runtime"] } : {}),
+  };
+}
+
 /** Recursive task execution stops at the first failed workspace, even with --parallel. */
 export function resolveCollectedCiSteps(
   repoRoot: string,
@@ -600,14 +719,16 @@ export function resolveCollectedCiSteps(
   listingTimeoutMs = VITE_TASK_LISTING_TIMEOUT_MS,
 ): ReadonlyArray<LocalCiStep> {
   const workspaceScripts = readWorkspaceManifestScripts(repoRoot);
-  const tasks = readWorkspaceCiTasks(repoRoot, workspaceScripts, listingTimeoutMs);
+  const { workspaceTasks: tasks, usesEffectCheck } = readFullCiTasks(
+    repoRoot,
+    workspaceScripts,
+    listingTimeoutMs,
+  );
   const listed = new Set(tasks.map(({ packageName, task }) => `${packageName}#${task}`));
   const uncovered = tasks.filter(
     ({ task }) =>
       !steps.some(
-        (step) =>
-          step.kind === "command" &&
-          step.label === (task === "test" ? "Workspace tests" : "Workspace typecheck"),
+        (step) => step.kind === "command" && WORKSPACE_TASK_BY_STEP_LABEL.get(step.label) === task,
       ),
   );
   if (uncovered.length) {
@@ -617,33 +738,15 @@ export function resolveCollectedCiSteps(
   }
   const workspaceNames = [...workspaceScripts.keys()];
   return steps.flatMap((step): LocalCiStep[] => {
-    const task =
-      step.label === "Workspace tests"
-        ? "test"
-        : step.label === "Workspace typecheck"
-          ? "typecheck"
-          : undefined;
-    if (!task || step.kind !== "command") return [step];
+    if (step.kind !== "command") return [step];
+    if (usesEffectCheck && step.label === FORMAT_AND_LINT_LABEL) {
+      return [{ ...step, args: ["run", "check"] }];
+    }
+    const task = WORKSPACE_TASK_BY_STEP_LABEL.get(step.label);
+    if (!task) return [step];
     return workspaceNames
       .filter((name) => listed.has(`${name}#${task}`))
-      .map((name) => ({
-        ...step,
-        command: "vp",
-        label: `${step.label} (${name})`,
-        args: [
-          "run",
-          "--filter",
-          name,
-          "--fail-if-no-match",
-          "--concurrency-limit",
-          "1",
-          task,
-          ...(task === "test" ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
-        ],
-        ...(task === "test" && name === "@t3tools/desktop"
-          ? { dependsOn: ["Ensure Electron runtime"] }
-          : {}),
-      }));
+      .map((name) => createWorkspaceCiStep(step, name, task));
   });
 }
 
@@ -841,6 +944,15 @@ export function assertFullCiStamp(
   return stamp;
 }
 
+function matchesCheckpointContext(
+  context: FullCiStamp["context"],
+  checkpointTag: string,
+  upstreamCommit: string,
+): boolean {
+  if (context.kind !== "checkpoint") return false;
+  return context.checkpointTag === checkpointTag && context.upstreamCommit === upstreamCommit;
+}
+
 export function assertCheckpointCiStamp(
   commonGitDir: string,
   commit: string,
@@ -853,55 +965,12 @@ export function assertCheckpointCiStamp(
       `Installable ${checkpointTag} at ${commit} has not passed full local CI. Run: pnpm lastcode:ci --checkpoint ${checkpointTag}`,
     );
   }
-  if (
-    stamp.context.kind !== "checkpoint" ||
-    stamp.context.checkpointTag !== checkpointTag ||
-    stamp.context.upstreamCommit !== upstreamCommit
-  ) {
+  if (!matchesCheckpointContext(stamp.context, checkpointTag, upstreamCommit)) {
     throw new Error(
       `Full local CI stamp for ${commit} does not match installable ${checkpointTag}. Rerun: pnpm lastcode:ci --checkpoint ${checkpointTag}`,
     );
   }
   return stamp;
-}
-
-function runProcess(
-  repoRoot: string,
-  command: string,
-  args: ReadonlyArray<string>,
-  options: {
-    readonly capture?: boolean;
-    readonly env?: NodeJS.ProcessEnv;
-    readonly failureHelp?: string;
-  } = {},
-): string {
-  const inheritedEnv = cleanGitEnvironment(options.env ?? process.env);
-  const result = NodeChildProcess.spawnSync(command, args, {
-    cwd: repoRoot,
-    encoding: "utf8",
-    env: {
-      ...inheritedEnv,
-      PATH: `${NodePath.resolve(repoRoot, "node_modules/.bin")}${NodePath.delimiter}${inheritedEnv.PATH ?? ""}`,
-    },
-    stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
-  });
-
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    const stderr = options.capture ? result.stderr.trim() : "";
-    const details = [
-      `${command} ${args.join(" ")} failed with exit code ${result.status ?? "unknown"}.`,
-      stderr,
-      options.failureHelp ?? "",
-    ].filter(Boolean);
-    throw new CiCommandFailure(details.join("\n"));
-  }
-
-  return options.capture ? result.stdout.trim() : "";
-}
-
-export function runGit(repoRoot: string, args: ReadonlyArray<string>): string {
-  return runProcess(repoRoot, "git", args, { capture: true });
 }
 
 async function runGitWithCancellation(
@@ -956,10 +1025,6 @@ async function runGitWithCancellation(
     signal.addEventListener("abort", abort, { once: true });
     if (signal.aborted) abort();
   });
-}
-
-export function resolveRepoRoot(cwd = process.cwd()): string {
-  return runGit(cwd, ["rev-parse", "--show-toplevel"]);
 }
 
 export function resolveCommonGitDir(repoRoot: string): string {
@@ -1129,13 +1194,6 @@ export async function writeVerifiedQuickCiReceipt(
   return writeQuickCiReceipt(integrity.commonGitDir, receipt);
 }
 
-export function assertCleanWorktree(repoRoot: string): void {
-  const status = runGit(repoRoot, ["status", "--porcelain", "--untracked-files=all"]);
-  if (status) {
-    throw new Error(`Working tree must be clean for local CI.\n${status}`);
-  }
-}
-
 async function assertCleanWorktreeWithCancellation(
   repoRoot: string,
   signal: AbortSignal,
@@ -1147,25 +1205,6 @@ async function assertCleanWorktreeWithCancellation(
   );
   if (status) {
     throw new Error(`Working tree must be clean for local CI.\n${status}`);
-  }
-}
-
-export function assertBaseIsAncestor(
-  repoRoot: string,
-  baseCommit: string,
-  commit: string,
-  baseRef = LASTCODE_BASE_BRANCH,
-): void {
-  const result = NodeChildProcess.spawnSync(
-    "git",
-    ["merge-base", "--is-ancestor", baseCommit, commit],
-    { cwd: repoRoot, env: cleanGitEnvironment(process.env), stdio: "ignore" },
-  );
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(
-      `Current branch is not based on ${baseRef} at ${baseCommit}. Rebase it before running local CI.`,
-    );
   }
 }
 
@@ -1305,6 +1344,19 @@ async function executeLocalCi(
     if (options.prePush) {
       if (!prePushUpdates) throw new Error("Missing pre-push ref updates.");
       assertPrePushTargetsHead(prePushUpdates, commitBefore);
+      if (
+        quickBase.branch === LASTCODE_BASE_BRANCH &&
+        prePushUpdates.some(
+          ({ localSha, remoteRef }) =>
+            localSha === commitBefore &&
+            remoteRef.startsWith("refs/heads/") &&
+            remoteRef !== `refs/heads/${LASTCODE_BASE_BRANCH}` &&
+            remoteRef !== `refs/heads/${UPSTREAM_BASE_BRANCH}`,
+        )
+      ) {
+        const { validateCarryBranchAssignments } = await import("./lastcode-carry-ci.ts");
+        validateCarryBranchAssignments(repoRoot, baseCommit, commitBefore);
+      }
     }
   }
 
@@ -1418,7 +1470,13 @@ async function executeLocalCi(
     const scope =
       quickBase && baseCommit ? resolveQuickCiScope(repoRoot, baseCommit, commitBefore) : undefined;
     if (scope) console.log(`[lastcode:ci] Typecheck scope: ${scope.kind} (${scope.reason}).`);
-    const plannedSteps = resolveLocalCiSteps(options.mode, scope, policy, repoRoot);
+    const plannedSteps = resolveLocalCiSteps(
+      options.mode,
+      scope,
+      policy,
+      repoRoot,
+      checkpointContext?.upstreamCommit,
+    );
     const steps =
       options.mode === "full" ? resolveCollectedCiSteps(repoRoot, plannedSteps) : plannedSteps;
     await NodeTimersPromises.setImmediate();
@@ -1455,6 +1513,7 @@ async function executeLocalCi(
       status: "running" | "failed" | "passed" | "incomplete",
       error?: unknown,
     ) => {
+      writeCiFailingSteps(results);
       if (!diagnosticDirectory || !reportPath) return;
       NodeFS.mkdirSync(diagnosticDirectory, { recursive: true });
       const pendingReportPath = `${reportPath}.pending`;
@@ -1511,6 +1570,16 @@ async function executeLocalCi(
       }
     }
     if (reportPath) console.log(`[lastcode:ci] Validation report: ${reportPath}`);
+    const noteDependencyUse = (step: CommandStep) => {
+      // Planned Vite+ steps execute installed test/lint/build tools. Git-only
+      // admission, status, wait and dry-run paths don't count as dependency use.
+      if (step.command !== "vp") return;
+      try {
+        recordDependencyUse(repoRoot, Date.now());
+      } catch {
+        console.warn("[lastcode:ci] Could not record dependency use.");
+      }
+    };
     const executeCommandStep = async (step: CommandStep, index: number) => {
       const inheritedEnv = resolveCiCommandEnvironment(
         step,
@@ -1518,21 +1587,11 @@ async function executeLocalCi(
         transferOutputDirectory,
         isolatedGitConfigPath,
       );
-      const noteDependencyUse = () => {
-        // Planned Vite+ steps execute installed test/lint/build tools. Git-only
-        // admission, status, wait and dry-run paths don't count as dependency use.
-        if (step.command !== "vp") return;
-        try {
-          recordDependencyUse(repoRoot, Date.now());
-        } catch {
-          console.warn("[lastcode:ci] Could not record dependency use.");
-        }
-      };
       const debugStage =
         step.command === "cargo" && step.args[0] === "test"
           ? createGeneratedBuildStage(repoRoot, "native/resource-monitor/target/debug")
           : null;
-      noteDependencyUse();
+      noteDependencyUse(step);
       try {
         await runCiProcess({
           cwd: repoRoot,
@@ -1542,6 +1601,10 @@ async function executeLocalCi(
           onSpawn: (pid) => lease.recordChild(pid),
           env: {
             ...inheritedEnv,
+            VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS:
+              options.candidate && step.workspaceTask === "test"
+                ? String(CHECKPOINT_TEST_TIMEOUT_FLOOR_MS)
+                : undefined,
             ...(debugStage ? { CARGO_TARGET_DIR: debugStage.directory } : {}),
             GOMAXPROCS: String(policy.compilerThreads),
             PATH: `${NodePath.resolve(repoRoot, "node_modules/.bin")}${NodePath.delimiter}${inheritedEnv.PATH ?? ""}`,
@@ -1563,7 +1626,7 @@ async function executeLocalCi(
         debugStage?.publish(Date.now(), NodePath.join(debugStage.directory, "debug"));
       } finally {
         debugStage?.discard();
-        noteDependencyUse();
+        noteDependencyUse(step);
       }
     };
     const executeStep = async (step: LocalCiStep, index: number) => {
@@ -1743,7 +1806,13 @@ async function runLocalCi(options: LocalCiOptions): Promise<void> {
       );
       console.log(`[lastcode:ci] Typecheck scope: ${scope.kind} (${scope.reason}).`);
     }
-    const steps = resolveLocalCiSteps(options.mode, scope, policy, repoRoot);
+    const steps = resolveLocalCiSteps(
+      options.mode,
+      scope,
+      policy,
+      repoRoot,
+      options.candidate?.upstreamCommit,
+    );
     printPlan(
       options.mode,
       options.mode === "full" ? resolveCollectedCiSteps(repoRoot, steps) : steps,

@@ -1,8 +1,9 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import { collectMarkdownSourceRanges } from "@t3tools/shared/lastcodeMarkdownSourceRanges";
 import {
   flatToMarkdown,
   flatToPm,
-  markdownToFlat,
+  expandedMarkdownToFlat,
   pmToFlat,
   serializeEditorDoc,
 } from "../composer-rich-text-doc";
@@ -30,7 +31,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
     const before = serializeEditorDoc(doc);
     const after = serializeEditorDoc(current);
     const carry = (pos: number) =>
-      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+      flatToPm(after, expandedMarkdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
     lost ||= before.value !== after.value;
     from = carry(from);
     to = carry(to);
@@ -71,17 +72,16 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
       const map = serializeEditorDoc(editor.state.doc);
-      const edit = inlineContextReferenceReplacement(
-        map.value,
-        {
-          start: flatToMarkdown(map, pmToFlat(map, from)),
-          end: flatToMarkdown(map, pmToFlat(map, to)),
-        },
-        references,
+      const start = flatToMarkdown(map, pmToFlat(map, from));
+      const end = flatToMarkdown(map, pmToFlat(map, to));
+      const edit = inlineContextReferenceReplacement(map.value, { start, end }, references);
+      const insideFence = collectMarkdownSourceRanges(map.value).fences.some(
+        ({ contentFrom, contentTo }) => start >= contentFrom && end <= contentTo,
       );
       const { parent } = editor.state.doc.resolve(from);
       const acceptsReference =
-        !parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null;
+        !insideFence &&
+        (!parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null);
       const content = acceptsReference
         ? references.flatMap((reference) => [
             nodeType.create({ ...reference, source: formatInlineContextReference(reference) }),
@@ -90,7 +90,7 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
         content.unshift(editor.schema.text(" "));
-      const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const replaceEnd = flatToPm(map, expandedMarkdownToFlat(map, edit.end));
       const tr = editor.state.tr;
       if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);
       tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);

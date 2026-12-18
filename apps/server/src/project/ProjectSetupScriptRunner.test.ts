@@ -1,3 +1,4 @@
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a sync probe decides which real-shell suites run.
 import * as NodeChildProcess from "node:child_process";
 
@@ -21,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -49,6 +49,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -151,6 +152,33 @@ const makeHarness = Effect.fn(function* (options: {
         return proc;
       }),
   };
+  const layerFakePtyProcessRunner = Layer.effect(
+    ProcessRunner.ProcessRunner,
+    Effect.map(ProcessRunner.ProcessRunner, (runner) =>
+      ProcessRunner.ProcessRunner.of({
+        run: (input) =>
+          input.args.includes("pid=,pgid=,tpgid=,comm=")
+            ? Effect.sync(() => {
+                const pid = processes.at(-1)!.pid;
+                const children = subprocessState.processIds.map(
+                  (childPid) =>
+                    `${childPid} ${pid} ${pid} ${subprocessState.childCommand ?? "tool"}\n`,
+                );
+                return {
+                  stdout: `${pid} ${pid} ${pid} zsh\n${children.join("")}`,
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              })
+            : runner.run(input),
+      }),
+    ),
+  ).pipe(Layer.provide(ProcessRunner.layer), Layer.provide(Layer.succeedContext(nodeContext)));
 
   const realManager = yield* TerminalManager.makeWithOptions({
     logsDir,
@@ -164,7 +192,8 @@ const makeHarness = Effect.fn(function* (options: {
     Effect.provide(
       Layer.mergeAll(
         Layer.succeedContext(nodeContext),
-        ProcessRunner.layer.pipe(Layer.provide(Layer.succeedContext(nodeContext))),
+        WorkspaceAcquisitionTestkit.layer,
+        layerFakePtyProcessRunner,
         Layer.succeed(SpawnExecutableResolution, (command) => command),
       ),
     ),
@@ -263,6 +292,7 @@ const makeHarness = Effect.fn(function* (options: {
         ThreadCommandExecutor.layer,
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerEventSink)),
         layerAdmissionOpen,
+        SuspensionRegistryTestkit.layer,
         layerConfig,
         layerSettings,
         ProjectEnrichmentService.layer.pipe(
@@ -295,6 +325,7 @@ const makeHarness = Effect.fn(function* (options: {
       Layer.provide(
         Layer.mergeAll(
           terminals,
+          WorkspaceAcquisitionTestkit.layer,
           layerProjectService,
           layerProjectionStore,
           layerSettings,
@@ -502,6 +533,18 @@ describe("ProjectSetupScriptRunner", () => {
         TestClock.withLive,
       );
       expect(completed).toMatchObject({ exitCode: 0 });
+    }),
+  );
+
+  it.effect("drops its terminal listeners when cancelled while the terminal opens", () =>
+    Effect.gen(function* () {
+      const opening = yield* Deferred.make<void>();
+      const { start, listeners } = yield* makeHarness({ opening });
+      const fiber = yield* Effect.forkChild(start);
+      yield* Deferred.await(opening);
+      expect(listeners.size).toBe(1);
+      yield* Fiber.interrupt(fiber);
+      expect(listeners.size).toBe(0);
     }),
   );
 
@@ -786,7 +829,7 @@ function makeAdmissionHarness(
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ProjectService.ProjectService)({
-          getById: () => Effect.succeed(Option.some(project)),
+          getById: () => Effect.succeedSome(project),
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadShell: () => Effect.succeed(null),
@@ -803,6 +846,7 @@ function makeAdmissionHarness(
         }),
         ServerSettings.layerTest(),
         NodeCrypto.layer,
+        WorkspaceAcquisitionTestkit.layer,
       ),
     ),
   );
@@ -894,7 +938,7 @@ it.effect("holds admission through command write and releases it before setup co
       yield* Deferred.succeed(releaseWrite, undefined);
       yield* Fiber.join(close);
       assert.deepEqual(yield* Ref.get(timeline), ["command-written", "drain-closed"]);
-      yield* emit({ type: "closed", threadId, terminalId });
+      yield* emit({ type: "closed", threadId, terminalId, deleteHistory: false });
       assert.equal((yield* started.completion).exitCode, null);
     }).pipe(Effect.provide(layer));
   }),

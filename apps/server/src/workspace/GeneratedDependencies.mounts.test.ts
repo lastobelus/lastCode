@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Substitute filesystem device metadata without mounting anything.
+// oxlint-disable effecttsgo/node-builtin-import -- Substitute filesystem device metadata without mounting anything.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

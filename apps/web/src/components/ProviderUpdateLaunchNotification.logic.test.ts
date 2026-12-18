@@ -1,13 +1,23 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ServerProviderUpdateError,
+  type ServerProvider,
+} from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import { AsyncResult } from "effect/reactivity";
 
 import {
   canOneClickUpdateProviderCandidate,
+  getProviderUpdateRunOutcome,
   getProviderUpdateSidebarPillView,
   isProviderUpdateCandidate,
   isProviderSettingsUpdateCandidate,
   reuseProviderUpdateCandidates,
   type ProviderUpdateCandidate,
+  type ProviderUpdateRun,
 } from "./ProviderUpdateLaunchNotification.logic";
 
 const checkedAt = "2026-04-23T10:00:00.000Z";
@@ -173,4 +183,51 @@ it("does not offer incompatible latest versions and restores suggestions after p
     expect(isProviderUpdateCandidate(snapshot)).toBe(expected);
     expect(isProviderSettingsUpdateCandidate(snapshot)).toBe(expected);
   }
+});
+
+describe("provider update outcomes", () => {
+  const run = {
+    environmentId: EnvironmentId.make("test"),
+    machineLabel: "Test",
+    driver: driver("codex"),
+    instanceId: instanceId("codex"),
+  };
+
+  it.each([
+    ["succeeded", "updated"],
+    ["failed", "failed"],
+    ["unchanged", "unverified"],
+    ["running", "unverified"],
+  ] as const)("reports provider state %s as %s", (status, expected) => {
+    const result = AsyncResult.success({
+      providers: [
+        provider({
+          driver: run.driver,
+          updateState: {
+            status,
+            startedAt: checkedAt,
+            finishedAt: status === "running" ? null : checkedAt,
+            message: "Provider update status.",
+            output: null,
+          },
+        }),
+      ],
+    });
+    expect(getProviderUpdateRunOutcome({ ...run, result }).status).toBe(expected);
+  });
+
+  it("separates interruption and missing confirmation from provider failures", () => {
+    const unverified: ProviderUpdateRun["result"] = AsyncResult.failure(
+      Cause.fail(new Error("Connection lost")),
+    );
+    expect(getProviderUpdateRunOutcome({ ...run, result: unverified }).status).toBe("unverified");
+    const interrupted: ProviderUpdateRun["result"] = AsyncResult.failure(Cause.interrupt());
+    expect(getProviderUpdateRunOutcome({ ...run, result: interrupted }).status).toBe("interrupted");
+    const failed: ProviderUpdateRun["result"] = AsyncResult.failure(
+      Cause.fail(
+        new ServerProviderUpdateError({ provider: run.driver, reason: "Update rejected" }),
+      ),
+    );
+    expect(getProviderUpdateRunOutcome({ ...run, result: failed }).status).toBe("failed");
+  });
 });

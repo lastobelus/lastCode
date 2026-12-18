@@ -2093,7 +2093,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             committed,
           );
           assert.deepEqual(notifications, committed ? [1] : []);
-          if (committed) yield* outbox.awaitAvailable;
+          if (committed) yield* outbox.awaitAvailable("housekeeping");
           const outcomes = (yield* Metric.snapshot).filter(
             (snapshot) =>
               snapshot.id === "t3_runs_total" && snapshot.attributes?.provider === metricsProvider,

@@ -14,6 +14,7 @@ import * as TestConsole from "effect/testing/TestConsole";
 
 import { runCliWith } from "../binCli.ts";
 import { resolveHostCliCommand } from "./invocation.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 // Windows chmod cannot force these directory or file permission failures.
@@ -24,6 +25,7 @@ const runCli = (args: ReadonlyArray<string>) =>
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        ManagedPolicy.layerTest(),
         NodeCrypto.layer,
         NetService.layer,
         FetchHttpClient.layer,

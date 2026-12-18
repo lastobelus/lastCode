@@ -122,10 +122,6 @@ const layerDesktopWindow = (selectedAction: Deferred.Deferred<string>) =>
       Deferred.succeed(selectedAction, `zoom-${direction}`).pipe(Effect.asVoid),
     runMainContentsCommand: (command) =>
       Deferred.succeed(selectedAction, `main-${command}`).pipe(Effect.asVoid),
-    runningActionCount: Effect.succeed(0),
-    reportRunningActionCount: () => Effect.void,
-    acknowledgeRunningActionQuitWarning: Effect.void,
-    consumeRunningActionQuitWarningAcknowledgment: Effect.succeed(false),
     syncAppearance: Effect.void,
   } satisfies DesktopWindow.DesktopWindow["Service"]);
 
@@ -149,6 +145,9 @@ const configureMenu = (
   applicationMenuTemplate: Deferred.Deferred<readonly Electron.MenuItemConstructorOptions[]>,
   environment: Partial<DesktopEnvironment.MakeDesktopEnvironmentInput> = {},
   services: MenuServices = {},
+  openPath: ElectronShell.ElectronShell["Service"]["openPath"] = () =>
+    Effect.die("unexpected openPath"),
+  config: Readonly<Record<string, string | undefined>> = {},
 ) =>
   Effect.gen(function* () {
     const menu = yield* DesktopApplicationMenu.DesktopApplicationMenu;
@@ -165,7 +164,6 @@ const configureMenu = (
         Layer.provideMerge(DesktopCustomFrontend.layer),
         Layer.provideMerge(layerDesktopWindow(selectedAction)),
         Layer.provideMerge(DesktopAppSettings.layerTest()),
-        Layer.provideMerge(ElectronShell.layer),
         Layer.provideMerge(NodeServices.layer),
         Layer.provideMerge(
           ElectronWindow.layer.pipe(
@@ -179,10 +177,19 @@ const configureMenu = (
         ),
         Layer.provideMerge(layerDesktopUpdates(services)),
         Layer.provideMerge(layerElectronDialog(services)),
+        Layer.provideMerge(
+          Layer.succeed(ElectronShell.ElectronShell, {
+            openPath,
+            openExternal: () => Effect.die("unexpected openExternal"),
+            openSystemSettings: () => Effect.die("unexpected openSystemSettings"),
+            copyText: () => Effect.die("unexpected copyText"),
+            showItemInFolder: () => Effect.die("unexpected showItemInFolder"),
+          }),
+        ),
         Layer.provideMerge(layerElectronApp),
         Layer.provideMerge(
           DesktopEnvironment.layer({ ...environmentInput, ...environment }).pipe(
-            Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest({}))),
+            Layer.provide(Layer.mergeAll(NodeServices.layer, DesktopConfig.layerTest(config))),
           ),
         ),
       ),
@@ -263,6 +270,98 @@ const pressPasteAsText = (
 };
 
 describe("DesktopApplicationMenu", () => {
+  it.effect.each([
+    { platform: "darwin", t3Home: undefined, baseDir: "/desktop-user/.lastcode" },
+    { platform: "linux", t3Home: undefined, baseDir: "/desktop-user/.lastcode" },
+    { platform: "darwin", t3Home: "/desktop home", baseDir: "/desktop home" },
+    { platform: "linux", t3Home: "/desktop home", baseDir: "/desktop home" },
+  ] as const)(
+    "opens the desktop product guide from Help without a renderer action: %o",
+    ({ platform, t3Home, baseDir }) =>
+      Effect.gen(function* () {
+        const selectedAction = yield* Deferred.make<string>();
+        const openedPath = yield* Deferred.make<string>();
+        const templateReady =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+
+        yield* configureMenu(
+          selectedAction,
+          templateReady,
+          { platform, homeDirectory: "/desktop-user" },
+          {},
+          (filePath) => Deferred.succeed(openedPath, filePath).pipe(Effect.asVoid),
+          { T3CODE_HOME: t3Home },
+        );
+
+        const template = yield* Deferred.await(templateReady);
+        const helpMenu = template.find((item) => item.role === "help");
+        if (!Array.isArray(helpMenu?.submenu)) {
+          throw new Error("Expected Help menu submenu to be an array.");
+        }
+        const guide = helpMenu.submenu.find((item) => item.label === "Product Guide");
+        if (typeof guide?.click !== "function") {
+          throw new Error("Expected Product Guide menu item to have a click handler.");
+        }
+
+        guide.click({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+
+        assert.equal(
+          yield* Deferred.await(openedPath),
+          `${baseDir}/local-docs/eli5-product-guide/index.html`,
+        );
+        assert.isFalse(yield* Deferred.isDone(selectedAction));
+      }),
+  );
+
+  it.effect.each(["File does not exist", "No application is associated with this file"])(
+    "shows a dialog when the guide cannot be opened: %s",
+    (cause) =>
+      Effect.gen(function* () {
+        const selectedAction = yield* Deferred.make<string>();
+        const openedPath = yield* Deferred.make<string>();
+        const messageReady = yield* Deferred.make<Electron.MessageBoxOptions>();
+        const templateReady =
+          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
+        const guidePath = "/desktop-home/local-docs/eli5-product-guide/index.html";
+
+        yield* configureMenu(
+          selectedAction,
+          templateReady,
+          {},
+          {
+            onMessage: (options) => Deferred.succeed(messageReady, options).pipe(Effect.asVoid),
+          },
+          (filePath) =>
+            Deferred.succeed(openedPath, filePath).pipe(
+              Effect.andThen(
+                Effect.fail(new ElectronShell.ElectronShellOpenPathError({ filePath, cause })),
+              ),
+            ),
+          { T3CODE_HOME: "/desktop-home" },
+        );
+
+        const template = yield* Deferred.await(templateReady);
+        const helpMenu = template.find((item) => item.role === "help");
+        if (!Array.isArray(helpMenu?.submenu)) {
+          throw new Error("Expected Help menu submenu to be an array.");
+        }
+        const guide = helpMenu.submenu.find((item) => item.label === "Product Guide");
+        if (typeof guide?.click !== "function") {
+          throw new Error("Expected Product Guide menu item to have a click handler.");
+        }
+
+        guide.click({} as Electron.MenuItem, undefined, {} as KeyboardEvent);
+
+        const dialog = yield* Deferred.await(messageReady);
+        assert.equal(yield* Deferred.await(openedPath), guidePath);
+        assert.equal(dialog.type, "warning");
+        assert.equal(dialog.title, "Product guide unavailable");
+        assert.equal(dialog.message, "Could not open the local product guide.");
+        assert.equal(dialog.detail, guidePath);
+        assert.isFalse(yield* Deferred.isDone(selectedAction));
+      }),
+  );
+
   it.effect("keeps display branding in the macOS application menu", () =>
     Effect.gen(function* () {
       const selectedAction = yield* Deferred.make<string>();
@@ -296,53 +395,8 @@ describe("DesktopApplicationMenu", () => {
     }),
   );
 
-  it.effect.each(["idle", "available", "downloaded", "error"] as const)(
-    "confirms a checkpoint request while preserving %s updates",
-    (status) =>
-      Effect.gen(function* () {
-        const selectedAction = yield* Deferred.make<string>();
-        const templateReady =
-          yield* Deferred.make<readonly Electron.MenuItemConstructorOptions[]>();
-        const messageReady = yield* Deferred.make<Electron.MessageBoxOptions>();
-        const state = {
-          ...createInitialDesktopUpdateState(
-            "1.2.3",
-            {
-              hostArch: "arm64",
-              appArch: "arm64",
-              runningUnderArm64Translation: false,
-            },
-            "nightly",
-          ),
-          enabled: true,
-          source: "lastcode-local" as const,
-          status,
-          message: status === "error" ? "Local build failed" : "Unrelated update message",
-        };
-        yield* configureMenu(
-          selectedAction,
-          templateReady,
-          {},
-          {
-            checkResult: { checked: true, checkpointRequested: true, error: null, state },
-            onMessage: (options) => Deferred.succeed(messageReady, options).pipe(Effect.asVoid),
-          },
-        );
-        const template = yield* Deferred.await(templateReady);
-        const check = template
-          .flatMap((item) => (Array.isArray(item.submenu) ? item.submenu : []))
-          .find((item) => item.label === "Check for Updates...");
-        assert.isDefined(check);
-        assert.isFunction(check.click);
-        check.click!({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
-        const dialog = yield* Deferred.await(messageReady);
-        assert.equal(dialog.title, "Checkpoint requested");
-        assert.equal(dialog.message, DesktopUpdates.checkpointRequestedMessage);
-      }),
-  );
-
   it.effect.each(["available", "downloaded", "error"] as const)(
-    "reports a failed checkpoint request while preserving %s updates",
+    "reports a failed check while preserving %s updates",
     (status) =>
       Effect.gen(function* () {
         const selectedAction = yield* Deferred.make<string>();
@@ -372,7 +426,7 @@ describe("DesktopApplicationMenu", () => {
             checkResult: {
               checked: true,
               checkpointRequested: false,
-              error: "Could not request checkpoint.",
+              error: "Could not inspect local releases.",
               state,
             },
             onMessage: (options) => Deferred.succeed(messageReady, options).pipe(Effect.asVoid),
@@ -387,7 +441,7 @@ describe("DesktopApplicationMenu", () => {
         check.click!({} as Electron.MenuItem, {} as Electron.BrowserWindow, {} as KeyboardEvent);
         const dialog = yield* Deferred.await(messageReady);
         assert.equal(dialog.title, "Update check failed");
-        assert.equal(dialog.detail, "Could not request checkpoint.");
+        assert.equal(dialog.detail, "Could not inspect local releases.");
       }),
   );
 

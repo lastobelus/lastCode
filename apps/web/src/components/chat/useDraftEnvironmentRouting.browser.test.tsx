@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
-import { chooseLoadBalancedEnvironment } from "@t3tools/client-runtime/load-balancing";
+import { evaluateLoadBalancedEnvironments } from "@t3tools/client-runtime/load-balancing";
 import * as Option from "effect/Option";
 import type { VcsListRefsInput, VcsRef } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -44,22 +44,18 @@ const resources = vi.hoisted(() => ({
       ) => Atom.Atom<AsyncResult.AsyncResult<ProjectReadFileResult, never>>
     >(),
   refreshSelection: vi.fn<(ids: readonly EnvironmentId[]) => Promise<EnvironmentId | null>>(),
-  links: new Map<EnvironmentId, ReadonlyMap<EnvironmentId, string>>(),
 }));
-// The machines each environment links to, as the composer's send guard reads them.
-vi.mock(import("../../state/peerLinks"), async (original) => ({
+vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
-  useLinkedEnvironments: (environmentId: EnvironmentId | null) =>
-    (environmentId && resources.links.get(environmentId)) || new Map(),
+  useEnvironmentsWithScope: (environments) =>
+    new Set(environments.map(({ environmentId }) => environmentId)),
 }));
 vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
   useLoadBalancedEnvironment: (
     ids: readonly EnvironmentId[],
     weights: Readonly<Record<string, number>>,
-  ) => ({
-    pending: false,
-    failed: false,
-    environmentId: chooseLoadBalancedEnvironment(
+  ) => {
+    const decision = evaluateLoadBalancedEnvironments(
       ids.map((environmentId) => ({
         environmentId,
         weight: weights[environmentId] ?? 50,
@@ -72,10 +68,16 @@ vi.mock("../../hooks/useLoadBalancedEnvironment", () => ({
         },
       })),
       100_000,
-    ),
-    refresh: () => {},
-    refreshSelection: resources.refreshSelection,
-  }),
+    );
+    return {
+      decision,
+      pending: false,
+      failed: false,
+      environmentId: decision.selectedEnvironmentId,
+      refresh: () => {},
+      refreshSelection: resources.refreshSelection,
+    };
+  },
 }));
 vi.mock("../../state/entities", () => ({
   useProjects: () => resources.projects,
@@ -172,7 +174,6 @@ function setup() {
   resources.beforeRefs.mockReset().mockResolvedValue(undefined);
   resources.projects = [];
   resources.projectListeners.clear();
-  resources.links.clear();
   const a = EnvironmentId.make("machine-a");
   const b = EnvironmentId.make("machine-b");
   const draftId = DraftId.make("fresh-routing-draft");
@@ -385,13 +386,24 @@ it.each(["manual", "attachments", "promoted"] as const)(
   },
 );
 
-it("routes to a machine that reads the other attached threads through a link", async () => {
+it("routes to an eligible machine that can read threads attached from both machines", async () => {
   const { a, b, draftId, input, store } = setup();
-  resources.links.set(a, new Map([[b, "machine-b"]]));
   resources.refreshSelection.mockImplementation(async (ids) => ids[0] ?? null);
   const onPrepared = vi.fn<(ready: boolean | null) => void>();
   const attached = {
     ...input,
+    environmentById: new Map(
+      [...input.environmentById].map(([id, environment]) => [
+        id,
+        {
+          ...environment,
+          serverConfig: {
+            environment: { capabilities: { universalThreadReferences: true } },
+          } as NonNullable<EnvironmentPresentation["serverConfig"]>,
+        },
+      ]),
+    ),
+    loadBalancingSettings: { loadBalancingWeights: { [b]: 0 } },
     referencedThreadContexts: [
       threadContextRecord(scopeThreadRef(a, ThreadId.make("thread-on-a")), "On A"),
       threadContextRecord(scopeThreadRef(b, ThreadId.make("thread-on-b")), "On B"),

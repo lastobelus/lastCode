@@ -142,6 +142,9 @@ function queueWorkflowStatesEqual(
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
+        queued.sendAction === right.queuedRuns[index]!.sendAction &&
+        queued.steerScheduled === right.queuedRuns[index]!.steerScheduled &&
+        queued.waitReason === right.queuedRuns[index]!.waitReason &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
         queued.message === right.queuedRuns[index]!.message,
     )

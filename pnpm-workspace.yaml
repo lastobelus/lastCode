@@ -324,6 +324,8 @@ patchedDependencies:
   # https://github.com/vitest-dev/vitest/issues/10166
   # Keep nested mock-factory exceptions in browser test failures.
   "@vitest/browser@5.1.2": patches/@vitest__browser@5.1.2.patch
+  # Let checkpoint Full CI raise explicit Vitest deadlines as well as defaults.
+  vitest@5.1.2: patches/vitest@5.1.2.patch
   # Hermes cannot parse the computed import for optional external codecs. Built-in ZIP codecs still work.
   "@zip.js/zip.js@2.25.0": patches/@zip.js__zip.js@2.25.0.patch
   # Android: a color cache hit no longer deletes and re-adds its entry, which stalled renders of

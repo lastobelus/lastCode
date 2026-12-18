@@ -310,12 +310,20 @@ it.effect("delivers a background command's wake result to the parent exactly onc
       calls: Calls.make(yield* Quiescence),
       turns: new Map(),
     });
+    // Read the actual offers here. The replay worker shares the queue but must not race this test.
+    const continuationRequests = Layer.effect(
+      ProviderContinuationRequests.ProviderContinuationRequests,
+      Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (requests) => ({
+        ...requests,
+        takeTracked: Effect.never,
+      })),
+    ).pipe(Layer.provide(ProviderContinuationRequests.layer));
     const layerDatabase = SqlitePersistence.layerMemory;
     const layer = Layer.merge(
       ProviderReplayHarness.layerWithRegistry(
         { name: "delegated-background-wake" },
         ProviderAdapterRegistry.layerSingle(adapter),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        { databaseLayer: layerDatabase, runEffectWorker: false, continuationRequests },
       ),
       ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
     );

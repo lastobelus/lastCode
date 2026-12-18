@@ -19,7 +19,8 @@ import * as NodeURL from "node:url";
 import type * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
+import { checkMigrations, isDatabaseBusy } from "./Migrations.ts";
+import { checkDatabaseFile } from "./DatabaseMigrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
