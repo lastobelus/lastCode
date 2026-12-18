@@ -38,11 +38,13 @@ export const layer = McpToolAccess.toLayer(toolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const invocation = yield* McpInvocationContext.requireThreadScope(scope, "t3_ask");
-      if (
+      const remoteLink =
         input.requestEnvironmentId !== undefined &&
-        input.requestEnvironmentId !== scope.environmentId
-      )
-        yield* assertNotLinked(yield* readCaller(), "link a request in another environment");
+        input.requestEnvironmentId !== scope.environmentId;
+      if (input.requestThreadId != null || remoteLink) {
+        const caller = yield* readCaller();
+        if (remoteLink) yield* assertNotLinked(caller, "link a request in another environment");
+      }
       const docket = yield* OpenDocket.requireOpenDocket;
       return yield* docket[input.action](invocation.thread, input);
     }),

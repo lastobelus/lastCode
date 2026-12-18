@@ -24,7 +24,7 @@ import {
   type LastCodeOpenDocketRequestLink,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { msg, useMessages } from "gt-react";
@@ -34,6 +34,7 @@ import { ComposerPendingApprovalActions } from "~/components/chat/ComposerPendin
 import { PushHooksApprovalDetails } from "~/components/chat/PushHooksApprovalDetails";
 import { useEnvironment } from "~/state/environments";
 import { linkedThreadRouteParams } from "~/linkedThreadSurface";
+import type { AppRouter } from "~/router";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
 import { useEnvironmentScope } from "~/state/session";
 import {
@@ -42,6 +43,7 @@ import {
   threadEnvironment,
 } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { safeThreadRouteParams } from "~/threadRoutes";
 
 const noLiveRequests = Atom.make(null);
 const requestEnded = ({ status }: NonNullable<LastCodeOpenDocketRequestLink["requests"]>[number]) =>
@@ -162,6 +164,7 @@ export function OpenDocketLinkedRequest({
 }) {
   const m = useMessages();
   const target = scopeThreadRef(link.environmentId ?? source.environmentId, link.threadId);
+  const routeParams = safeThreadRouteParams(useRouter<AppRouter>(), target);
   const environment = useEnvironment(target.environmentId);
   const connected = environment?.connection.phase === "connected";
   const canRead = useEnvironmentScope(target.environmentId, AuthOrchestrationReadScope);
@@ -192,16 +195,21 @@ export function OpenDocketLinkedRequest({
         </p>
       ))}
       <div className="flex flex-wrap items-baseline gap-x-2">
-        {link.environmentId !== null && opener?.mode === "linked" ? (
+        {routeParams === null ? (
+          <span className="break-words font-medium text-foreground">{title}</span>
+        ) : link.environmentId !== null && opener?.mode === "linked" ? (
           <Link
             to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
-            params={linkedThreadRouteParams({ viaEnvironmentId: source.environmentId, ...target })}
+            params={linkedThreadRouteParams({
+              viaEnvironmentId: source.environmentId,
+              ...routeParams,
+            })}
             className={linkClass}
           >
             {title}
           </Link>
         ) : (
-          <Link to="/$environmentId/$threadId" params={target} className={linkClass}>
+          <Link to="/$environmentId/$threadId" params={routeParams} className={linkClass}>
             {title}
           </Link>
         )}
