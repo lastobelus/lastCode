@@ -38,6 +38,19 @@ function layerWorkerWithExecutor(
   );
 }
 
+const assertTurnStarts = Effect.fnUntraced(function* (
+  started: Deferred.Deferred<void>,
+  message: string,
+) {
+  const deadline = "1 hour";
+  const turn = yield* Deferred.await(started).pipe(
+    Effect.timeoutOption(deadline),
+    Effect.forkChild,
+  );
+  yield* TestClock.adjust(deadline);
+  assert.isTrue(Option.isSome(yield* Fiber.join(turn)), message);
+});
+
 const preserveRunningLease = () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -144,13 +157,8 @@ const bypassHungDelegatedStop = ({ replayed }: { readonly replayed: boolean }) =
       ]);
       yield* outbox.notifyAvailable();
 
-      const turn = yield* Deferred.await(turnStarted).pipe(
-        Effect.timeoutOption("1 hour"),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("1 hour");
-      assert.isTrue(
-        Option.isSome(yield* Fiber.join(turn)),
+      yield* assertTurnStarts(
+        turnStarted,
         "provider-turn.start never ran behind the hung delegated-tasks.stop",
       );
       const stop = yield* outbox.get(stopEffectId);
@@ -226,13 +234,8 @@ const bypassHungStarts = () =>
       ]);
       yield* outbox.notifyAvailable();
 
-      const other = yield* Deferred.await(otherStarted).pipe(
-        Effect.timeoutOption("1 hour"),
-        Effect.forkChild,
-      );
-      yield* TestClock.adjust("1 hour");
-      assert.isTrue(
-        Option.isSome(yield* Fiber.join(other)),
+      yield* assertTurnStarts(
+        otherStarted,
         "another thread's provider-turn.start never ran behind starts that never return",
       );
     }).pipe(
