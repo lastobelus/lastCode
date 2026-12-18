@@ -259,43 +259,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
-      {showAssistantMeta ? (
-        <View className="mt-1 flex-row items-center gap-1">
-          <CopyTextButton
-            accessibilityLabel={m(msg("Copy message"))}
-            text={renderedText}
-            onBeforeCopy={props.onCancelPendingWorkRowCopy}
-            tintColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <AssistantShareButton
-            text={renderedText}
-            iconColor={iconSubtleColor}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          {message.projectedItem ? (
-            <AssistantForkButton
-              environmentId={props.environmentId}
-              iconColor={iconSubtleColor}
-              buttonSize={props.replyActionSize.button}
-              iconSize={props.replyActionSize.icon}
-              projectedItem={message.projectedItem}
-              sourceTitle={props.threadTitle}
-            />
-          ) : null}
-          <ReadAloudButton
-            id={readAloudId}
-            text={renderedText}
-            buttonSize={props.replyActionSize.button}
-            iconSize={props.replyActionSize.icon}
-          />
-          <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-            {props.formatMessageTime(message.updatedAt)}
-          </Text>
-        </View>
-      ) : null}
+      {showAssistantMeta ? renderAssistantMessageFooter(props, renderedText, readAloudId, m) : null}
     </Animated.View>
   );
 
@@ -312,3 +276,50 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       : parentGallery;
   return <FilePreviewGallery value={gallery}>{content}</FilePreviewGallery>;
 });
+
+function renderAssistantMessageFooter(
+  props: AssistantMessageRowProps,
+  renderedText: string,
+  readAloudId: string,
+  m: ReturnType<typeof useMessages>,
+) {
+  const { message, iconSubtleColor, replyActionSize } = props;
+  const { button: buttonSize, icon: iconSize } = replyActionSize;
+  return (
+    <View className="mt-1 flex-row items-center gap-1">
+      <CopyTextButton
+        accessibilityLabel={m(msg("Copy message"))}
+        text={renderedText}
+        onBeforeCopy={props.onCancelPendingWorkRowCopy}
+        tintColor={iconSubtleColor}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      <AssistantShareButton
+        text={renderedText}
+        iconColor={iconSubtleColor}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      {message.projectedItem ? (
+        <AssistantForkButton
+          environmentId={props.environmentId}
+          iconColor={iconSubtleColor}
+          buttonSize={buttonSize}
+          iconSize={iconSize}
+          projectedItem={message.projectedItem}
+          sourceTitle={props.threadTitle}
+        />
+      ) : null}
+      <ReadAloudButton
+        id={readAloudId}
+        text={renderedText}
+        buttonSize={buttonSize}
+        iconSize={iconSize}
+      />
+      <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
+        {props.formatMessageTime(message.updatedAt)}
+      </Text>
+    </View>
+  );
+}
