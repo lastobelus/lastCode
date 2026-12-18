@@ -57,6 +57,7 @@ import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import * as HomeWidgets from "../src/homeWidgets.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as Keybindings from "../src/keybindings.ts";
+import * as ThreadReadBroker from "../src/mcp/ThreadReadBroker.ts";
 import * as EventLoopMonitor from "../src/observability/EventLoopMonitor.ts";
 import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
@@ -107,6 +108,7 @@ import * as SourceControlRepositoryService from "../src/sourceControl/SourceCont
 import * as AnalyticsService from "../src/telemetry/AnalyticsService.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
+import * as TriageService from "../src/triage/TriageService.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
 import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
@@ -776,6 +778,8 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   return Layer.mergeAll(
     ThreadLaunchService.layer,
+    ThreadReadBroker.layer,
+    Layer.mock(TriageService.TriageService)({ getCliCommand: () => Effect.succeedNone }),
     layerThreadWorktreeRestore,
     VcsStatusBroadcaster.layer.pipe(
       Layer.provide(

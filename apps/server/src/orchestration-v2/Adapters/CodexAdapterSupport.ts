@@ -60,6 +60,7 @@ export const CodexProviderCapabilities = {
     supportsNativeResume: true,
     supportsActiveSteering: true,
     activeSteeringDuringCompaction: true,
+    supportsStrictActiveSteering: true,
     supportsSteeringByInterruptRestart: true,
     supportsQueuedMessages: true,
     terminalStatusQuality: "strong",
