@@ -10,27 +10,71 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 
 type SelectionBoundary = "lineboundary" | "documentboundary";
 
-const macCommandBoundaries = new Map<string, SelectionBoundary>([
-  ["ArrowLeft", "lineboundary"],
-  ["ArrowRight", "lineboundary"],
-  ["ArrowUp", "documentboundary"],
-  ["ArrowDown", "documentboundary"],
+const selectionDirections = {
+  backward: { adjacentNodeKey: "nodeBefore", step: -1 },
+  forward: { adjacentNodeKey: "nodeAfter", step: 1 },
+} as const;
+
+type SelectionDirection = keyof typeof selectionDirections;
+
+type MacBoundary = {
+  metaKey: boolean;
+  unit: SelectionBoundary;
+  direction: SelectionDirection | "horizontal";
+};
+
+const macBoundaries = new Map<string, MacBoundary>([
+  ["Home", { metaKey: false, unit: "lineboundary", direction: "backward" }],
+  ["End", { metaKey: false, unit: "lineboundary", direction: "forward" }],
+  ["ArrowLeft", { metaKey: true, unit: "lineboundary", direction: "horizontal" }],
+  ["ArrowRight", { metaKey: true, unit: "lineboundary", direction: "horizontal" }],
+  ["ArrowUp", { metaKey: true, unit: "documentboundary", direction: "backward" }],
+  ["ArrowDown", { metaKey: true, unit: "documentboundary", direction: "forward" }],
 ]);
 
-function macBoundaryForKey(event: KeyboardEvent): SelectionBoundary | undefined {
-  if (event.altKey || event.ctrlKey || event.isComposing) return;
-  if (event.metaKey) return macCommandBoundaries.get(event.key);
-  if (event.key === "Home" || event.key === "End") return "lineboundary";
+function macBoundaryForKey(event: KeyboardEvent): MacBoundary | undefined {
+  if (event.isComposing) return;
+  const boundary = macBoundaries.get(event.key);
+  if (boundary?.metaKey === event.metaKey) return boundary;
 }
 
-function backwardArrow(view: EditorView) {
-  return caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+function horizontalArrowDirection(view: EditorView, key: string): SelectionDirection {
+  const backwardArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+  return key === backwardArrow ? "backward" : "forward";
+}
+
+function modifyBoundarySelection(
+  selection: Selection,
+  alter: "extend" | "move",
+  direction: SelectionDirection,
+  boundary: SelectionBoundary,
+) {
+  for (;;) {
+    const { focusNode, focusOffset } = selection;
+    selection.modify(alter, direction, boundary);
+    if (
+      direction === "backward" ||
+      !focusNode ||
+      selection.focusNode !== focusNode ||
+      selection.focusOffset !== focusOffset
+    ) {
+      return;
+    }
+
+    // Chromium can stall just before a chip at the start of a line.
+    const chip = focusNode.childNodes.item(focusOffset);
+    if (!isElementOfAnyWindow(chip) || !("isContentEditable" in chip) || chip.isContentEditable) {
+      return;
+    }
+    if (alter === "extend") selection.extend(focusNode, focusOffset + 1);
+    else selection.collapse(focusNode, focusOffset + 1);
+  }
 }
 
 function moveToMacBoundary(
   view: EditorView,
   event: KeyboardEvent,
-  boundary: SelectionBoundary,
+  boundary: MacBoundary,
   richText: boolean,
 ): boolean | undefined {
   if (
@@ -41,45 +85,34 @@ function moveToMacBoundary(
     return false;
   }
   const selection = view.dom.ownerDocument.getSelection();
-  if (!selection?.anchorNode || !view.dom.contains(selection.anchorNode)) return;
-  if (typeof selection.modify !== "function") return;
+  if (
+    !selection ||
+    !view.dom.contains(selection.anchorNode) ||
+    typeof selection.modify !== "function"
+  ) {
+    return;
+  }
 
-  const backward =
-    event.key === "Home" || event.key === "ArrowUp" || event.key === backwardArrow(view);
+  const direction =
+    boundary.direction === "horizontal"
+      ? horizontalArrowDirection(view, event.key)
+      : boundary.direction;
   event.preventDefault();
   event.stopPropagation();
-  const alter = event.shiftKey ? "extend" : "move";
-  for (;;) {
-    const { focusNode, focusOffset } = selection;
-    selection.modify(alter, backward ? "backward" : "forward", boundary);
-    // Chromium can stall just before a chip at the start of a line.
-    const chip = focusNode?.childNodes[focusOffset];
-    if (
-      backward ||
-      !focusNode ||
-      selection.focusNode !== focusNode ||
-      selection.focusOffset !== focusOffset ||
-      chip === undefined ||
-      !isElementOfAnyWindow(chip) ||
-      !("isContentEditable" in chip) ||
-      chip.isContentEditable
-    ) {
-      break;
-    }
-    if (event.shiftKey) selection.extend(focusNode, focusOffset + 1);
-    else selection.collapse(focusNode, focusOffset + 1);
+  modifyBoundarySelection(selection, event.shiftKey ? "extend" : "move", direction, boundary.unit);
+
+  const { anchorNode, anchorOffset, focusNode, focusOffset } = selection;
+  if (!anchorNode || !focusNode) return true;
+
+  const anchor = view.posAtDOM(anchorNode, anchorOffset);
+  const head = view.posAtDOM(focusNode, focusOffset);
+  const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head));
+  // A marker has two caret stops at one document position. Keep the outer stop.
+  if (richText && tr.selection.empty) {
+    const { $head } = tr.selection;
+    tr.setStoredMarks($head[selectionDirections[direction].adjacentNodeKey]?.marks ?? []);
   }
-  if (selection.anchorNode && selection.focusNode) {
-    const anchor = view.posAtDOM(selection.anchorNode, selection.anchorOffset);
-    const head = view.posAtDOM(selection.focusNode, selection.focusOffset);
-    const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchor, head));
-    // A marker has two caret stops at one document position. Keep the outer stop.
-    if (richText && tr.selection.empty) {
-      const { $head } = tr.selection;
-      tr.setStoredMarks((backward ? $head.nodeBefore : $head.nodeAfter)?.marks ?? []);
-    }
-    view.dispatch(tr.scrollIntoView());
-  }
+  view.dispatch(tr.scrollIntoView());
   return true;
 }
 
@@ -87,13 +120,13 @@ function stepAcrossChip(view: EditorView, event: KeyboardEvent): true | undefine
   if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
 
   const { $from } = view.state.selection;
-  const direction = event.key === backwardArrow(view) ? -1 : 1;
-  const adjacent = direction === -1 ? $from.nodeBefore : $from.nodeAfter;
+  const { adjacentNodeKey, step } = selectionDirections[horizontalArrowDirection(view, event.key)];
+  const adjacent = $from[adjacentNodeKey];
   if (!adjacent?.type.name.startsWith("composer-")) return;
 
   event.preventDefault();
   event.stopPropagation();
-  const target = $from.pos + direction * adjacent.nodeSize;
+  const target = $from.pos + step * adjacent.nodeSize;
   const tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, target));
   view.dispatch(tr.scrollIntoView());
   return true;
@@ -127,6 +160,8 @@ export function handleComposerNavigationKey(
   event: KeyboardEvent,
   richText: boolean,
 ): boolean | undefined {
+  if (event.altKey || event.ctrlKey) return;
+
   const boundary = macBoundaryForKey(event);
   if (
     boundary &&
@@ -134,8 +169,7 @@ export function handleComposerNavigationKey(
   )
     return moveToMacBoundary(view, event, boundary, richText);
 
-  if (event.altKey || event.metaKey || event.ctrlKey) return;
-  if (!view.state.selection.empty) return;
+  if (event.metaKey || !view.state.selection.empty) return;
   // Native tab order skips citation comment buttons inside the editor.
   if (event.shiftKey) return focusPreviousCitationComment(view, event);
   if (event.isComposing) return;
