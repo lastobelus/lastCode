@@ -1167,6 +1167,7 @@ export const ServerConfig = Schema.Struct({
   /** `secrets.storePasted` keeps a key pasted into the composer out of chat. */
   pastedSecretFiles: Schema.optionalKey(Schema.Boolean),
   scratchWorkspaceRoot: Schema.optionalKey(TrimmedNonEmptyString),
+  triageCliCommand: Schema.optionalKey(TrimmedNonEmptyString),
   newProjectsRoot: Schema.optionalKey(TrimmedNonEmptyString),
   /**
    * The latest stall long enough to notice, sent only for a few minutes after

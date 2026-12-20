@@ -2883,7 +2883,7 @@ export function makeClaudeQueryOptions(input: {
               }) +
               CLAUDE_BACKGROUND_WAIT_INSTRUCTIONS +
               CLAUDE_SEND_TO_USER_INSTRUCTIONS +
-              (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "") +
+              `\n${browserInstructions ? CLAUDE_BROWSER_INSTRUCTIONS : T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n` +
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
