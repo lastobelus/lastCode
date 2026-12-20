@@ -11,7 +11,8 @@ export const isLegacyBuildStage = (name: string) => /^t3-build-stage-[a-zA-Z0-9]
 type LegacyStage = { readonly directory: string; readonly birthtimeMs: number };
 
 const webCompilerMapping = /\/(?:vite-plus|rolldown-binding)[^/\n]*\.node(?:\s|$)/u;
-const nodeRuntime = /^(?:node(?:js|[0-9]+)?|bun|deno|npm|npx|pnpm)$/u;
+// Linux ps can report Node's main thread name in place of its executable name.
+const nodeRuntime = /^(?:node(?:js|[0-9]+|-MainThread)?|MainThread|bun|deno|npm|npx|pnpm)$/u;
 const buildRuntime = /^(?:vite(?:-plus)?|vp|vpr|rolldown)$/u;
 const buildEntrypoint =
   /(?:^|[/\s])(?:lastcode-local-ci\.[cm]?[jt]s|cli\.[cm]?[jt]s\s+build|vite(?:-plus)?(?:\.[cm]?[jt]s)?\s+build)(?:\s|$)/u;

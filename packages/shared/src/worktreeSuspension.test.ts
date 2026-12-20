@@ -2197,11 +2197,31 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
   using _processes = vi.spyOn(NodeChildProcess, "execFile").mockImplementation(((
     ...parameters: Parameters<typeof NodeChildProcess.execFile>
   ) => {
-    if (parameters[0] === "/bin/ps" && parameters[1]?.[0] === "-A") {
+    const [program, args, options, callback] = parameters;
+    if (program === "/bin/ps" && args?.[0] === "-A" && typeof callback === "function") {
       const pids = [process.pid, unrelated.child.pid, dev.child.pid];
-      if (builder.child.exitCode === null && builder.child.signalCode === null)
-        pids.push(builder.child.pid);
-      parameters[1] = ["-p", pids.filter(Boolean).join(","), ...parameters[1].slice(1)];
+      const builderPid =
+        builder.child.exitCode === null && builder.child.signalCode === null
+          ? builder.child.pid
+          : undefined;
+      if (builderPid !== undefined) pids.push(builderPid);
+      return native.execFile(
+        program,
+        ["-p", pids.filter(Boolean).join(","), ...args.slice(1)],
+        { ...options, encoding: "buffer" },
+        (error, stdout, stderr) => {
+          if (error === null && builderPid !== undefined) {
+            // Exercise Linux's runtime column on macOS with the real compiler
+            // PID and mappings.
+            const displayName = new RegExp(
+              `^([ \\t]*${builderPid}[ \\t]+\\d+[ \\t]+(?:\\S+[ \\t]+){5})\\S+`,
+              "mu",
+            );
+            stdout = Buffer.from(stdout.toString("utf8").replace(displayName, "$1node-MainThread"));
+          }
+          callback(error, stdout, stderr);
+        },
+      );
     }
     return native.execFile(...parameters);
   }) as typeof NodeChildProcess.execFile);
