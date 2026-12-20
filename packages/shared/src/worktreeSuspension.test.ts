@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { createWorktreeSuspensionStore } from "./worktreeSuspension.ts";
 import { createGeneratedBuildStage } from "./generatedBuildOwnership.ts";
@@ -2118,8 +2118,8 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
       operationId: "legacy-stage",
       ownerBinding: "fixture-owner",
     });
-  const startOutsideProcess = (script: string) => {
-    const child = NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", script], {
+  const startOutsideProcess = (label: string, args: readonly string[]) => {
+    const child = NodeChildProcess.spawn(process.execPath, args, {
       cwd: test.root,
       stdio: ["pipe", "ignore", "inherit", "ipc"],
       env: {
@@ -2129,60 +2129,78 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
       },
     });
     const ready = new Promise<void>((resolve, reject) => {
-      child.once("message", () => resolve());
+      child.once("message", (message) => {
+        if (message === "ready") resolve();
+        else reject(new Error(`${label} sent an unexpected message`));
+      });
       child.once("error", reject);
-      child.once("exit", () => reject(new Error("Fixture exited before it was ready")));
+      child.once("exit", (code, signal) =>
+        reject(new Error(`${label} exited before it was ready (${signal ?? code})`)),
+      );
     });
     const exited = new Promise((resolve) => child.once("close", resolve));
-    return {
-      child,
-      ready,
-      async [Symbol.asyncDispose]() {
-        child.stdin!.end();
-        await exited;
-      },
+    const stop = async () => {
+      // The fixture has no state to flush. Native compiler or dev-server
+      // handles must not keep the test worker alive after the test finishes.
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await exited;
     };
+    onTestFinished(stop);
+    return { child, ready, [Symbol.asyncDispose]: stop };
   };
-  await using unrelated = startOutsideProcess('process.send("ready"); process.stdin.resume();');
+  await using unrelated = startOutsideProcess("unrelated Node fixture", [
+    "--input-type=module",
+    "-e",
+    'process.send("ready"); process.stdin.resume();',
+  ]);
   await unrelated.ready;
   const resolveVite = NodeModule.createRequire(import.meta.resolve("vite-plus"));
   const viteCli = NodePath.resolve(NodePath.dirname(resolveVite.resolve("vite")), "../bin/vite.js");
-  const dev = NodeChildProcess.spawn(
-    process.execPath,
-    [viteCli, "--host", "127.0.0.1", "--port", "0", "--strictPort"],
-    { cwd: test.root, stdio: ["ignore", "pipe", "inherit"] },
+  const devConfig = NodePath.join(test.root, "vite.config.mjs");
+  await NodeFSP.writeFile(
+    devConfig,
+    `export default {
+      plugins: [{
+        name: "report-fixture-ready",
+        configureServer(server) {
+          server.httpServer.once("listening", () => process.send("ready"));
+        },
+      }],
+    };`,
   );
-  const devExited = new Promise((resolve) => dev.once("close", resolve));
-  await using _devServer = {
-    async [Symbol.asyncDispose]() {
-      if (dev.exitCode === null) dev.kill("SIGTERM");
-      await devExited;
-    },
-  };
-  await new Promise<void>((resolve, reject) => {
-    dev.stdout.on("data", (chunk: Buffer) => {
-      if (chunk.includes("Local:")) resolve();
-    });
-    dev.once("error", reject);
-    dev.once("exit", () => reject(new Error("Vite fixture exited before it was ready")));
-  });
+  await using dev = startOutsideProcess("Vite development server", [
+    viteCli,
+    "--config",
+    devConfig,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "0",
+    "--strictPort",
+  ]);
+  await dev.ready;
   // Only considering worktree-relative argv or cwd would miss this actual
   // Vite runtime that holds the empty stage while doing no work in the checkout.
-  const builder = startOutsideProcess(`
-    import { mkdirSync } from "node:fs";
-    const { resolveConfig } = await import(process.env.SUSPENSION_FIXTURE_VITE);
-    await resolveConfig({ configFile: false, logLevel: "silent" }, "build");
-    mkdirSync(process.env.SUSPENSION_FIXTURE_STAGE, { mode: 0o700 });
-    process.send("ready");
-    process.stdin.resume();
-  `);
+  const builder = startOutsideProcess("programmatic Vite build", [
+    "--input-type=module",
+    "-e",
+    `
+      import { mkdirSync } from "node:fs";
+      const { resolveConfig } = await import(process.env.SUSPENSION_FIXTURE_VITE);
+      await resolveConfig({ configFile: false, logLevel: "silent" }, "build");
+      mkdirSync(process.env.SUSPENSION_FIXTURE_STAGE, { mode: 0o700 });
+      process.send("ready");
+      process.stdin.resume();
+    `,
+  ]);
   const native = await vi.importActual<typeof NodeChildProcess>("node:child_process");
   using _processes = vi.spyOn(NodeChildProcess, "execFile").mockImplementation(((
     ...parameters: Parameters<typeof NodeChildProcess.execFile>
   ) => {
     if (parameters[0] === "/bin/ps" && parameters[1]?.[0] === "-A") {
-      const pids = [process.pid, unrelated.child.pid, dev.pid];
-      if (builder.child.exitCode === null) pids.push(builder.child.pid);
+      const pids = [process.pid, unrelated.child.pid, dev.child.pid];
+      if (builder.child.exitCode === null && builder.child.signalCode === null)
+        pids.push(builder.child.pid);
       parameters[1] = ["-p", pids.filter(Boolean).join(","), ...parameters[1].slice(1)];
     }
     return native.execFile(...parameters);
@@ -2223,8 +2241,8 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
     guard: async () => {},
   });
   expect(NodeFS.existsSync(legacy)).toBe(false);
-  expect(unrelated.child.exitCode).toBeNull();
-  expect(dev.exitCode).toBeNull();
+  expect(unrelated.child).toMatchObject({ exitCode: null, signalCode: null });
+  expect(dev.child).toMatchObject({ exitCode: null, signalCode: null });
 });
 
 it("keeps late-populated gitlink files and refuses worktree-local configuration", async () => {
