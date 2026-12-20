@@ -50,6 +50,7 @@ export function createBuildOwnershipPlugin(
     },
     buildStart() {
       emitted = false;
+      stage?.start();
       executing = true;
       noteUse();
     },

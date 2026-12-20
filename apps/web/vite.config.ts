@@ -522,7 +522,10 @@ export default defineConfig(({ command, mode }) => {
       : pkg.version);
   const repoRoot = NodeURL.fileURLToPath(new URL("../..", import.meta.url));
   const brand = command === "build" ? resolveHostedWebAssetBrand(configuredHostedAppChannel) : null;
-  const stage = command === "build" ? createGeneratedBuildStage(repoRoot, "apps/web/dist") : null;
+  const stage =
+    command === "build"
+      ? createGeneratedBuildStage(repoRoot, "apps/web/dist", { defer: true })
+      : null;
   const provenancePlugin = createBuildOwnershipPlugin(repoRoot, stage, Date.now, brand);
   return {
     run: {
