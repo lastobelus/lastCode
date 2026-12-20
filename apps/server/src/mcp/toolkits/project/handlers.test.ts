@@ -1,10 +1,14 @@
 // oxlint-disable effecttsgo/node-builtin-import -- a directory junction needs no privilege on Windows.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  MessageId,
+  type OrchestrationV2ThreadProjection,
+  type Project as ProjectRecord,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -15,6 +19,7 @@ import {
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,21 +29,170 @@ import * as Stream from "effect/Stream";
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../../orchestration-v2/ProjectStore.ts";
+import { ThreadReadAuthorization } from "../../../orchestration-v2/ThreadReadAuthorization.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ManagedProjectFolders from "../../../project/ManagedProjectFolders.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as DocumentText from "../../../provider/DocumentText.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ServerConfig from "../../../config.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistryMock from "../../../provider/testUtils/providerRegistryMock.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { idleThreadProjection, liveThreadShell } from "../../McpToolAccess.testkit.ts";
+import * as ThreadReadBroker from "../../ThreadReadBroker.ts";
 import * as ProjectHandlers from "./handlers.ts";
 import { ProjectToolkit } from "./tools.ts";
 
 const environmentId = EnvironmentId.make("environment");
+
+it.effect(
+  "keeps a launched first message tied to the requesting run when its parent advances",
+  () =>
+    Effect.gen(function* () {
+      const sourceThreadId = ThreadId.make("source-thread");
+      const projectId = ProjectId.make("project");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+      const sourceMessageId = MessageId.make("source-message");
+      let sourceRun = {
+        id: RunId.make("active-run"),
+        userMessageId: sourceMessageId,
+        ordinal: 1,
+        status: "running",
+      };
+      const broker = yield* ThreadReadBroker.ThreadReadBroker.pipe(
+        Effect.provide(ThreadReadBroker.layer.pipe(Layer.provide(NodeCrypto.layer))),
+      );
+      yield* broker.authorize({
+        threadId: sourceThreadId,
+        messageId: sourceMessageId,
+        sessionId: "requester-session",
+        alreadyStored: false,
+      });
+      const caller = {
+        id: sourceThreadId,
+        projectId,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        activeRunId: "active-run",
+        archivedAt: null,
+        deletedAt: null,
+      } as OrchestrationV2ThreadShell;
+      const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+      const layerBase = McpToolkitSupport.makeMcpTestBaseLayer({
+        name: "mcp-project-read-authority",
+      });
+      const layerDependencies = Layer.mergeAll(
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+        NodeCrypto.layer,
+        Layer.succeed(ThreadReadBroker.ThreadReadBroker, broker),
+        DocumentText.layer.pipe(Layer.provide(NodeServices.layer)),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("environment"),
+          requestNamespace: "session",
+          thread: {
+            threadId: sourceThreadId,
+            providerSessionId: "session",
+            providerInstanceId,
+          },
+          client: undefined,
+          issuedAt: 0,
+          capabilities: new Set(["orchestration" as const]),
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed(caller),
+          getThreadRecords: (threadId) =>
+            Effect.succeed({
+              thread: { id: threadId },
+              runs: threadId === sourceThreadId ? [sourceRun] : [],
+              contextTransfers: [],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+        Layer.mock(ThreadLaunch.ThreadLaunchService)({
+          launch: (input) => {
+            launched.push(input);
+            return Effect.gen(function* () {
+              sourceRun = {
+                id: RunId.make("later-run"),
+                userMessageId: MessageId.make("later-message"),
+                ordinal: 2,
+                status: "running",
+              };
+              yield* broker.authorize({
+                threadId: sourceThreadId,
+                messageId: sourceRun.userMessageId,
+                sessionId: "another-client-session",
+                alreadyStored: false,
+              });
+              if (input.initialMessage?.messageId !== undefined && input.threadId !== undefined) {
+                const authorization = yield* ThreadReadAuthorization;
+                yield* authorization.authorize(input.threadId, input.initialMessage.messageId);
+              }
+              return {
+                threadId: input.threadId,
+                projection: {
+                  thread: { id: input.threadId, projectId, modelSelection },
+                  runs: [],
+                },
+                resumed: false,
+              } as unknown as ThreadLaunch.ThreadLaunchResult;
+            });
+          },
+        }),
+        Layer.mock(Project.ProjectService)({
+          getById: (id) =>
+            Effect.succeed(
+              id === projectId
+                ? Option.some({
+                    id,
+                    workspaceRoot: "/projects/source",
+                    defaultModelSelection: modelSelection,
+                  } as unknown as ProjectRecord)
+                : Option.none(),
+            ),
+        }),
+        Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/projects" }),
+        Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+        NodeServices.layer,
+        ServerConfig.layerTest(process.cwd(), { prefix: "t3-source-link-" }).pipe(
+          Layer.provide(NodeServices.layer),
+        ),
+      ).pipe(Layer.provideMerge(layerBase));
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(layerDependencies),
+          ),
+        ),
+      );
+      const result = yield* toolkit
+        .handle("t3_thread_launch", { title: "Audit", message: "Review the change" })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+      expect(result.at(-1)?.result).toMatchObject({ projectId, modelSelection });
+      expect(launched[0]?.initialMessage?.senderThreadId).toBe(sourceThreadId);
+      expect(launched[0]?.creatorThreadId).toBe(sourceThreadId);
+      const prompted = launched[0]!;
+      expect(
+        yield* broker.authorizedSession(prompted.threadId!, prompted.initialMessage!.messageId!),
+      ).toBe("requester-session");
+      const unprompted = { title: "Independent notes", creatorThreadId: "untrusted-creator" };
+      yield* toolkit
+        .handle("t3_thread_launch", unprompted)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(layerDependencies));
+      expect(launched[1]?.initialMessage).toBeUndefined();
+      expect(launched[1]?.creatorThreadId).toBe(sourceThreadId);
+    }),
+);
 
 const clientLaunchHarness = (input: {
   readonly runtimeModeCeiling: RuntimeMode;

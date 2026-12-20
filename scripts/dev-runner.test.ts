@@ -299,6 +299,44 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           return { env: captured, vpArgs, tailscaleCalls };
         });
 
+      it.effect("defaults T3CODE_BUNDLED_DEV=1 for a shared run", () =>
+        Effect.gen(function* () {
+          const { env } = yield* shareSpawned({ ambientBundledDev: undefined });
+          assert.equal(env?.T3CODE_BUNDLED_DEV, "1");
+          assert.equal(env?.T3CODE_WEB_BIND_HOST, "127.0.0.1");
+        }),
+      );
+
+      it.effect("leaves T3CODE_BUNDLED_DEV unset without --share", () =>
+        Effect.gen(function* () {
+          let captured: Record<string, string | undefined> | undefined;
+          const spawnerLayer = Layer.succeed(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) => {
+              captured = (
+                command as {
+                  readonly options?: { readonly env?: Record<string, string | undefined> };
+                }
+              ).options?.env;
+              return Effect.succeed(mockProcess(0));
+            }),
+          );
+
+          yield* runDevRunnerWithInput({
+            ...devServerInput,
+            mode: "dev",
+            port: undefined,
+          }).pipe(
+            Effect.provide(Layer.mergeAll(emptyConfigLayer, netServiceLayer, spawnerLayer)),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HostProcess.Environment, {}),
+          );
+
+          assert.equal(captured?.T3CODE_BUNDLED_DEV, undefined);
+          assert.equal(captured?.T3CODE_WEB_BIND_HOST, "");
+        }),
+      );
+
       it.effect("--built --host :: targets the IPv6 loopback a v6-only wildcard answers on", () =>
         Effect.gen(function* () {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "::" });
@@ -313,6 +351,17 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           const { env, tailscaleCalls } = yield* shareSpawned({ built: true, host: "localhost" });
           const serve = tailscaleCalls.find((args) => args.includes("--bg"));
           assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.T3CODE_PORT}`);
+        }),
+      );
+
+      it.effect("without --built keeps Vite behind the tailnet URL", () =>
+        Effect.gen(function* () {
+          const { env, vpArgs, tailscaleCalls } = yield* shareSpawned({});
+          assert.include(vpArgs, "dev");
+          assert.notInclude(vpArgs, "dev:built");
+          assert.equal(env?.T3CODE_BUNDLED_DEV, "1");
+          const serve = tailscaleCalls.find((args) => args.includes("--bg"));
+          assert.equal(serve?.at(-1), `http://127.0.0.1:${env?.PORT}`);
         }),
       );
     });

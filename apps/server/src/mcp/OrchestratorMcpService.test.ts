@@ -99,6 +99,7 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -412,7 +413,7 @@ const layerOrchestratorMcp = (
   overrides: McpServiceOverrides = {},
 ): Layer.Layer<OrchestratorMcpService.OrchestratorMcpService, never, McpSupportBase> => {
   let layer: Layer.Layer<OrchestratorMcpService.OrchestratorMcpService, never, McpSupportBase> =
-    OrchestratorMcpService.layer;
+    OrchestratorMcpService.layer.pipe(Layer.provide(ThreadReadBroker.layer));
   if (overrides.settings !== undefined) {
     layer = layer.pipe(
       Layer.provide(ServerSettings.layerTest(overrides.settings).pipe(Layer.orDie)),
@@ -582,6 +583,7 @@ const layerIsolatedMcpEnvironment = (options: {
           }),
         );
   return OrchestratorMcpService.layer.pipe(
+    Layer.provide(ThreadReadBroker.layer),
     Layer.provide(layerProviders),
     Layer.provide(layerAdapters),
     Layer.provide(layerThreads),
@@ -4994,6 +4996,7 @@ describe("OrchestratorMcpService thread stop", () => {
           onInterrupt: () => Effect.suspend(() => onInterrupt),
         });
         const layerTest = OrchestratorMcpService.layer.pipe(
+          Layer.provide(ThreadReadBroker.layer),
           Layer.provideMerge(
             McpToolkitSupport.makeMcpTestBaseLayer({
               prefix: "t3-task-cancel-and-list-",
