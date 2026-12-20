@@ -35,7 +35,7 @@ import {
   sortPinnedThreadsForSidebar,
   sortLogicalProjectsForSidebar,
   sortScopedProjectsForSidebar,
-  sortSidebarV2ProjectGroups,
+  sortSidebarProjectGroups,
   shouldNavigateAfterThreadPark,
   type SidebarListItem,
   type SidebarListMarker,
@@ -703,7 +703,7 @@ function makeProject(overrides: Partial<Project> = {}): Project {
   };
 }
 
-describe("sortSidebarV2ProjectGroups", () => {
+describe("sortSidebarProjectGroups", () => {
   it("counts archived cleanup recovery as project activity until it settles", () => {
     const activeProjectId = ProjectId.make("project-active");
     const recoveryProjectId = ProjectId.make("project-recovery");
@@ -742,7 +742,7 @@ describe("sortSidebarV2ProjectGroups", () => {
       },
     ]) {
       for (const sorted of [
-        sortSidebarV2ProjectGroups(projects, threads, "updated_at", new Set()),
+        sortSidebarProjectGroups(projects, threads, "updated_at", new Set()),
         sortLogicalProjectsForSidebar(projects, threads, "updated_at"),
         sortScopedProjectsForSidebar(projects, threads, "updated_at"),
       ]) {
