@@ -10,6 +10,7 @@ import * as NodeZlib from "node:zlib";
 import { expect, it, vi } from "vite-plus/test";
 
 import { createWorktreeSuspensionStore } from "./worktreeSuspension.ts";
+import { createGeneratedBuildStage } from "./generatedBuildOwnership.ts";
 import * as HostProcess from "./HostProcess.ts";
 
 vi.mock("node:fs/promises", { spy: true });
@@ -1425,7 +1426,7 @@ it.each([false, true])(
         ownerBinding: "fixture-owner",
       }),
     ).rejects.toThrow(
-      `hardlinked files extend outside the retained workspace (${JSON.stringify(NodePath.join(test.workspace, mixed ? "notes/installed" : "tracked.txt"))})`,
+      `hardlinked files extend outside the retained workspace and its ignored dependencies (${JSON.stringify(NodePath.join(test.workspace, mixed ? "notes/installed" : "tracked.txt"))})`,
     );
     expect(
       reads.mock.calls.filter(
@@ -1834,6 +1835,49 @@ it.each([1, 2])(
   },
 );
 
+it("accounts for a pruned dependency alias and still refuses an outside link", async () => {
+  await using test = await fixture();
+  const tracked = NodePath.join(test.workspace, "tracked.txt");
+  const omitted = NodePath.join(test.workspace, "node_modules", ".pnpm", "local-package");
+  const outside = NodePath.join(test.root, "outside");
+  await NodeFSP.appendFile(NodePath.join(test.workspace, ".gitignore"), "node_modules/\n");
+  await NodeFSP.mkdir(omitted, { recursive: true });
+  await NodeFSP.link(tracked, NodePath.join(omitted, "alias"));
+  await NodeFSP.link(tracked, outside);
+  const capture = () =>
+    test.store.capture({
+      sourcePath: test.workspace,
+      operationId: "dependency-hardlinks",
+      ownerBinding: "fixture-owner",
+    });
+  await expect(capture()).rejects.toThrow("hardlinked files extend outside the retained workspace");
+  expect(await NodeFSP.readFile(outside, "utf8")).toBe("unstaged\n");
+  await NodeFSP.unlink(outside);
+  const snapshot = await capture();
+  expect(snapshot.hardlinks).toBeUndefined();
+  expect(snapshot.entries.some((entry) => entry.path.startsWith("node_modules"))).toBe(false);
+  await test.store.trialRestore(snapshot.id);
+  const quarantineParent = NodePath.join(test.root, "quarantine");
+  const journal = await test.store.isolate(snapshot.id, { quarantineParent });
+  await test.store.prepareRemoval(snapshot.id);
+  const isolatedInstall = NodePath.join(journal.isolatedPath!, "node_modules", ".pnpm");
+  await NodeFSP.rename(isolatedInstall, outside);
+  await expect(test.store.finishRemoval(snapshot.id)).rejects.toThrow("changed before removal");
+  expect(await NodeFSP.readFile(NodePath.join(outside, "local-package", "alias"), "utf8")).toBe(
+    "unstaged\n",
+  );
+  await NodeFSP.rename(outside, isolatedInstall);
+  expect((await test.store.reconcileRemoval(snapshot.id)).status).toBe("original-kept");
+  await test.store.suspend(snapshot.id, {
+    quarantineParent,
+    guard: async () => {},
+  });
+  await test.store.restore(snapshot.id, { destinationPath: test.workspace });
+  expect(await NodeFSP.readFile(tracked, "utf8")).toBe("unstaged\n");
+  expect((await NodeFSP.stat(tracked)).nlink).toBe(1);
+  expect(NodeFS.existsSync(omitted)).toBe(false);
+});
+
 it.each(["external", "split"])(
   "refuses a late %s hardlink graph change before source removal",
   async (change) => {
@@ -2060,6 +2104,50 @@ it("round-trips only empty or absent uninitialized gitlinks without requiring ex
   await expect(
     NodeFSP.lstat(NodePath.join(test.workspace, "absent-submodule")),
   ).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("suspends with an empty legacy stage and keeps stages containing files or owned by a build", async () => {
+  await using test = await fixture();
+  const gitDirectory = NodePath.join(test.repository, ".git", "worktrees", "workspace");
+  const legacy = NodePath.join(gitDirectory, "t3-build-stage-aBc123");
+  const note = NodePath.join(legacy, "note");
+  await NodeFSP.mkdir(legacy, { mode: 0o700 });
+  const capture = () =>
+    test.store.capture({
+      sourcePath: test.workspace,
+      operationId: "legacy-stage",
+      ownerBinding: "fixture-owner",
+    });
+  const active = createGeneratedBuildStage(test.workspace, "apps/web/dist")!;
+  await expect(capture()).rejects.toThrow("unsupported private Git metadata");
+  expect(NodeFS.existsSync(active.directory)).toBe(true);
+  active.discard();
+  await NodeFSP.writeFile(note, "keep this");
+  await expect(capture()).rejects.toThrow("private build stage containing files");
+  expect(await NodeFSP.readFile(note, "utf8")).toBe("keep this");
+  await NodeFSP.unlink(note);
+
+  const completed = createGeneratedBuildStage(test.workspace, "apps/web/dist")!;
+  await NodeFSP.writeFile(NodePath.join(completed.directory, "index.html"), "generated");
+  completed.publish(1);
+  const snapshot = await capture();
+  expect(snapshot.gitFiles.some((entry) => entry.path === NodePath.basename(legacy))).toBe(false);
+  expect(snapshot.gitFiles.some((entry) => /\.publish(?:\.d)?$/u.test(entry.path))).toBe(true);
+  await test.store.trialRestore(snapshot.id);
+  await test.store.isolate(snapshot.id, {
+    quarantineParent: NodePath.join(test.root, "quarantine"),
+  });
+  await test.store.prepareRemoval(snapshot.id);
+  await NodeFSP.writeFile(note, "late writer");
+  await expect(test.store.finishRemoval(snapshot.id)).rejects.toThrow("changed before removal");
+  expect(await NodeFSP.readFile(note, "utf8")).toBe("late writer");
+  await NodeFSP.unlink(note);
+  expect((await test.store.reconcileRemoval(snapshot.id)).status).toBe("original-kept");
+  await test.store.suspend(snapshot.id, {
+    quarantineParent: NodePath.join(test.root, "quarantine"),
+    guard: async () => {},
+  });
+  expect(NodeFS.existsSync(legacy)).toBe(false);
 });
 
 it("keeps late-populated gitlink files and refuses worktree-local configuration", async () => {

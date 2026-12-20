@@ -30,11 +30,21 @@ export const SavedWorkspace = Schema.Struct({
 export type SavedWorkspace = typeof SavedWorkspace.Type;
 
 export const ListSavedWorkspacesInput = Schema.Struct({
+  checkoutId: Schema.optionalKey(TrimmedNonEmptyString),
   projectId: Schema.optionalKey(ProjectId),
   cursor: Schema.optionalKey(NonNegativeInt),
 });
 export const SavedWorkspacesPage = Schema.Struct({
   entries: Schema.Array(SavedWorkspace).check(Schema.isMaxLength(100)),
+  captureFailures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        checkoutId: TrimmedNonEmptyString,
+        operationId: TrimmedNonEmptyString,
+        reason: Schema.String,
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
   nextCursor: Schema.NullOr(NonNegativeInt),
 });
 export type SavedWorkspacesPage = typeof SavedWorkspacesPage.Type;

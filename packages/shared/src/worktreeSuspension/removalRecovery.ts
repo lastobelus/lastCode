@@ -6,6 +6,7 @@ import { git, gitText } from "./commands.ts";
 import { syncDirectory } from "./durability.ts";
 import { gitIdentity, inspectPrivateGitDirectory, metadataSelection } from "./gitIdentity.ts";
 import { checkIndex } from "./gitIndex.ts";
+import { removeVerifiedEmptyLegacyBuildStages } from "./legacyBuildStages.ts";
 import { inventory } from "./inventory.ts";
 import type {
   GitWorktreeSuspensionSnapshot,
@@ -13,7 +14,7 @@ import type {
   WorktreeSuspensionSnapshot,
 } from "./model.ts";
 import { refuse } from "./model.ts";
-import { exists, identity, noLinkedAncestors, sameIdentity } from "./paths.ts";
+import { exists, identity, noLinkedAncestors, sameIdentity, version } from "./paths.ts";
 import type { createWorkspaceRemoval } from "./removal.ts";
 import type { SnapshotFiles } from "./snapshotFiles.ts";
 import type { createSnapshotVerification } from "./snapshotVerification.ts";
@@ -79,6 +80,10 @@ const removeRemainingRegistration = async (
     refuse("the remaining Git metadata changed");
   await verifyRemainingIndex(snapshot, isolatedPath, directory);
   if (await exists(isolatedPath)) refuse("the removed workspace became occupied");
+  for (const [file, expected] of metadata.versions)
+    if (version(await NodeFSP.lstat(file)) !== expected)
+      refuse("the remaining Git metadata changed");
+  removeVerifiedEmptyLegacyBuildStages(snapshot.gitDirectory, metadata.versions);
   await git(snapshot.commonDirectory, ["worktree", "remove", "--force", "--", isolatedPath]);
 };
 

@@ -23,6 +23,8 @@ import {
 
 import { captureFile } from "./inventoryFile.ts";
 import { createPruningCheck } from "./inventoryPruning.ts";
+import { checkEmptyLegacyBuildStage, isLegacyBuildStage } from "./legacyBuildStages.ts";
+import { verifyOmittedHardlinks } from "./omittedHardlinks.ts";
 
 export interface Inventory {
   readonly attributes?: ReadonlyArray<SuspensionAttribute>;
@@ -75,6 +77,7 @@ export const inventory = async (
   const linkGroups = new Map<string, { count: number; paths: string[] }>();
   const hardlinks: SuspensionHardlink[] = [];
   const canOmit = createPruningCheck(root, omitRegenerable);
+  const dependencyDirectories: string[] = [];
   let pruned = false;
   const recordHardlink = (absolute: string, relative: string, before: FileStat) => {
     if (before.nlink !== 1) {
@@ -130,16 +133,26 @@ export const inventory = async (
     for (const name of names) {
       if (prefix === "" && name === ".git") {
         if (scratch) refuse("scratch repositories are unsupported");
+        if (selected !== undefined) refuse("nested repositories are unsupported", directory);
         continue;
       }
       const relative = prefix === "" ? name : `${prefix}/${name}`;
-      if (selected !== undefined && !selected.has(relative)) continue;
       const absolute = NodePath.join(directory, name);
+      if (selected !== undefined && !selected.has(relative)) {
+        if (prefix === "" && ["HEAD", "index", "gitdir", "commondir"].includes(name)) continue;
+        refuse("the worktree has unsupported private Git metadata", absolute);
+      }
       if (name === ".git") refuse("nested repositories are unsupported", absolute);
       validRelativePath(relative, root);
       const before = await NodeFSP.lstat(absolute);
       verifyPathOwnership(absolute, before, rootStat);
+      if (selected !== undefined && prefix === "" && isLegacyBuildStage(name)) {
+        await checkEmptyLegacyBuildStage(absolute, before);
+        versions.set(absolute, version(before));
+        continue;
+      }
       if (before.isDirectory() && (await canOmit(relative))) {
+        if (name === "node_modules") dependencyDirectories.push(absolute);
         pruned = true;
         continue;
       }
@@ -176,10 +189,17 @@ export const inventory = async (
   let hiddenPaths: ReadonlyArray<string> = [];
   try {
     await inspect(root, "");
-    for (const group of linkGroups.values())
-      if (group.paths.length !== group.count)
+    const missing = await verifyOmittedHardlinks(
+      root,
+      rootStat.dev,
+      linkGroups,
+      dependencyDirectories,
+      versions,
+    );
+    for (const [key, group] of linkGroups)
+      if (missing.has(key) || group.paths.length > group.count)
         refuse(
-          "hardlinked files extend outside the retained workspace",
+          "hardlinked files extend outside the retained workspace and its ignored dependencies",
           NodePath.join(root, group.paths[0]!),
         );
     const metadata = await metadataCheck(

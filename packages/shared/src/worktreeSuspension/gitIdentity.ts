@@ -2,8 +2,12 @@
 import * as NodePath from "node:path";
 import { promises as NodeFSP } from "../nativeFileSystem.ts";
 import { git, gitText } from "./commands.ts";
+import { checkEmptyLegacyBuildStage, isLegacyBuildStage } from "./legacyBuildStages.ts";
 import { refuse } from "./model.ts";
 import { exists, identity, noLinkedAncestors } from "./paths.ts";
+
+const buildRecordOrLock = /^t3-build-[a-f0-9]{64}\.json(?:\.publish(?:\.d)?)?$/u;
+const buildLockDirectory = /^t3-build-[a-f0-9]{64}\.json\.publish\.d$/u;
 
 export const inspectPrivateGitDirectory = async (gitDirectory: string) => {
   const supported = new Set([
@@ -21,15 +25,25 @@ export const inspectPrivateGitDirectory = async (gitDirectory: string) => {
     "refs",
   ]);
   for (const name of await NodeFSP.readdir(gitDirectory)) {
-    if (!supported.has(name) && !/^t3-build-[a-f0-9]{64}\.json$/u.test(name))
-      refuse("the worktree has unsupported private Git metadata");
-    const stat = await NodeFSP.lstat(NodePath.join(gitDirectory, name));
+    const absolute = NodePath.join(gitDirectory, name);
+    if (isLegacyBuildStage(name)) {
+      await checkEmptyLegacyBuildStage(absolute, await NodeFSP.lstat(absolute));
+      continue;
+    }
+    if (!supported.has(name) && !buildRecordOrLock.test(name))
+      refuse("the worktree has unsupported private Git metadata", absolute);
+    const stat = await NodeFSP.lstat(absolute);
+    const lockDirectory = buildLockDirectory.test(name);
     if (
       stat.isSymbolicLink() ||
-      (["logs", "refs"].includes(name) ? !stat.isDirectory() : !stat.isFile() || stat.nlink !== 1)
+      (lockDirectory || ["logs", "refs"].includes(name)
+        ? !stat.isDirectory()
+        : !stat.isFile() || stat.nlink !== 1)
     )
       refuse("the worktree private Git metadata is redirected");
-    if (name === "refs" && (await NodeFSP.readdir(NodePath.join(gitDirectory, name))).length !== 0)
+    if (lockDirectory && (await NodeFSP.readdir(absolute)).length !== 0)
+      refuse("the worktree has a build publication lock containing data", absolute);
+    if (name === "refs" && (await NodeFSP.readdir(absolute)).length !== 0)
       refuse("worktree-local Git refs are unsupported");
   }
   if (await exists(NodePath.join(gitDirectory, "logs"))) {
@@ -166,7 +180,12 @@ const gitFileNames = new Set([
 ]);
 
 export const supportedGitFile = (name: string) =>
-  gitFileNames.has(name) || /^t3-build-[a-f0-9]{64}\.json$/u.test(name);
+  gitFileNames.has(name) || buildRecordOrLock.test(name);
 
 export const metadataSelection = async (gitDirectory: string) =>
-  new Set([...gitFileNames, ...(await NodeFSP.readdir(gitDirectory)).filter(supportedGitFile)]);
+  new Set([
+    ...gitFileNames,
+    ...(await NodeFSP.readdir(gitDirectory)).filter(
+      (name) => supportedGitFile(name) || isLegacyBuildStage(name),
+    ),
+  ]);

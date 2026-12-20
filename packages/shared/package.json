@@ -876,6 +876,7 @@
       "types": "./src/dependencyActivity.ts",
       "import": "./src/dependencyActivity.ts"
     },
+    "./nativeMountPoints": "./src/nativeMountPoints.ts",
     "./generatedBuildOwnership": {
       "types": "./src/generatedBuildOwnership.ts",
       "import": "./src/generatedBuildOwnership.ts"
