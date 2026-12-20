@@ -3,14 +3,92 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
+import * as PlatformNodePath from "@effect/platform-node/NodePath";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import type * as FileSystem from "effect/FileSystem";
-import type * as Path from "effect/Path";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
+const registeredRoots = new Map<string, string>();
+const platformLayer = Layer.merge(PlatformNodePath.layer, NodeFileSystem.layer);
+
+export const registerWorkspaceLeaseRoot = Effect.fn("registerWorkspaceLeaseRoot")(function* (
+  root: string,
+  aliases: ReadonlyArray<string> = [],
+) {
+  const path = yield* Path.Path;
+  // Registration before checkout creation must keep the lease already held by its caller.
+  const canonicalRoot = yield* leaseKey(root);
+  for (const alias of [root, canonicalRoot, ...aliases])
+    registeredRoots.set(path.resolve(alias), canonicalRoot);
+}, Effect.provide(platformLayer));
+
+export const retireWorkspaceLeaseAliases = Effect.fn("retireWorkspaceLeaseAliases")(function* (
+  root: string,
+  aliases: ReadonlyArray<string>,
+) {
+  const path = yield* Path.Path;
+  const lexicalRoot = path.resolve(root);
+  const canonicalRoot = yield* leaseKey(root);
+  for (const alias of aliases) {
+    const resolvedAlias = path.resolve(alias);
+    if (
+      resolvedAlias !== lexicalRoot &&
+      resolvedAlias !== canonicalRoot &&
+      registeredRoots.get(resolvedAlias) === canonicalRoot
+    )
+      registeredRoots.delete(resolvedAlias);
+  }
+}, Effect.provide(platformLayer));
+
+export const resolveWorkspaceLeaseRoot = Effect.fn("resolveWorkspaceLeaseRoot")(function* (
+  cwd: string,
+) {
+  const path = yield* Path.Path;
+  const fs = yield* FileSystem.FileSystem;
+  const lexical = path.resolve(cwd);
+  const registered = (candidate: string) => {
+    let match: { alias: string; root: string } | undefined;
+    for (const [alias, root] of registeredRoots) {
+      const relative = path.relative(alias, candidate);
+      if (
+        (relative === "" ||
+          (!path.isAbsolute(relative) &&
+            relative !== ".." &&
+            !relative.startsWith(`..${path.sep}`))) &&
+        (match === undefined || alias.length > match.alias.length)
+      )
+        match = { alias, root };
+    }
+    return match?.root;
+  };
+  const known = registered(lexical);
+  if (known !== undefined) return known;
+  const canonicalPath = yield* leaseKey(cwd);
+  const canonical = (yield* HostProcess.isWindows) ? canonicalPath.toLowerCase() : canonicalPath;
+  const canonicalKnown = registered(canonical);
+  if (canonicalKnown !== undefined) return canonicalKnown;
+  for (let candidate = canonical; ; candidate = path.dirname(candidate)) {
+    const gitPath = path.join(candidate, ".git");
+    const linked = yield* fs.readLink(gitPath).pipe(Effect.isSuccess);
+    if (
+      !linked &&
+      (yield* fs.stat(gitPath).pipe(
+        Effect.map((stat) => stat.type === "File" || stat.type === "Directory"),
+        Effect.orElseSucceed(() => false),
+      ))
+    ) {
+      registeredRoots.set(candidate, candidate);
+      return candidate;
+    }
+    if (path.dirname(candidate) === candidate) return canonical;
+  }
+}, Effect.provide(platformLayer));
 
 // Resolve symlinks on the nearest existing ancestor so symlinked parents and
 // removed-then-recreated checkouts share one semaphore key across callers.
@@ -61,16 +139,6 @@ const leaseKey = (cwd: string) =>
     pendingKeys.set(cwd, key);
     return key;
   });
-
-const withCanonicalKey = <A, E, R>(
-  cwd: string,
-  run: (key: string) => Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> =>
-  HostProcess.isWindows.pipe(
-    Effect.flatMap((isWindows) =>
-      leaseKey(cwd).pipe(Effect.flatMap((key) => run(isWindows ? key.toLowerCase() : key))),
-    ),
-  );
 
 const makeKeyedLease = () => {
   const leases = new Map<
@@ -126,13 +194,17 @@ const turnStartLease = makeKeyedLease();
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => withCanonicalKey(cwd, (key) => workspaceLease(key, EXCLUSIVE, effect));
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
+    workspaceLease(workspacePath, EXCLUSIVE, effect),
+  );
 
-/** Waits out exclusive holders of the folder; shared holders never wait on each other. */
-const withSharedWorkspaceLease = <A, E, R>(
+/** Keep the resolved workspace protected while allowing other shared users. */
+export const withSharedWorkspaceLease = <A, E, R>(
   cwd: string,
-  effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
+  use: (workspaceRoot: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (root) => workspaceLease(root, 1, use(root)));
 
 // Each operation takes the workspace before its specialized lease so an
 // exclusive workspace holder can nest operations on the same path.
@@ -142,8 +214,8 @@ export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, effect)),
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
+    workspaceLease(workspacePath, 1, turnStartLease(workspacePath, EXCLUSIVE, effect)),
   );
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
@@ -153,13 +225,14 @@ export const withGitActionLease = <A, E, R>(
   cwd: string,
   run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(
-      key,
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
+    workspaceLease(
+      workspacePath,
+      1,
       checkoutLease(
-        key,
+        workspacePath,
         EXCLUSIVE,
-        Effect.suspend(() => run((effect) => turnStartLease(key, 1, effect))),
+        Effect.suspend(() => run((effect) => turnStartLease(workspacePath, 1, effect))),
       ),
     ),
   );
@@ -170,8 +243,12 @@ export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    withSharedWorkspaceLease(key, turnStartLease(key, 1, checkoutLease(key, EXCLUSIVE, effect))),
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
+    workspaceLease(
+      workspacePath,
+      1,
+      turnStartLease(workspacePath, 1, checkoutLease(workspacePath, EXCLUSIVE, effect)),
+    ),
   );
 
 // Terminal opens on one path exclude each other while allowing Git operations.
@@ -179,7 +256,7 @@ export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (workspacePath) =>
+  Effect.flatMap(resolveWorkspaceLeaseRoot(cwd), (workspacePath) =>
     workspaceLease(
       workspacePath,
       1,

@@ -1,5 +1,7 @@
 import { LastCodeProjectRenameDialog } from "./LastCodeProjectRenameDialog";
 import { LastCodeProjectGroupingDialog } from "./LastCodeProjectGroupingDialog";
+import { useContext } from "react";
+import { ReadyMatchesContext } from "../../lastcode/openDocket/sidebar/readyAsks";
 
 import { useClientSetting } from "../../hooks/useSettings";
 import type { useNewThreadHandler } from "../../hooks/useHandleNewThread";
@@ -18,9 +20,11 @@ import { useLastCodeThreadNavigation } from "./useLastCodeThreadNavigation";
 import { useLastCodeProjectMenus } from "./useLastCodeProjectMenus";
 import { createLastCodeThreadRowRenderer } from "./LastCodeThreadRow";
 import { LastCodeProjectNewThread } from "./LastCodeProjectNewThread";
+import type { indexLastCodeSidebarThreads } from "./lastcodeSidebarProjects";
 import { LastCodeThreadList } from "./LastCodeThreadList";
 interface Props {
   project: SidebarProjectSnapshot;
+  threadIndex?: ReturnType<typeof indexLastCodeSidebarThreads> | undefined;
   activeThreadKey: string | null;
   listExpanded: boolean;
   onListExpandedChange: (projectKey: string, expanded: boolean) => void;
@@ -28,6 +32,7 @@ interface Props {
   dragHandle: LastCodeProjectDragHandle | null;
   gestures: LastCodeProjectDragGestures;
   newThread: { handle: ReturnType<typeof useNewThreadHandler>; shortcutLabel: string | null };
+  threadsOnly?: boolean;
 }
 /** Compose one logical project's focused projection, menus, editors and keyed family list. */
 export function LastCodeSidebarProject(props: Props) {
@@ -35,9 +40,11 @@ export function LastCodeSidebarProject(props: Props) {
   const scale = useClientSetting("legacySidebarScale");
   const environments = useLastCodeProjectEnvironmentIcons(project);
   const preferenceKeys = lastCodeProjectExpansionPreferenceKeys(project);
-  const expanded = useUiStateStore((state) =>
+  const projectExpanded = useUiStateStore((state) =>
     resolveProjectExpanded(state.projectExpandedById, preferenceKeys),
   );
+  const filtered = useContext(ReadyMatchesContext) !== null;
+  const expanded = props.threadsOnly || filtered || projectExpanded;
   const {
     threadsByKey,
     projectStatus,
@@ -45,7 +52,13 @@ export function LastCodeSidebarProject(props: Props) {
     familyProjection,
     olderSettled,
     latestThreadTimestamp,
-  } = useLastCodeProjectThreads(project, activeThreadKey, expanded, listExpanded);
+  } = useLastCodeProjectThreads(
+    project,
+    activeThreadKey,
+    expanded,
+    listExpanded,
+    props.threadIndex,
+  );
   const editing = useLastCodeThreadEditing();
   const annotations = useLastCodeThreadAnnotations();
   const navigation = useLastCodeThreadNavigation(familyProjection.orderedThreadKeys);
@@ -59,7 +72,7 @@ export function LastCodeSidebarProject(props: Props) {
     newThread.handle,
   );
   const renderRow = createLastCodeThreadRowRenderer(
-    project.workspaceRoot,
+    props.threadsOnly ? null : project.workspaceRoot,
     activeThreadKey,
     props.jumpLabels,
     editing,
@@ -71,28 +84,31 @@ export function LastCodeSidebarProject(props: Props) {
   const onExpandedChange = (value: boolean) => onListExpandedChange(project.projectKey, value);
   return (
     <>
-      <LastCodeProjectHeader
-        project={project}
-        expanded={expanded}
-        status={projectStatus}
-        environments={environments}
-        latestThreadTimestamp={latestThreadTimestamp}
-        drag={{ manual: props.dragHandle !== null, handle: props.dragHandle }}
-        gestures={props.gestures}
-        showMenu={showProjectMenu}
-      >
-        <LastCodeProjectNewThread
+      {!props.threadsOnly && (
+        <LastCodeProjectHeader
           project={project}
-          handleNewThread={newThread.handle}
-          shortcutLabel={newThread.shortcutLabel}
-        />
-      </LastCodeProjectHeader>
+          expanded={expanded}
+          expansionLocked={filtered}
+          status={projectStatus}
+          environments={environments}
+          latestThreadTimestamp={latestThreadTimestamp}
+          drag={{ manual: props.dragHandle !== null, handle: props.dragHandle }}
+          gestures={props.gestures}
+          showMenu={showProjectMenu}
+        >
+          <LastCodeProjectNewThread
+            project={project}
+            handleNewThread={newThread.handle}
+            shortcutLabel={newThread.shortcutLabel}
+          />
+        </LastCodeProjectHeader>
+      )}
       <LastCodeThreadList
         scale={scale}
         projectExpanded={expanded}
         projection={projection}
-        olderSettled={olderSettled}
-        listExpanded={listExpanded}
+        {...(filtered ? {} : { olderSettled })}
+        listExpanded={!filtered && listExpanded}
         onListExpandedChange={onExpandedChange}
         navigateToThread={navigation.navigateToThread}
         renderRow={renderRow}

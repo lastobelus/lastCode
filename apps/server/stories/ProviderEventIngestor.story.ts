@@ -151,7 +151,9 @@ describe("Spec: Provider Event Ingestion", () => {
             title: "Inspect checkout",
           }),
         ),
-        // The user archives the member while the workflow still reports it.
+        // A finished coordinator lets the user archive its member while the root turn
+        // can still report late metadata.
+        Story.emit(Provider.nativeChild(parent, { child: coordinator, status: "completed" })),
         Story.when(Thread.archive(member)),
         Story.emit(
           Provider.nativeGrandchild(parent, {
@@ -193,7 +195,6 @@ describe("Spec: Provider Event Ingestion", () => {
             ["thread.created", "thread.metadata-updated", "thread.metadata-updated"],
           ),
         ),
-        Story.emit(Provider.nativeChild(parent, { child: coordinator, status: "completed" })),
         Story.emit(Provider.turnCompleted(parent)),
       );
     },

@@ -3,9 +3,13 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
-import { serializeEditorDoc } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
+import { serializeEditorDoc } from "../composer-rich-text-doc";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { captureComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { captureComposerAttachmentInsertion } from "./composerAttachmentInsertion";
+import {
+  ComposerLivePreviewExtension,
+  wrapComposerSourceSelection,
+} from "../lastcodeComposerLivePreviewTiptap";
 
 const image = { kind: "image", contextId: "image_pending", label: "picture.png" } as const;
 
@@ -76,11 +80,15 @@ it.each([
     prompt: `${formatInlineContextReference(image)} `,
   },
   {
-    name: "text in a code block",
-    content: [{ type: "codeBlock", content: [{ type: "text", text: "code" }] }],
-    select: (editor: Editor) => editor.commands.setTextSelection({ from: 1, to: 5 }),
+    name: "text inside a literal code fence",
+    content: ["```", "code", "```"].map((text) => ({
+      type: "paragraph",
+      content: [{ type: "text", text }],
+    })),
+    select: (editor: Editor) => editor.commands.setTextSelection({ from: 6, to: 10 }),
     chip: false,
-    prompt: `\`\`\`\n${formatInlineContextReference(image)} `,
+    prompt: `\`\`\`\n${formatInlineContextReference(image)} \n\`\`\``,
+    afterTyping: `\`\`\`\n${formatInlineContextReference(image)} x\n\`\`\``,
   },
   {
     name: "the caret after a plain-text closing fence",
@@ -92,7 +100,7 @@ it.each([
     chip: true,
     prompt: `\`\`\`ts\nx\n\`\`\`\n${formatInlineContextReference(image)} `,
   },
-])("replaces $name with the pasted image", ({ content, select, chip, prompt }) => {
+])("replaces $name with the pasted image", ({ content, select, chip, prompt, afterTyping }) => {
   const editor = createEditor({ type: "doc", content });
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
@@ -106,7 +114,39 @@ it.each([
     expect(serializeEditorDoc(editor.state.doc).value).toBe(prompt);
     expect(editor.state.selection.empty).toBe(true);
     editor.view.dispatch(editor.state.tr.insertText("x"));
-    expect(serializeEditorDoc(editor.state.doc).value).toBe(`${prompt}x`);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(afterTyping ?? `${prompt}x`);
+  } finally {
+    editor.destroy();
+  }
+});
+
+it("maps source-marker rewrites before the paste point when the caret enters styled text", () => {
+  const editor = createEditor(
+    {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [
+            { type: "text", text: "bold" },
+            { type: "text", text: " after" },
+          ],
+        },
+      ],
+    },
+    [ComposerLivePreviewExtension.configure({ enabled: true })],
+  );
+  try {
+    using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
+    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
+    wrapComposerSourceSelection(editor.view, 1, 5, "**", "**");
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3)));
+    expect(editor.state.doc.textContent).toContain("**bold**");
+    expect(insertion.insert([image])).toBe(true);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      `**bold** after ${formatInlineContextReference(image)} `,
+    );
   } finally {
     editor.destroy();
   }

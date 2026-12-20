@@ -68,10 +68,15 @@ export const appendStderrTail = (current: string, chunk: string): string => {
 };
 
 // Node launchers print the actionable error between a source excerpt and stack frames.
-export const stderrExcerpt = (tail: string): string | undefined => {
+export const stderrExcerpt = (
+  tail: string,
+  formatLine: (line: string) => string | undefined = (line) => line,
+): string | undefined => {
   const lines = NodeUtil.stripVTControlCharacters(tail)
     .split(/\r?\n/)
-    .map((line) => line.trim().replace(/\s+/g, " "))
+    .map(formatLine)
+    .filter((line): line is string => line !== undefined)
+    .map((line) => NodeUtil.stripVTControlCharacters(line).trim().replace(/\s+/g, " "))
     .filter((line) => line.length > 0);
   const errorIndex = lines.findLastIndex((candidate) => ERROR_LINE_PATTERN.test(candidate));
   const causeIndex = lines.findLastIndex((candidate) => !TRAILING_NOTE_PATTERN.test(candidate));
@@ -104,16 +109,31 @@ export const stderrExcerpt = (tail: string): string | undefined => {
 
 export const makeStderrTail = Effect.fn("makeStderrTail")(function* (
   stderr: ChildProcessSpawner.ChildProcessHandle["stderr"],
+  onChunk?: (chunk: string) => Effect.Effect<void>,
+  readFromLineBoundary = false,
 ) {
   const tail = yield* Ref.make("");
   const drain = yield* stderr.pipe(
     Stream.decodeText(),
-    Stream.runForEach((chunk) => Ref.update(tail, (current) => appendStderrTail(current, chunk))),
+    Stream.runForEach((chunk) =>
+      Ref.update(tail, (current) =>
+        readFromLineBoundary
+          ? (current + chunk).slice(-(STDERR_TAIL_MAX_CHARS + 1))
+          : appendStderrTail(current, chunk),
+      ).pipe(Effect.andThen(onChunk?.(chunk) ?? Effect.void)),
+    ),
     Effect.ignore,
     Effect.forkScoped,
   );
   return {
-    read: Ref.get(tail),
+    read: Ref.get(tail).pipe(
+      Effect.map((value) => {
+        if (!readFromLineBoundary || value.length <= STDERR_TAIL_MAX_CHARS) return value;
+        // Keep a lookbehind character so the formatter never sees a clipped first record.
+        const newline = value.indexOf("\n");
+        return newline === -1 ? "" : value.slice(newline + 1);
+      }),
+    ),
     awaitDrained: Fiber.join(drain).pipe(Effect.timeout("250 millis"), Effect.ignore),
   };
 });
@@ -126,6 +146,7 @@ type ChildProcessTerminationHandle = Pick<
 export const makeTerminationError = (
   handle: ChildProcessTerminationHandle,
   stderrTail: Effect.Effect<string>,
+  formatLine?: (line: string) => string | undefined,
 ): Effect.Effect<CodexError.CodexAppServerError> =>
   Effect.matchEffect(handle.exitCode, {
     onFailure: (cause) =>
@@ -138,7 +159,7 @@ export const makeTerminationError = (
       ),
     onSuccess: (code) =>
       Effect.map(stderrTail, (tail) => {
-        const stderr = stderrExcerpt(tail);
+        const stderr = stderrExcerpt(tail, formatLine);
         return new CodexError.CodexAppServerProcessExitedError({
           code,
           pid: handle.pid,

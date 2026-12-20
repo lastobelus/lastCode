@@ -15,6 +15,7 @@ import { useShallow } from "zustand/react/shallow";
 
 import { isWildcardHost } from "@t3tools/shared/hostClassification";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
+import { stripPreviewBootstrapTokenFromUrl } from "@t3tools/shared/remote";
 import {
   previewStateAtom,
   previewThreadRefsAtom,
@@ -71,6 +72,7 @@ export function normalizeHistoryUrl(raw: string): string | null {
     return null;
   }
   parsed.username = parsed.password = "";
+  parsed = stripPreviewBootstrapTokenFromUrl(parsed);
   return parsed.href.length > BROWSER_HISTORY_MAX_URL_LENGTH ? null : parsed.href;
 }
 

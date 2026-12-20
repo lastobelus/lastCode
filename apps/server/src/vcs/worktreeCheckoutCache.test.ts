@@ -229,7 +229,9 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       const fixture = yield* setup;
       yield* fixture.build(yield* fixture.create("base", "main", false));
       const marker = NodePath.join(fixture.root, "hook-args");
-      const hook = NodePath.join(fixture.repo, ".git", "hooks", "post-checkout");
+      const hooks = NodePath.join(fixture.repo, ".git", "hooks");
+      sh(fixture.repo, ["config", "--local", "core.hooksPath", hooks]);
+      const hook = NodePath.join(hooks, "post-checkout");
       NodeFS.writeFileSync(hook, `#!/bin/sh\necho "$@" > "${marker}"\n`, { mode: 0o755 });
 
       yield* fixture.create("fast");

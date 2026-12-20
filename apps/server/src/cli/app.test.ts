@@ -18,6 +18,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { describe, expect } from "vite-plus/test";
 
 import { runCliWith } from "../binCli.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 // Node reads this variable itself, so the test must set the real process environment.
 const setProcessEnv = (name: string, value: string) => {
@@ -34,6 +35,7 @@ const runCli = (args: ReadonlyArray<string>, env: Record<string, string> = {}) =
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        ManagedPolicy.layerTest(),
         NodeCrypto.layer,
         NetService.layer,
         FetchHttpClient.layer,

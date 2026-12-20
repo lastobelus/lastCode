@@ -1,0 +1,28 @@
+diff --git a/dist/chunks/run.zBhXlcZQ.js b/dist/chunks/run.zBhXlcZQ.js
+--- a/dist/chunks/run.zBhXlcZQ.js
++++ b/dist/chunks/run.zBhXlcZQ.js
+@@ -2232,7 +2232,8 @@
+ 	};
+ }
+ function getAroundHookTimeout(hook) {
+-	return AROUND_TIMEOUT_KEY in hook && typeof hook[AROUND_TIMEOUT_KEY] === "number" ? hook[AROUND_TIMEOUT_KEY] : getDefaultHookTimeout();
++	const timeout = AROUND_TIMEOUT_KEY in hook && typeof hook[AROUND_TIMEOUT_KEY] === "number" ? hook[AROUND_TIMEOUT_KEY] : getDefaultHookTimeout();
++	return checkpointTimeoutFloor(timeout);
+ }
+ function getAroundHookStackTrace(hook) {
+ 	return AROUND_STACK_TRACE_KEY in hook && hook[AROUND_STACK_TRACE_KEY] instanceof Error ? hook[AROUND_STACK_TRACE_KEY] : void 0;
+@@ -3330,7 +3331,14 @@
+ 	await fn();
+ 	collectorContext.currentSuite = prev;
+ }
++// Vite serializes VITE_* settings into the runner config, including in Chromium.
++// Keep the override on Vitest's deadlines, leaving timers created by tests alone.
++function checkpointTimeoutFloor(timeout) {
++	const floor = Number(getRunner().config.env?.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS);
++	return timeout > 0 && Number.isSafeInteger(floor) && floor > 0 ? Math.max(timeout, floor) : timeout;
++}
+ function withTimeout(fn, timeout, isHook = false, stackTraceError, onTimeout) {
++	timeout = checkpointTimeoutFloor(timeout);
+ 	if (timeout <= 0 || timeout === Number.POSITIVE_INFINITY) return fn;
+ 	// this function name is used to filter error in test/e2e/test/fails.test.ts
+ 	return function runWithTimeout(...args) {

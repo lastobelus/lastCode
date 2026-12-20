@@ -110,6 +110,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         workflowRun: _workflowRun,
         handoff: _handoff,
         creatorThreadId: _creatorThreadId,
+        creatorOrigin: _creatorOrigin,
+        scheduledTaskOrigin: _scheduledTaskOrigin,
         creatorGrouping: _creatorGrouping,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
@@ -118,6 +120,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       const contextThreadId = input.sideChat ? null : sideChatContextThreadId(sourceLineage);
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
+        groupedUnderThreadId: null,
         ...(input.group === undefined ? {} : { group: input.group }),
         // PR context follows the conversation; watches and review ownership stay with the source.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
@@ -131,9 +134,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         titleRegeneration: null,
         titleRenamed: false,
         activeProviderThreadId: null,
-        subagentPromotion: null,
-        dashboardItems: [],
-        actionResume: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",

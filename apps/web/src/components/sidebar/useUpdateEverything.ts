@@ -265,7 +265,8 @@ export function useUpdateEverything(
                   ? [resolve(SKIPPED_SERVER_UPDATE), providerFailure].filter(Boolean).join(" ")
                   : providerFailure,
               {
-                serverUpdated: serverOutcome.status === "updated" ||
+                serverUpdated:
+                  serverOutcome.status === "updated" ||
                   (!skipped && serverOutcome.status === "skipped"),
                 providerFailure,
               },

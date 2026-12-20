@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable Git fixtures drive checkpoint subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable Git fixtures drive checkpoint subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -32,6 +32,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "packages/shared/src/nativeFileSystem.ts",
   "scripts/lastcode-local-ci.ts",
   "scripts/lib/lastcode-action-kit.ts",
+  "scripts/lib/lastcode-build-progress.ts",
   "scripts/lib/lastcode-ci-admission-lock.ts",
   "scripts/lib/lastcode-ci-budget.ts",
   "scripts/lib/lastcode-ci-collection.ts",
@@ -40,12 +41,16 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lib/lastcode-ci-process-identity.ts",
   "scripts/lib/lastcode-ci-scope.ts",
   "scripts/lib/lastcode-ci-worker.mjs",
+  "scripts/lib/lastcode-publication-checks.ts",
   "scripts/lastcode-carry-checkpoint.ts",
   "scripts/lastcode-carry-replay.ts",
+  "scripts/lastcode-carry-dossier.ts",
   "scripts/lastcode-carry-set.json",
   "scripts/lastcode-carry-set.ts",
   "scripts/lastcode-checkpoint-history.ts",
+  "scripts/lastcode-checkpoint-post-publish.ts",
   "scripts/lastcode-checkpoint.ts",
+  "scripts/lastcode-upstream-import-drift.ts",
   "scripts/lastcode-quiet-references.ts",
   "scripts/lastcode-migration-history.ts",
   "scripts/lastcode-migration-validation.ts",
@@ -53,8 +58,24 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lastcode-main-write-lock.ts",
   "scripts/lastcode-build-mac.ts",
   "scripts/lastcode-nightly.ts",
+  "scripts/lib/lastcode-git.ts",
+  "scripts/lib/lastcode-checkpoint-service-run-now.mjs",
+  "scripts/lib/lastcode-upstream-conflicts.ts",
   "scripts/lib/lastcode-installable-tag.ts",
 ] as const;
+
+function copyFixtureRuntime(taskRoot: string, repo: string): void {
+  for (const path of FIXTURE_RUNTIME_PATHS) {
+    const target = NodePath.join(repo, path);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
+  }
+  NodeFS.cpSync(
+    NodePath.join(taskRoot, "scripts/lastcode-checkpoint"),
+    NodePath.join(repo, "scripts/lastcode-checkpoint"),
+    { recursive: true },
+  );
+}
 
 function git(repo: string, args: ReadonlyArray<string>, input?: string): string {
   return NodeChildProcess.execFileSync("git", args, {
@@ -121,6 +142,9 @@ TASKS
   exit 0
 fi
 if [ "$1" = check ] && [ -f "$FIXTURE_CI_FAILURES/lint" ]; then echo 'fixture lint failure'; exit 71; fi
+if [ "$*" = 'run knip:check' ] && [ -f "$FIXTURE_CI_FAILURES/knip" ]; then echo 'fixture unused-code failure'; exit 71; fi
+if [ "$*" = 'run --filter @t3tools/source-control-github generate --check' ] && [ -f "$FIXTURE_CI_FAILURES/github-generate" ]; then echo 'fixture GitHub generation failure'; exit 71; fi
+if [ "$*" = 'run --filter t3 generate --check' ] && [ -f "$FIXTURE_CI_FAILURES/expo-generate" ]; then echo 'fixture Expo generation failure'; exit 71; fi
 if [ "$1" = run ] && [ "$2" = -r ] && [ "$5" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture smoke typecheck failure'; exit 72; fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/early ] && [ "$7" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture early typecheck failure'; exit 72; fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/later ] && [ "$7" = test ] && [ -f "$FIXTURE_CI_FAILURES/test" ]; then echo 'fixture later test failure'; exit 73; fi
@@ -177,11 +201,7 @@ function initFixture(): Fixture {
   );
   NodeFS.mkdirSync(repo);
   git(repo, ["init", "--quiet", "--initial-branch=fixture"]);
-  for (const path of FIXTURE_RUNTIME_PATHS) {
-    const target = NodePath.join(repo, path);
-    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
-  }
+  copyFixtureRuntime(taskRoot, repo);
   write(repo, "pnpm-workspace.yaml", "packages:\n  - fixtures/*\n");
   for (const [index, name] of FULL_CI_ANCHOR_WORKSPACES.entries()) {
     write(
@@ -234,6 +254,8 @@ function initFixture(): Fixture {
     "\n[user]\n\tname = Carry lifecycle test\n\temail = carry-lifecycle@localhost\n[core]\n\thooksPath = /dev/null\n",
   );
   git(root, ["init", "--quiet", "--bare", origin]);
+  // Keep receive hooks active under CI's global Git config and in copied fixtures.
+  git(origin, ["config", "--local", "core.hooksPath", "hooks"]);
   git(root, ["init", "--quiet", "--bare", upstream]);
   git(repo, ["remote", "add", "origin", origin]);
   git(repo, ["remote", "add", "upstream", upstream]);
@@ -258,6 +280,10 @@ function checkpoint(
   // Fixture reports must not satisfy the enclosing Project Action.
   delete env.T3CODE_ACTION_RUN_ID;
   delete env.T3CODE_ACTION_EVENT_TOKEN;
+  if (environment.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID === undefined)
+    delete env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID;
+  if (environment.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID === undefined)
+    delete env.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID;
   const candidates = [
     process.execPath,
     ...(process.env.PATH?.split(NodePath.delimiter).map((directory) =>

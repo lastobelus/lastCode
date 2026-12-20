@@ -1,3 +1,5 @@
+import { useAtomMount } from "@effect/atom-react";
+import { makeMissingLimitsRefresh } from "@t3tools/client-runtime/state/usage";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -9,6 +11,7 @@ import {
   type LimitPoolMember,
   type LimitPoolWindow,
   paceRemainingPercent,
+  nativeQuotaRefreshTargets,
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
@@ -29,6 +32,7 @@ import {
 } from "react";
 
 import { ensureLocalApi } from "../../localApi";
+import { serverEnvironment } from "../../state/server";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
@@ -694,6 +698,8 @@ function PoolWindowCard({
   );
 }
 
+const missingLimitsAtom = makeMissingLimitsRefresh(serverEnvironment);
+
 type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
 
 function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
@@ -804,9 +810,11 @@ export function UsageLimitsPooled({
   presentations,
   now,
 }: {
-  readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  readonly presentations: Parameters<typeof nativeQuotaRefreshTargets>[0] &
+    Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
 }) {
+  useAtomMount(missingLimitsAtom(nativeQuotaRefreshTargets(presentations, null)));
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();

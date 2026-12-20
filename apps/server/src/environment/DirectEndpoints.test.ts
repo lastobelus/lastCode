@@ -13,7 +13,6 @@ import * as Layer from "effect/Layer";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
-import type * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { describe, expect, it } from "vite-plus/test";
@@ -202,18 +201,27 @@ const layerTailscaleUp = Layer.succeed(
   ),
 );
 
-const T3_DESCRIPTOR_BODY = JSON.stringify({
-  environmentId: "serve-test",
-  label: "Serve test",
-  platform: { os: "darwin", arch: "arm64" },
+const environmentId = EnvironmentId.make("environment-direct-endpoints");
+const descriptor = {
+  environmentId,
+  label: "Workstation",
+  platform: { os: "linux" as const, arch: "x64" as const },
   serverVersion: "0.0.0-test",
   capabilities: { repositoryIdentity: true },
-});
-
-const serveProbeResponse = (request: HttpClientRequest.HttpClientRequest, status: number) =>
-  HttpClientResponse.fromWeb(
-    request,
-    new Response(status === 200 ? T3_DESCRIPTOR_BODY : null, { status }),
+};
+const layerServeProbe = (status: number, peerId: string) =>
+  Layer.succeed(
+    HttpClient.HttpClient,
+    HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          status === 200
+            ? Response.json({ ...descriptor, environmentId: peerId }, { status })
+            : new Response(null, { status }),
+        ),
+      ),
+    ),
   );
 
 const layerServeConfig = (host: string) =>
@@ -230,12 +238,25 @@ const layerServeConfig = (host: string) =>
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-direct-" })),
     Layer.provide(NodeServices.layer),
     Layer.merge(
-      Layer.succeed(
-        ServerEnvironment.ServerEnvironment,
-        ServerEnvironment.ServerEnvironment.of({
-          getEnvironmentId: Effect.succeed(EnvironmentId.make("serve-test")),
-          getDescriptor: Effect.die("unused"),
-        }),
+      Layer.succeed(ServerEnvironment.ServerEnvironment, {
+        getEnvironmentId: Effect.succeed(environmentId),
+        getDescriptor: Effect.succeed(descriptor),
+      }),
+    ),
+  );
+
+const resolveWithServe = (probeStatus: number, peerId: string = environmentId) =>
+  Effect.flatMap(DirectEndpoints.DirectEndpoints, (service) => service.resolve()).pipe(
+    Effect.provide(
+      DirectEndpoints.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            layerServeConfig("127.0.0.1"),
+            layerTailscaleUp,
+            layerServeProbe(probeStatus, peerId),
+            NodeFileSystem.layer,
+          ),
+        ),
       ),
     ),
   );
@@ -269,7 +290,9 @@ describe("DirectEndpoints Tailscale Serve", () => {
                           )
                         : Effect.void,
                     ),
-                    Effect.map((status) => serveProbeResponse(request, status)),
+                    Effect.map((status) =>
+                      HttpClientResponse.fromWeb(request, Response.json(descriptor, { status })),
+                    ),
                   ),
                 ),
               ),
@@ -349,10 +372,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
                 }),
               ),
               layerTailscaleUp,
-              Layer.succeed(
-                HttpClient.HttpClient,
-                HttpClient.make((request) => Effect.succeed(serveProbeResponse(request, 200))),
-              ),
+              layerServeProbe(200, environmentId),
             ),
           ),
         );
@@ -392,5 +412,11 @@ describe("DirectEndpoints Tailscale Serve", () => {
         yield* Deferred.succeed(finishOlderResolveBridge, undefined);
         expect(yield* Fiber.join(olderResolve)).toEqual(expectedThird);
       }),
+  );
+
+  effectIt.effect("leaves the tailnet name out when Serve identifies another environment", () =>
+    Effect.gen(function* () {
+      expect(yield* resolveWithServe(200, "environment-other")).toEqual([]);
+    }),
   );
 });

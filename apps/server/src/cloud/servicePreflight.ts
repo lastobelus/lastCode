@@ -3,8 +3,10 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
-import { checkMigrationHistory } from "../persistence/Migrations.ts";
+import { recordedMigrationLedgers } from "../persistence/databaseMigrationHead.ts";
+import { lastcodeMigrationManifest } from "../persistence/LastCodeMigrations.ts";
+import { isLegacyLastCodeMigrationHistory } from "../persistence/LegacyMigrationHistories.ts";
+import { checkMigrationHistory, migrationManifest } from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
@@ -58,7 +60,7 @@ export function runServicePreflight(input: {
     };
   }
 
-  const recorded = recordedMigrations(input.databasePath);
+  const recorded = recordedMigrationLedgers(input.databasePath);
   if (recorded === null) {
     return {
       status: "blocked",
@@ -67,8 +69,32 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  if (recorded.lastcode !== null || !isLegacyLastCodeMigrationHistory(recorded.upstream)) {
+    const upstream = checkMigrationHistory(recorded.upstream);
+    if (upstream.reason !== undefined) {
+      return { status: "blocked", version, reason: upstream.reason };
+    }
+    if (recorded.lastcode !== null) {
+      if (upstream.history.length === 0) {
+        return { status: "blocked", version, reason: "The upstream migration ledger is missing." };
+      }
+      for (const [ledger, rows, manifest] of [
+        ["effect_sql_migrations", upstream.history, migrationManifest],
+        ["lastcode_sql_migrations", recorded.lastcode, lastcodeMigrationManifest],
+      ] as const) {
+        const unknown = rows.find(
+          ({ id, name }, index) => manifest[index]?.[0] !== id || manifest[index]?.[1] !== name,
+        );
+        if (unknown !== undefined) {
+          return {
+            status: "blocked",
+            version,
+            reason: `${ledger} contains an unknown or non-contiguous identity ${unknown.id}_${unknown.name}.`,
+          };
+        }
+      }
+    }
+  }
 
   return { status: "ready", version, launcherProtocol };
 }

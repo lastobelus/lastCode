@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Vite compiler adapter transforms its own unpublished stage.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite compiler adapter transforms its own unpublished stage.
 import * as NodePath from "node:path";
 import type { Plugin } from "vite-plus";
 import type { createGeneratedBuildStage } from "@t3tools/shared/generatedBuildOwnership";

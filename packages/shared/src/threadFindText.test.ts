@@ -158,6 +158,15 @@ it("searches displayed prose and file-chip labels without hidden paths", () => {
   ).toEqual(["outer <a> inner tail app.ts · L42"]);
 });
 
+it("indexes the folders of angle-bracket file links that end in a literal space", () => {
+  const encoded = assistantSegments("[](/tmp/one/a.ts%20) and [](/tmp/two/a.ts%20)");
+  expect(encoded).toEqual(["a.ts  · tmp/one and a.ts  · tmp/two"]);
+  expect(assistantSegments("[](</tmp/one/a.ts >) and [](</tmp/two/a.ts >)")).toEqual(encoded);
+  expect(assistantSegments("[](</tmp/one/a&percnt;.ts >) and [](/tmp/two/a%25.ts%2520)")).toEqual([
+    "a%.ts  and a%.ts%20",
+  ]);
+});
+
 it.each([
   {
     source: "assistant",
@@ -346,4 +355,5 @@ it("indexes visible file-link prose and line breaks without image alt text", () 
   ).toEqual(["See  now"]);
   expect(assistantSegments("[first\nsecond](/tmp/file.ts)")).toEqual(["first second"]);
   expect(assistantSegments("[first<br>second](/tmp/file.ts)")).toEqual(["first", "second"]);
+  expect(assistantSegments("[fi<br>le.ts](/tmp/file.ts)")).toEqual(["file.ts"]);
 });

@@ -1,5 +1,6 @@
 import * as NodeUtil from "node:util";
 
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -41,7 +42,12 @@ import {
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as Scheduler from "../scheduling/Scheduler.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
@@ -1283,19 +1289,25 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:test");
-    const launches = yield* Ref.make(0);
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
-    const seedLaunched = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const replacement = ThreadId.make("thread:replacement-scheduled-task");
+    const seedLaunched = yield* Ref.make<(id: ThreadId) => Effect.Effect<void>>(() => Effect.void);
     const layer = makeScheduledTaskServiceLayer({
       sql,
       scheduler: { register: () => Effect.void },
       decorateLaunch: (real) => ({
         ...real,
         launch: (input) =>
-          Ref.update(launches, (n) => n + 1).pipe(
-            Effect.andThen(Effect.flatten(Ref.get(seedLaunched))),
-            Effect.as(makeStubLaunchResult(launched, input)),
+          Ref.updateAndGet(launches, (all) => [...all, input.modelSelection.model]).pipe(
+            Effect.flatMap((all) => {
+              const id = all.length === 1 ? launched : replacement;
+              return Ref.get(seedLaunched).pipe(
+                Effect.flatMap((seed) => seed(id)),
+                Effect.as(makeStubLaunchResult(id, input)),
+              );
+            }),
           ),
       }),
       decorateThreadManagement: (real) => ({
@@ -1312,18 +1324,17 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     });
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
-      yield* Ref.set(
-        seedLaunched,
+      yield* Ref.set(seedLaunched, (threadId) =>
         Effect.gen(function* () {
           const now = yield* DateTime.now;
           yield* eventSink.write({
             events: [
               {
-                id: EventId.make("seed:fresh-session:launched"),
+                id: EventId.make(`seed:fresh-session:${threadId}`),
                 type: "thread.created",
-                threadId: launched,
+                threadId,
                 occurredAt: now,
-                payload: makeThread(launched, now, { projectId }),
+                payload: makeThread(threadId, now, { projectId }),
               },
             ],
           });
@@ -1357,15 +1368,44 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
       const legacy = yield* service.upsert({ ...input, threadId: null });
       assert.equal(legacy.task.threadId, launched);
       assert.equal(legacy.task.threadMode, "fresh_session");
+      yield* TestClock.adjust("1 millis");
       yield* service.runNow({ id: input.id });
 
-      assert.equal(yield* Ref.get(launches), 1);
+      assert.deepEqual(yield* Ref.get(launches), [input.modelSelection.model]);
       assert.deepEqual(yield* Ref.get(sends), [{ threadId: launched, freshContext: true }]);
+      const newSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-haiku-4-5",
+      };
+      const updated = yield* service.upsert(
+        { ...input, modelSelection: newSelection, threadMode: "fresh_session" },
+        { resetThread: true },
+      );
+      assert.equal(updated.task.threadId, null);
+      yield* TestClock.adjust("1 millis");
+      const replacementLaunch = yield* service.runNow({ id: input.id });
+      assert.equal(
+        replacementLaunch.threadId,
+        replacement,
+        replacementLaunch.task.lastRunError ?? undefined,
+      );
+      yield* TestClock.adjust("1 millis");
+      const replacementRun = yield* service.runNow({ id: input.id });
+      assert.equal(
+        replacementRun.threadId,
+        replacement,
+        replacementRun.task.lastRunError ?? undefined,
+      );
+      assert.deepEqual(yield* Ref.get(launches), [input.modelSelection.model, newSelection.model]);
+      assert.deepEqual(yield* Ref.get(sends), [
+        { threadId: launched, freshContext: true },
+        { threadId: replacement, freshContext: true },
+      ]);
       // Its thread stays in the old project, so moving the task leaves it for a new one.
       const moved = yield* service.upsert({
         ...input,
         projectId: ProjectId.make("project:moved"),
-        threadId: launched,
+        threadId: replacement,
       });
       assert.equal(moved.task.threadId, null);
       assert.equal(moved.task.threadMode, "fresh_session");
@@ -1489,6 +1529,75 @@ it.effect.each([
         assert.equal(stored?.nextRunAt === null, !move.enabled);
       }).pipe(Effect.provide(layer));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  "recreated under the same id",
+  "moved to another project",
+  "given a different model",
+] as const)("a first run never binds its thread to a task %s", (change) =>
+  Effect.gen(function* () {
+    const launching = yield* Deferred.make<void>();
+    const proceed = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+            launch: (input) =>
+              Deferred.succeed(launching, undefined).pipe(
+                Effect.andThen(Deferred.await(proceed)),
+                Effect.as(makeStubLaunchResult(ThreadId.make("thread:old-generation"), input)),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        id: ScheduledTaskId.make("task:recreated-mid-launch"),
+        title: "Triage",
+        prompt: "Triage new issues",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId: ProjectId.make("project:test"),
+        threadMode: "fresh_session",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      yield* service.upsert(input);
+      const run = yield* Effect.forkChild(service.runNow({ id: input.id }));
+      yield* Deferred.await(launching);
+      if (change === "recreated under the same id") {
+        yield* service.delete({ id: input.id });
+        yield* TestClock.adjust("1 second");
+        yield* service.upsert(input);
+      } else if (change === "moved to another project") {
+        yield* service.upsert({ ...input, projectId: ProjectId.make("project:moved") });
+      } else {
+        yield* service.upsert(
+          { ...input, modelSelection: { ...input.modelSelection, model: "gpt-5.4-mini" } },
+          { resetThread: true },
+        );
+      }
+      yield* Deferred.succeed(proceed, undefined);
+      yield* Fiber.await(run);
+
+      const replacement = (yield* service.list()).tasks.find((task) => task.id === input.id);
+      assert.equal(replacement?.threadId, null);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("refuses saving an enabled task above the policy ceiling", () =>

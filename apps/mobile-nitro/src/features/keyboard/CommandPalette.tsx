@@ -1,5 +1,5 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeBlocksMarkUnread } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -570,7 +570,7 @@ function OpenCommandPaletteContent() {
         canMoveWorkspace &&
         activeThread != null &&
         threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        !threadRuntimeBlocksMarkUnread(activeThread.runtime)
       ) {
         actions.push({
           key: "moveWorkspace",

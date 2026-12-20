@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  pruneAfterBackendReady,
   readDesktopInstallOutcome,
   recordReplacementBackend,
   type DesktopInstallOutcome,
@@ -52,7 +53,10 @@ export const recordLocalInstallBackend = (
 ) => {
   if (!outcome?.matchesReplacement) return Effect.void;
   return Effect.tryPromise({
-    try: () => recordReplacementBackend(outcome, ready),
+    try: async () => {
+      recordReplacementBackend(outcome, ready);
+      if (ready) await pruneAfterBackendReady(outcome);
+    },
     catch: (cause) => new LocalInstallOutcomeError({ cause }),
   }).pipe(
     Effect.catch((error) => logWarning("could not update the local installer outcome", { error })),

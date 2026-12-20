@@ -15,6 +15,7 @@ const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
+  connectedEnvironmentIds: ["local"] as readonly string[],
   handleNewThread: vi.fn(async () => undefined),
 }));
 vi.mock("../state/server", async (original) => {
@@ -48,6 +49,24 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
 }));
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  // New-thread project rows are selectable only while their environment is connected.
+  useEnvironments: () => ({
+    environments: entities.connectedEnvironmentIds.map((environmentId) => ({
+      environmentId,
+      label: environmentId === "local" ? "Local" : "Remote",
+      connection: { phase: "connected" },
+      entry: {
+        target:
+          environmentId === "local"
+            ? { _tag: "PrimaryConnectionTarget" }
+            : { _tag: "BearerConnectionTarget", connectionId: `paired-${environmentId}` },
+      },
+      serverConfig: null,
+    })),
+  }),
+}));
 
 function setup(state: Partial<typeof entities> = {}) {
   // Earlier browser test files share this origin's localStorage; a remembered project
@@ -57,6 +76,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
+  entities.connectedEnvironmentIds = state.connectedEnvironmentIds ?? ["local"];
   entities.handleNewThread.mockClear();
 }
 
@@ -159,10 +179,13 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Control>}1{/Control}");
 
     await vi.waitFor(() =>
-      expect(entities.handleNewThread).toHaveBeenCalledWith({
-        environmentId: EnvironmentId.make("local"),
-        projectId: ProjectId.make("lima"),
-      }),
+      expect(entities.handleNewThread).toHaveBeenCalledWith(
+        {
+          environmentId: EnvironmentId.make("local"),
+          projectId: ProjectId.make("lima"),
+        },
+        { environmentSelection: "manual" },
+      ),
     );
   });
 
