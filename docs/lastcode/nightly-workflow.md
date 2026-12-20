@@ -122,7 +122,7 @@ Deferral requires current main to descend from the candidate's pinned source.
 A rewrite that drops that source still fails promotion after tag publication;
 inspect the new history before retrying.
 
-Lock acquisition failures still fail the run after the tag publishes. The lock
+Promotion lock acquisition failures still fail the run after the tag publishes. The lock
 ref cannot prove its writer is active, so contention, abandoned locks, and
 authentication or transport errors must remain visible to maintenance. Once
 the lock is available, a later run can promote the published tag or its revision.
@@ -138,10 +138,45 @@ base is no longer in main must rebase and rerun CI.
 
 The guarded merge command and checkpoint publisher use
 `refs/lastcode/main-write-lock` to serialize their final updates across machines.
-They acquire it only after preparation and validation, then verify the current
-source/base before writing main. An open PR never owns this lock; an actively
+For the final write, they acquire it after preparation and validation, then
+verify the current source/base before writing main. An open PR never owns this lock; an actively
 executing merge owns it only through the final checks and merge request. A busy
 lock fails promptly so a later invocation can retry.
+
+### Checkpoint merge hold
+
+A checkpoint run that will promote to `lastcode/main` records a separate remote
+hold at `refs/lastcode/checkpoint-merge-hold` before validation. It uses the
+main-write lock only to verify the pinned source and register the hold. The
+guarded merge checks for the hold on the remote before preparing the merge and
+again under the main-write lock before approving it. Checkpoint promotion can
+still take the main-write lock and update main.
+
+The hold clears after promotion or a run that registers the hold and fails
+before publication. It remains visible if an interrupted run or a published
+candidate still needs attention. Retry from the owning checkout to reuse the
+hold. A retry that stops before registration leaves an existing hold in place.
+Automated merges should retry after the hold clears. Every installation of the
+guarded merge command, including any separate automation bundle, needs this
+check. Older scripts still use the main-write lock and can merge during
+validation, in which case the promotion's source lease still prevents data loss.
+
+To abandon a hold, list its exact owner with
+`git ls-remote --refs origin refs/lastcode/checkpoint-merge-hold`. Fetch the ref
+and inspect its owner commit with
+`git fetch --no-tags origin refs/lastcode/checkpoint-merge-hold` and
+`git show --no-patch FETCH_HEAD`. Confirm that the checkpoint process has stopped
+and that it should no longer reserve main. Use the exact SHA you inspected:
+
+```sh
+git push --no-verify --force-with-lease=refs/lastcode/checkpoint-merge-hold:<owner-sha> origin :refs/lastcode/checkpoint-merge-hold
+```
+
+Never infer abandonment from the age of the hold. If a main write may still be
+in flight, inspect `refs/lastcode/main-write-lock` using the separate recovery
+procedure below.
+
+### Guarded write status and recovery
 
 While holding the lock, each writer posts a successful `lastcode:merge` commit
 status on the commit it is about to write: the guarded merge on the PR head, and

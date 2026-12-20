@@ -48,6 +48,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lastcode-carry-set.json",
   "scripts/lastcode-carry-set.ts",
   "scripts/lastcode-checkpoint-history.ts",
+  "scripts/lastcode-checkpoint-merge-hold.ts",
   "scripts/lastcode-checkpoint-post-publish.ts",
   "scripts/lastcode-checkpoint.ts",
   "scripts/lastcode-upstream-import-drift.ts",
@@ -120,6 +121,10 @@ if [ "$1" = install ]; then
 fi
 if [ "$1" = test ] && [ "$3" = apps/server/src/persistence/DatabaseMigrations.test.ts ] && [ "$FIXTURE_FAIL_MIGRATIONS" = 1 ]; then exit 79; fi
 if [ "$1" = install ] && [ -n "$FIXTURE_VALIDATED_HEAD" ]; then git rev-parse HEAD > "$FIXTURE_VALIDATED_HEAD"; fi
+if [ "$1" = install ] && [ -n "$FIXTURE_HOLD_DURING_VALIDATION" ]; then
+  git --git-dir="$FIXTURE_ORIGIN" show-ref --verify refs/lastcode/checkpoint-merge-hold > "$FIXTURE_HOLD_DURING_VALIDATION" || exit 76
+  if git --git-dir="$FIXTURE_ORIGIN" show-ref --verify --quiet refs/lastcode/main-write-lock; then exit 77; fi
+fi
 if [ "$1" = install ] && [ "$FIXTURE_MERGE_PHASE" = smoke ] && [ -n "$FIXTURE_MERGE_COMMIT" ] && [ ! -f "$FIXTURE_MERGE_MARKER" ]; then
   git --git-dir="$FIXTURE_ORIGIN" update-ref refs/heads/lastcode/main "$FIXTURE_MERGE_COMMIT" "$FIXTURE_SOURCE" || exit 1
   touch "$FIXTURE_MERGE_MARKER"
