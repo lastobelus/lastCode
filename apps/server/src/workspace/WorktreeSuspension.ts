@@ -2606,7 +2606,6 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
     const entries: SavedWorkspace[] = [];
     const captureFailures: NonNullable<SavedWorkspacesPage["captureFailures"]>[number][] = [];
     for (const record of yield* registry.list) {
-      if (input.checkoutId !== undefined && record.checkoutId !== input.checkoutId) continue;
       if (access?.allowOrphans !== true && (yield* survivingOwners(record)).length === 0) continue;
       if (
         record.captureFailure !== undefined &&

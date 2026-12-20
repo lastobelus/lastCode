@@ -3374,7 +3374,7 @@ it.live("retains a queued capture until its failed job can settle an empty direc
       expect(settled.summary.state).toBe("active");
       expect(settled.captureFailure?.operationId).toBe(operation.operationId);
       expect(settled.captureFailure?.retryOnce).toBeUndefined();
-      expect(yield* h.service.list({ checkoutId: operation.checkoutId })).toEqual({
+      expect(yield* h.service.list({})).toEqual({
         entries: [],
         captureFailures: [
           {

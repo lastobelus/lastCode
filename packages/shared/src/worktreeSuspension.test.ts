@@ -2,6 +2,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
@@ -2144,6 +2145,27 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
   };
   await using unrelated = startOutsideProcess('process.send("ready"); process.stdin.resume();');
   await unrelated.ready;
+  const resolveVite = NodeModule.createRequire(import.meta.resolve("vite-plus"));
+  const viteCli = NodePath.resolve(NodePath.dirname(resolveVite.resolve("vite")), "../bin/vite.js");
+  const dev = NodeChildProcess.spawn(
+    process.execPath,
+    [viteCli, "dev", "--host", "127.0.0.1", "--port", "0", "--strictPort"],
+    { cwd: test.root, stdio: ["ignore", "pipe", "inherit"] },
+  );
+  const devExited = new Promise((resolve) => dev.once("close", resolve));
+  await using _devServer = {
+    async [Symbol.asyncDispose]() {
+      if (dev.exitCode === null) dev.kill("SIGTERM");
+      await devExited;
+    },
+  };
+  await new Promise<void>((resolve, reject) => {
+    dev.stdout.on("data", (chunk: Buffer) => {
+      if (chunk.includes("Local:")) resolve();
+    });
+    dev.once("error", reject);
+    dev.once("exit", () => reject(new Error("Vite fixture exited before it was ready")));
+  });
   // Only considering worktree-relative argv or cwd would miss this actual
   // Vite runtime that holds the empty stage while doing no work in the checkout.
   const builder = startOutsideProcess(`
@@ -2159,7 +2181,7 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
     ...parameters: Parameters<typeof NodeChildProcess.execFile>
   ) => {
     if (parameters[0] === "/bin/ps" && parameters[1]?.[0] === "-A") {
-      const pids = [process.pid, unrelated.child.pid];
+      const pids = [process.pid, unrelated.child.pid, dev.pid];
       if (builder.child.exitCode === null) pids.push(builder.child.pid);
       parameters[1] = ["-p", pids.filter(Boolean).join(","), ...parameters[1].slice(1)];
     }
@@ -2202,6 +2224,7 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
   });
   expect(NodeFS.existsSync(legacy)).toBe(false);
   expect(unrelated.child.exitCode).toBeNull();
+  expect(dev.exitCode).toBeNull();
 });
 
 it("keeps late-populated gitlink files and refuses worktree-local configuration", async () => {

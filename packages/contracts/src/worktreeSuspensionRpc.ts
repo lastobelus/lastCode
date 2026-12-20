@@ -30,7 +30,6 @@ export const SavedWorkspace = Schema.Struct({
 export type SavedWorkspace = typeof SavedWorkspace.Type;
 
 export const ListSavedWorkspacesInput = Schema.Struct({
-  checkoutId: Schema.optionalKey(TrimmedNonEmptyString),
   projectId: Schema.optionalKey(ProjectId),
   cursor: Schema.optionalKey(NonNegativeInt),
 });
