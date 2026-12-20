@@ -10,45 +10,108 @@ export const isLegacyBuildStage = (name: string) => /^t3-build-stage-[a-zA-Z0-9]
 
 type LegacyStage = { readonly directory: string; readonly birthtimeMs: number };
 
-// The old allocator recorded neither a PID nor a lease. A build can spend part
-// of its run outside the workspace and with no file open. Keep the stage while
-// any JS build runtime that could have allocated it is still on this host.
+const webCompilerMapping = /\/(?:vite-plus|rolldown-binding)[^/\n]*\.node(?:\s|$)/u;
+const nodeRuntime = /^(?:node(?:js|[0-9]+)?|bun|deno|npm|npx|pnpm)$/u;
+const buildRuntime = /^(?:vite(?:-plus)?|vp|vpr|rolldown)$/u;
+const buildEntrypoint =
+  /(?:^|[/\s])(?:lastcode-local-ci\.[cm]?[jt]s|cli\.[cm]?[jt]s\s+build|vite(?:-plus)?(?:\.[cm]?[jt]s)?\s+build)(?:\s|$)/u;
+
+const mapWebCompilers = async (platform: "linux" | "darwin", pids: readonly string[]) => {
+  const byPid = new Map<string, boolean>();
+  if (pids.length === 0) return byPid;
+  if (platform === "linux") {
+    for (const pid of pids) {
+      const maps = await NodeFSP.readFile(`/proc/${pid}/maps`, "utf8");
+      if (maps.length !== 0) byPid.set(pid, webCompilerMapping.test(maps));
+    }
+    return byPid;
+  }
+  const mappings = await command("/usr/sbin/lsof", [
+    "-nP",
+    "-a",
+    "-p",
+    pids.join(","),
+    "-d",
+    "txt",
+    "-Fpn",
+  ]);
+  let pid: string | undefined;
+  for (const line of mappings.toString("utf8").split("\n")) {
+    if (line.startsWith("p")) pid = line.slice(1);
+    if (line.startsWith("n/") && pid !== undefined)
+      byPid.set(pid, byPid.get(pid) === true || webCompilerMapping.test(line));
+  }
+  return byPid;
+};
+
+// The old allocator recorded neither a PID nor a lease. The supported server
+// and CI runners identify themselves on the command line. Vite loads a native
+// compiler binding before resolving our config, including programmatic builds.
+// That mapping remains visible even when the compiler is between file accesses.
 export const verifyLegacyBuildStagesIdle = async (stages: readonly LegacyStage[]) => {
   if (stages.length === 0) return;
   const platform = HostProcess.Platform.defaultValue();
   const unavailable = "the owner of a legacy build stage could not be verified";
   if (platform !== "darwin" && platform !== "linux") refuse(unavailable, stages[0]!.directory);
+  const gitDirectory = NodePath.dirname(stages[0]!.directory);
   const processes = await command(
     "/bin/ps",
-    ["-A", "-o", "pid=", "-o", "lstart=", "-o", platform === "darwin" ? "ucomm=" : "comm="],
+    [
+      "-A",
+      "-ww",
+      "-o",
+      "pid=",
+      "-o",
+      "uid=",
+      "-o",
+      "lstart=",
+      "-o",
+      platform === "darwin" ? "ucomm=" : "comm=",
+      "-o",
+      "args=",
+    ],
     undefined,
     { ...process.env, LC_ALL: "C", TZ: "UTC0" },
   ).catch(() => refuse(unavailable, stages[0]!.directory));
-  let oldestCompiler = Infinity;
+  const candidates = new Map<string, LegacyStage>();
   let observedSelf = false;
   for (const line of processes.toString("utf8").trimEnd().split("\n")) {
     const match =
-      /^\s*(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\d{4})\s+(.+?)\s*$/u.exec(line);
+      /^\s*(\d+)\s+(\d+)\s+(\w{3}\s+\w{3}\s+\d{1,2}\s+\d\d:\d\d:\d\d\s+\d{4})\s+(\S+)(?:\s+(.*?))?\s*$/u.exec(
+        line,
+      );
     if (!match) return refuse(unavailable, stages[0]!.directory);
-    if (Number(match[1]) === process.pid) {
-      // The suspension server invokes build runners in subprocesses.
+    const [, pid, uid, start, runtime, invocation = ""] = match;
+    if (Number(pid) === process.pid) {
       observedSelf = true;
       continue;
     }
-    if (
-      !/^(?:node(?:js|[0-9]+)?|bun|deno|vite(?:-plus)?|vp|vpr|rolldown|npm|npx|pnpm)(?:\s|$)/u.test(
-        match[3]!,
-      )
-    )
-      continue;
-    const startedAt = Date.parse(`${match[2]} UTC`);
+    if (Number(uid) !== process.getuid?.()) continue;
+    if (!nodeRuntime.test(runtime!) && !buildRuntime.test(runtime!)) continue;
+    const startedAt = Date.parse(`${start} UTC`);
     if (!Number.isFinite(startedAt)) refuse(unavailable, stages[0]!.directory);
-    oldestCompiler = Math.min(oldestCompiler, startedAt);
+    const possibleStage = stages.find((stage) => stage.birthtimeMs >= startedAt);
+    if (possibleStage === undefined) continue;
+    if (
+      buildRuntime.test(runtime!) ||
+      buildEntrypoint.test(invocation) ||
+      invocation.includes(gitDirectory)
+    )
+      refuse(
+        "a running build process may still own the legacy build stage",
+        possibleStage.directory,
+      );
+    candidates.set(pid!, possibleStage);
   }
-  if (!observedSelf) refuse(unavailable, stages[0]!.directory);
-  for (const stage of stages) {
-    if (!(stage.birthtimeMs > 0)) refuse(unavailable, stage.directory);
-    if (oldestCompiler <= stage.birthtimeMs)
+  if (!observedSelf || stages.some((stage) => !(stage.birthtimeMs > 0)))
+    refuse(unavailable, stages[0]!.directory);
+  const webCompilers = await mapWebCompilers(platform!, [...candidates.keys()]).catch(() =>
+    refuse(unavailable, stages[0]!.directory),
+  );
+  for (const [pid, stage] of candidates) {
+    const compiler = webCompilers.get(pid);
+    if (compiler === undefined) refuse(unavailable, stage.directory);
+    if (compiler)
       refuse("a running build process may still own the legacy build stage", stage.directory);
   }
 };

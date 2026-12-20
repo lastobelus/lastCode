@@ -2117,38 +2117,59 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
       operationId: "legacy-stage",
       ownerBinding: "fixture-owner",
     });
-  const builder = NodeChildProcess.spawn(
-    process.execPath,
-    [
-      "-e",
-      'require("node:fs").mkdirSync(process.argv[1], { mode: 0o700 }); process.send("ready"); process.stdin.resume();',
-      legacy,
-    ],
-    { cwd: test.root, stdio: ["pipe", "ignore", "inherit", "ipc"] },
-  );
-  const exited = new Promise((resolve) => builder.once("close", resolve));
-  // Use real process metadata for the test runner and its simulated old
-  // builder, independent of other Node runtimes running on the test host.
+  const startOutsideProcess = (script: string) => {
+    const child = NodeChildProcess.spawn(process.execPath, ["--input-type=module", "-e", script], {
+      cwd: test.root,
+      stdio: ["pipe", "ignore", "inherit", "ipc"],
+      env: {
+        ...process.env,
+        SUSPENSION_FIXTURE_STAGE: legacy,
+        SUSPENSION_FIXTURE_VITE: import.meta.resolve("vite-plus"),
+      },
+    });
+    const ready = new Promise<void>((resolve, reject) => {
+      child.once("message", () => resolve());
+      child.once("error", reject);
+      child.once("exit", () => reject(new Error("Fixture exited before it was ready")));
+    });
+    const exited = new Promise((resolve) => child.once("close", resolve));
+    return {
+      child,
+      ready,
+      async [Symbol.asyncDispose]() {
+        child.stdin!.end();
+        await exited;
+      },
+    };
+  };
+  await using unrelated = startOutsideProcess('process.send("ready"); process.stdin.resume();');
+  await unrelated.ready;
+  // Only considering worktree-relative argv or cwd would miss this actual
+  // Vite runtime that holds the empty stage while doing no work in the checkout.
+  const builder = startOutsideProcess(`
+    import { mkdirSync } from "node:fs";
+    const { resolveConfig } = await import(process.env.SUSPENSION_FIXTURE_VITE);
+    await resolveConfig({ configFile: false, logLevel: "silent" }, "build");
+    mkdirSync(process.env.SUSPENSION_FIXTURE_STAGE, { mode: 0o700 });
+    process.send("ready");
+    process.stdin.resume();
+  `);
   const native = await vi.importActual<typeof NodeChildProcess>("node:child_process");
   using _processes = vi.spyOn(NodeChildProcess, "execFile").mockImplementation(((
     ...parameters: Parameters<typeof NodeChildProcess.execFile>
   ) => {
     if (parameters[0] === "/bin/ps" && parameters[1]?.[0] === "-A") {
-      const pids = builder.exitCode === null ? [process.pid, builder.pid] : [process.pid];
+      const pids = [process.pid, unrelated.child.pid];
+      if (builder.child.exitCode === null) pids.push(builder.child.pid);
       parameters[1] = ["-p", pids.filter(Boolean).join(","), ...parameters[1].slice(1)];
     }
     return native.execFile(...parameters);
   }) as typeof NodeChildProcess.execFile);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      builder.once("message", () => resolve());
-      builder.once("error", reject);
-    });
+  {
+    await using runningBuilder = builder;
+    await runningBuilder.ready;
     await expect(capture()).rejects.toThrow("a running build process may still own");
     expect(NodeFS.existsSync(legacy)).toBe(true);
-  } finally {
-    builder.stdin!.end();
-    await exited;
   }
   const active = createGeneratedBuildStage(test.workspace, "apps/web/dist")!;
   await expect(capture()).rejects.toThrow("unsupported private Git metadata");
@@ -2180,6 +2201,7 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
     guard: async () => {},
   });
   expect(NodeFS.existsSync(legacy)).toBe(false);
+  expect(unrelated.child.exitCode).toBeNull();
 });
 
 it("keeps late-populated gitlink files and refuses worktree-local configuration", async () => {
