@@ -203,11 +203,9 @@
     },
     "packages/client-runtime": {
       "includeEntryExports": true,
-      // Keep the upstream editor exports while the web source editor still uses its own helpers.
+      // Keep the structured editor's commands while LastCode edits Markdown source in place.
       "ignoreIssues": {
-        "src/composerEditor/{attachmentInsertion,codeBlock,draftHistory,listContinuation,markdownSource,richTextDoc,textDirection,undoGrouping}.ts": [
-          "exports",
-        ],
+        "src/composerEditor/{codeBlock,markdownSource,richTextDoc}.ts": ["exports"],
       },
     },
     "packages/shared": {

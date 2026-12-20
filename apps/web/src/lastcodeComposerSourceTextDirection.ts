@@ -1,25 +1,16 @@
-import { Extension } from "@tiptap/core";
-import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
-import { type EditorState, Plugin, PluginKey } from "@tiptap/pm/state";
-import { Decoration, DecorationSet } from "@tiptap/pm/view";
+import type { EditorState } from "@tiptap/pm/state";
 
-import { textDirection, type TextDirection } from "~/textDirection";
+import {
+  ComposerTextDirectionExtension,
+  caretLineDirection,
+  createComposerTextDirectionResolver,
+} from "@t3tools/client-runtime/composer-editor/text-direction";
 import { collectMarkdownSourceRanges } from "@t3tools/shared/lastcodeMarkdownSourceRanges";
+import { textDirection } from "@t3tools/shared/textDirection";
 import { MAX_COMPOSER_LIVE_PREVIEW_LENGTH } from "~/lastcodeComposerLivePreview";
 
-interface ComposerTextDirections {
-  /** One entry per top-level block. */
-  readonly blocks: ReadonlyArray<TextDirection | null>;
-  readonly decorations: DecorationSet;
-}
-
-// Documents are immutable, so the selection and decoration readers share one parse per edit.
-const docDirections = new WeakMap<ProseMirrorNode, ComposerTextDirections>();
-
 /** Source paragraphs share their list or quote direction; code stays left to right. */
-export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirections {
-  const cached = docDirections.get(doc);
-  if (cached) return cached;
+export const composerSourceTextDirections = createComposerTextDirectionResolver((doc) => {
   const sourceLines: string[] = [];
   doc.forEach((block) => sourceLines.push(block.textBetween(0, block.content.size, "", "\uFFFC")));
   const source = sourceLines.join("\n");
@@ -65,12 +56,9 @@ export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirect
       )
       .map(({ lineFrom }) => lineFrom),
   );
-  const blocks: Array<TextDirection | null> = [];
-  const decorations: Decoration[] = [];
-  let previous: TextDirection | null = null;
   let sourceOffset = 0;
   let groupIndex = 0;
-  doc.forEach((block, offset, index) => {
+  return (_block, index) => {
     const line = sourceLines[index]!;
     const code = codeLines.has(sourceOffset);
     while (groupDirections[groupIndex] && sourceOffset >= groupDirections[groupIndex]!.to) {
@@ -79,40 +67,18 @@ export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirect
     const group = groupDirections[groupIndex];
     const containerDirection = group && sourceOffset >= group.from ? group.dir : null;
     const dir = code
-      ? "ltr"
+      ? "code"
       : (containerDirection ??
-        textDirection(prose.slice(sourceOffset, sourceOffset + line.length)) ??
-        previous);
-    blocks.push(dir);
-    if (dir) decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
-    if (!code) previous = dir;
+        textDirection(prose.slice(sourceOffset, sourceOffset + line.length)));
     sourceOffset += line.length + 1;
-  });
-  const directions = { blocks, decorations: DecorationSet.create(doc, decorations) };
-  docDirections.set(doc, directions);
-  return directions;
+    return dir ?? null;
+  };
+}, true);
+
+export function caretSourceLineDirection(state: EditorState) {
+  return caretLineDirection(state, composerSourceTextDirections);
 }
 
-export function caretLineDirection(state: EditorState): TextDirection | null {
-  return composerTextDirections(state.doc).blocks[state.selection.$head.index(0)] ?? null;
-}
-
-export const ComposerTextDirectionExtension = Extension.create({
-  name: "composer-text-direction",
-  addProseMirrorPlugins() {
-    return [
-      new Plugin({
-        key: new PluginKey("composer-text-direction"),
-        props: {
-          decorations: (state) => composerTextDirections(state.doc).decorations,
-          // On Chrome, ProseMirror reads the arrow keys' direction from the
-          // editor root, so the root follows the line holding the caret.
-          attributes: (state): Record<string, string> => {
-            const dir = caretLineDirection(state);
-            return dir ? { dir } : {};
-          },
-        },
-      }),
-    ];
-  },
+export const ComposerSourceTextDirectionExtension = ComposerTextDirectionExtension.configure({
+  resolveDirections: composerSourceTextDirections,
 });

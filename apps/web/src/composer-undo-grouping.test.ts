@@ -10,7 +10,7 @@ import {
   groupUndoByChangeKind,
   markAsClipboardEdit,
   markAsOneOffEdit,
-} from "./composer-undo-grouping";
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
 
 const schema = getSchema([StarterKit]);
 

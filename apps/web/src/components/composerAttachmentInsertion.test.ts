@@ -3,9 +3,9 @@ import StarterKit from "@tiptap/starter-kit";
 import { TextSelection } from "@tiptap/pm/state";
 import { expect, it, vi } from "vite-plus/test";
 
-import { serializeEditorDoc } from "../composer-rich-text-doc";
+import { serializeEditorDoc } from "../lastcodeComposerSourceDoc";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
-import { captureComposerAttachmentInsertion } from "./composerAttachmentInsertion";
+import { captureComposerSourceAttachmentInsertion } from "../lastcodeComposerAttachmentInsertion";
 import {
   ComposerLivePreviewExtension,
   wrapComposerSourceSelection,
@@ -52,7 +52,7 @@ it.each([{ name: "continued typing", selected: "", insertedBefore: "" }])(
           TextSelection.create(editor.state.doc, 8, 8 + selected.length),
         ),
       );
-      const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
+      const insertion = captureComposerSourceAttachmentInsertion(editor, () => "draft");
       if (insertedBefore) editor.view.dispatch(editor.state.tr.insertText(insertedBefore, 1));
       editor.view.dispatch(editor.state.tr.insertText("yaz"));
       expect(insertion.insert([image])).toBe(true);
@@ -105,7 +105,9 @@ it.each([
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     select(editor);
-    expect(captureComposerAttachmentInsertion(editor, () => "draft").insert([image])).toBe(true);
+    expect(captureComposerSourceAttachmentInsertion(editor, () => "draft").insert([image])).toBe(
+      true,
+    );
     let chips = 0;
     editor.state.doc.descendants((node) => {
       if (node.type.name === "composer-context-reference") chips++;
@@ -139,7 +141,7 @@ it("maps source-marker rewrites before the paste point when the caret enters sty
   try {
     using _alive = vi.spyOn(editor, "isDestroyed", "get").mockReturnValue(false);
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.atEnd(editor.state.doc)));
-    const insertion = captureComposerAttachmentInsertion(editor, () => "draft");
+    const insertion = captureComposerSourceAttachmentInsertion(editor, () => "draft");
     wrapComposerSourceSelection(editor.view, 1, 5, "**", "**");
     editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, 3)));
     expect(editor.state.doc.textContent).toContain("**bold**");

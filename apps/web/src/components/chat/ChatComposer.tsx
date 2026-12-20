@@ -20,7 +20,7 @@ import { syncComposerPromptContexts } from "./syncComposerPromptContexts";
 import { applyComposerMenuSelection } from "./applyComposerMenuSelection";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
-import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
+import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
 import { runtimeModeConfig } from "./runtimeModeConfig";
 import { usePrimaryEnvironmentId } from "../../state/environments";

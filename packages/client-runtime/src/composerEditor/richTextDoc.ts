@@ -833,7 +833,7 @@ interface DocLine {
 }
 
 /** Null for a `$name` or `model:` reference the resolver does not know: it stays editable text. */
-function atomJsonForSegment(
+export function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
 ): AtomJson | null {
@@ -1252,7 +1252,7 @@ export interface RichDocMap {
   readonly contextIds: ReadonlyArray<string>;
 }
 
-function readAtomSource(node: ProseMirrorNode): string {
+export function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
     case "composer-secret":
@@ -1958,6 +1958,17 @@ function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
   return false;
 }
 
+interface SkillChipSource {
+  serialize: (doc: ProseMirrorNode) => {
+    readonly value: string;
+    readonly runs: ReadonlyArray<
+      Pick<RichRun, "kind" | "nodeName" | "mdStart" | "docLen" | "pmPos"> &
+        Partial<Pick<RichRun, "openLen">>
+    >;
+  };
+  literalRanges: (value: string) => ReadonlyArray<{ start: number; end: number }>;
+}
+
 /**
  * Use the same Markdown token boundaries as draft restoration. Apply edits
  * last-first so positions stay valid and unrelated citation nodes keep their keys.
@@ -1966,6 +1977,7 @@ export function skillChipReplacements(
   doc: ProseMirrorNode,
   skillLabelFor: (name: string) => SkillMeta | null,
   isKnownModel: IsKnownModel = NO_MODELS,
+  source?: SkillChipSource,
 ): SkillChipReplacement[] {
   const chips = { skill: skillLabelFor, model: isKnownModel };
   const schema = doc.type.schema;
@@ -1978,12 +1990,17 @@ export function skillChipReplacements(
       node: schema.text(readAtomSource(node), node.marks),
     });
   });
-  const map = serializeEditorDoc(doc);
+  const map = (source?.serialize ?? serializeEditorDoc)(doc);
+  const literalRanges = source?.literalRanges(map.value) ?? [];
   let end = 0;
   for (const segment of splitPromptIntoComposerSegments(map.value)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model") continue;
+    if (
+      (segment.type !== "skill" && segment.type !== "model") ||
+      literalRanges.some((range) => start < range.end && end > range.start)
+    )
+      continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
@@ -1992,11 +2009,11 @@ export function skillChipReplacements(
       (candidate) =>
         candidate.kind === "text" &&
         candidate.nodeName !== "codeBlock" &&
-        start >= candidate.mdStart + candidate.openLen &&
-        end <= candidate.mdStart + candidate.openLen + candidate.docLen,
+        start >= candidate.mdStart + (candidate.openLen ?? 0) &&
+        end <= candidate.mdStart + (candidate.openLen ?? 0) + candidate.docLen,
     );
     if (!run) continue;
-    const from = run.pmPos + (start - run.mdStart - run.openLen);
+    const from = run.pmPos + (start - run.mdStart - (run.openLen ?? 0));
     replacements.push({
       from,
       to: from + segment.source.length,

@@ -29,7 +29,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { act, fakeTimers, render } from "../../test/render";
 
-import { serializeEditorDoc } from "~/composer-rich-text-doc";
+import { serializeEditorDoc } from "~/lastcodeComposerSourceDoc";
 import { resolveComposerSourcePosition } from "~/lastcodeComposerSourceHooks";
 import { isMacPlatform } from "~/lib/utils";
 import { registerCommands } from "~/shortcuts/dispatcher";

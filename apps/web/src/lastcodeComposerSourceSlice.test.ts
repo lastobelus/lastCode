@@ -4,7 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
 
 import { normalizeComposerSourceSlice } from "./lastcodeComposerSourceSlice";
-import { serializeEditorDoc } from "./composer-rich-text-doc";
+import { serializeEditorDoc } from "./lastcodeComposerSourceDoc";
 
 const mention = Node.create({
   name: "composer-mention",

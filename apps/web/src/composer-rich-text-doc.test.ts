@@ -1,3 +1,4 @@
+import "./composer-markdown-math";
 import { EnvironmentId, MessageId, ThreadId, type AssistantCitation } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
@@ -12,7 +13,7 @@ import {
   serializeEditorDoc as sourceSerializeEditorDoc,
   serializeSelection as sourceSerializeSelection,
   skillChipReplacements as sourceSkillChipReplacements,
-} from "./composer-rich-text-doc";
+} from "./lastcodeComposerSourceDoc";
 import { Editor, getSchemaByResolvedExtensions, Node, resolveExtensions } from "@tiptap/core";
 import StarterKit from "@tiptap/starter-kit";
 import { TaskList } from "@tiptap/extension-task-list";
@@ -23,8 +24,8 @@ import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
-  structuredBuildDocJson as buildDocJson,
-  structuredBuildTiptapContent as buildTiptapContent,
+  buildDocJson,
+  buildTiptapContent,
   caretTakesMarksBefore,
   ComposerBlockExtensions,
   ComposerCodeBlockExtension,
@@ -34,16 +35,16 @@ import {
   ComposerItalicExtension,
   ComposerStrikeExtension,
   ComposerTaskItemExtension,
-  structuredFlatToMarkdown as flatToMarkdown,
-  structuredFlatToPm as flatToPm,
+  flatToMarkdown,
+  flatToPm,
   markdownToFlat,
-  structuredPmToFlat as pmToFlat,
-  structuredSerializeEditorDoc as serializeEditorDoc,
-  structuredSerializeSelection as serializeSelection,
-  structuredSkillChipReplacements as skillChipReplacements,
+  pmToFlat,
+  serializeEditorDoc,
+  serializeSelection,
+  skillChipReplacements,
   stepCaretAcrossStyledEdge,
   surroundSelectionWithMark,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({

@@ -4,7 +4,7 @@ import { Decoration, DecorationSet } from "@tiptap/pm/view";
 import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 
 import type { DiffThemeName } from "~/lib/diffRendering";
-import { flatToPm } from "~/composer-rich-text-doc";
+import { flatToPm } from "~/lastcodeComposerSourceDoc";
 import { composerFenceCode } from "~/lastcodeComposerSourceEdits";
 import { MAX_COMPOSER_LIVE_PREVIEW_LENGTH } from "~/lastcodeComposerLivePreview";
 import { composerLivePreviewKey } from "~/lastcodeComposerLivePreviewTiptap";

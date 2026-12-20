@@ -14,7 +14,7 @@ import {
   pmToFlat,
   serializeEditorDoc,
   serializeSelection,
-} from "~/composer-rich-text-doc";
+} from "~/lastcodeComposerSourceDoc";
 import {
   applyComposerSourceEdit,
   ComposerLivePreviewExtension,
@@ -22,7 +22,10 @@ import {
   handleComposerSourceKey,
   wrapComposerSourceSelection,
 } from "~/lastcodeComposerLivePreviewTiptap";
-import { groupUndoByChangeKind, type ComposerChangeKind } from "~/composer-undo-grouping";
+import {
+  groupUndoByChangeKind,
+  type ComposerChangeKind,
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import {
   replaceComposerFenceLanguage,
   toggleComposerTaskCheckbox,

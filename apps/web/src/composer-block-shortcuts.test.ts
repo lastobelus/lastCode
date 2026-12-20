@@ -5,14 +5,14 @@ import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
-  structuredBuildDocJson as buildDocJson,
+  buildDocJson,
   ComposerBlockExtensions,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   ComposerTaskItemExtension,
   ComposerTaskListExtension,
-  structuredSerializeEditorDoc as serializeEditorDoc,
-} from "./composer-rich-text-doc";
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 

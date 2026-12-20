@@ -3,9 +3,9 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 import { collectMarkdownSourceRanges } from "@t3tools/shared/lastcodeMarkdownSourceRanges";
 
-import { flatToMarkdown, pmToFlat, serializeEditorDoc } from "~/composer-rich-text-doc";
+import { flatToMarkdown, pmToFlat, serializeEditorDoc } from "~/lastcodeComposerSourceDoc";
 import { listLiftAtContentStart } from "~/composer-list-continuation";
-import { markAsOneOffEdit } from "~/composer-undo-grouping";
+import { markAsOneOffEdit } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import {
   applyComposerSourceEdit,
   composerLivePreviewKey,
