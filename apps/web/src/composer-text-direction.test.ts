@@ -3,8 +3,8 @@ import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildDocJson } from "./composer-rich-text-doc";
-import { composerTextDirections } from "./composer-text-direction";
+import { buildDocJson } from "./lastcodeComposerSourceDoc";
+import { composerSourceTextDirections } from "./lastcodeComposerSourceTextDirection";
 
 const schema = getSchemaByResolvedExtensions(
   resolveExtensions([
@@ -26,10 +26,10 @@ function directions(value: string) {
     schema,
     buildDocJson(value, (name) => ({ label: name, description: null })),
   );
-  return composerTextDirections(doc).blocks;
+  return composerSourceTextDirections(doc).blocks;
 }
 
-describe("composerTextDirections", () => {
+describe("composerSourceTextDirections", () => {
   it("gives a quote one direction without counting inline code", () => {
     expect(directions("> `React`\n> اختبر الدالة\n> وأضف تعليق")).toEqual(["rtl", "rtl", "rtl"]);
   });

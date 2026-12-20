@@ -5,15 +5,15 @@ import StarterKit from "@tiptap/starter-kit";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  structuredBuildDocJson as buildDocJson,
-  structuredBuildTiptapContent as buildTiptapContent,
+  buildDocJson,
+  buildTiptapContent,
   ComposerBlockExtensions,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   ComposerTaskItemExtension,
   splitOrLiftListItem,
-  structuredSerializeEditorDoc as serializeEditorDoc,
-} from "./composer-rich-text-doc";
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 // ProseMirror's DOM observer can flush on a timer after a test ends, which
 // throws once its DOM is gone, so every editor is acquired with `using`.

@@ -2,7 +2,7 @@ import { TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
-import { caretLineDirection } from "~/composer-text-direction";
+import { caretSourceLineDirection } from "~/lastcodeComposerSourceTextDirection";
 import { isThreadNavigationShortcut } from "~/keybindings";
 import { isMacPlatform } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -39,7 +39,7 @@ function macBoundaryForKey(event: KeyboardEvent): MacBoundary | undefined {
 }
 
 function horizontalArrowDirection(view: EditorView, key: string): SelectionDirection {
-  const backwardArrow = caretLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
+  const backwardArrow = caretSourceLineDirection(view.state) === "rtl" ? "ArrowRight" : "ArrowLeft";
   return key === backwardArrow ? "backward" : "forward";
 }
 

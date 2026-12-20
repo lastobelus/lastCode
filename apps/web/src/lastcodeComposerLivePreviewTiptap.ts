@@ -11,7 +11,7 @@ import {
   MAX_COMPOSER_LIVE_PREVIEW_LENGTH,
 } from "~/lastcodeComposerLivePreview";
 import { Fragment, Slice } from "@tiptap/pm/model";
-import { markAsOneOffEdit } from "~/composer-undo-grouping";
+import { markAsOneOffEdit } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { composerFormattingDelimiterForShortcut } from "~/lastcodeComposerSourceShortcuts";
 import {
   toggleComposerTaskCheckbox,
@@ -29,7 +29,7 @@ import {
   expandedMarkdownToFlat,
   serializeEditorDoc,
   type RichDocMap,
-} from "~/composer-rich-text-doc";
+} from "~/lastcodeComposerSourceDoc";
 
 import { createComposerPreviewWidgets } from "~/lastcodeComposerPreviewWidget";
 

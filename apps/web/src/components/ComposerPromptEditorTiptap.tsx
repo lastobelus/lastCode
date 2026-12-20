@@ -66,7 +66,7 @@ import { EditorContent, useEditor } from "@tiptap/react";
 import { pastedPathQueryLength } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
-import { ComposerTextDirectionExtension } from "~/composer-text-direction";
+import { ComposerSourceTextDirectionExtension } from "~/lastcodeComposerSourceTextDirection";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
@@ -79,18 +79,20 @@ import {
   serializeEditorDoc,
   serializeSelection,
   skillChipReplacements,
-  type IsKnownModel,
   type RichDocMap,
   type RichRun,
+} from "~/lastcodeComposerSourceDoc";
+import {
+  type IsKnownModel,
   type SkillMeta,
-} from "~/composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
   markAsClipboardEdit,
   markAsCompositionReplace,
-} from "~/composer-undo-grouping";
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
@@ -108,7 +110,7 @@ import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
-} from "./chat/composerDraftHistory";
+} from "@t3tools/client-runtime/composer-editor/draft-history";
 import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
@@ -140,10 +142,8 @@ import {
 } from "./composerInlineTokenPaste";
 import { listPasteAtContentStart } from "~/composer-list-continuation";
 import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
-import {
-  captureComposerAttachmentInsertion,
-  type ComposerAttachmentInsertion,
-} from "./composerAttachmentInsertion";
+import type { ComposerAttachmentInsertion } from "@t3tools/client-runtime/composer-editor/attachment-insertion";
+import { captureComposerSourceAttachmentInsertion } from "~/lastcodeComposerAttachmentInsertion";
 import {
   ComposerLivePreviewExtension,
   applyComposerSourceEdit,
@@ -1063,7 +1063,7 @@ const COMPOSER_EXTENSIONS = [
   // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
   Paragraph.extend({ selectable: false }),
   ComposerUndoGroupingExtension,
-  ComposerTextDirectionExtension,
+  ComposerSourceTextDirectionExtension,
   ComposerMentionExtension,
   ComposerSecretExtension,
   ComposerSkillExtension,
@@ -2087,7 +2087,7 @@ function ComposerPromptEditorTiptapInner(
       },
       captureAttachmentInsertion: () =>
         editor
-          ? captureComposerAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
+          ? captureComposerSourceAttachmentInsertion(editor, () => appliedDraftKeyRef.current)
           : undefined,
       waitForComposition: (signal) => {
         if (!editor || editor.isDestroyed || !editor.view.composing || signal.aborted) return;

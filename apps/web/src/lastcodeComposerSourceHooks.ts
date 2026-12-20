@@ -9,7 +9,7 @@ import {
   pmToFlat,
   serializeEditorDoc,
   type RichDocMap,
-} from "~/composer-rich-text-doc";
+} from "~/lastcodeComposerSourceDoc";
 import {
   applyComposerSourceEdit,
   isComposerCaretInFence,

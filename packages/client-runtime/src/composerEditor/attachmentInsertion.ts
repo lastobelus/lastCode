@@ -1,4 +1,5 @@
 import type { Editor, EditorEvents } from "@tiptap/core";
+import type { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { Selection } from "@tiptap/pm/state";
 import {
   flatToMarkdown,
@@ -17,7 +18,33 @@ import { markAsClipboardEdit } from "./undoGrouping.ts";
 const INSERTION_ORDER_META = "composerAttachmentInsertionOrder";
 let nextInsertionOrder = 0;
 
-export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey: () => string) {
+interface AttachmentDocument {
+  readonly value: string;
+  pmToMarkdown(pos: number): number;
+  markdownToPm(offset: number): number;
+}
+
+interface AttachmentInsertionOptions {
+  mapDocument(doc: ProseMirrorNode): AttachmentDocument;
+  allowsReference?(value: string, start: number, end: number): boolean;
+}
+
+const structuredInsertion: AttachmentInsertionOptions = {
+  mapDocument(doc) {
+    const map = serializeEditorDoc(doc);
+    return {
+      value: map.value,
+      pmToMarkdown: (pos) => flatToMarkdown(map, pmToFlat(map, pos)),
+      markdownToPm: (offset) => flatToPm(map, markdownToFlat(map, offset)),
+    };
+  },
+};
+
+export function captureComposerAttachmentInsertion(
+  editor: Editor,
+  readDraftKey: () => string,
+  options: AttachmentInsertionOptions = structuredInsertion,
+) {
   const order = nextInsertionOrder++;
   const draftKey = readDraftKey();
   let { from, to } = editor.state.selection;
@@ -28,10 +55,9 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
   const followDraft = (current: typeof doc) => {
     if (readDraftKey() !== draftKey) return false;
     if (current === doc) return true;
-    const before = serializeEditorDoc(doc);
-    const after = serializeEditorDoc(current);
-    const carry = (pos: number) =>
-      flatToPm(after, markdownToFlat(after, flatToMarkdown(before, pmToFlat(before, pos))));
+    const before = options.mapDocument(doc);
+    const after = options.mapDocument(current);
+    const carry = (pos: number) => after.markdownToPm(before.pmToMarkdown(pos));
     lost ||= before.value !== after.value;
     from = carry(from);
     to = carry(to);
@@ -71,18 +97,14 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
       if (lost || references.length === 0) return false;
       const nodeType = editor.schema.nodes["composer-context-reference"];
       if (!nodeType) return false;
-      const map = serializeEditorDoc(editor.state.doc);
-      const edit = inlineContextReferenceReplacement(
-        map.value,
-        {
-          start: flatToMarkdown(map, pmToFlat(map, from)),
-          end: flatToMarkdown(map, pmToFlat(map, to)),
-        },
-        references,
-      );
+      const map = options.mapDocument(editor.state.doc);
+      const start = map.pmToMarkdown(from);
+      const end = map.pmToMarkdown(to);
+      const edit = inlineContextReferenceReplacement(map.value, { start, end }, references);
       const { parent } = editor.state.doc.resolve(from);
       const acceptsReference =
-        !parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null;
+        (options.allowsReference?.(map.value, start, end) ?? true) &&
+        (!parent.isTextblock || parent.type.contentMatch.matchType(nodeType) !== null);
       const content = acceptsReference
         ? references.flatMap((reference) => [
             nodeType.create({ ...reference, source: formatInlineContextReference(reference) }),
@@ -91,19 +113,19 @@ export function captureComposerAttachmentInsertion(editor: Editor, readDraftKey:
         : [editor.schema.text(edit.text)];
       if (parent.isTextblock && acceptsReference && edit.text.startsWith(" "))
         content.unshift(editor.schema.text(" "));
-      const replaceEnd = flatToPm(map, markdownToFlat(map, edit.end));
+      const replaceEnd = map.markdownToPm(edit.end);
       const tr = editor.state.tr;
       if (parent.isTextblock && acceptsReference && edit.text.startsWith("\n")) tr.split(from);
       tr.replaceWith(tr.mapping.map(from), tr.mapping.map(replaceEnd), content);
-      const end = tr.mapping.map(replaceEnd, 1);
+      const insertionEnd = tr.mapping.map(replaceEnd, 1);
       if (editor.state.selection.from === from && editor.state.selection.to === to) {
-        tr.setSelection(Selection.near(tr.doc.resolve(end), -1));
+        tr.setSelection(Selection.near(tr.doc.resolve(insertionEnd), -1));
       }
       editor.view.dispatch(
         markAsClipboardEdit(tr, "paste").setMeta(INSERTION_ORDER_META, {
           order,
           from,
-          end,
+          end: insertionEnd,
         }),
       );
       return true;

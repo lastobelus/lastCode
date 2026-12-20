@@ -5,7 +5,7 @@ import { type DecorationSet, type EditorView } from "@tiptap/pm/view";
 import StarterKit from "@tiptap/starter-kit";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { flatToPm, serializeEditorDoc } from "~/composer-rich-text-doc";
+import { flatToPm, serializeEditorDoc } from "~/lastcodeComposerSourceDoc";
 import {
   ComposerLivePreviewExtension,
   composerLivePreviewKey,

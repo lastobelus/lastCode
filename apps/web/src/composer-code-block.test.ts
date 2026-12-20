@@ -13,11 +13,11 @@ import {
 import StarterKit from "@tiptap/starter-kit";
 
 import {
-  structuredBuildTiptapContent,
+  buildTiptapContent,
   ComposerCodeBlockExtension,
   ComposerListExtensions,
-  structuredSerializeEditorDoc as serializeEditorDoc,
-} from "./composer-rich-text-doc";
+  serializeEditorDoc,
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 const extensions = [
   StarterKit.configure({ codeBlock: false, trailingNode: false }),
@@ -117,7 +117,7 @@ describe("indentCodeBlock", () => {
       extensions,
       content: {
         type: "doc",
-        content: structuredBuildTiptapContent(raw, () => null, { blocks: true }),
+        content: buildTiptapContent(raw, () => null, { blocks: true }),
       },
     });
     const code = editor.state.doc.firstChild!.textContent;

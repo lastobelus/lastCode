@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
+import { nextOrderedMarkerText } from "@t3tools/client-runtime/composer-editor/list-continuation";
 
 import {
   listContinuationForEnter,
   listIndentForTab,
   listOutdentForTab,
-  nextOrderedMarkerText,
 } from "./composer-list-continuation";
 
 function applyEdit(value: string, edit: { start: number; end: number; replacement: string }) {
@@ -290,6 +290,7 @@ describe("composer list renumbering", () => {
   it.each([
     ["a blank line", ""],
     ["a different delimiter", "1) other list"],
+    ["an indented quote", "  > quote"],
   ])("stops renumbering at %s", (_label, boundary) => {
     const value = `1. a\n2. b\n${boundary}\n3. untouched`;
     const edit = listContinuationForEnter(value, value.indexOf("\n"))!;
