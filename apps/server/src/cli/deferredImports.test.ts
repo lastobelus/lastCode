@@ -29,7 +29,7 @@ NodeModule.registerHooks({
   },
 });
 
-const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { runCliWith }] =
+const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { runCliWith }, ManagedPolicy] =
   await Promise.all([
     import("@effect/platform-node/NodeCrypto"),
     import("@effect/platform-node/NodeServices"),
@@ -38,6 +38,7 @@ const [NodeCrypto, NodeServices, NetService, Effect, Layer, FetchHttpClient, { r
     import("effect/Layer"),
     import("effect/http/FetchHttpClient"),
     import("./src/binCli.ts"),
+    import("./src/policy/ManagedPolicy.ts"),
   ]);
 
 const layer = Layer.mergeAll(
@@ -45,6 +46,7 @@ const layer = Layer.mergeAll(
   NodeCrypto.layer,
   NetService.layer,
   FetchHttpClient.layer,
+  ManagedPolicy.layerTest(),
 );
 for (const args of [
   ["--version"],

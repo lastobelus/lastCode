@@ -25,6 +25,7 @@ import { ProjectFavicon } from "./ProjectFavicon";
 import { SidebarDraftBlock } from "./sidebar/SidebarDraftBlock";
 import { useAtomValue } from "@effect/atom-react";
 import { autoAnimate } from "@formkit/auto-animate";
+import { getMessages } from "gt-react";
 import React, {
   createContext,
   useEffect,
@@ -3611,9 +3612,9 @@ export default function LegacySidebar({ routeReveal }: { routeReveal: SidebarRou
     if (desktopUpdateButtonAction === "download") {
       void bridge
         .downloadUpdate()
-        .then((result) => {
+        .then(async (result) => {
           if (result.completed) {
-            showDesktopUpdateDownloadedToast(bridge, result.state);
+            showDesktopUpdateDownloadedToast(bridge, result.state, await getMessages());
           }
           if (!shouldToastDesktopUpdateActionResult(result)) return;
           const actionError = getDesktopUpdateActionError(result);
