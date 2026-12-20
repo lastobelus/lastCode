@@ -39,6 +39,7 @@ import OpenDocketMigration from "../openDocket/OpenDocketMigration.ts";
 import OpenDocketRequestMigration from "../openDocket/OpenDocketRequestMigration.ts";
 import OpenDocketWaitsOnMigration from "../openDocket/OpenDocketWaitsOnMigration.ts";
 import RecoveryObligationIndexesMigration from "./Migrations/OrchestrationV2/RecoveryObligationIndexes.ts";
+import ScheduledTaskUpdateDeferralMigration from "./Migrations/ScheduledTaskUpdateDeferral.ts";
 
 export const lastcodeMigrationEntries = [
   [1, "ProjectionThreadAnnotation", Migration0048],
@@ -73,6 +74,7 @@ export const lastcodeMigrationEntries = [
   [30, "OpenDocketRequests", OpenDocketRequestMigration],
   [31, "OpenDocketWaitsOn", OpenDocketWaitsOnMigration],
   [32, "OrchestrationV2RecoveryObligationIndexes", RecoveryObligationIndexesMigration],
+  [33, "ScheduledTaskUpdateDeferral", ScheduledTaskUpdateDeferralMigration],
 ] as const;
 
 export const lastcodeMigrationManifest = lastcodeMigrationEntries.map(
