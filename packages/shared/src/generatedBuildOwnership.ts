@@ -1109,24 +1109,41 @@ export function removeGeneratedBuildFiles(
 }
 
 /** The runner creates an empty private stage before invoking a compiler. Only that stage can mint provenance. */
-export function createGeneratedBuildStage(worktreePath: string, root: string) {
+export function createGeneratedBuildStage(
+  worktreePath: string,
+  root: string,
+  options: { readonly defer?: boolean } = {},
+) {
   const ctx = context(worktreePath, root);
   if (!ctx) return null; // Ordinary repository builds keep their existing output behavior.
-  if (hasPendingPublication(ctx)) {
-    const release = acquireBuildMutationLock(ctx);
-    try {
-      recoverPublication(ctx);
-    } finally {
-      release();
-    }
-  }
-  let initial = readRecord(ctx);
-  const directory = NodeFS.mkdtempSync(NodePath.join(ctx.gitDir, "t3-build-stage-"));
-  const initialAllocation = allocation(NodeFS.lstatSync(directory));
+  // Config resolution can choose an output path before a compiler runs. Use a
+  // different name shape from the old, unmarked mkdtemp directories.
+  const directory = NodePath.join(ctx.gitDir, `t3-build-stage-${NodeCrypto.randomUUID()}`);
+  let initial: ReturnType<typeof readRecord>;
+  let initialAllocation: string | undefined;
   let finished = false;
   let pendingPublicationId: string | null = null;
+  const start = () => {
+    if (finished) throw new Error("Build stage already finished");
+    if (initialAllocation !== undefined) return;
+    const current = context(ctx.cwd, ctx.root);
+    if (current?.worktreeIdentity !== ctx.worktreeIdentity || current.gitDir !== ctx.gitDir)
+      throw new Error("Build workspace changed before compilation started");
+    if (hasPendingPublication(ctx)) {
+      const release = acquireBuildMutationLock(ctx);
+      try {
+        recoverPublication(ctx);
+      } finally {
+        release();
+      }
+    }
+    initial = readRecord(ctx);
+    NodeFS.mkdirSync(directory, { mode: 0o700 });
+    initialAllocation = allocation(NodeFS.lstatSync(directory));
+  };
+  if (!options.defer) start();
   const discard = () => {
-    if (finished) return;
+    if (finished || initialAllocation === undefined) return;
     if (
       NodeFS.realpathSync(directory) !== directory ||
       allocation(NodeFS.lstatSync(directory)) !== initialAllocation
@@ -1137,9 +1154,10 @@ export function createGeneratedBuildStage(worktreePath: string, root: string) {
   };
   return {
     directory,
+    start,
     discard,
     publish(now: number, sourceDirectory = directory, retainStage = false) {
-      if (finished || !Number.isSafeInteger(now) || now < 0)
+      if (finished || initialAllocation === undefined || !Number.isSafeInteger(now) || now < 0)
         throw new Error("Invalid build publication");
       const source = NodeFS.realpathSync(sourceDirectory);
       if (source !== directory && !source.startsWith(`${directory}${NodePath.sep}`))

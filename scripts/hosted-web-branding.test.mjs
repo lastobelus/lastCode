@@ -64,8 +64,7 @@ it("brands repeated latest/nightly compiler stages, preserves prior publication 
   for (const channel of ["latest", "nightly", "nightly", ""]) {
     const before = f.ownership();
     const previousIcon = NodeFS.readFileSync(NodePath.join(f.output, "favicon.ico"));
-    const stage = createGeneratedBuildStage(f.cwd, f.root);
-    f.emit(stage.directory);
+    const stage = createGeneratedBuildStage(f.cwd, f.root, { defer: true });
     const brand = resolveHostedWebAssetBrand(channel);
     const plugin = createBuildOwnershipPlugin(
       f.cwd,
@@ -95,7 +94,10 @@ it("brands repeated latest/nightly compiler stages, preserves prior publication 
       () => now++,
       brand,
     );
+    plugin.configResolved({ root: f.cwd, build: { outDir: stage.directory } });
+    NodeAssert.equal(NodeFS.existsSync(stage.directory), false);
     plugin.buildStart.call(f.context);
+    f.emit(stage.directory);
     plugin.writeBundle.call(f.context);
     plugin.closeBundle.call(f.context);
     for (const icon of resolveLastCodeWebIconOverrides(brand ?? "development", f.output))
@@ -104,6 +106,7 @@ it("brands repeated latest/nightly compiler stages, preserves prior publication 
         NodeFS.readFileSync(NodePath.join(f.cwd, icon.sourceRelativePath)),
       );
     const emitted = f.ownership().files.map((file) => file.path);
+    NodeAssert.equal(NodeFS.existsSync(stage.directory), false);
     NodeAssert.equal(emitted.length, 6);
     NodeAssert.equal(emitted.includes("retained-note.txt"), false);
     const release = NodePath.join(f.temporary, `release-${now}`);

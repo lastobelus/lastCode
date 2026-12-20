@@ -144,6 +144,12 @@ const isWorkspaceUnavailable = Schema.is(WorkspaceUnavailableError);
 const needsCapturePolicyRetry = (record: CheckoutAuthority) => {
   const reason = record.captureFailure?.reason;
   if (reason === undefined) return false;
+  if (
+    reason.startsWith(
+      "Workspace needs review: hardlinked files extend outside the retained workspace (",
+    )
+  )
+    return true;
   // Recheck saves blocked by the former capture policy once. A new permanent
   // refusal has a path-bearing review prefix, so it cannot enter this retry again.
   return [
@@ -167,6 +173,7 @@ const needsCapturePolicyRetry = (record: CheckoutAuthority) => {
     "a filesystem boundary crosses the workspace",
     "hardlinked files are unsupported",
     "hardlinked files extend outside the workspace",
+    "the worktree has unsupported private Git metadata",
     // Dropping system attributes or pruning a generated tree can clear any of
     // these metadata refusals, including unknown attributes inside that tree.
     "extended attribute names are unsupported",
@@ -2597,8 +2604,22 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
     access?: SavedWorkspaceAccess,
   ) {
     const entries: SavedWorkspace[] = [];
+    const captureFailures: NonNullable<SavedWorkspacesPage["captureFailures"]>[number][] = [];
     for (const record of yield* registry.list) {
       if (access?.allowOrphans !== true && (yield* survivingOwners(record)).length === 0) continue;
+      if (
+        record.captureFailure !== undefined &&
+        (input.projectId === undefined ||
+          record.owners.some((owner) => owner.projectId === input.projectId))
+      ) {
+        const { operationId, reason } = record.captureFailure;
+        captureFailures.push({
+          checkoutId: record.checkoutId,
+          operationId,
+          path: record.path,
+          reason,
+        });
+      }
       for (const id of snapshotIds(record)) {
         const entry = yield* savedEntry(record, id);
         if (input.projectId === undefined || entry.projectIds.includes(input.projectId))
@@ -2606,9 +2627,12 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
       }
     }
     const start = input.cursor ?? 0;
+    const failurePage = captureFailures.slice(start, start + 100);
     return {
       entries: entries.slice(start, start + 100),
-      nextCursor: start + 100 < entries.length ? start + 100 : null,
+      ...(failurePage.length > 0 ? { captureFailures: failurePage } : {}),
+      nextCursor:
+        start + 100 < Math.max(entries.length, captureFailures.length) ? start + 100 : null,
     };
   }, Effect.mapError(safeFailure));
   const previewSuspend = Effect.fn("WorktreeSuspension.previewSuspend")(function* (

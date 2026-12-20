@@ -35,6 +35,16 @@ export const ListSavedWorkspacesInput = Schema.Struct({
 });
 export const SavedWorkspacesPage = Schema.Struct({
   entries: Schema.Array(SavedWorkspace).check(Schema.isMaxLength(100)),
+  captureFailures: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        checkoutId: TrimmedNonEmptyString,
+        operationId: TrimmedNonEmptyString,
+        path: Schema.String,
+        reason: Schema.String,
+      }),
+    ).check(Schema.isMaxLength(100)),
+  ),
   nextCursor: Schema.NullOr(NonNegativeInt),
 });
 export type SavedWorkspacesPage = typeof SavedWorkspacesPage.Type;

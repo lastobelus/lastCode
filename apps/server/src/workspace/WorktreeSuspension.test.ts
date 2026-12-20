@@ -3107,7 +3107,7 @@ it.live.each(["manual", "activity", "policy", "policy-metadata", "policy-nested"
               ? "Workspace needs review: extended attributes are unsupported"
               : nested
                 ? `Workspace needs review: nested repositories are unsupported (${JSON.stringify(NodePath.join(f.workspace, "source/.git"))})`
-                : `Workspace needs review: hardlinked files extend outside the retained workspace (${JSON.stringify(NodePath.join(f.workspace, "tracked"))})`,
+                : `Workspace needs review: hardlinked files extend outside the retained workspace and its ignored dependencies (${JSON.stringify(NodePath.join(f.workspace, "tracked"))})`,
           );
           if (metadata)
             expect(reviewed.captureFailure?.reason).toContain(
@@ -3374,6 +3374,18 @@ it.live("retains a queued capture until its failed job can settle an empty direc
       expect(settled.summary.state).toBe("active");
       expect(settled.captureFailure?.operationId).toBe(operation.operationId);
       expect(settled.captureFailure?.retryOnce).toBeUndefined();
+      expect(yield* h.service.list({})).toEqual({
+        entries: [],
+        captureFailures: [
+          {
+            checkoutId: operation.checkoutId,
+            operationId: operation.operationId,
+            path: f.workspace,
+            reason: settled.captureFailure?.reason,
+          },
+        ],
+        nextCursor: null,
+      });
     }),
   ),
 );

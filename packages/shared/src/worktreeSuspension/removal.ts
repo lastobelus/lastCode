@@ -4,6 +4,7 @@ import { fs as NodeFS, promises as NodeFSP } from "../nativeFileSystem.ts";
 import { git } from "./commands.ts";
 import { syncDirectory, syncFile } from "./durability.ts";
 import { gitIdentity } from "./gitIdentity.ts";
+import { removeVerifiedEmptyLegacyBuildStages } from "./legacyBuildStages.ts";
 import type { WorktreeSuspensionJournal, WorktreeSuspensionSnapshot } from "./model.ts";
 import { refuse } from "./model.ts";
 import { exists, identity, noLinkedAncestors, sameIdentity, version, within } from "./paths.ts";
@@ -117,6 +118,7 @@ export const createWorkspaceRemoval = (
         refuse("the isolated workspace was not completely removed");
       await syncDirectory(NodePath.dirname(journal.isolatedPath!));
     } else {
+      removeVerifiedEmptyLegacyBuildStages(snapshot.gitDirectory, versions);
       await git(snapshot.commonDirectory, [
         "worktree",
         "remove",
