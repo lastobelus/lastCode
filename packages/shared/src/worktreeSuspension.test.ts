@@ -2111,13 +2111,45 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
   const gitDirectory = NodePath.join(test.repository, ".git", "worktrees", "workspace");
   const legacy = NodePath.join(gitDirectory, "t3-build-stage-aBc123");
   const note = NodePath.join(legacy, "note");
-  await NodeFSP.mkdir(legacy, { mode: 0o700 });
   const capture = () =>
     test.store.capture({
       sourcePath: test.workspace,
       operationId: "legacy-stage",
       ownerBinding: "fixture-owner",
     });
+  const builder = NodeChildProcess.spawn(
+    process.execPath,
+    [
+      "-e",
+      'require("node:fs").mkdirSync(process.argv[1], { mode: 0o700 }); process.send("ready"); process.stdin.resume();',
+      legacy,
+    ],
+    { cwd: test.root, stdio: ["pipe", "ignore", "inherit", "ipc"] },
+  );
+  const exited = new Promise((resolve) => builder.once("close", resolve));
+  // Use real process metadata for the test runner and its simulated old
+  // builder, independent of other Node runtimes running on the test host.
+  const native = await vi.importActual<typeof NodeChildProcess>("node:child_process");
+  using _processes = vi.spyOn(NodeChildProcess, "execFile").mockImplementation(((
+    ...parameters: Parameters<typeof NodeChildProcess.execFile>
+  ) => {
+    if (parameters[0] === "/bin/ps" && parameters[1]?.[0] === "-A") {
+      const pids = builder.exitCode === null ? [process.pid, builder.pid] : [process.pid];
+      parameters[1] = ["-p", pids.filter(Boolean).join(","), ...parameters[1].slice(1)];
+    }
+    return native.execFile(...parameters);
+  }) as typeof NodeChildProcess.execFile);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      builder.once("message", () => resolve());
+      builder.once("error", reject);
+    });
+    await expect(capture()).rejects.toThrow("a running build process may still own");
+    expect(NodeFS.existsSync(legacy)).toBe(true);
+  } finally {
+    builder.stdin!.end();
+    await exited;
+  }
   const active = createGeneratedBuildStage(test.workspace, "apps/web/dist")!;
   await expect(capture()).rejects.toThrow("unsupported private Git metadata");
   expect(NodeFS.existsSync(active.directory)).toBe(true);

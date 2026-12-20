@@ -5,6 +5,7 @@ import type {
   EnvironmentId,
   ProjectId,
   SavedWorkspace,
+  SavedWorkspacesPage,
   WorktreeDiscardPreview,
   WorkspaceOperation,
 } from "@t3tools/contracts";
@@ -77,6 +78,9 @@ export function SavedWorkspacesManager({
   const canMaintainEnvironment = useEnvironmentScope(environmentId, AuthEnvironmentMaintainScope);
   const projects = useProjects().filter((project) => project.environmentId === environmentId);
   const [entries, setEntries] = useState<readonly SavedWorkspace[]>([]);
+  const [captureFailures, setCaptureFailures] = useState<
+    NonNullable<SavedWorkspacesPage["captureFailures"]>
+  >([]);
   const [nextCursor, setNextCursor] = useState<number | null>(null);
   const [request, setRequest] = useState({ cursor: 0, revision: 0 });
   const [loading, setLoading] = useState(true);
@@ -122,6 +126,10 @@ export function SavedWorkspacesManager({
       if (result._tag === "Success") {
         setEntries((previous) =>
           request.cursor === 0 ? result.value.entries : [...previous, ...result.value.entries],
+        );
+        const failures = result.value.captureFailures ?? [];
+        setCaptureFailures((previous) =>
+          request.cursor === 0 ? failures : [...previous, ...failures],
         );
         setNextCursor(result.value.nextCursor);
         setError(null);
@@ -318,11 +326,18 @@ export function SavedWorkspacesManager({
           {error}
         </p>
       )}
-      {!loading && entries.length === 0 && !error && (
+      {!loading && entries.length === 0 && captureFailures.length === 0 && !error && (
         <p className="text-sm">
           <T>No saved workspaces for this selection.</T>
         </p>
       )}
+      {captureFailures.map((failure) => (
+        <div key={failure.operationId} role="alert" className="space-y-1 wrap-anywhere select-text">
+          <p className="text-sm font-medium">{failure.path}</p>
+          <p className="text-sm text-destructive">{failure.reason}</p>
+          <p className="font-mono text-xs text-muted-foreground">{failure.operationId}</p>
+        </div>
+      ))}
       {entries.map((entry) => {
         const queued = queuedCheckouts.includes(entry.checkoutId);
         const orphanUnavailable = entry.orphaned && !canMaintainEnvironment;

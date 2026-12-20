@@ -41,6 +41,7 @@ export const SavedWorkspacesPage = Schema.Struct({
       Schema.Struct({
         checkoutId: TrimmedNonEmptyString,
         operationId: TrimmedNonEmptyString,
+        path: Schema.String,
         reason: Schema.String,
       }),
     ).check(Schema.isMaxLength(100)),

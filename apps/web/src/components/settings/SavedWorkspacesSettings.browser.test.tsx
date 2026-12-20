@@ -235,6 +235,41 @@ it("shows a queued restore and uses Refresh to display authoritative state", asy
   expect(state.list).toHaveBeenCalledTimes(2);
 });
 
+it("shows a failed suspension on refresh and on a page without saved copies", async () => {
+  setup();
+  const failure = {
+    checkoutId: saved.checkoutId,
+    operationId: "suspend-request",
+    path: saved.path,
+    reason: "Workspace kept: a build is using this checkout.",
+  };
+  state.list
+    .mockResolvedValueOnce(
+      AsyncResult.success({
+        entries: [{ ...saved, snapshotId: failure.operationId, state: "capturing" }],
+        nextCursor: null,
+      }),
+    )
+    .mockResolvedValueOnce(AsyncResult.success({ entries: [], nextCursor: 100 }))
+    .mockResolvedValueOnce(
+      AsyncResult.success({ entries: [], captureFailures: [failure], nextCursor: null }),
+    );
+  await using screen = await render(manager());
+  await expect.element(screen.getByText(/Current saved copy · capturing/)).toBeVisible();
+  await screen.getByRole("button", { name: "Refresh saved workspaces" }).click();
+  await screen.getByRole("button", { name: "Load more saved workspaces" }).click();
+  const alert = screen.getByRole("alert");
+  await expect.element(alert.getByText(failure.path, { exact: true })).toBeVisible();
+  await expect.element(alert.getByText(failure.reason, { exact: true })).toBeVisible();
+  await expect.element(alert.getByText(failure.operationId, { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByText("No saved workspaces for this selection."))
+    .not.toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Restore worktree" }))
+    .not.toBeInTheDocument();
+});
+
 it("restores a current copy to an alternate managed path after the original path is occupied", async () => {
   setup();
   state.restore.mockResolvedValueOnce(

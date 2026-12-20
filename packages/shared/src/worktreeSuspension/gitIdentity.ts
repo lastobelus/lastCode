@@ -2,7 +2,11 @@
 import * as NodePath from "node:path";
 import { promises as NodeFSP } from "../nativeFileSystem.ts";
 import { git, gitText } from "./commands.ts";
-import { checkEmptyLegacyBuildStage, isLegacyBuildStage } from "./legacyBuildStages.ts";
+import {
+  checkEmptyLegacyBuildStage,
+  isLegacyBuildStage,
+  verifyLegacyBuildStagesIdle,
+} from "./legacyBuildStages.ts";
 import { refuse } from "./model.ts";
 import { exists, identity, noLinkedAncestors } from "./paths.ts";
 
@@ -24,10 +28,11 @@ export const inspectPrivateGitDirectory = async (gitDirectory: string) => {
     "t3-dependency-activity.json",
     "refs",
   ]);
+  const legacyStages = [];
   for (const name of await NodeFSP.readdir(gitDirectory)) {
     const absolute = NodePath.join(gitDirectory, name);
     if (isLegacyBuildStage(name)) {
-      await checkEmptyLegacyBuildStage(absolute, await NodeFSP.lstat(absolute));
+      legacyStages.push(await checkEmptyLegacyBuildStage(absolute, await NodeFSP.lstat(absolute)));
       continue;
     }
     if (!supported.has(name) && !buildRecordOrLock.test(name))
@@ -55,6 +60,7 @@ export const inspectPrivateGitDirectory = async (gitDirectory: string) => {
       if (!stat.isFile() || stat.nlink !== 1) refuse("the worktree private Git log is redirected");
     }
   }
+  await verifyLegacyBuildStagesIdle(legacyStages);
 };
 
 export const gitIdentity = async (source: string, purpose: "capture" | "activity" = "capture") => {

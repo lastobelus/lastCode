@@ -23,7 +23,11 @@ import {
 
 import { captureFile } from "./inventoryFile.ts";
 import { createPruningCheck } from "./inventoryPruning.ts";
-import { checkEmptyLegacyBuildStage, isLegacyBuildStage } from "./legacyBuildStages.ts";
+import {
+  checkEmptyLegacyBuildStage,
+  isLegacyBuildStage,
+  verifyLegacyBuildStagesIdle,
+} from "./legacyBuildStages.ts";
 import { verifyOmittedHardlinks } from "./omittedHardlinks.ts";
 
 export interface Inventory {
@@ -78,6 +82,7 @@ export const inventory = async (
   const hardlinks: SuspensionHardlink[] = [];
   const canOmit = createPruningCheck(root, omitRegenerable);
   const dependencyDirectories: string[] = [];
+  const legacyStages: Awaited<ReturnType<typeof checkEmptyLegacyBuildStage>>[] = [];
   let pruned = false;
   const recordHardlink = (absolute: string, relative: string, before: FileStat) => {
     if (before.nlink !== 1) {
@@ -147,7 +152,7 @@ export const inventory = async (
       const before = await NodeFSP.lstat(absolute);
       verifyPathOwnership(absolute, before, rootStat);
       if (selected !== undefined && prefix === "" && isLegacyBuildStage(name)) {
-        await checkEmptyLegacyBuildStage(absolute, before);
+        legacyStages.push(await checkEmptyLegacyBuildStage(absolute, before));
         versions.set(absolute, version(before));
         continue;
       }
@@ -189,6 +194,7 @@ export const inventory = async (
   let hiddenPaths: ReadonlyArray<string> = [];
   try {
     await inspect(root, "");
+    await verifyLegacyBuildStagesIdle(legacyStages);
     const missing = await verifyOmittedHardlinks(
       root,
       rootStat.dev,

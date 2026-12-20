@@ -3380,6 +3380,7 @@ it.live("retains a queued capture until its failed job can settle an empty direc
           {
             checkoutId: operation.checkoutId,
             operationId: operation.operationId,
+            path: f.workspace,
             reason: settled.captureFailure?.reason,
           },
         ],

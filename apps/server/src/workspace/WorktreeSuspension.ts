@@ -2614,7 +2614,12 @@ export const makeWithStoreOptions = Effect.fn("WorktreeSuspension.makeWithStoreO
           record.owners.some((owner) => owner.projectId === input.projectId))
       ) {
         const { operationId, reason } = record.captureFailure;
-        captureFailures.push({ checkoutId: record.checkoutId, operationId, reason });
+        captureFailures.push({
+          checkoutId: record.checkoutId,
+          operationId,
+          path: record.path,
+          reason,
+        });
       }
       for (const id of snapshotIds(record)) {
         const entry = yield* savedEntry(record, id);
