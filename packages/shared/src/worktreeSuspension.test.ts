@@ -2149,7 +2149,7 @@ it("suspends with an empty legacy stage and keeps stages containing files or own
   const viteCli = NodePath.resolve(NodePath.dirname(resolveVite.resolve("vite")), "../bin/vite.js");
   const dev = NodeChildProcess.spawn(
     process.execPath,
-    [viteCli, "dev", "--host", "127.0.0.1", "--port", "0", "--strictPort"],
+    [viteCli, "--host", "127.0.0.1", "--port", "0", "--strictPort"],
     { cwd: test.root, stdio: ["ignore", "pipe", "inherit"] },
   );
   const devExited = new Promise((resolve) => dev.once("close", resolve));

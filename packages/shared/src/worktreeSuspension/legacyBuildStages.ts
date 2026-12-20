@@ -15,8 +15,7 @@ const nodeRuntime = /^(?:node(?:js|[0-9]+)?|bun|deno|npm|npx|pnpm)$/u;
 const buildRuntime = /^(?:vite(?:-plus)?|vp|vpr|rolldown)$/u;
 const buildEntrypoint =
   /(?:^|[/\s])(?:lastcode-local-ci\.[cm]?[jt]s|cli\.[cm]?[jt]s\s+build|vite(?:-plus)?(?:\.[cm]?[jt]s)?\s+build)(?:\s|$)/u;
-const viteServeEntrypoint =
-  /^(?:\S*\/)?node(?:js|[0-9]+)?\s+\S*\/vite\/bin\/vite\.js\s+(?:dev|serve|preview)(?:\s|$)/u;
+const viteEntrypoint = /^(?:\S*\/)?node(?:js|[0-9]+)?\s+\S*\/vite\/bin\/vite\.js(?=\s|$)(.*)$/u;
 const vitePlusServeEntrypoint =
   /^(?:\S*\/)?node(?:js|[0-9]+)?\s+\S*\/vite-plus\/bin\/vp\s+(?:dev|serve|preview|run\s+(?:--filter(?:=|\s+)\S+\s+)?dev)(?:\s|$)/u;
 
@@ -96,11 +95,13 @@ export const verifyLegacyBuildStagesIdle = async (stages: readonly LegacyStage[]
     if (!Number.isFinite(startedAt)) refuse(unavailable, stages[0]!.directory);
     const possibleStage = stages.find((stage) => stage.birthtimeMs >= startedAt);
     if (possibleStage === undefined) continue;
-    // These explicit serve commands also load the compiler binding, but run
-    // their config in serve mode. Build and watch-build invocations stay gated.
+    // Vite's CLI serves by default. Recognize the entrypoint and look for a
+    // build subcommand anywhere in its args, since CLI options can precede it.
+    const viteArgs = viteEntrypoint.exec(invocation)?.[1];
     if (
       !invocation.includes(gitDirectory) &&
-      (viteServeEntrypoint.test(invocation) || vitePlusServeEntrypoint.test(invocation))
+      ((viteArgs !== undefined && !/(?:^|\s)build(?:\s|$)/u.test(viteArgs)) ||
+        vitePlusServeEntrypoint.test(invocation))
     )
       continue;
     if (
