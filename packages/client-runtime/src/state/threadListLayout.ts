@@ -488,7 +488,7 @@ export interface ThreadListProjectFolder {
   readonly canShowLess: boolean;
 }
 
-export function resolveProjectFolderDot(
+function resolveProjectFolderDot(
   threads: ReadonlyArray<ThreadListRowStatusInput>,
 ): ProjectFolderDot | null {
   let hasFailed = false;

@@ -44,6 +44,8 @@ import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import {
   approveLayoutCommands,
   layerTaskFoldersWithGit,
@@ -65,6 +67,9 @@ import { ThreadReadAuthorization } from "./ThreadReadAuthorization.ts";
 
 const isDispatchError = Schema.is(Orchestrator.OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
+const isProviderInstanceDisabled = Schema.is(
+  ThreadManagement.ThreadManagementProviderInstanceDisabledError,
+);
 const projectId = ProjectId.make("project:launch-test");
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -110,12 +115,12 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
-  const runSetup = vi.fn<ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"]>(
-    options.runSetup ?? (() => Effect.succeed({ status: "no-script" as const })),
-  );
+  const runSetup = vi.fn<
+    ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"]
+  >(options.runSetup ?? (() => Effect.succeed({ status: "no-script" as const })));
   const layerDb = SqlitePersistence.layerMemory.pipe(Layer.provide(NodeServices.layer));
-  const renameBranch = vi.fn<GitWorkflow.GitWorkflowService["Service"]["renameBranch"]>(
-    (input) => Effect.succeed({ branch: input.newBranch }),
+  const renameBranch = vi.fn<GitWorkflow.GitWorkflowService["Service"]["renameBranch"]>((input) =>
+    Effect.succeed({ branch: input.newBranch }),
   );
   const removeWorktree = vi.fn<GitWorkflow.GitWorkflowService["Service"]["removeWorktree"]>(
     options.removeWorktree ?? (() => Effect.void),
@@ -156,7 +161,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
                 Effect.succeed({
                   worktree: {
                     path: "/repo-worktrees/feature",
-                    refName: input.newRefName,
+                    refName: input.newRefName ?? input.refName,
                     headSha: "abc",
                   },
                 })),
@@ -215,7 +220,12 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           }),
         ),
       ),
-  ).pipe(Layer.provideMerge(base));
+  ).pipe(
+    Layer.provideMerge(base),
+    Layer.provideMerge(
+      Layer.merge(WorkspaceAcquisitionTestkit.layer, WorktreeSuspensionRegistryTestkit.layer),
+    ),
+  );
   const layerLaunch = Layer.merge(
     Layer.fresh(ThreadLaunch.layer),
     RuntimeLayer.layerEventSink,
@@ -269,12 +279,18 @@ const withGitRepo = <A, E>(
     Effect.scoped,
   );
 
-function launchInput(options: {
+interface LaunchInputFixture {
   readonly command: string;
   readonly thread?: string;
   readonly message?: string;
   readonly workspace?: ThreadLaunch.ThreadLaunchInput["workspaceStrategy"];
-}): ThreadLaunch.ThreadLaunchInput {
+}
+
+function launchInput(
+  options: LaunchInputFixture & { readonly thread: string },
+): ThreadLaunch.ThreadLaunchInput & { readonly threadId: ThreadId };
+function launchInput(options: LaunchInputFixture): ThreadLaunch.ThreadLaunchInput;
+function launchInput(options: LaunchInputFixture): ThreadLaunch.ThreadLaunchInput {
   return {
     commandId: CommandId.make(options.command),
     ...(options.thread === undefined ? {} : { threadId: ThreadId.make(options.thread) }),
@@ -577,6 +593,9 @@ it.live(
         );
         const layerTaskFolders = layerTaskFoldersWithGit(state).pipe(
           Layer.provide(layerGit),
+          Layer.provide(
+            Layer.merge(WorkspaceAcquisitionTestkit.layer, WorktreeSuspensionRegistryTestkit.layer),
+          ),
           Layer.orDie,
         );
         const readRan = fs.readFileString(ran).pipe(Effect.orElseSucceed(() => ""));
@@ -1340,20 +1359,27 @@ it.effect.each(["target", "sender"] as const)(
 );
 
 it.effect("holds the sender through launch acceptance and replays after it archives", () => {
-  const setupEntered = Deferred.makeUnsafe<void>();
-  const harness = makeLaunchFixture({
-    workspaceRoot: "/tmp",
-    runSetup: () => Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
-  });
+  const harness = makeLaunchFixture({ workspaceRoot: "/tmp" });
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const eventSink = yield* EventSink.EventSinkV2;
     const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
     const senderThreadId = ThreadId.make("thread:z-launch-sender");
-    yield* launches.launch(launchInput({ command: "create-race-sender", thread: senderThreadId }));
-    // Finish the sender's background workspace update before observing its locks.
-    yield* Deferred.await(setupEntered);
+    yield* threads.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-race-sender"),
+      projectId,
+      threadId: senderThreadId,
+      title: "Sender",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
     const input = {
       ...launchInput({ command: "launch-race", thread: "thread:a-launch-target" }),
       initialMessage: {
@@ -1369,7 +1395,7 @@ it.effect("holds the sender through launch acceptance and replays after it archi
     const allowMessage = yield* Deferred.make<void>();
     const archiveQueued = yield* Deferred.make<void>();
     const commitCommand = eventSink.commitCommand;
-    const withLock = executor.withLock;
+    const withPersistenceLock = executor.withPersistenceLock;
     let archiveStarted = false;
     const dispatchSpy = useSeparateInitialMessage(threads);
     const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((command) =>
@@ -1380,14 +1406,14 @@ it.effect("holds the sender through launch acceptance and replays after it archi
           )
         : commitCommand(command),
     );
-    const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withLock"] = (
-      key,
-      effect,
-    ) =>
-      key === senderThreadId && archiveStarted
-        ? Deferred.succeed(archiveQueued, undefined).pipe(Effect.andThen(withLock(key, effect)))
-        : withLock(key, effect);
-    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(observeLock);
+    const observeLock: ThreadCommandExecutor.ThreadCommandExecutor["Service"]["withPersistenceLock"] =
+      (effect) =>
+        archiveStarted
+          ? Deferred.succeed(archiveQueued, undefined).pipe(
+              Effect.andThen(withPersistenceLock(effect)),
+            )
+          : withPersistenceLock(effect);
+    const lockSpy = vi.spyOn(executor, "withPersistenceLock").mockImplementation(observeLock);
     yield* Effect.gen(function* () {
       const launchFiber = yield* launches
         .launch(input)
@@ -1581,47 +1607,43 @@ it.effect("keeps a losing allocated launch from rejecting the winner's initial m
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const threads = yield* ThreadManagement.ThreadManagementService;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-    const eventSink = yield* EventSink.EventSinkV2;
     const { threadId: _unusedThreadId, ...input } = launchInput({
       command: "command:launch:claim-race",
       thread: "unused",
       message: "Race the initial message",
     });
-    const firstClaimPlanned = yield* Deferred.make<void>();
-    const secondClaimPlanned = yield* Deferred.make<void>();
-    const winnerCommitted = yield* Deferred.make<void>();
-    const allowWinnerMessage = yield* Deferred.make<void>();
-    const commitCommand = eventSink.commitCommand;
-    let claimCount = 0;
-    const dispatchSpy = useSeparateInitialMessage(threads);
-    const commitSpy = vi.spyOn(eventSink, "commitCommand").mockImplementation((command) =>
-      command.commandId !== input.commandId
-        ? commitCommand(command)
-        : Effect.gen(function* () {
-            if (++claimCount === 1) {
-              yield* Deferred.succeed(firstClaimPlanned, undefined);
-              yield* Deferred.await(secondClaimPlanned);
-              const committed = yield* commitCommand(command);
-              yield* Deferred.succeed(winnerCommitted, undefined);
-              yield* Deferred.await(allowWinnerMessage);
-              return committed;
-            }
-            yield* Deferred.succeed(secondClaimPlanned, undefined);
-            yield* Deferred.await(winnerCommitted);
-            return yield* commitCommand(command);
-          }),
-    );
+    const contenderPlanned = yield* Deferred.make<void>();
+    const allowContender = yield* Deferred.make<void>();
+    const dispatchLaunch = threads.dispatchLaunch;
+    const dispatchSpy = vi
+      .spyOn(threads, "dispatchLaunch")
+      .mockImplementation((command) =>
+        Deferred.succeed(contenderPlanned, undefined).pipe(
+          Effect.andThen(Deferred.await(allowContender)),
+          Effect.andThen(dispatchLaunch(command)),
+        ),
+      );
     yield* Effect.gen(function* () {
-      const winner = yield* launches.launch(input).pipe(Effect.forkChild());
-      yield* Deferred.await(firstClaimPlanned);
-      const loser = yield* launches.launch(input).pipe(Effect.flip);
+      const losingLaunch = yield* launches.launch(input).pipe(Effect.flip, Effect.forkChild());
+      yield* Effect.raceFirst(
+        Deferred.await(contenderPlanned),
+        Fiber.join(losingLaunch).pipe(
+          Effect.andThen(Effect.die("Launch missed the claim barrier.")),
+        ),
+      );
+      // A launch from before atomic acceptance can have an accepted claim alone.
+      const { initialMessage: _pendingMessage, ...claimInput } = input;
+      const claimed = yield* launches.launch(claimInput);
+      assert.isEmpty(claimed.projection.messages);
+      yield* Deferred.succeed(allowContender, undefined);
+      const loser = yield* Fiber.join(losingLaunch);
       assert.ok(isThreadLaunchError(loser));
       assert.equal(loser.operation, "create-thread");
       assert.include(String(loser.cause), "cannot be replayed");
       const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
-      yield* Deferred.succeed(allowWinnerMessage, undefined);
-      const launched = yield* Fiber.join(winner);
+      const launched = yield* launches.launch(input);
+      assert.equal(launched.threadId, claimed.threadId);
       assert.lengthOf(launched.projection.messages, 1);
       const replayed = yield* launches.launch(input);
       assert.equal(replayed.threadId, launched.threadId);
@@ -1634,12 +1656,8 @@ it.effect("keeps a losing allocated launch from rejecting the winner's initial m
         "accepted",
       );
     }).pipe(
-      Effect.ensuring(
-        Effect.sync(() => {
-          commitSpy.mockRestore();
-          dispatchSpy.mockRestore();
-        }),
-      ),
+      Effect.ensuring(Deferred.succeed(allowContender, undefined)),
+      Effect.ensuring(Effect.sync(() => dispatchSpy.mockRestore())),
     );
   }).pipe(Effect.provide(harness.layer));
 });
@@ -1794,334 +1812,354 @@ const awaitLaunchCommand = (commandId: CommandId) =>
 it.live(
   "finishes accepted workspace preparation during drain without reopening user rebinding",
   () =>
-    withGitRepo("launch-drain-accepted-", ({ repo }) => Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const harness = makeLaunchFixture({
-        workspaceRoot: repo,
-        withUpdateDrain: true,
-        createWorktree: (input) =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({
-              worktree: {
-                path: "/repo-worktrees/accepted",
-                refName: input.newRefName,
-                headSha: "abc",
-              },
-            } as never),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-        const input = launchInput({
-          command: "launch:accepted",
-          thread: "thread:accepted",
-          message: "Prepare",
-          workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+    withGitRepo("launch-drain-accepted-", ({ repo }) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const harness = makeLaunchFixture({
+          workspaceRoot: repo,
+          withUpdateDrain: true,
+          createWorktree: (input) =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({
+                worktree: {
+                  path: "/repo-worktrees/accepted",
+                  refName: input.newRefName ?? input.refName,
+                },
+              } as never),
+            ),
         });
-        yield* launches.launch(input);
-        yield* Deferred.await(entered);
-        yield* startLaunchDrain;
-        assert.equal(
-          (yield* admission.claimActivation({ requestId: launchDrainId }).pipe(Effect.result))._tag,
-          "Failure",
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+          const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+          const input = launchInput({
+            command: "launch:accepted",
+            thread: "thread:accepted",
+            message: "Prepare",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+          });
+          yield* launches.launch(input);
+          yield* Deferred.await(entered);
+          yield* startLaunchDrain;
+          assert.equal(
+            (yield* admission.claimActivation({ requestId: launchDrainId }).pipe(Effect.result))
+              ._tag,
+            "Failure",
+          );
+          const rebind = {
+            type: "thread.metadata.update" as const,
+            commandId: CommandId.make("launch:user-rebind"),
+            threadId: input.threadId,
+            worktreePath: "/other-worktree",
+          };
+          assert.equal((yield* threads.dispatch(rebind).pipe(Effect.result))._tag, "Failure");
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(rebind.commandId)));
+          yield* Deferred.succeed(release, undefined);
+          yield* awaitLaunchCommand(CommandId.make(`${input.commandId}:release`));
+          const projection = yield* threads.getThreadProjection(input.threadId);
+          assert.equal(projection.thread.worktreePath, "/repo-worktrees/accepted");
+          assert.equal(projection.runs[0]?.status, "starting");
+          assert.lengthOf(harness.removeWorktree.mock.calls, 0);
+          assert.isTrue(
+            Option.isSome(
+              yield* receipts.getByCommandId(CommandId.make(`${input.commandId}:workspace`)),
+            ),
+          );
+        }).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+          Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
         );
-        const rebind = {
-          type: "thread.metadata.update" as const,
-          commandId: CommandId.make("launch:user-rebind"),
-          threadId: input.threadId,
-          worktreePath: "/other-worktree",
-        };
-        assert.equal((yield* threads.dispatch(rebind).pipe(Effect.result))._tag, "Failure");
-        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(rebind.commandId)));
-        yield* Deferred.succeed(release, undefined);
-        yield* awaitLaunchCommand(CommandId.make(`${input.commandId}:release`));
-        const projection = yield* threads.getThreadProjection(input.threadId);
-        assert.equal(projection.thread.worktreePath, "/repo-worktrees/accepted");
-        assert.equal(projection.runs[0]?.status, "starting");
-        assert.lengthOf(harness.removeWorktree.mock.calls, 0);
-        assert.isTrue(
-          Option.isSome(
-            yield* receipts.getByCommandId(CommandId.make(`${input.commandId}:workspace`)),
-          ),
-        );
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(release, undefined)),
-        Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
-      );
-    })),
+      }),
+    ),
 );
 
 it.live(
   "records an accepted branch rename after claim only when its plan schedules no cleanup",
   () =>
-    withGitRepo("launch-drain-rename-", ({ repo }) => Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const harness = makeLaunchFixture({
-        workspaceRoot: repo,
-        withUpdateDrain: true,
-        generateBranchName: () =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({ branch: "renamed" }),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const input = launchInput({
-          command: "launch:rename",
-          thread: "thread:rename",
-          message: "Prepare",
-          workspace: { type: "worktree", baseRef: "main", branch: "t3/abcd1234" },
-        });
-        yield* launches.launch(input);
-        yield* Deferred.await(entered);
-        yield* awaitLaunchCommand(CommandId.make(`${input.commandId}:release`));
-        yield* threads.dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make("launch:stop"),
-          threadId: input.threadId,
-        });
-        yield* startLaunchDrain;
-        yield* admission.claimActivation({ requestId: launchDrainId });
-        const rebind = {
-          type: "thread.metadata.update" as const,
-          commandId: CommandId.make("launch:claimed-user-rebind"),
-          threadId: input.threadId,
-          worktreePath: "/repo-worktrees/feature",
-        };
-        assert.equal((yield* threads.dispatch(rebind).pipe(Effect.result))._tag, "Failure");
-        yield* Deferred.succeed(release, undefined);
-        const renamedId = CommandId.make(`${input.commandId}:branch-rename`);
-        yield* awaitLaunchCommand(renamedId);
-        assert.equal((yield* threads.getThreadProjection(input.threadId)).thread.branch, "renamed");
-        assert.deepEqual(yield* outbox.listByCommandId(renamedId), []);
-        assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, "renamed");
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(release, undefined)),
-        Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
-      );
-    })),
+    withGitRepo("launch-drain-rename-", ({ repo }) =>
+      Effect.gen(function* () {
+        const harness = makeLaunchFixture({ workspaceRoot: repo, withUpdateDrain: true });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const git = yield* GitWorkflow.GitWorkflowService;
+          const oldBranch = "feature";
+          const worktreePath = "/repo-worktrees/feature";
+          const input = launchInput({
+            command: "launch:rename",
+            thread: "thread:rename",
+            message: "Prepare",
+            workspace: { type: "worktree", baseRef: "main", branch: oldBranch },
+          });
+          const launched = yield* launches.launch(input);
+          const runId = launched.projection.runs[0]!.id;
+          yield* awaitLaunchCommand(CommandId.make(`${input.commandId}:release`));
+          yield* threads.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("launch:stop"),
+            threadId: input.threadId,
+          });
+          yield* startLaunchDrain;
+          yield* admission.claimActivation({ requestId: launchDrainId });
+          const rebind = {
+            type: "thread.metadata.update" as const,
+            commandId: CommandId.make("launch:claimed-user-rebind"),
+            threadId: input.threadId,
+            worktreePath,
+          };
+          assert.equal((yield* threads.dispatch(rebind).pipe(Effect.result))._tag, "Failure");
+
+          // A rename started by an accepted preparation can finish after activation.
+          const renamed = yield* git.renameBranch({
+            cwd: worktreePath,
+            oldBranch,
+            newBranch: "renamed",
+          });
+          const renamedId = CommandId.make(`${input.commandId}:branch-rename`);
+          yield* threads.dispatch({
+            type: "thread.workspace.complete",
+            commandId: renamedId,
+            threadId: input.threadId,
+            requestId: input.commandId,
+            runId,
+            branch: renamed.branch,
+            worktreePath,
+            expectedBranch: oldBranch,
+            expectedWorktreePath: worktreePath,
+          });
+          assert.equal(
+            (yield* threads.getThreadProjection(input.threadId)).thread.branch,
+            "renamed",
+          );
+          assert.deepEqual(yield* outbox.listByCommandId(renamedId), []);
+          assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, "renamed");
+        }).pipe(Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)));
+      }),
+    ),
 );
 
 it.live.each(["source", "run", "workspace", "cancel", "archive", "deleted"] as const)(
   "refuses an accepted preparation completion with stale %s ownership",
   (stale) =>
-    withGitRepo("launch-drain-stale-", ({ repo }) => Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const harness = makeLaunchFixture({
-        workspaceRoot: repo,
-        withUpdateDrain: true,
-        createWorktree: () =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.andThen(Effect.die("test keeps provisioning held")),
-          ),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-        const input = launchInput({
-          command: "launch:stale",
-          thread: "thread:stale",
-          message: "Prepare",
-          workspace: { type: "worktree", baseRef: "main", branch: "feature" },
-        });
-        yield* launches.launch(input);
-        yield* Deferred.await(entered);
-        const runId = (yield* threads.getThreadProjection(input.threadId)).runs[0]!.id;
-        if (stale === "cancel")
-          yield* threads.dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make("launch:cancel"),
-            threadId: input.threadId,
-          });
-        if (stale === "deleted")
-          yield* threads.dispatch({
-            type: "thread.delete",
-            commandId: CommandId.make("launch:delete"),
-            threadId: input.threadId,
-          });
-        if (stale === "archive") {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          yield* orchestrator.dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make("launch:archive-stop"),
-            threadId: input.threadId,
-          });
-          const archived = yield* orchestrator.dispatch({
-            type: "thread.archive",
-            commandId: CommandId.make("launch:archive"),
-            threadId: input.threadId,
-            childDisposition: "stop_and_archive",
-            expectedChildThreadIds: [],
-          });
-          assert.isTrue(
-            archived.storedEvents.some(
-              (stored) =>
-                stored.commandId === CommandId.make("launch:archive") &&
-                stored.event.type === "thread.metadata-updated" &&
-                stored.event.payload.archivePending?.commandId ===
-                  CommandId.make("launch:archive") &&
-                stored.event.payload.archivePending.status === "stopping",
+    withGitRepo("launch-drain-stale-", ({ repo }) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const harness = makeLaunchFixture({
+          workspaceRoot: repo,
+          withUpdateDrain: true,
+          createWorktree: () =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(Effect.die("test keeps provisioning held")),
             ),
-          );
-          assert.equal(
-            (yield* threads.getThreadProjection(input.threadId)).thread.archivePending?.status,
-            "stopping",
-          );
-          assert.equal(
-            Option.getOrThrow(yield* receipts.getByCommandId(CommandId.make("launch:archive")))
-              .status,
-            "accepted",
-          );
-        }
-        yield* startLaunchDrain;
-        const completion = {
-          type: "thread.workspace.complete" as const,
-          commandId: CommandId.make("launch:stale-completion"),
-          threadId: input.threadId,
-          requestId:
-            stale === "source"
-              ? CommandId.make("unaccepted:source")
-              : CommandId.make(`${input.commandId}:initial-message`),
-          runId: stale === "run" ? RunId.make("wrong:run") : runId,
-          expectedWorktreePath: stale === "workspace" ? "/wrong-worktree" : null,
-          worktreePath: "/repo-worktrees/stale",
-          branch: "feature",
-        };
-        const result = yield* threads.dispatch(completion).pipe(Effect.result);
-        assert.equal(result._tag, "Failure");
-        if (stale === "archive") {
-          if (result._tag === "Failure")
-            assert.equal(result.failure._tag, "OrchestratorThreadArchivingError");
-          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(completion.commandId)));
-        }
-        assert.isNull((yield* threads.getThreadProjection(input.threadId)).thread.worktreePath);
-        yield* Deferred.succeed(release, undefined);
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(release, undefined)),
-        Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
-      );
-    })),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+          const input = launchInput({
+            command: "launch:stale",
+            thread: "thread:stale",
+            message: "Prepare",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+          });
+          yield* launches.launch(input);
+          yield* Deferred.await(entered);
+          const runId = (yield* threads.getThreadProjection(input.threadId)).runs[0]!.id;
+          if (stale === "cancel")
+            yield* threads.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make("launch:cancel"),
+              threadId: input.threadId,
+            });
+          if (stale === "deleted")
+            yield* threads.dispatch({
+              type: "thread.delete",
+              commandId: CommandId.make("launch:delete"),
+              threadId: input.threadId,
+            });
+          if (stale === "archive") {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            yield* orchestrator.dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make("launch:archive-stop"),
+              threadId: input.threadId,
+            });
+            const archived = yield* orchestrator.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make("launch:archive"),
+              threadId: input.threadId,
+              childDisposition: "stop_and_archive",
+              expectedChildThreadIds: [],
+            });
+            assert.isTrue(
+              archived.storedEvents.some(
+                (stored) =>
+                  stored.commandId === CommandId.make("launch:archive") &&
+                  stored.event.type === "thread.metadata-updated" &&
+                  stored.event.payload.archivePending?.commandId ===
+                    CommandId.make("launch:archive") &&
+                  stored.event.payload.archivePending.status === "stopping",
+              ),
+            );
+            assert.equal(
+              (yield* threads.getThreadProjection(input.threadId)).thread.archivePending?.status,
+              "stopping",
+            );
+            assert.equal(
+              Option.getOrThrow(yield* receipts.getByCommandId(CommandId.make("launch:archive")))
+                .status,
+              "accepted",
+            );
+          }
+          yield* startLaunchDrain;
+          const completion = {
+            type: "thread.workspace.complete" as const,
+            commandId: CommandId.make("launch:stale-completion"),
+            threadId: input.threadId,
+            requestId:
+              stale === "source"
+                ? CommandId.make("unaccepted:source")
+                : CommandId.make(`${input.commandId}:initial-message`),
+            runId: stale === "run" ? RunId.make("wrong:run") : runId,
+            expectedWorktreePath: stale === "workspace" ? "/wrong-worktree" : null,
+            worktreePath: "/repo-worktrees/stale",
+            branch: "feature",
+          };
+          const result = yield* threads.dispatch(completion).pipe(Effect.result);
+          assert.equal(result._tag, "Failure");
+          if (stale === "archive") {
+            if (result._tag === "Failure")
+              assert.equal(result.failure._tag, "OrchestratorThreadArchivingError");
+            assert.isTrue(Option.isNone(yield* receipts.getByCommandId(completion.commandId)));
+          }
+          assert.isNull((yield* threads.getThreadProjection(input.threadId)).thread.worktreePath);
+          yield* Deferred.succeed(release, undefined);
+        }).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+          Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
+        );
+      }),
+    ),
 );
 
 it.live(
   "refuses an empty-thread workspace binding after claim and cleans the abandoned worktree",
   () =>
-    withGitRepo("launch-drain-empty-", ({ repo }) => Effect.gen(function* () {
-      const entered = yield* Deferred.make<void>();
-      const release = yield* Deferred.make<void>();
-      const removed = yield* Deferred.make<void>();
-      const harness = makeLaunchFixture({
-        workspaceRoot: repo,
-        withUpdateDrain: true,
-        createWorktree: (input) =>
-          Deferred.succeed(entered, undefined).pipe(
-            Effect.andThen(Deferred.await(release)),
-            Effect.as({
-              worktree: {
-                path: "/repo-worktrees/abandoned",
-                refName: input.newRefName,
-                headSha: "abc",
-              },
-            } as never),
-          ),
-        removeWorktree: () => Deferred.succeed(removed, undefined).pipe(Effect.asVoid),
-      });
-      yield* Effect.gen(function* () {
-        const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
-        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const input = launchInput({
-          command: "launch:empty",
-          thread: "thread:empty",
-          workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+    withGitRepo("launch-drain-empty-", ({ repo }) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const removed = yield* Deferred.make<void>();
+        const harness = makeLaunchFixture({
+          workspaceRoot: repo,
+          withUpdateDrain: true,
+          createWorktree: (input) =>
+            Deferred.succeed(entered, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as({
+                worktree: {
+                  path: "/repo-worktrees/abandoned",
+                  refName: input.newRefName ?? input.refName,
+                },
+              } as never),
+            ),
+          removeWorktree: () => Deferred.succeed(removed, undefined).pipe(Effect.asVoid),
         });
-        yield* launches.launch(input);
-        yield* Deferred.await(entered);
-        yield* startLaunchDrain;
-        yield* admission.claimActivation({ requestId: launchDrainId });
-        yield* Deferred.succeed(release, undefined);
-        yield* Deferred.await(removed);
-        const completionId = CommandId.make(`${input.commandId}:workspace`);
-        assert.isNull((yield* threads.getThreadProjection(input.threadId)).thread.worktreePath);
-        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(completionId)));
-        assert.deepEqual(yield* outbox.listByCommandId(completionId), []);
-        assert.equal(harness.removeWorktree.mock.calls[0]?.[0]?.path, "/repo-worktrees/abandoned");
-      }).pipe(
-        Effect.ensuring(Deferred.succeed(release, undefined)),
-        Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
-      );
-    })),
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+          const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+          const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const input = launchInput({
+            command: "launch:empty",
+            thread: "thread:empty",
+            workspace: { type: "worktree", baseRef: "main", branch: "feature" },
+          });
+          yield* launches.launch(input);
+          yield* Deferred.await(entered);
+          yield* startLaunchDrain;
+          yield* admission.claimActivation({ requestId: launchDrainId });
+          yield* Deferred.succeed(release, undefined);
+          yield* Deferred.await(removed);
+          const completionId = CommandId.make(`${input.commandId}:workspace`);
+          assert.isNull((yield* threads.getThreadProjection(input.threadId)).thread.worktreePath);
+          assert.isTrue(Option.isNone(yield* receipts.getByCommandId(completionId)));
+          assert.deepEqual(yield* outbox.listByCommandId(completionId), []);
+          assert.equal(
+            harness.removeWorktree.mock.calls[0]?.[0]?.path,
+            "/repo-worktrees/abandoned",
+          );
+        }).pipe(
+          Effect.ensuring(Deferred.succeed(release, undefined)),
+          Effect.provide(Layer.merge(harness.layer, harness.admissionLayer)),
+        );
+      }),
+    ),
 );
 
-it.effect("refuses a pending initial message after an accepted claim's instance is disabled", () => {
-  const harness = makeLaunchFixture({ workspaceRoot: "/tmp" });
-  return Effect.gen(function* () {
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-    const input = launchInput({
-      command: "command:launch:partial-claim-after-disable",
-      thread: "thread:launch:partial-claim-after-disable",
-      message: "Pending initial message",
-    });
-    const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
-    // Model an interrupted launch whose create committed before message acceptance.
-    yield* threads.dispatch({
-      type: "thread.create",
-      commandId: input.commandId,
-      threadId: input.threadId,
-      projectId,
-      title: input.title,
-      modelSelection,
-      runtimeMode: input.runtimeMode,
-      interactionMode: input.interactionMode,
-      branch: null,
-      worktreePath: null,
-      createdBy: input.createdBy,
-      creationSource: input.creationSource,
-    });
-    assert.equal(
-      Option.getOrThrow(yield* receipts.getByCommandId(input.commandId)).status,
-      "accepted",
-    );
-    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
-    yield* settings.updateSettings({
-      projectSettingsOverrides: {
-        [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
-      },
-    });
+it.effect(
+  "refuses a pending initial message after an accepted claim's instance is disabled",
+  () => {
+    const harness = makeLaunchFixture({ workspaceRoot: "/tmp" });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const input = launchInput({
+        command: "command:launch:partial-claim-after-disable",
+        thread: "thread:launch:partial-claim-after-disable",
+        message: "Pending initial message",
+      });
+      const messageCommandId = CommandId.make(`${input.commandId}:initial-message`);
+      // Model an interrupted launch whose create committed before message acceptance.
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: input.commandId,
+        threadId: input.threadId,
+        projectId,
+        title: input.title,
+        modelSelection,
+        runtimeMode: input.runtimeMode,
+        interactionMode: input.interactionMode,
+        branch: null,
+        worktreePath: null,
+        createdBy: input.createdBy,
+        creationSource: input.creationSource,
+      });
+      assert.equal(
+        Option.getOrThrow(yield* receipts.getByCommandId(input.commandId)).status,
+        "accepted",
+      );
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [projectId]: { providerInstances: { [modelSelection.instanceId]: { enabled: false } } },
+        },
+      });
 
-    const failed = yield* launches.launch(input).pipe(Effect.flip);
-    if (failed._tag !== "ThreadLaunchError") {
-      assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
-    }
-    assert.equal(failed.operation, "dispatch-message");
-    assert.isTrue(
-      Schema.is(ThreadManagement.ThreadManagementProviderInstanceDisabledError)(failed.cause),
-    );
-    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
-    const projection = yield* threads.getThreadProjection(input.threadId);
-    assert.lengthOf(projection.messages, 0);
-    assert.lengthOf(projection.runs, 0);
-    assert.equal(harness.runSetup.mock.calls.length, 0);
-  }).pipe(Effect.provide(harness.layer));
-});
+      const failed = yield* launches.launch(input).pipe(Effect.flip);
+      if (failed._tag !== "ThreadLaunchError") {
+        assert.fail(`expected ThreadLaunchError, got ${failed._tag}`);
+      }
+      assert.equal(failed.operation, "dispatch-message");
+      assert.isTrue(isProviderInstanceDisabled(failed.cause));
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(messageCommandId)));
+      const projection = yield* threads.getThreadProjection(input.threadId);
+      assert.lengthOf(projection.messages, 0);
+      assert.lengthOf(projection.runs, 0);
+      assert.equal(harness.setupCalls.length, 0);
+    }).pipe(Effect.provide(harness.layer));
+  },
+);
 
 it.effect("rejects a server-allocated launch replay with a mismatching thread id", () => {
   const harness = makeLaunchFixture({ workspaceRoot: "/tmp" });

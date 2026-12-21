@@ -957,6 +957,7 @@ const compareSegments = (a: readonly string[], b: readonly string[]) => {
   return a.length - b.length;
 };
 
+// Callers supply canonical roots so cache-only reads need no filesystem access.
 export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFromCache")(function* (
   roots: readonly string[],
   sinceMs: number,
@@ -1129,8 +1130,10 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
   });
 
+  const resolvedRoots: Array<{ root: string; canonicalRoot: string }> = [];
   for (const root of roots) {
     const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
+    resolvedRoots.push({ root, canonicalRoot });
     yield* walk(root, root, canonicalRoot);
   }
 
@@ -1138,6 +1141,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
 
   const retained: Array<{
     root: string;
+    path: string;
     canonical: string;
     data: NonNullable<AntigravityDatabaseData>;
   }> = [];
@@ -1146,12 +1150,21 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       if (visited.has(canonical)) continue;
       // Like a deleted Claude or Codex transcript, a deleted database keeps counting
       // until none of its usage is inside the retention window.
-      const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
+      const owner = resolvedRoots.find(({ canonicalRoot }) =>
+        isWithin(pathService, canonical, canonicalRoot),
+      );
       if (
-        root !== undefined &&
+        owner !== undefined &&
         entry.data?.candidates.some(({ record }) => record.timestampMs >= retentionCutoffMs)
       ) {
-        retained.push({ root, canonical, data: entry.data });
+        const { root, canonicalRoot } = owner;
+        const relative = pathService.relative(canonicalRoot, canonical);
+        retained.push({
+          root,
+          path: pathService.join(root, relative),
+          canonical,
+          data: entry.data,
+        });
         continue;
       }
       cache.databases.delete(canonical);
@@ -1167,7 +1180,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const pending: Array<{
     root: string;
     path: string;
-    canonical: string;
     data: NonNullable<AntigravityDatabaseData>;
   }> = [];
 
@@ -1209,17 +1221,17 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       signatureParts.push(`${item.root}\0${item.canonical}\0${item.fingerprint}`);
     }
     if (data !== null) {
-      pending.push({ root: item.root, path: item.path, canonical: item.canonical, data });
+      pending.push({ root: item.root, path: item.path, data });
     }
   }
   if (retained.length > 0) {
-    for (const { root, canonical, data } of retained) {
+    for (const { root, path, data } of retained) {
       existingDirs.add(root);
-      pending.push({ root, path: canonical, canonical, data });
+      pending.push({ root, path, data });
     }
     // Same order as the walk and readAntigravityUsageFromCache, so dedupe tie-breaks agree.
     const segments = (item: (typeof pending)[number]) =>
-      pathService.relative(item.root, item.canonical).split(pathService.sep);
+      pathService.relative(item.root, item.path).split(pathService.sep);
     pending.sort(
       (a, b) =>
         roots.indexOf(a.root) - roots.indexOf(b.root) || compareSegments(segments(a), segments(b)),

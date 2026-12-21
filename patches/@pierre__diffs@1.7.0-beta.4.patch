@@ -45,7 +45,7 @@ index 6e7b486a02a0f9f9d2c57ea3d9e95b706925e72a..ddb71ccb45915f5011ca0eed5aa2d09e
  	customElements.define(DIFFS_TAG_NAME, FileDiffContainer);
  }
 diff --git a/dist/editor/editor.js b/dist/editor/editor.js
-index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216d22a09a7 100644
+index b4c280390b52434f63fbe7916d81b150d9006fb4..697f14045453856538c09ef49b0e7f41acd4af92 100644
 --- a/dist/editor/editor.js
 +++ b/dist/editor/editor.js
 @@ -95,6 +95,8 @@ var Editor = class {
@@ -220,7 +220,21 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  				if (isAltColumnDrag) {
  					this.#altColumnDrag = {
  						pointerId: e.pointerId,
-@@ -1397,6 +1468,7 @@ var Editor = class {
+@@ -1232,7 +1303,12 @@ var Editor = class {
+ 						getSoftLineOffsets: this.#isWrap ? (line) => this.#wrapLineTextOrWholeLine(line) : void 0,
+ 						resolveRenderableLine: this.#resolveRenderableLine
+ 					};
+-					if (e.shiftKey) this.#updateSelections(mapSelectionShift(textDocument, this.#selections, mvShortcut, cursorMoveOptions));
++					if (e.shiftKey) {
++						// The focus update writes the collapsed anchor to the DOM. Its delayed
++						// selectionchange must not replace the keyboard's extended selection.
++						this.#suppressNativeSelectionSync = true;
++						this.#updateSelections(mapSelectionShift(textDocument, this.#selections, mvShortcut, cursorMoveOptions));
++					}
+ 					else this.#updateSelections(mapCursorMove(textDocument, this.#selections, mvShortcut, cursorMoveOptions));
+ 					this.#scrollToPrimaryCaret();
+ 					e.preventDefault();
+@@ -1397,6 +1473,7 @@ var Editor = class {
  		this.#resizeObserver = new ResizeObserver(this.#handleLayoutResize);
  		this.#resizeObserver.observe(contentEl);
  		this.#resizeObserver.observe(contentEl.parentElement);
@@ -228,7 +242,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  		this.#computeContentOffset(contentEl);
  	}
  	#handleCustomPasteEvent = async () => {
-@@ -1852,7 +1924,9 @@ var Editor = class {
+@@ -1852,7 +1929,9 @@ var Editor = class {
  		const change = textDocument.applyEdits(edits, true, selections, nextSelections, true);
  		if (change !== void 0) this.#applyChange(change, nextSelections);
  	}
@@ -239,7 +253,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  		const lineAnnotations = this.#lineAnnotations?.length ?? 0;
  		const prevGutterWidth = this.#gutterWidthCache;
  		const prevContentWidth = this.#contentWidthCache;
-@@ -1860,12 +1934,12 @@ var Editor = class {
+@@ -1860,12 +1939,12 @@ var Editor = class {
  		this.#contentWidthCache = void 0;
  		const gutterWidthChanged = this.#getGutterWidth() !== prevGutterWidth;
  		const contentWidthChanged = this.#getContentWidth() !== prevContentWidth;
@@ -255,7 +269,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  		}
  		if (this.#selections !== void 0 || this.#matches !== void 0 || this.#markerRenderer !== void 0) {
  			this.#updateSelections(this.#selections ?? []);
-@@ -2013,7 +2087,13 @@ var Editor = class {
+@@ -2013,7 +2092,13 @@ var Editor = class {
  			return;
  		}
  		const primaryPosition = primarySelection.direction === -1 ? primarySelection.end : primarySelection.start;
@@ -270,7 +284,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  		this.#focus(primaryPosition, true, restore);
  	}
  	#replacementFocusIsAvailable(contentElement) {
-@@ -2123,6 +2203,16 @@ var Editor = class {
+@@ -2123,6 +2208,16 @@ var Editor = class {
  			this.#scrollCaretIntoView(line, character, "nearest");
  		}
  	};
@@ -287,7 +301,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  	#focusAt(position) {
  		if (this.#focusRequest?.restore != null) this.#restoreReplacementFocus(position);
  		else this.#focus(position);
-@@ -2145,6 +2235,19 @@ var Editor = class {
+@@ -2145,6 +2240,19 @@ var Editor = class {
  			this.#scrollingToLineNoFocus = false;
  			return;
  		}
@@ -307,7 +321,7 @@ index b4c280390b52434f63fbe7916d81b150d9006fb4..db87ba385f927d793a80d908cd575216
  		let yFix = 0;
  		if (this.#scrollingToLine === line && this.#contentElement !== void 0) for (let i = this.#contentElement.childElementCount - 1; i >= 0; i--) {
  			const child = this.#contentElement.children[i];
-@@ -3370,6 +3473,7 @@ var Editor = class {
+@@ -3370,6 +3478,7 @@ var Editor = class {
  		this.#searchPanel = searchPanel;
  		this.#retainSearchPanelFocus = false;
  		searchPanel.mount();

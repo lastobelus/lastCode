@@ -60,7 +60,7 @@ describe("buildCodexAdditionalContext", () => {
       );
       NodeAssert.match(
         context.t3_code_tools_device?.value ?? "",
-        /`agent-device` command bound to that device/,
+        /Call `device_open` with both; it returns a bound `agent-device` command/,
       );
     } else {
       NodeAssert.match(context.t3_code_tools_device?.value ?? "", /device tools are unavailable/);

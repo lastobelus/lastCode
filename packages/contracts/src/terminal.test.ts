@@ -12,8 +12,8 @@ import {
   terminalSequenceStateAfter,
 } from "./terminal.ts";
 
-const decodeTerminalOpenInput = Schema.decodeSync(TerminalOpenInput);
-const decodeTerminalAttachInput = Schema.decodeSync(TerminalAttachInput);
+const decodeTerminalOpenInput = Schema.decodeUnknownSync(TerminalOpenInput);
+const decodeTerminalAttachInput = Schema.decodeUnknownSync(TerminalAttachInput);
 
 describe("terminal snapshot replay after a clipped CSI", () => {
   it("keeps line breaks the terminal executed inside the CSI", () => {
@@ -77,5 +77,25 @@ describe("terminal path edge whitespace", () => {
       expect(decoded.cwd).toBe("/tmp/wt ");
       expect(decoded.worktreePath).toBe("/tmp/wt ");
     }
+  });
+});
+
+describe("terminal link profile launch intent", () => {
+  const input = { threadId: "thread-1", terminalId: "term-action-a", cwd: "/workspace/example" };
+  it("distinguishes explicit ordinary launch intent from reopening retained intent", () => {
+    expect(
+      decodeTerminalOpenInput({ ...input, terminalLinkProfileName: null }).terminalLinkProfileName,
+    ).toBeNull();
+    expect(decodeTerminalOpenInput(input)).not.toHaveProperty("terminalLinkProfileName");
+    expect(
+      decodeTerminalAttachInput({ ...input, terminalLinkProfileName: null })
+        .terminalLinkProfileName,
+    ).toBeNull();
+    expect(
+      decodeTerminalOpenInput({
+        ...input,
+        terminalLinkProfileName: "Work account",
+      }).terminalLinkProfileName,
+    ).toBe("Work account");
   });
 });

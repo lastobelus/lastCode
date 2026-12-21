@@ -8,6 +8,7 @@ import {
 } from "react-native";
 
 import { MOBILE_TEXT_CLASSES } from "../../lib/typography";
+import { recordMobileOwnerInteraction } from "../../connection/owner-interaction";
 
 import { cn } from "../../lib/cn";
 
@@ -35,7 +36,7 @@ export type AppTextInputProps = Omit<RNTextInputProps, "placeholderTextColor"> &
   readonly ref?: React.Ref<TextInputInstance>;
 };
 
-export function AppTextInput({ className, ref, ...props }: AppTextInputProps) {
+export function AppTextInput({ className, ref, onChangeText, ...props }: AppTextInputProps) {
   return (
     <RNTextInput
       ref={ref}
@@ -48,6 +49,10 @@ export function AppTextInput({ className, ref, ...props }: AppTextInputProps) {
       cursorColorClassName={"accent-focus"}
       selectionHandleColorClassName={Platform.OS === "android" ? "accent-focus" : undefined}
       {...props}
+      onChangeText={(text) => {
+        recordMobileOwnerInteraction();
+        onChangeText?.(text);
+      }}
     />
   );
 }

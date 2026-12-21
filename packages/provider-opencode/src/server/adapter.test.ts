@@ -1174,63 +1174,53 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     },
   ] as const)("records the decision for $name", (sample) =>
     Effect.gen(function* () {
-      const nativeEvents = asyncEventStream();
       const failed = "failed" in sample;
-      const harness = yield* makeOpenCodeRuntimeHarness("permission-echo", "root", {
-        event: { subscribe: async () => ({ stream: nativeEvents.stream }) },
-        session: {
-          create: async () => ({ data: { id: "root", time: { created: 1, updated: 1 } } }),
-          promptAsync: async () => ({ data: true }),
-        },
-        permission: {
-          reply: async () => {
-            if (failed) throw new Error("Approval delivery failed");
-            return { data: true };
+      const { harness, thread, push } = yield* openHarness({
+        suffix: "permission-echo",
+        sdk: {
+          permission: {
+            reply: async () => {
+              if (failed) throw new Error("Approval delivery failed");
+              return ok(true);
+            },
           },
         },
       });
-      yield* harness.startTurn();
-      const requests = yield* harness.events.pipe(
-        Stream.filter((event) => event.type === "runtime_request.updated"),
-        Stream.tap((event) =>
-          Effect.gen(function* () {
-            if (event.runtimeRequest.status !== "pending") return;
-            const result = yield* harness.runtime
-              .respondToRuntimeRequest({
-                requestId: event.runtimeRequest.id,
-                decision: sample.decision,
-              })
-              .pipe(Effect.result);
-            assert.equal(result._tag, failed ? "Failure" : "Success");
-            yield* Effect.promise(() =>
-              nativeEvents.push({
-                type: "permission.replied",
-                properties: { requestID: "permission", sessionID: "root", reply: sample.reply },
-              }),
-            );
-          }),
-        ),
-        Stream.take(2),
-        Stream.runCollect,
-        Effect.forkScoped,
-      );
-      yield* Effect.promise(() =>
-        nativeEvents.push({
-          type: "permission.asked",
-          properties: {
-            id: "permission",
-            sessionID: "root",
-            permission: "read",
-            patterns: ["sample.txt"],
-            always: [],
-            metadata: {},
-          },
-        }),
-      );
-      const resolved = (yield* Fiber.join(requests)).at(-1)?.runtimeRequest;
+      const turn = yield* thread.startTurn("Read the sample.");
+      yield* push({
+        type: "permission.asked",
+        properties: {
+          id: "permission",
+          sessionID: "root",
+          permission: "read",
+          patterns: ["sample.txt"],
+          always: [],
+          metadata: {},
+        },
+      });
+      const pending = (yield* harness.awaitEventOf(
+        "runtime_request.updated",
+        (event) => event.runtimeRequest.status === "pending",
+      )).runtimeRequest;
+      const result = yield* turn
+        .respond({
+          requestId: pending.id,
+          decision: sample.decision,
+        })
+        .pipe(Effect.result);
+      assert.equal(result._tag, failed ? "Failure" : "Success");
+      yield* push({
+        type: "permission.replied",
+        properties: { requestID: "permission", sessionID: "root", reply: sample.reply },
+      });
+      const resolved = (yield* harness.awaitEventOf(
+        "runtime_request.updated",
+        (event) =>
+          event.runtimeRequest.id === pending.id && event.runtimeRequest.status === "resolved",
+      )).runtimeRequest;
       assert.equal(resolved?.status, "resolved");
       assert.equal(resolved?.decision, sample.expected);
-    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+    }),
   );
 
   it.effect(
@@ -3222,4 +3212,73 @@ it.live.each([true, false])("opens an authenticated OpenCode session (external=%
     assert.include(requests, "/global/health");
     assert.equal(managedStarts, external ? 0 : 1);
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
+it.effect.each(["read-only", "approval", "full-access", "update-failure"] as const)(
+  "OpenCode forks apply the destination policy before returning: %s",
+  (scenario) =>
+    Effect.gen(function* () {
+      const sourceId = "promotion-source";
+      const forkId = "promotion-fork";
+      const policy =
+        scenario === "approval"
+          ? policyOf("approval-required")
+          : scenario === "full-access"
+            ? policyOf("full-access")
+            : policyOf("full-access", {
+                approvalPolicy: "never",
+                sandboxPolicy: {
+                  type: "readOnly",
+                  access: { type: "fullAccess" },
+                  networkAccess: false,
+                },
+              });
+      let permissions = openCodeChildPermissionRules(
+        openCodePermissionRules(policyOf("full-access")),
+        [{ permission: "task", pattern: "*", action: "deny" }],
+      );
+      const calls: string[] = [];
+      const { thread, session } = yield* openHarness({
+        suffix: `promotion-${scenario}`,
+        sid: sourceId,
+        session: {
+          fork: async ({ sessionID }: { sessionID: string }) => {
+            assert.equal(sessionID, sourceId);
+            calls.push("fork");
+            return {
+              data: { id: forkId, permission: permissions, time: { created: 1, updated: 2 } },
+            };
+          },
+          update: async (input: {
+            sessionID: string;
+            permission: ReturnType<typeof openCodePermissionRules>;
+          }) => {
+            assert.equal(input.sessionID, forkId);
+            calls.push("permissions");
+            if (scenario === "update-failure") throw new Error("Permission update rejected");
+            permissions = input.permission;
+            return { data: {} };
+          },
+        },
+      });
+      const fork = session.forkThread({
+        sourceProviderThread: thread.currentProviderThread(),
+        targetThreadId: ThreadId.make("promoted-thread"),
+        runtimePolicy: policy,
+      });
+      if (scenario === "update-failure") {
+        const error = yield* fork.pipe(Effect.flip);
+        assert.equal(error._tag, "ProviderAdapterForkThreadError");
+      } else {
+        const result = yield* fork;
+        assert.equal(result.nativeThreadRef?.nativeId, forkId);
+        assert.deepEqual(permissions, openCodePermissionRules(policy));
+        assert.equal(
+          permAction(permissions, "bash"),
+          scenario === "read-only" ? "deny" : scenario === "approval" ? "ask" : "allow",
+        );
+        if (scenario === "full-access") assert.equal(permAction(permissions, "task"), "allow");
+      }
+      assert.deepEqual(calls, ["fork", "permissions"]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
 );

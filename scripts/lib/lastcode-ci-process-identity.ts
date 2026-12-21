@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Admission reads only targeted OS process identities.
+// oxlint-disable effecttsgo/node-builtin-import -- Admission reads only targeted OS process identities.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeProcess from "node:process";

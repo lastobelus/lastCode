@@ -67,10 +67,6 @@ const HASH_POSITION_PATTERN = /#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?$/i;
 
 const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)$/i;
 
-const POSITION_SUFFIX_CAPTURE_PATTERN = /:(\d+)(?::(\d+)|-(\d+))?$/;
-
-const POSITION_HASH_PATTERN = /^#L(\d+)(?:C(\d+)|-L?(\d+))?$/i;
-
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
@@ -492,59 +488,57 @@ export function shouldRenderMarkdownImageAsFileLink(
 }
 
 export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
-  const target = parseMarkdownFileLink(href);
-  if (!target) return false;
-  const trimmed = label.trim();
-  if (!trimmed) return true;
-  const windows = isWindowsAbsolutePath(target.path);
-  const normalizePath = (path: string) => {
-    const normalized = path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/([^/:])\/+$/, "$1");
-    return windows ? normalized.toLowerCase() : normalized;
+  const destination = parseMarkdownFileLink(href);
+  if (!destination || label !== label.trim()) return false;
+  const normalize = (path: string) =>
+    path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, "");
+  const isWindowsDestination = isWindowsAbsolutePath(destination.path);
+  const destinationPath = isWindowsDestination
+    ? normalize(destination.path).toLowerCase()
+    : normalize(destination.path);
+  const matchesLabelPosition = (labelPosition: FilePathPosition): boolean => {
+    if (
+      (labelPosition.line !== undefined && labelPosition.line !== destination.line) ||
+      (labelPosition.column !== undefined && labelPosition.column !== destination.column) ||
+      (labelPosition.endLine !== undefined && labelPosition.endLine !== destination.endLine)
+    ) {
+      return false;
+    }
+    let labelPath = normalize(labelPosition.path);
+    if (labelPath.length === 0) return true;
+    if (isWindowsDestination) {
+      labelPath = labelPath.toLowerCase();
+    }
+    return destinationPath === labelPath || destinationPath.endsWith(`/${labelPath}`);
   };
-  const targetPath = normalizePath(target.path);
-  const matchesPath = (path: string) => {
-    const normalized = normalizePath(path);
-    return normalized === targetPath || targetPath.endsWith(`/${normalized}`);
-  };
-  const matchesPosition = (position: FilePathPosition) =>
-    (position.line === undefined || position.line === target.line) &&
-    (position.column === undefined || position.column === target.column) &&
-    (position.endLine === undefined || position.endLine === target.endLine);
-
-  // A decoded filename can contain whitespace, a position delimiter, or a query marker.
-  if (matchesPath(label)) return true;
-  const suffix = label.match(POSITION_SUFFIX_CAPTURE_PATTERN);
-  const hashIndex = label.lastIndexOf("#");
-  const hash = hashIndex < 0 ? "" : safeDecodeURIComponent(label.slice(hashIndex));
-  const anchor = hash.match(POSITION_HASH_PATTERN);
+  const fileUrl = parseFileUrlHref(label);
+  if (fileUrl === null && matchesLabelPosition({ path: label })) return true;
+  const pathWithPosition = fileUrl ? safeDecodeURIComponent(fileUrl.path) : label;
+  const hashIndex =
+    fileUrl || POSITION_SUFFIX_PATTERN.test(pathWithPosition)
+      ? -1
+      : pathWithPosition.lastIndexOf("#");
+  const path = hashIndex < 0 ? pathWithPosition : pathWithPosition.slice(0, hashIndex);
+  const hash = fileUrl
+    ? safeDecodeURIComponent(fileUrl.hash)
+    : pathWithPosition.slice(hashIndex < 0 ? pathWithPosition.length : hashIndex);
+  if (fileUrl && label.includes("?")) return false;
+  if (hash !== "" && !HASH_POSITION_PATTERN.test(hash)) return false;
+  const suffix = POSITION_SUFFIX_PATTERN.exec(path)?.[0];
+  // A zero in an explicit position is an authored label, even though links drop it.
   if (
-    [suffix, anchor].some((match) =>
-      match?.slice(1).some((part) => part !== undefined && Number(part) === 0),
-    )
-  ) {
+    suffix
+      ?.split(/[:-]/)
+      .slice(1)
+      .some((part) => Number(part) === 0)
+  )
     return false;
-  }
-  const literalPosition = splitFilePathPosition(label);
-  if (matchesPath(literalPosition.path)) return matchesPosition(literalPosition);
-  if (anchor !== null) {
-    const path = label.slice(0, hashIndex);
-    const position = splitFilePathPosition(path, hash);
-    // A colon suffix must not stand in for the label's anchor.
-    if (position.path !== path || position.line === undefined) return false;
-    if (matchesPath(path)) return matchesPosition(position);
-  }
-  if (
-    label !== trimmed ||
-    label.includes("?") ||
-    (hashIndex >= 0 &&
-      !POSITION_HASH_PATTERN.test(safeDecodeURIComponent(label.slice(label.indexOf("#")))))
-  ) {
-    return false;
-  }
-  // Angle brackets wrap Markdown destinations, but are literal in rendered labels.
-  if (label.startsWith("<") && label.endsWith(">")) return false;
-  const position = parseMarkdownFileLink(label);
-  return position !== null && matchesPath(position.path) && matchesPosition(position);
+  if (hash !== "" && hash.match(/\d+/g)?.some((part) => Number(part) === 0)) return false;
+  const position = splitFilePathPosition(path, hash);
+  return (
+    (hash === "" || (position.line !== undefined && position.path === path)) &&
+    matchesLabelPosition(position)
+  );
 }
 
 /** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */
@@ -1209,6 +1203,67 @@ export function maskMultilineCodeSpans(text: string): string {
     cursor = end;
   });
   return cursor === 0 ? text : masked + text.slice(cursor);
+}
+
+// Words and remark can pair a dollar in a filename with one in the destination or later text.
+// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
+export function escapeFileLinkDollars(
+  text: string,
+  mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
+) {
+  if (!text.includes("$") || !text.includes("](")) return null;
+  let source = "";
+  let cursor = 0;
+  // Backslash escapes in Windows destinations become path separators in Words.
+  const dollar = "&#36;";
+  const linkStarts = new Set<number>();
+  let needsEscape = false;
+  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
+  let delimiters: Set<number> | undefined;
+  const offsets: number[] = [];
+  visitLinkTails(text, (href, from, to, start, image) => {
+    if (image) return;
+    const link = text.slice(start + 1, to);
+    const label = text.slice(start + 1, from - 1);
+    if (!link.includes("$") || label.includes("`")) return;
+    // Composer labels escape `_`, `*`, `&` and brackets in file names.
+    const shown = decodeString(label);
+    const matches = (path: string) =>
+      isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
+    const fileLink = matches(href) || matches(decodeString(href));
+    // A literal link inside math or raw HTML has no math delimiter of its own.
+    const formulas = (ranges ??= mathRanges(linkStarts));
+    const markers = (delimiters ??= new Set(
+      formulas.flatMap(({ start, end }) => [start, end - 1]),
+    ));
+    // Other links keep their formulas whole and give up only plain dollars.
+    const dollars = Array.from(
+      link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
+      (match) => start + match.index + match[0].length,
+    ).filter(
+      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
+    );
+    // Reparse can move an earlier closing dollar into a previously intact link.
+    if (dollars.some((index) => markers.has(index))) needsEscape = true;
+    else if (!linkStarts.has(start)) return;
+    for (const index of dollars) {
+      source += text.slice(cursor, index) + dollar;
+      offsets.push(source.length);
+      cursor = index + 1;
+    }
+  });
+  if (!needsEscape) return null;
+  const toOriginal = (offset: number) => {
+    let lo = 0;
+    let hi = offsets.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (offsets[mid]! <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return offset - lo * (dollar.length - 1);
+  };
+  return { source: source + text.slice(cursor), toOriginal };
 }
 
 export function extractMarkdownLinkHrefs(text: string): string[] {

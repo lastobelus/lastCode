@@ -11,10 +11,23 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { requestCheckpointServiceRunNow } from "./lib/lastcode-checkpoint-service-run-now.mjs";
+import {
+  readCheckpointPostPublishPending,
+  requestCheckpointServiceRunNow,
+} from "./lib/lastcode-checkpoint-service-run-now.mjs";
 import { triggerIntelBuild } from "./lib/lastcode-intel-build-trigger.mjs";
 
+import {
+  BUILD_LOCK_NAME,
+  compareNightlyVersions,
+  INSTALL_LOCK_NAME,
+  parseNightlyVersion,
+  pruneLocalArtifacts,
+  recordDesktopPackageSelection,
+} from "./lastcode-install-outcome.mjs";
 import { acquirePortableLock, PortableLockContentionError } from "./lastcode-lock.mjs";
+
+export { compareNightlyVersions, parseNightlyVersion };
 
 const BUILD_LOG_ROTATE_BYTES = 64 * 1024 * 1024;
 const CHECKPOINT_PREFIX = "lastcode/checkpoint/";
@@ -26,6 +39,8 @@ const MAX_RELEASE_NOTE_GROUPS = 6;
 const MAX_RELEASE_NOTE_ITEMS = 8;
 const BUILD_LOG_TAIL_MAX_BYTES = 64 * 1024;
 const BUILD_DIAGNOSTIC_MAX_CHARACTERS = 1_200;
+const desktopSelectionPid = () =>
+  process.env.LASTCODE_TRACK_UPDATE_SELECTION === "1" ? process.ppid : undefined;
 
 function readJson(path) {
   return JSON.parse(NodeFS.readFileSync(path, "utf8"));
@@ -80,7 +95,7 @@ export function localBuildFailureMessage(failure, fingerprint) {
     `Retained build worktree: ${failure.worktreePath}`,
     "Inspect the retained worktree and build log, address the concrete failure, and leave a working up-to-date LastCode build.",
     "Use this persistent maintenance thread for the recovery; do not create a new thread and do not only report the alert.",
-    "For an authorized replacement build, read the Resumable local builds section in docs/lastcode/release.md, select the exact installable tag, and launch the eligible Build Local Package action (lc-build-local-package) with run_project_action_and_resume. End the turn immediately instead of running the helper directly or polling logs. If a prior Action continuation is pending, end the turn for its delivery before launching another Action.",
+    "For an authorized replacement build, follow Resumable local builds in docs/lastcode/release.md and run ./scripts/lc-run package --tag <tag> with the exact installable tag. Follow the wrapper's wait instructions.",
   ].join("\n");
 }
 
@@ -203,35 +218,20 @@ function git(repoRoot, args) {
   return run(repoRoot, "git", args);
 }
 
+function pendingPostPublishTag(repoRoot) {
+  const commonDirectory = git(repoRoot, [
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  return readCheckpointPostPublishPending(commonDirectory)?.tag;
+}
+
 function splitLines(value) {
   return value
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-}
-
-export function parseNightlyVersion(value) {
-  const normalized = value.startsWith("v") ? value : `v${value}`;
-  const match = /^v(\d+)\.(\d+)\.(\d+)-nightly\.(\d{8})\.(\d+)(?:\.(\d+))?$/.exec(normalized);
-  if (!match) return undefined;
-  const revision = Number(match[6] ?? 0);
-  return {
-    tag: normalized,
-    nightlyTag: `v${match[1]}.${match[2]}.${match[3]}-nightly.${match[4]}.${match[5]}`,
-    parts: [...match.slice(1, 6).map(Number), revision],
-    revision,
-  };
-}
-
-export function compareNightlyVersions(left, right) {
-  const leftVersion = parseNightlyVersion(left);
-  const rightVersion = parseNightlyVersion(right);
-  if (!leftVersion || !rightVersion) throw new Error("Cannot compare invalid nightly versions.");
-  for (let index = 0; index < leftVersion.parts.length; index += 1) {
-    const difference = leftVersion.parts[index] - rightVersion.parts[index];
-    if (difference !== 0) return difference;
-  }
-  return 0;
 }
 
 function parseInstallableTag(tag) {
@@ -713,7 +713,7 @@ export function inspect(options, overrides = {}) {
     );
     checkpointRequested = request.status === "requested";
   }
-  const installableTags = splitLines(
+  const localTags = splitLines(
     git(options.repoRoot, [
       "tag",
       "--list",
@@ -721,6 +721,8 @@ export function inspect(options, overrides = {}) {
       `${REVISION_PREFIX}v*-nightly.*`,
     ]),
   );
+  const pending = pendingPostPublishTag(options.repoRoot);
+  const installableTags = localTags.filter((tag) => tag !== pending);
   const checkpointTag = resolveLatestInstallableTag(installableTags);
   if (!checkpointTag) {
     if (checkpointRequested) return { schemaVersion: 2, status: "checkpoint-requested" };
@@ -816,7 +818,7 @@ export function prepareBuildWorktree(repoRoot, worktreePath, checkpointTag, logF
 }
 
 export function acquireBuildLock(updateRoot) {
-  return acquirePortableLock(updateRoot, "build.lock", "local build");
+  return acquirePortableLock(updateRoot, BUILD_LOCK_NAME, "local build");
 }
 
 function buildUnlocked(options, updateRoot) {
@@ -824,6 +826,9 @@ function buildUnlocked(options, updateRoot) {
     "rev-parse",
     `${options.checkpointTag}^{commit}`,
   ]);
+  if (options.checkpointTag === pendingPostPublishTag(options.repoRoot)) {
+    throw new Error(`Checkpoint ${options.checkpointTag} is waiting for its post-publish command.`);
+  }
   const outputRoot = NodePath.join(updateRoot, "artifacts");
   let existing;
   let incompleteBuildError;
@@ -971,7 +976,7 @@ export function completeLocalBuild(options, checkpointCommit, artifact, override
   };
 }
 
-function build(options) {
+async function build(options) {
   if (!parseInstallableTag(options.checkpointTag)) {
     throw new Error(`Invalid installable tag '${options.checkpointTag}'.`);
   }
@@ -989,6 +994,24 @@ function build(options) {
   let buildError;
   try {
     result = buildUnlocked(options, updateRoot);
+    const selectionPid = desktopSelectionPid();
+    if (selectionPid) recordDesktopPackageSelection(updateRoot, selectionPid, result.outputDir);
+    try {
+      const releaseInstall = acquirePortableLock(updateRoot, INSTALL_LOCK_NAME, "install");
+      try {
+        await pruneLocalArtifacts(updateRoot, {
+          builtPath: result.outputDir,
+        });
+      } finally {
+        releaseInstall();
+      }
+    } catch (error) {
+      if (!(error instanceof PortableLockContentionError)) {
+        process.stderr.write(
+          `[lastcode:local-update] Could not prune local artifacts: ${error.message}\n`,
+        );
+      }
+    }
   } catch (error) {
     buildError = error;
   } finally {
@@ -1016,15 +1039,47 @@ function reportLocalBuildFailure(options, buildError) {
   }
 }
 
-function main(argv) {
+function inspectForDesktopSelection(options) {
+  const result = inspect(options);
+  const selectionPid = desktopSelectionPid();
+  if (!selectionPid || (!result.build && result.status !== "up-to-date")) return result;
+  const updateRoot = NodePath.join(options.home, ".lastcode", "local-updates");
+  const { build, ...available } = result;
+  // The collector needs both locks; selection can use either. An installer
+  // finishing launch or a builder publishing alone needn't block inspection.
+  for (const [lockName, activity] of [
+    [INSTALL_LOCK_NAME, "install"],
+    [BUILD_LOCK_NAME, "local build"],
+  ]) {
+    let release;
+    try {
+      release = acquirePortableLock(updateRoot, lockName, activity);
+    } catch (error) {
+      if (!(error instanceof PortableLockContentionError)) throw error;
+      continue;
+    }
+    try {
+      if (build && !NodeFS.existsSync(build.dmgPath)) return available;
+      recordDesktopPackageSelection(updateRoot, selectionPid, build?.outputDir);
+      return result;
+    } finally {
+      release();
+    }
+  }
+  // Report availability without claiming a cached download we couldn't pin.
+  return available;
+}
+
+async function main(argv) {
   const options = parseOptions(argv);
-  const result = options.command === "inspect" ? inspect(options) : build(options);
+  const result =
+    options.command === "inspect" ? inspectForDesktopSelection(options) : await build(options);
   process.stdout.write(`${RESULT_PREFIX}${JSON.stringify(result)}\n`);
 }
 
 if (import.meta.main) {
   try {
-    main(process.argv.slice(2));
+    await main(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(
       `[lastcode:local-update] ${error instanceof Error ? error.message : String(error)}\n`,

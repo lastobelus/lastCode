@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  type OrchestrationV2PendingBackgroundTask,
   ProviderInstanceId,
   RuntimeRequestId,
   ScheduledTaskId,
+  type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -132,6 +134,37 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(caller, ["running", "queued"]),
     );
   });
+
+  it.effect.each(["pinned", "following"] as const)(
+    "preserves the %s model choice after a promoted steer is declined",
+    (selection) => {
+      const original = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const picked = { ...original, model: "gpt-5.5" };
+      const selectionStory = Story.make({
+        name: "declined-promoted-steer",
+        defaultModel: original,
+      });
+      const t1 = Thread.ref(`promoted-steer-${selection}`);
+      return selectionStory(
+        Story.runningTurn(t1, "first"),
+        Story.when(
+          Thread.queue(t1, "follow-up", selection === "pinned" ? { modelSelection: original } : {}),
+        ),
+        Story.when(Thread.promoteQueued(t1)),
+        Story.call(Provider.steerTurn, { threadId: t1, text: "follow-up" }),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.runs(t1, ["running", "cancelled", "queued"]),
+
+        Story.when(Thread.setModel(t1, picked)),
+        Story.call(Provider.applyModelSelection, { threadId: t1, model: picked.model }),
+        Story.succeed(Provider.applyModelSelection),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "follow-up", {
+          model: selection === "pinned" ? original.model : picked.model,
+        }),
+      );
+    },
+  );
 
   it.effect(
     "promotes a steering message to the next run when completion wins during delivery",
@@ -679,10 +712,11 @@ describe("Regressions: Steering & Stop Safety", () => {
     "a restart delivers pending agent steers once and leaves the sender free to continue",
     () => {
       const t = Thread.ref("restart-steers");
+      const worker = Thread.ref("worker");
       const sender = {
         createdBy: "agent",
         creationSource: "mcp",
-        senderThreadId: Thread.ref("worker"),
+        senderThreadId: worker,
         deliveryIntent: "auto",
       } as const;
       const steer = (text: string, expected: RegExp) => [
@@ -692,6 +726,7 @@ describe("Regressions: Steering & Stop Safety", () => {
         Story.emit(Provider.steerUpdated(t, { status: "pending" })),
       ];
       return story(
+        Story.when(Thread.create(worker, { title: "worker" })),
         Story.runningTurn(t, "first"),
         ...steer("update one", /update one$/),
         ...steer("long update ".repeat(200), /t3_thread_read .*"itemId":"turn-item:message:/),
@@ -759,30 +794,34 @@ describe("Regressions: Steering & Stop Safety", () => {
 
   it.effect("[#58176] agent auto sends stop overtaking a turn queued for too long", () => {
     const target = Thread.ref("queued-turn-fairness");
+    const lead = Thread.ref("lead");
+    const worker = Thread.ref("worker");
     const agent = { createdBy: "agent", creationSource: "mcp", deliveryIntent: "auto" } as const;
-    const from = (sender: string) => ({ ...agent, senderThreadId: Thread.ref(sender) });
+    const from = (senderThreadId: ThreadId) => ({ ...agent, senderThreadId });
     return story(
+      Story.when(Thread.create(lead)),
+      Story.when(Thread.create(worker)),
       Story.runningTurn(target, "first"),
       Story.when(
         Thread.queue(target, "next task", {
           createdBy: "agent",
           creationSource: "mcp",
-          senderThreadId: Thread.ref("lead"),
+          senderThreadId: lead,
           explicitQueue: true,
         }),
       ),
-      Story.when(Thread.send(target, "lead fix", from("lead"))),
+      Story.when(Thread.send(target, "lead fix", from(lead))),
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
-      Story.when(Thread.send(target, "worker ping", from("worker"))),
+      Story.when(Thread.send(target, "worker ping", from(worker))),
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
       Story.runs(target, ["running", "queued"]),
 
       Story.advance("5 minutes"),
-      Story.when(Thread.send(target, "late ping", from("worker"))),
+      Story.when(Thread.send(target, "late ping", from(worker))),
       Story.when(
-        Thread.steer(target, "explicit steer", { ...from("worker"), deliveryIntent: "steer" }),
+        Thread.steer(target, "explicit steer", { ...from(worker), deliveryIntent: "steer" }),
       ),
       Story.call(Provider.steerTurn, { threadId: target }),
       Story.succeed(Provider.steerTurn),
@@ -1069,4 +1108,52 @@ describe("Regressions: Steering & Stop Safety", () => {
       );
     },
   );
+
+  it.effect("keeps a session-scoped background wait when the turn that marked it completes", () => {
+    const thread = Thread.ref("session-scoped-background-wait");
+    const task = { taskId: "dev-server", kind: "command" } as const;
+    const roster = Provider.backgroundTasks(thread, [task]);
+    let awaited: OrchestrationV2PendingBackgroundTask | undefined;
+
+    return story(
+      Story.runningTurn(thread, "Start the server"),
+      Story.emit(roster),
+      Story.projection(thread, (projection) => {
+        awaited = { ...task, awaited: true, runId: projection.runs[0]!.id };
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Wait for the server")),
+      Story.turnStarts(thread, "Wait for the server"),
+      Story.emit({
+        ...roster,
+        label: "awaited session-scoped task roster",
+        build: (turn, context) =>
+          Provider.backgroundTasks(thread, [awaited!])
+            .build(turn, context)
+            .pipe(
+              Effect.map((report) => ({
+                ...report,
+                events: report.events.map((event) =>
+                  event.type === "provider_thread.updated"
+                    ? { ...event, sessionScoped: true, backgroundRosterOnly: true }
+                    : event,
+                ),
+                ingested: (event) =>
+                  event.type === "provider-thread.updated" &&
+                  event.payload.pendingBackgroundTasks?.some(
+                    (pending) => pending.taskId === task.taskId && pending.awaited === true,
+                  ) === true,
+              })),
+            ),
+      }),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.runs(thread, ["completed", "completed"]),
+      Story.shell(thread, (shell) => {
+        assert.deepEqual(
+          shell.pendingBackgroundTasks?.filter((pending) => pending.awaited === true),
+          [awaited],
+        );
+      }),
+    );
+  });
 });

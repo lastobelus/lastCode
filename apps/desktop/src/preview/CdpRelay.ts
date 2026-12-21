@@ -20,8 +20,8 @@ export interface CdpRelayTarget {
   readonly url: () => string;
   readonly title: () => string;
   readonly userAgent: () => string;
-  /** The desktop and its server share a disk; download paths need no translation. */
-  readonly setDownloadDirectory: (directory: string | null) => void;
+  /** The host prepares the download directory before the configuration reply is sent. */
+  readonly setDownloadDirectory: (directory: string | null) => void | Promise<void>;
 }
 
 export interface CdpRelayConnection {
@@ -164,8 +164,6 @@ export function createCdpRelayConnection(
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
-  // Chromium sends a binding's calls only to the session that added it; the shared debugger sends them to all.
-  const bindingsBySession = new Map<string, Set<string>>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -181,6 +179,14 @@ export function createCdpRelayConnection(
     send({ method: "Page.screencastFrame", params, sessionId });
   };
   let sessionSequence = 0;
+  // Chromium reports a binding call only to sessions that added that binding, and Playwright
+  // parses every report as its own. The shared debugger reports them all, so filter here.
+  const bindings = new Map<string, Set<string>>();
+  const reportsTo = (sessionId: string, method: string, params: unknown) => {
+    if (method !== "Runtime.bindingCalled") return true;
+    const name = (params as { name?: string } | null | undefined)?.name;
+    return name !== undefined && (bindings.get(sessionId)?.has(name) ?? false);
+  };
   const newSession = (kind: "browser" | "page") => {
     const sessionId = `t3-preview-${kind}-${++sessionSequence}`;
     sessions.set(sessionId, kind);
@@ -199,6 +205,20 @@ export function createCdpRelayConnection(
   const browserCommand = async (command: CdpCommand): Promise<unknown> => {
     if (ACKNOWLEDGED.has(command.method)) return {};
     switch (command.method) {
+      case "Storage.getCookies":
+      case "Storage.setCookies": {
+        const { browserContextId, ...params } = command.params ?? {};
+        if (browserContextId !== undefined && browserContextId !== BROWSER_CONTEXT_ID)
+          throw new Error("Only this preview tab's browser context can be used.");
+        // Storage.* resolves a browser-wide context, while Network.* uses the
+        // attached page's actual storage partition, including named/incognito
+        // profiles. The relay's synthetic context id never belongs to Chromium.
+        return target.send(
+          command.method === "Storage.getCookies" ? "Network.getAllCookies" : "Network.setCookies",
+          params,
+          undefined,
+        );
+      }
       case "Browser.setDownloadBehavior": {
         const directory = command.params?.["downloadPath"];
         const allowed = command.params?.["behavior"] !== "deny" && typeof directory === "string";
@@ -208,7 +228,7 @@ export function createCdpRelayConnection(
           { behavior: command.params?.["behavior"] === "deny" ? "deny" : "default" },
           undefined,
         );
-        target.setDownloadDirectory(allowed ? directory : null);
+        await target.setDownloadDirectory(allowed ? directory : null);
         downloadEventsEnabled = command.params?.["eventsEnabled"] === true;
         return result;
       }
@@ -249,10 +269,10 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
-          bindingsBySession.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
+          bindings.delete(sessionId);
           target.sessionDetached?.(sessionId);
         }
         return {};
@@ -278,22 +298,14 @@ export function createCdpRelayConnection(
   };
 
   const pageCommand = (command: CdpCommand, received?: () => void): Promise<unknown> => {
+    if (command.method === "Storage.getCookies" || command.method === "Storage.setCookies")
+      return browserCommand(command);
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
     const owner =
       child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
     if (owner !== undefined) {
       if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
       else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
-    }
-    const binding = command.params?.["name"];
-    if (child === undefined && typeof binding === "string") {
-      const sessionId = command.sessionId!;
-      if (command.method === "Runtime.addBinding") {
-        const names = bindingsBySession.get(sessionId) ?? new Set();
-        bindingsBySession.set(sessionId, names.add(binding));
-      } else if (command.method === "Runtime.removeBinding") {
-        bindingsBySession.get(sessionId)?.delete(binding);
-      }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
@@ -335,6 +347,13 @@ export function createCdpRelayConnection(
         undefined,
         owner,
       );
+    }
+    const binding = command.params?.["name"];
+    if (typeof binding === "string" && command.method === "Runtime.addBinding") {
+      const added = bindings.get(command.sessionId!) ?? new Set<string>();
+      bindings.set(command.sessionId!, added.add(binding));
+    } else if (typeof binding === "string" && command.method === "Runtime.removeBinding") {
+      bindings.get(command.sessionId!)?.delete(binding);
     }
     return received === undefined
       ? target.send(command.method, command.params ?? {}, child, owner)
@@ -420,7 +439,7 @@ export function createCdpRelayConnection(
       }
       // Electron reports the page's own events with an empty session id.
       if (sessionId) {
-        send({ method, params, sessionId });
+        if (reportsTo(sessionId, method, params)) send({ method, params, sessionId });
         return;
       }
       if (method === "Page.screencastFrame") {
@@ -449,13 +468,8 @@ export function createCdpRelayConnection(
         skippedFrames.clear();
         releaseHeldFramesWithoutHolders();
       }
-      const binding =
-        method === "Runtime.bindingCalled"
-          ? ((params as { name?: string } | null)?.name ?? "")
-          : undefined;
       for (const [id, kind] of sessions) {
-        if (kind !== "page") continue;
-        if (binding !== undefined && !bindingsBySession.get(id)?.has(binding)) continue;
+        if (kind !== "page" || !reportsTo(id, method, params)) continue;
         if (id !== PAGE_SESSION_ID) {
           if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
           if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;

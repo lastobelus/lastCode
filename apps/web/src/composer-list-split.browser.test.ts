@@ -11,8 +11,8 @@ import {
   ComposerCodeBlockExtension,
   ComposerListExtensions,
   ComposerTaskItemExtension,
-  serializeEditorDoc,
   splitOrLiftListItem,
+  serializeEditorDoc,
 } from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 // ProseMirror's DOM observer can flush on a timer after a test ends, which

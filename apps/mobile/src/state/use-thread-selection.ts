@@ -5,22 +5,10 @@ import { useMessages } from "gt-react-native";
 import {
   EnvironmentId,
   ThreadId,
-  type OrchestrationV2ThreadShell,
   type ScopedProjectRef,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
-import type {
-  EnvironmentThreadStructure,
-  ThreadStructure,
-} from "@t3tools/client-runtime/state/models";
-import {
-  presentThreadShell,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  deriveLatestThreadRun,
-  deriveThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
+import type { EnvironmentThreadStructure } from "@t3tools/client-runtime/state/models";
 import { Atom } from "effect/reactivity";
 
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -38,6 +26,8 @@ import {
   useSavedRemoteConnection,
 } from "./use-remote-environment-registry";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
+import { threadDetailToShell } from "./thread-detail-to-shell";
+
 type ThreadSelectionRouteParams = {
   readonly environmentId?: string | string[];
   readonly threadId?: string | string[];
@@ -51,81 +41,6 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 const EMPTY_QUIET_THREAD_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
   Atom.withLabel("mobile-thread-selection-quiet:empty"),
 );
-
-function latestUserMessageAt(
-  projection: ThreadStructure,
-): OrchestrationV2ThreadShell["latestUserMessageAt"] {
-  for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
-    const message = projection.messages[index];
-    if (message?.role === "user") {
-      return message.createdAt;
-    }
-  }
-
-  return null;
-}
-
-function threadDetailToShell(
-  environmentId: EnvironmentId,
-  projection: ThreadStructure,
-): EnvironmentThreadShell {
-  const thread = projection.thread;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadStructureRuntime(projection);
-  const pendingRequest =
-    projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
-  const latestRunRecord = projection.runs.at(-1);
-  return presentThreadShell(environmentId, {
-    id: thread.id,
-    projectId: thread.projectId,
-    title: thread.title,
-    providerInstanceId: thread.providerInstanceId,
-    modelSelection: thread.modelSelection,
-    runtimeMode: thread.runtimeMode,
-    interactionMode: thread.interactionMode,
-    branch: thread.branch,
-    worktreePath: thread.worktreePath,
-    linkedPullRequest: thread.linkedPullRequest ?? null,
-    pullRequests: thread.pullRequests,
-    branchPullRequest: thread.branchPullRequest ?? null,
-    activeProviderThreadId: thread.activeProviderThreadId,
-    lineage: thread.lineage,
-    forkedFrom: thread.forkedFrom,
-    createdBy: thread.createdBy,
-    creationSource: thread.creationSource,
-    ...(thread.creatorThreadId === undefined ? {} : { creatorThreadId: thread.creatorThreadId }),
-    ...(thread.creatorGrouping === undefined ? {} : { creatorGrouping: thread.creatorGrouping }),
-    latestRunId: latestRun?.runId ?? null,
-    activeRunId: runtime?.activeRunId ?? null,
-    status: runtime?.status ?? "idle",
-    pendingRuntimeRequest:
-      pendingRequest === null
-        ? null
-        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
-    latestVisibleMessage: null,
-    latestUserMessageAt: latestUserMessageAt(projection),
-    hasActionableProposedPlan: false,
-    itemCount: projection.turnItems.length,
-    visibleItemCount: projection.visibleTurnItems.length,
-    createdAt: thread.createdAt,
-    updatedAt:
-      latestRunRecord?.completedAt ??
-      latestRunRecord?.startedAt ??
-      latestRunRecord?.requestedAt ??
-      thread.createdAt,
-    archivedAt: thread.archivedAt,
-    settledOverride: thread.settledOverride,
-    settledAt: thread.settledAt,
-    unsettledAt: thread.unsettledAt,
-    activeOrderKey: thread.activeOrderKey,
-    autoSettleDisabledAt: thread.autoSettleDisabledAt,
-    pinnedAt: thread.pinnedAt,
-    pinOrderKey: thread.pinOrderKey,
-    snoozedUntil: thread.snoozedUntil ?? null,
-    snoozedAt: thread.snoozedAt ?? null,
-    deletedAt: thread.deletedAt,
-  });
-}
 
 function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
   const resolve = useMessages();

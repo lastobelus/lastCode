@@ -1,3 +1,4 @@
+import { getMessages, msg } from "gt-react";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { toastManager } from "../ui/toast";
@@ -18,9 +19,10 @@ export async function renameLastCodeThread(
   const { update: updateThreadMetadata, finish: finishRename } = dependencies;
   const trimmed = newTitle.trim();
   if (trimmed.length === 0) {
+    const m = await getMessages();
     toastManager.add({
       type: "warning",
-      title: "Thread title cannot be empty",
+      title: m(msg("Thread title cannot be empty")),
     });
     finishRename();
     return;
@@ -36,6 +38,6 @@ export async function renameLastCodeThread(
       title: trimmed,
     },
   });
-  reportThreadOperationFailure(result, "Failed to rename thread");
+  await reportThreadOperationFailure(result, msg("Failed to rename thread"));
   finishRename();
 }

@@ -778,7 +778,7 @@ function toComments(
     readonly comments: ReadonlyArray<
       RemarkFields & {
         readonly createdAt: string;
-        readonly reactionGroups: ReadonlyArray<ReactionGroup> | null;
+        readonly reactionGroups?: ReadonlyArray<ReactionGroup> | null;
       }
     >;
     readonly reviews: ReadonlyArray<
@@ -1697,7 +1697,7 @@ export function toConversationPage(result: PullRequestConversation.Result) {
     missingCursor: [pr.comments, pr.reviews, pr.reviewThreads, pr.reviewDismissals].some(
       (connection) => connection?.pageInfo.hasNextPage && !trimmed(connection.pageInfo.endCursor),
     ),
-    remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
+    remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }, null),
     threads: pr.reviewThreads ? toReviewThreadEntries(pr.reviewThreads, null).entries : [],
     dismissals: toDismissalEntries(pr.reviewDismissals),
     commentsAfter: nextCursorOf(pr.comments?.pageInfo),

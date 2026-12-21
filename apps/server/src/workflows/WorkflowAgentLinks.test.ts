@@ -1,6 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  OrchestratorMcpFailure,
+  type OrchestratorMcpThreadDetail,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -124,8 +129,10 @@ const launched = {
   runId: "turn-1",
   status: "running",
 };
-const threadDetail = {
+const threadDetail: typeof OrchestratorMcpThreadDetail.Encoded = {
   threadId: "thread-1",
+  environmentId: "env-b",
+  link: "[fix: write](t3-thread://v2/env-b/thread-1)",
   projectId: "p-app",
   title: "fix: write",
   createdBy: "agent",

@@ -10,7 +10,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { commands, page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -437,6 +437,12 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
   expect(markdownTooltip).toContain("Heading Result: fixed src/*.ts");
   expect(markdownTooltip).not.toContain("## Heading");
   expect(markdownTooltip).not.toContain("**Result:**");
+
+  // The selectable hover card can cover the next row while it is open.
+  await commands.resetPointer();
+  await vi.waitFor(() => {
+    expect(document.querySelector("[data-slot='tooltip-popup']")).toBeNull();
+  });
 
   await screen.getByRole("button", { name: /Placeholder child/ }).hover();
   const placeholderTooltip = await waitForTooltip("Placeholder child");
