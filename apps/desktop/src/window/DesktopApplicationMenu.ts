@@ -86,7 +86,28 @@ const trackLabel = (channel: DesktopUpdateChannel) =>
 const checkForUpdatesFromMenu = Effect.gen(function* () {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
-  let updateState = (yield* updates.check("menu")).state;
+  const checkResult = yield* updates.check("menu");
+  if (checkResult.error) {
+    yield* electronDialog.showMessageBox({
+      type: "warning",
+      title: m(msg("Update check failed")),
+      message: m(msg("Could not check for updates.")),
+      detail: checkResult.error,
+      buttons: [m(msg("OK"))],
+    });
+    return;
+  }
+  if (checkResult.checkpointRequested) {
+    yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Checkpoint requested")),
+      message: m(DesktopUpdates.checkpointRequestedMessage),
+      buttons: [m(msg("OK"))],
+    });
+    return;
+  }
+
+  let updateState = checkResult.state;
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
     const { response } = yield* electronDialog.showMessageBox({

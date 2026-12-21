@@ -75,6 +75,7 @@ import { ServerActivation } from "./serverActivation.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as UpdateDrainAdmissionTestkit from "./updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import * as AnalyticsService from "./telemetry/AnalyticsService.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
@@ -314,6 +315,7 @@ const layerStartupDependencies = (options: {
           Layer.provide(Layer.merge(layerStubVcsDriverRegistry, layerUnusedVcsProcess)),
         ),
         ProviderTurnStartServiceTestkit.layer,
+        UpdateDrainAdmissionTestkit.layerOpen,
       ),
     ),
     Layer.provideMerge(
