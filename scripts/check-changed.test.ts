@@ -194,6 +194,8 @@ function launcherFixture(nativeLauncher = false) {
     "scripts/check-changed-checkpoint-recovery.ts",
     "scripts/check-changed-command.ts",
     "scripts/check-changed-output.ts",
+    "scripts/lib/lastcode-ci-process.ts",
+    "scripts/lib/lastcode-ci-worker.mjs",
     "scripts/lastcode-i18n-order.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
