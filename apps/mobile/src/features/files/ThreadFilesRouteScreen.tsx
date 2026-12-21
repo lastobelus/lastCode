@@ -46,6 +46,7 @@ import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
+import { useHostFileAccess } from "../../state/assets";
 import { useMediaActions } from "../../state/mediaActions";
 import { type MediaActionsSource } from "../../lib/mediaActionsSource";
 import { useThreadSelection } from "../../state/use-thread-selection";
@@ -662,21 +663,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
   const { cwd, environmentId, projectName, relativePath, selectedThread, threadId } =
     useThreadFilesWorkspace(props.route.params);
-  const messages = useMessages();
-  const fileAccessSession = useEnvironmentQuery(
-    environmentId !== null ? environmentSession.sessionStateAtom(environmentId) : null,
-  );
-  const fileEnvironment = useEnvironmentConnection(environmentId);
-  const fileAccess = resolveFilesystemReadAccess(
-    {
-      isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.connection,
-      session: fileAccessSession.data,
-      sessionError: fileAccessSession.error,
-    },
-    messages,
-  );
+  const fileAccess = useHostFileAccess(environmentId);
   const { canReadFiles } = fileAccess;
+  const canReadLinkedFile = threadId !== null && fileAccess.canReadLinkedFiles;
   const targetPath =
     cwd !== null && relativePath !== null ? resolveWorkspaceFilePath(cwd, relativePath) : null;
   const metadata = useEnvironmentQuery(
@@ -684,7 +673,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       ? projectEnvironment.fileMetadata({ environmentId, input: { path: targetPath } })
       : null,
   );
-  const metadataPending = !metadata.isSuccess && metadata.error === null;
+  const metadataPending =
+    canReadFiles && targetPath !== null && !metadata.isSuccess && metadata.error === null;
   const directoryPath = metadata.data?.kind === "directory" ? targetPath : null;
   const [searchQuery, setSearchQuery] = useState("");
   const entriesQuery = useFileTreeEntries({
@@ -731,14 +721,18 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     activeMode: resolvedActiveMode,
   });
   const fileQuery = useEnvironmentQuery(
-    canReadFiles &&
+    (canReadFiles || canReadLinkedFile) &&
       environmentId !== null &&
       cwd !== null &&
       relativePath !== null &&
       needsFileContents
       ? projectEnvironment.readFile({
           environmentId,
-          input: { cwd, relativePath },
+          input: {
+            cwd,
+            relativePath,
+            ...(!canReadFiles && threadId !== null ? { linkedThreadId: threadId } : {}),
+          },
         })
       : null,
   );
@@ -934,7 +928,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     else navigation.navigate("ThreadFile", destination);
   };
   const renderInspector = () =>
-    fileInspector.supported && environmentId !== null && cwd !== null ? (
+    canReadFiles && fileInspector.supported && environmentId !== null && cwd !== null ? (
       <ThreadFileNavigatorPane
         cwd={directoryPath ?? cwd}
         environmentId={environmentId}
@@ -1118,7 +1112,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     );
   }
 
-  if (!canReadFiles) {
+  if (!canReadFiles && !canReadLinkedFile) {
     if (fileAccess.isPending) {
       return withInspector(
         <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />,
@@ -1189,15 +1183,16 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     );
   }
 
-  const headerSubtitle = fileHeaderSubtitle(projectName, relativePath);
+  const displayedPath = fileData?.relativePath ?? relativePath;
+  const headerSubtitle = fileHeaderSubtitle(projectName, displayedPath);
 
   return withInspector(
     <View className="flex-1 bg-sheet">
       <FileHeader
-        title={basename(relativePath)}
+        title={basename(displayedPath)}
         subtitle={headerSubtitle}
         activeMode={resolvedActiveMode}
-        fileInspectorSupported={fileInspector.supported}
+        fileInspectorSupported={canReadFiles && fileInspector.supported}
         onBack={handleBack}
         onReturnToThread={handleReturnToThread}
         actions={fileMenuActions}
@@ -1217,7 +1212,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
           fileContents={fileContents}
           fileError={decodedTextPending ? null : fileQuery.error}
           initialLine={targetLine}
-          relativePath={relativePath}
+          relativePath={displayedPath}
           threadId={threadId}
           truncated={fileTruncated}
           selectable={selectingText}
