@@ -42,7 +42,10 @@ import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
-import { checkpointReplayTestScope } from "./check-changed-checkpoint-recovery.ts";
+import {
+  checkpointReplayTestScope,
+  runCheckpointRecoveryTests,
+} from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { collectCheckOutput, preserveStepOutput } from "./check-changed-output.ts";
 import { catalogOrderMergeBase, isTranslationCatalog } from "./lastcode-i18n-order.ts";
@@ -688,6 +691,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     Effect.scoped(
       Effect.gen(function* () {
         const [command, commandArgs] = vitePlusCommand(args, platform);
+        if (recovery && args[0] === "test") {
+          return yield* runCheckpointRecoveryTests(cwd, command, commandArgs, env);
+        }
         const handle = yield* spawner.spawn(
           ChildProcess.make(command, commandArgs, {
             cwd,

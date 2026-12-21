@@ -327,7 +327,11 @@ your shell's working directory and pass the same full upstream SHA.
    runs tests beside the conflicted or repaired files. It adds tests that changed on either side and
    either changed on both sides or sit beside source files that did. The two
    diffs from the common upstream ancestor to the pinned heads identify those
-   changes even when the replay merged cleanly.
+   changes even when the replay merged cleanly. It also runs web browser tests
+   added or changed upstream in that range and still present in the repaired
+   tree. The focused test run always includes the SSH device script tests and
+   uses Full CI's process guard, which fails the gate if the test launcher leaves
+   child processes running.
    If `packages/contracts/src/orchestrationV2.ts` differs from the pre-replay
    head, it also runs the server's MCP activity tests, which build their own
    thread projections. A clean upstream replay can change what those fixtures

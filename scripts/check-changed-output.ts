@@ -5,7 +5,7 @@ import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 
-class PartialOutputSink extends Context.Reference<((chunk: string) => void) | undefined>(
+export class PartialOutputSink extends Context.Reference<((chunk: string) => void) | undefined>(
   "checkChanged/PartialOutputSink",
   { defaultValue: () => undefined },
 ) {}
