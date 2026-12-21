@@ -15,6 +15,7 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { openDocketAtoms } from "./openDocketAtoms";
 import { openDocketCopy } from "./OpenDocketCopy";
 import { draftOpenAsk, type AskQuestionDetail, type AskResponse } from "./OpenDocketStrip.logic";
+import { sidebarAskViewConflicts } from "./sidebar/sidebarAskIntent";
 
 export async function loadAskQuestionDetail(
   thread: ScopedThreadRef,
@@ -107,6 +108,23 @@ export function warnBeforeSendingAskReply(
   showReplyWarning(
     current === "unknown" ? openDocketCopy.replyUnverified : openDocketCopy.replyChanged,
     openDocketCopy.replySendAgain,
+  );
+  return true;
+}
+
+export function warnBeforeSendingFromAskView(
+  composerScope: object,
+  thread: ScopedThreadRef,
+  reply: ResponseContextRecord | null | undefined,
+  m: MessageResolver,
+): boolean {
+  if (!sidebarAskViewConflicts(composerScope, thread, draftOpenAsk(thread, reply))) return false;
+  toastManager.add(
+    stackedThreadToast({
+      type: "warning",
+      title: m(msg("Message not sent")),
+      description: m(openDocketCopy.confirmViewedAskReply),
+    }),
   );
   return true;
 }

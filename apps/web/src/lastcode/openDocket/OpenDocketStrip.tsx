@@ -31,6 +31,7 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
   type MouseEvent,
@@ -72,7 +73,12 @@ import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
 import { subscribeDraftWorkCompletion } from "./draftWorkCompletion";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
-import { clearSidebarAskIntent, useSidebarAskIntent } from "./sidebar/sidebarAskIntent";
+import {
+  askViewNeedsReply,
+  clearSidebarAskIntent,
+  registerSidebarAskView,
+  useSidebarAskIntent,
+} from "./sidebar/sidebarAskIntent";
 
 const stateNames = {
   draft: msg("First detected"),
@@ -567,6 +573,7 @@ function OpenDocketContent({
   thread,
   listing,
   listRef,
+  composerScope,
   draftTarget,
   editingQueuedRun,
   answeringProviderQuestion,
@@ -607,6 +614,11 @@ function OpenDocketContent({
   const liveAsk = listing.asks.find(({ id }) => id === selectedId);
   const showingHistory = history;
   const panelOpen = selectedId !== null || showingHistory;
+  const viewedAskId = supportsReplies && selectedId === viewOnlySelection ? selectedId : null;
+  const viewedAskVersion = liveAsk?.version ?? null;
+  const needsReplySelection =
+    viewedAskId !== null &&
+    askViewNeedsReply({ askId: viewedAskId, askVersion: viewedAskVersion }, selected);
   const threadKey = scopedThreadKey(thread);
   const sidebarIntent = useSidebarAskIntent((state) =>
     state.intent?.threadKey === threadKey ? state.intent : null,
@@ -621,6 +633,14 @@ function OpenDocketContent({
       setViewOnlySelection(sidebarIntent.askId);
     });
   }, [editingQueuedRun, sidebarIntent]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The send handler reads the ask shown by this committed panel.
+  useLayoutEffect(() => {
+    if (viewedAskId !== null)
+      return registerSidebarAskView(composerScope, threadKey, {
+        askId: viewedAskId,
+        askVersion: viewedAskVersion,
+      });
+  }, [composerScope, threadKey, viewedAskId, viewedAskVersion]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- An empty draft follows the existing persisted selection as its ask changes.
   useEffect(() => {
     if (!selected) return;
@@ -752,6 +772,11 @@ function OpenDocketContent({
         >
           <CloseAskDetails onClose={closePanel} />
           <div className="min-h-0 overflow-auto overscroll-contain">
+            {needsReplySelection && liveAsk && canAct && canSend && !answeringProviderQuestion ? (
+              <p className="px-3 pt-3 pe-10 text-muted-foreground">
+                {m(copy.confirmViewedAskReply)}
+              </p>
+            ) : null}
             {showingHistory ? (
               <History
                 thread={thread}
@@ -929,6 +954,7 @@ function OpenDocketContent({
 type OpenDocketThreadProps = {
   thread: ScopedThreadRef;
   listRef: ListRef;
+  composerScope: object;
   draftTarget: ComposerThreadTarget;
   editingQueuedRun: boolean;
   answeringProviderQuestion: boolean;

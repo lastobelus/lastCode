@@ -25388,6 +25388,7 @@
   "bf12cf2be66b48a8": "Update the server to send questions about asks, or remove the ask from your message to send without it.",
   "2b65a8ce19d161f1": "Could not load this ask’s details. Remove the ask from your message to send without it.",
   "8826718256f9efa2": "Replying to ask",
+  "ea224848c2e05856": "Choose Reply to answer this ask, or close it to go back to your draft. Your draft is kept either way.",
   "6c4b9b7e6f8e3170": "Could not check whether this ask changed",
   "9059af7d2f10d978": "This ask changed or closed while you were replying",
   "db9e081f71f68fba": "Your reply wasn’t sent. Send again to reply to the version you opened.",
