@@ -162,6 +162,7 @@ import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import { ThreadReadAuthorization } from "./orchestration-v2/ThreadReadAuthorization.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -258,6 +259,8 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
+import * as ThreadReadBroker from "./mcp/ThreadReadBroker.ts";
+import * as OrchestratorMcpService from "./mcp/OrchestratorMcpService.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import { remoteSshDeviceHosts } from "./device/localSshDeviceHost.ts";
@@ -1289,6 +1292,13 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const THREAD_READ_WS_RPC_TAGS = [
+  WS_METHODS.threadReadLocal,
+  WS_METHODS.threadReadConnect,
+  WS_METHODS.threadReadRespond,
+] as const;
+const ThreadReadWsRpcGroup = pickServerWsRpcGroup(THREAD_READ_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
@@ -1297,6 +1307,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...ORCHESTRATION_DISPATCH_WS_RPC_TAGS,
   ...VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS,
   ...TERMINAL_WS_RPC_TAGS,
+  ...THREAD_READ_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
@@ -1305,7 +1316,8 @@ type ExtractedWsRpcTag =
   | (typeof ORCHESTRATION_READ_WS_RPC_TAGS)[number]
   | (typeof ORCHESTRATION_DISPATCH_WS_RPC_TAGS)[number]
   | (typeof VCS_STATUS_AND_WORKSPACE_WS_RPC_TAGS)[number]
-  | (typeof TERMINAL_WS_RPC_TAGS)[number];
+  | (typeof TERMINAL_WS_RPC_TAGS)[number]
+  | (typeof THREAD_READ_WS_RPC_TAGS)[number];
 type RemainingWsRpc = Exclude<ServerWsRpc, { readonly _tag: ExtractedWsRpcTag }>;
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3155,6 +3167,26 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
   }),
 );
 
+const makeAuthorizeThreadRead =
+  (
+    threadManagement: ThreadManagementService.ThreadManagementService["Service"],
+    broker: ThreadReadBroker.ThreadReadBroker["Service"],
+    sessionId: AuthSessionId,
+  ) =>
+  (threadId: ThreadId, messageId: MessageId) =>
+    Effect.gen(function* () {
+      const records = yield* threadManagement.getThreadRecords(threadId, ["runs"]);
+      yield* broker.authorize({
+        threadId,
+        messageId,
+        sessionId,
+        alreadyStored: records.runs.some((run) => run.userMessageId === messageId),
+      });
+    }).pipe(
+      // Failure to inspect the source denies remote routing without preventing a turn.
+      Effect.catch(() => Effect.void),
+    );
+
 export const layerOrchestrationDispatchWsRpc = (options: {
   readonly currentSession: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
@@ -3162,6 +3194,13 @@ export const layerOrchestrationDispatchWsRpc = (options: {
   OrchestrationDispatchWsRpcGroup.toLayer(
     Effect.gen(function* () {
       const { currentSession, clientAnalyticsProps: originProps } = options;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
+      const authorizeThreadRead = makeAuthorizeThreadRead(
+        threadManagement,
+        threadReadBroker,
+        currentSession.sessionId,
+      );
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -3232,6 +3271,12 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                       CanRememberProjectApproval,
                       currentSession.scopes.includes(AuthSettingsWriteScope),
                     ),
+                    (effect) =>
+                      command.type === "message.dispatch"
+                        ? authorizeThreadRead(command.threadId, command.messageId).pipe(
+                            Effect.andThen(effect),
+                          )
+                        : effect,
                   ),
                 )
                 .pipe(
@@ -3333,6 +3378,33 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
+const layerThreadReadWsRpc = (sessionId: AuthSessionId) =>
+  ThreadReadWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const broker = yield* ThreadReadBroker.ThreadReadBroker;
+      const reads = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const environment = yield* ServerEnvironment.ServerEnvironment;
+      return ThreadReadWsRpcGroup.of({
+        [WS_METHODS.threadReadLocal]: (input) =>
+          Effect.flatMap(environment.getEnvironmentId, (environmentId) =>
+            reads.readThreadLocal(
+              {
+                environmentId,
+                capabilities: new Set(["orchestration"]),
+                issuedAt: 0,
+                requestNamespace: sessionId,
+                thread: undefined,
+                client: undefined,
+              },
+              input,
+            ),
+          ),
+        [WS_METHODS.threadReadConnect]: () => Stream.unwrap(broker.connect(sessionId)),
+        [WS_METHODS.threadReadRespond]: (input) => broker.respond(sessionId, input),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -3357,11 +3429,18 @@ const layerWsRpc = (
     }),
     layerVcsStatusAndWorkspaceWsRpc,
     layerTerminalWsRpc,
+    layerThreadReadWsRpc(currentSession.sessionId),
     Layer.effectContext(
       Effect.gen(function* () {
         const currentSessionId = currentSession.sessionId;
         const sql = yield* SqlClient.SqlClient;
         const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
+        const authorizeThreadRead = makeAuthorizeThreadRead(
+          threadManagement,
+          threadReadBroker,
+          currentSessionId,
+        );
         const intakeContext = yield* Effect.context<
           | ThreadManagementService.ThreadManagementService
           | ThreadLaunchService.ThreadLaunchService
@@ -3822,7 +3901,12 @@ const layerWsRpc = (
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
                       });
-                    }).pipe(Effect.provide(intakeContext)),
+                    }).pipe(
+                      Effect.provideService(ThreadReadAuthorization, {
+                        authorize: authorizeThreadRead,
+                      }),
+                      Effect.provide(intakeContext),
+                    ),
                   )
                   .pipe(
                     // A resumed launch is a retry of one already counted.

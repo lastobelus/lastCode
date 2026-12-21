@@ -1,10 +1,11 @@
 import type {
   EnvironmentId as EnvironmentIdType,
   ThreadId as ThreadIdType,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
@@ -12,14 +13,29 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 
 export function createEnvironmentThreadStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
+  threadExistsAtom?: (ref: ScopedThreadRef) => Atom.Atom<boolean>,
 ) {
   const family = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
+    const exists = threadExistsAtom?.(ref);
     return runtime
       .atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.changes(ref)),
-        ),
+        (get) =>
+          Stream.unwrap(
+            Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) =>
+              threads.changes(
+                ref,
+                exists === undefined
+                  ? undefined
+                  : AtomRegistry.toStream(get.registry, exists).pipe(
+                      Stream.changes,
+                      Stream.drop(1),
+                      Stream.filter((present) => present),
+                      Stream.map(() => undefined),
+                    ),
+              ),
+            ),
+          ),
         { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));

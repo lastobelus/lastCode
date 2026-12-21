@@ -86,8 +86,10 @@ const SPACE_ACTIVATED_SELECTOR = [
 ].join(",");
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
-// Native scrolling can start several frames after a passive wheel listener runs.
+// Native scrolling can arrive after a long task. Give it a few rendering
+// opportunities before expiring the usual wall-clock window.
 const WHEEL_SCROLL_WINDOW_MS = 150;
+const DIAGONAL_WHEEL_GRACE_FRAMES = 3;
 
 /**
  * Owns the timeline scroll node's input listeners for as long as the node is
@@ -114,14 +116,29 @@ export function attachTimelineViewport(
   const cancelMiddleScroll = () => {
     middleScrollPending = false;
   };
-  let lastDiagonalWheel = -Infinity;
+  let lastDiagonalWheel: number | null = null;
+  let diagonalWheelFrame: number | null = null;
+  const clearDiagonalWheel = () => {
+    lastDiagonalWheel = null;
+    if (diagonalWheelFrame !== null) {
+      view.cancelAnimationFrame(diagonalWheelFrame);
+      diagonalWheelFrame = null;
+    }
+  };
+  const countDiagonalWheelFrames = (remaining: number) => {
+    diagonalWheelFrame = view.requestAnimationFrame(() => {
+      diagonalWheelFrame = null;
+      if (remaining > 1) countDiagonalWheelFrames(remaining - 1);
+    });
+  };
   const handleWheel = (event: WheelEvent) => {
     cancelMiddleScroll();
-    lastDiagonalWheel = -Infinity;
+    clearDiagonalWheel();
     if (event.ctrlKey || event.shiftKey) return;
     // A sideways swipe can scroll a table or move the timeline up. Wait for the native scroll.
     if (event.deltaY < 0 && isHorizontalWheel(event.deltaY, event)) {
       lastDiagonalWheel = event.timeStamp;
+      countDiagonalWheelFrames(DIAGONAL_WHEEL_GRACE_FRAMES);
       return;
     }
     if (!isTimelineScrollTarget(event.target, scrollNode, event.deltaY, event)) return;
@@ -192,24 +209,21 @@ export function attachTimelineViewport(
   };
   // Input inside an embedded frame reaches none of the listeners above, but
   // its scroll still chains out to the timeline.
-  const scrolledUp = createUpwardScrollDetector({
+  const readScrollPosition = () => ({
     top: scrollNode.scrollTop,
-    height: scrollNode.scrollHeight,
+    maxTop: scrollNode.scrollHeight - scrollNode.clientHeight,
   });
+  const scrolledUp = createUpwardScrollDetector(readScrollPosition());
   const frameHasInput = () =>
     scrollNode.querySelector("iframe:hover") !== null ||
     (doc.activeElement?.localName === "iframe" && scrollNode.contains(doc.activeElement));
   const handleScroll = (event: Event) => {
+    const diagonalWheelPending =
+      lastDiagonalWheel !== null &&
+      (event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS || diagonalWheelFrame !== null);
     if (
-      scrolledUp({
-        top: scrollNode.scrollTop,
-        height: scrollNode.scrollHeight,
-        programmatic: programmaticHolds > 0,
-      }) &&
-      (middleScrollPending ||
-        event.timeStamp - lastDiagonalWheel < WHEEL_SCROLL_WINDOW_MS ||
-        selectingText() ||
-        frameHasInput()) &&
+      scrolledUp({ ...readScrollPosition(), programmatic: programmaticHolds > 0 }) &&
+      (middleScrollPending || diagonalWheelPending || selectingText() || frameHasInput()) &&
       // LegendList updates its scroll state on the next animation frame.
       resolveTimelineIsAtEnd({
         contentLength: scrollNode.scrollHeight,
@@ -218,6 +232,7 @@ export function attachTimelineViewport(
       }) === false
     ) {
       cancelMiddleScroll();
+      clearDiagonalWheel();
       emit({ source: "scroll" });
     }
   };
@@ -246,6 +261,7 @@ export function attachTimelineViewport(
   view.addEventListener("pointerdown", cancelMiddleScroll, true);
   view.addEventListener("pointercancel", cancelMiddleScroll, true);
   view.addEventListener("blur", cancelMiddleScroll);
+  view.addEventListener("blur", clearDiagonalWheel);
   view.addEventListener("pointercancel", releaseMouse, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
@@ -283,6 +299,8 @@ export function attachTimelineViewport(
       view.removeEventListener("pointerdown", cancelMiddleScroll, true);
       view.removeEventListener("pointercancel", cancelMiddleScroll, true);
       view.removeEventListener("blur", cancelMiddleScroll);
+      view.removeEventListener("blur", clearDiagonalWheel);
+      clearDiagonalWheel();
       view.removeEventListener("pointercancel", releaseMouse, true);
       unregisterKeyDown();
     },

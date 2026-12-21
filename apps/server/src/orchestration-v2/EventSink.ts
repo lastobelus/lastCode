@@ -449,7 +449,7 @@ const layerBase: Layer.Layer<
     ) =>
       publishInOrder(
         (takeLane, restore) =>
-          sql.withTransaction(Effect.tap(restore(transaction), () => takeLane)),
+          sql.withTransaction(restore(Effect.tap(transaction, () => takeLane))),
         publish,
       );
 
