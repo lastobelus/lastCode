@@ -194,10 +194,22 @@ const runId = RunId.make("queued");
 const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
   Atom.keepAlive,
 );
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+});
 
-it("keeps a queued message's existing mention when the run starts during the edit", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { beginQueuedRunEdit, composerDraftKey } = await import("./threadRun.ts");
+// Load the thread-run module with its fixtures before Vitest starts timing the tests.
+const { appAtomRegistry } = await import("./registry.ts");
+const { beginQueuedRunEdit, composerDraftKey, installMovedThreadDrafts } =
+  await import("./threadRun.ts");
+const {
+  addReviewComment,
+  pendingReviewCommentsAtom,
+  takeReviewComments,
+  waitForReviewCommentsLoaded,
+} = await import("./reviewComments.ts");
+
+it("keeps a queued message's existing mention when the run starts during the edit", () => {
   const record = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Release");
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
@@ -220,19 +232,7 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
 });
 
-const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
-  handoff: null,
-});
-
 it("moves the unsent review note with the draft to the other machine", async () => {
-  const { appAtomRegistry } = await import("./registry.ts");
-  const { installMovedThreadDrafts } = await import("./threadRun.ts");
-  const {
-    addReviewComment,
-    pendingReviewCommentsAtom,
-    takeReviewComments,
-    waitForReviewCommentsLoaded,
-  } = await import("./reviewComments.ts");
   await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
   const to = { environmentId: EnvironmentId.make("destination"), threadId: ThreadId.make("moved") };
   const stop = installMovedThreadDrafts();
