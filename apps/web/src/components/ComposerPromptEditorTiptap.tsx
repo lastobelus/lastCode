@@ -28,7 +28,6 @@ import {
   EditorState,
   Plugin,
   PluginKey,
-  Selection,
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
@@ -1475,17 +1474,10 @@ function ComposerPromptEditorTiptapInner(
         handleKeyDown: (view, event) => {
           if (isTimelineScrollKey(event.key)) {
             const { onPageScrollKeyDown, onPageScrollRelease } = readCallbacks();
-            const { selection, doc } = view.state;
             const key = getTimelinePageScrollKey({
               altKey: event.altKey,
-              caretAtBoundary:
-                selection.empty &&
-                (event.key === "Home"
-                  ? selection.from === Selection.findFrom(doc.resolve(0), 1, true)?.from
-                  : event.key === "End" &&
-                    selection.to ===
-                      Selection.findFrom(doc.resolve(doc.content.size), -1, true)?.to),
               clientHeight: view.dom.clientHeight,
+              composerEmpty: snapshotRef.current.value.length === 0,
               ctrlKey: event.ctrlKey,
               defaultPrevented: event.defaultPrevented,
               isComposing: event.isComposing,
