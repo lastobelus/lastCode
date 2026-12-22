@@ -20,9 +20,13 @@ visible after a later attempt succeeds.
   run. Make durable script fixes in source.
 - **Carry replay or candidate validation.** Preserve the retained checkout and
   its Git metadata. Confirm the current state and ownership before acting on
-  cleanup commands printed by an older report. Keep the recovery thread in a
-  separate, durable checkout, since promotion can remove the retained checkout
-  while the thread still needs to verify or package the result.
+  cleanup commands printed by an older report. A newer nightly can
+  [retire an untouched, automation-owned replay or smoke failure](nightly-workflow.md#failure-recovery).
+  If you need to preserve it during investigation, use `git worktree lock` on
+  the retained checkout once you've confirmed its identity and ownership.
+  Unlock it when that protection is no longer needed so the service can finish
+  cleanup. Keep the recovery thread in a separate checkout, since promotion can
+  remove the retained checkout before verification or packaging is done.
 - **Publication or later.** Check which operation failed before repeating a
   build or rewriting anything. See [Finish a published checkpoint](#finish-a-published-checkpoint).
 
@@ -112,8 +116,10 @@ instructions.
   making the version available. A later checkout refresh or Project Actions
   failure can occur after publication. Verify the tag and promotion before
   repairing the surrounding service step.
-- **Candidate defect found after publication.** Preserve the immutable tag and
-  follow the [revision procedure](release.md#publishing-a-revision-while-newer-nightlies-are-on-hold).
+- **Candidate defect found after publication.** Preserve the immutable tag.
+  If promotion is pending, keep the selection and retained checkout until
+  promotion finishes. Then follow the
+  [revision procedure](release.md#publishing-a-revision-while-newer-nightlies-are-on-hold).
 
 For an authorized package build, run
 [`lc-run package --tag <exact-installable-tag>`](release.md#local-builds) from the
