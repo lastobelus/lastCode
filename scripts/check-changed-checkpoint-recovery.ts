@@ -1,5 +1,7 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 
 import { PartialOutputSink } from "./check-changed-output.ts";
 import { runCiProcess } from "./lib/lastcode-ci-process.ts";
@@ -7,6 +9,10 @@ import { runCiProcess } from "./lib/lastcode-ci-process.ts";
 const webBrowserTest = /^apps\/web\/src\/.+\.browser\.test\.tsx?$/u;
 // This fixture calls host tooling if a stub is missing, even in a clean replay.
 const sshDeviceTest = "apps/server/src/device/sshDeviceScript.test.ts";
+const serverRoot = "apps/server/";
+const serverTest = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const serverModule = /\.[cm]?[jt]sx?$/u;
+const importerTestLimit = 80;
 
 export const checkpointReplayTestScope = Effect.fn("checkChanged.checkpointReplayTestScope")(
   function* <E, R>(
@@ -35,6 +41,72 @@ export const checkpointReplayTestScope = Effect.fn("checkChanged.checkpointRepla
     };
   },
 );
+
+export const checkpointServerImporterTests = Effect.fn(
+  "checkChanged.checkpointServerImporterTests",
+)(function* <E, R>(
+  root: string,
+  git: (args: ReadonlyArray<string>) => Effect.Effect<Buffer, E, R>,
+  baseline: string,
+  onto: string,
+  head: string,
+  selected: ReadonlySet<string>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const gitPaths = (args: ReadonlyArray<string>) =>
+    git(args).pipe(Effect.map((stdout) => stdout.toString().split("\0").filter(Boolean)));
+  const diff = (from: string) =>
+    gitPaths(["diff", "--name-only", "--no-renames", "-z", from, head, "--", serverRoot]);
+  const changed = new Set(
+    (yield* diff(baseline)).filter((file) => serverModule.test(file) && !serverTest.test(file)),
+  );
+  const carried = new Set(
+    (yield* diff(onto)).filter((file) => serverTest.test(file) && !selected.has(file)),
+  );
+  if (changed.size === 0 || carried.size === 0) return { tests: [], eligible: 0 };
+
+  const { default: ts } = yield* Effect.promise(() => import("typescript-legacy"));
+  const testFiles = (yield* gitPaths([
+    "ls-tree",
+    "-r",
+    "--name-only",
+    "-z",
+    head,
+    "--",
+    serverRoot,
+  ])).filter((file) => serverTest.test(file));
+  const importerCounts = new Map<string, number>();
+  const candidates: Array<{ file: string; dependencies: ReadonlySet<string> }> = [];
+  for (const file of testFiles) {
+    const source = yield* fs.readFileString(path.join(root, file));
+    const directory = path.dirname(file);
+    const dependencies = new Set<string>();
+    for (const { fileName } of ts.preProcessFile(source, true).importedFiles) {
+      if (!fileName.startsWith("./") && !fileName.startsWith("../")) continue;
+      const dependency = path.join(directory, fileName);
+      if (changed.has(dependency)) dependencies.add(dependency);
+    }
+    for (const dependency of dependencies) {
+      importerCounts.set(dependency, (importerCounts.get(dependency) ?? 0) + 1);
+    }
+    if (dependencies.size > 0 && carried.has(file)) candidates.push({ file, dependencies });
+  }
+
+  // A change to shared wiring can match most of the suite. Prefer tests that
+  // import changed modules with fewer test importers, and bound the extra run.
+  const tests = candidates
+    .map(({ file, dependencies }) => ({
+      file,
+      fanout: Math.min(
+        ...Array.from(dependencies, (dependency) => importerCounts.get(dependency)!),
+      ),
+    }))
+    .sort((a, b) => a.fanout - b.fanout)
+    .slice(0, importerTestLimit)
+    .map(({ file }) => file);
+  return { tests, eligible: candidates.length };
+});
 
 export const runCheckpointRecoveryTests = Effect.fn("checkChanged.runCheckpointRecoveryTests")(
   function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {

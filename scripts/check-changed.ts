@@ -44,6 +44,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
   checkpointReplayTestScope,
+  checkpointServerImporterTests,
   runCheckpointRecoveryTests,
 } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -816,7 +817,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  if (recoveryHead) {
+  if (recoveryHead && recoveryOnto) {
     // This suite builds its own thread projections. A clean upstream replay can
     // change what thread reads require from those fixtures without a conflict.
     const projectionChanges = yield* gitPaths(root, "diff", [
@@ -829,6 +830,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ]);
     if (projectionChanges.length > 0) {
       tests.add("apps/server/src/mcp/OrchestratorMcpService.activity.test.ts");
+    }
+    const importers = yield* checkpointServerImporterTests(
+      root,
+      (args) => git(root, args),
+      base,
+      recoveryOnto,
+      recoveryHead,
+      tests,
+    );
+    for (const test of importers.tests) tests.add(test);
+    if (importers.eligible > 0) {
+      yield* Console.log(
+        `Checkpoint preflight selected ${importers.tests.length} of ${importers.eligible} additional server importer test files.`,
+      );
     }
   } else {
     for (const test of crossFileTests(files)) tests.add(test);

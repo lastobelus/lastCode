@@ -4,8 +4,12 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
+import { checkpointServerImporterTests } from "./check-changed-checkpoint-recovery.ts";
 import {
   assertRecoverySelection,
   carryRecoveryBranch,
@@ -90,6 +94,51 @@ function publicationFixture(): {
     tag,
   };
 }
+
+effectIt.effect("bounds extra server importer tests while keeping narrower carried tests", () =>
+  Effect.gen(function* () {
+    const { repository } = fixture();
+    const write = (file: string, source: string) =>
+      NodeFS.writeFileSync(NodePath.join(repository, "apps/server", file), source);
+    const commit = (message: string) => {
+      git(repository, ["add", "apps/server"]);
+      git(repository, ["commit", "-m", message]);
+      return git(repository, ["rev-parse", "HEAD"]);
+    };
+    NodeFS.mkdirSync(NodePath.join(repository, "apps/server"), { recursive: true });
+    write("broad.ts", "export const broad = 1;\n");
+    write("narrow.ts", "export const narrow = 1;\n");
+    write("upstream.test.ts", 'import "./narrow.ts";\n');
+    const common = commit("common server sources");
+
+    for (let index = 0; index < 81; index++) {
+      write(`carried-${index}.test.ts`, 'import "./broad.ts";\n');
+    }
+    write("z-carried.test.ts", 'import "./narrow.ts";\n');
+    const baseline = commit("carry server tests");
+
+    git(repository, ["checkout", "--detach", common]);
+    write("broad.ts", "export const broad = 2;\n");
+    write("narrow.ts", "export const narrow = 2;\n");
+    const onto = commit("upstream server changes");
+    git(repository, ["cherry-pick", baseline]);
+    const head = git(repository, ["rev-parse", "HEAD"]);
+    const alreadySelected = "apps/server/carried-0.test.ts";
+    const { tests, eligible } = yield* checkpointServerImporterTests(
+      repository,
+      (args) => Effect.sync(() => NodeChildProcess.execFileSync("git", args, { cwd: repository })),
+      baseline,
+      onto,
+      head,
+      new Set([alreadySelected]),
+    ).pipe(Effect.provide(NodeServices.layer));
+    expect(eligible).toBe(81);
+    expect(tests).toHaveLength(80);
+    expect(tests).toContain("apps/server/z-carried.test.ts");
+    expect(tests).not.toContain(alreadySelected);
+    expect(tests).not.toContain("apps/server/upstream.test.ts");
+  }),
+);
 
 describe("checkpoint recovery selection", () => {
   it("publishes the repaired tag with its source and leaves main to promotion", () => {

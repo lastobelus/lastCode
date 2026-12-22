@@ -329,9 +329,12 @@ your shell's working directory and pass the same full upstream SHA.
    diffs from the common upstream ancestor to the pinned heads identify those
    changes even when the replay merged cleanly. It also runs web browser tests
    added or changed upstream in that range and still present in the repaired
-   tree. The focused test run always includes the SSH device script tests and
-   uses Full CI's process guard, which fails the gate if the test launcher leaves
-   child processes running.
+   tree. The gate adds up to 80 server test files that differ from upstream and
+   directly import server code changed since the pre-replay head. It gives
+   priority to changed modules with fewer test importers so shared wiring changes
+   do not crowd out narrower tests. The focused run always includes the SSH
+   device script tests and uses Full CI's process guard, which fails the gate if
+   the test launcher leaves child processes running.
    If `packages/contracts/src/orchestrationV2.ts` differs from the pre-replay
    head, it also runs the server's MCP activity tests, which build their own
    thread projections. A clean upstream replay can change what those fixtures
