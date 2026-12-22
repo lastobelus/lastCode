@@ -695,21 +695,51 @@ describe("Walk reason diagnostics", () => {
 });
 
 describe("Captured vnode identity proof", () => {
-  it.effect("retains vnode evidence through the helper capture", () =>
-    Effect.gen(function* () {
-      vnodeFixture();
-      targetFixture();
-      darwinFixture(
-        helperOutput(
-          emptyFdCapture +
-            "p456\0\nfcwd\0tDIR\0n/workspace/elsewhere\0\n" +
-            "f4\0tREG\0D0x12\0i9007199254740993\0n/system/example/file\0\n",
-        ),
-      );
-      expect(yield* guard(yield* helperInventory())).toBe(
-        "A process is using a file or directory in the worktree.",
-      );
-    }),
+  it.effect.each([
+    { response: '{"used":true,"objects":4}', stderr: "", used: true, fallback: false },
+    { response: '{"used":false,"objects":4}', stderr: "", used: false, fallback: false },
+    { response: "", stderr: "Unsupported resource monitor command", used: true, fallback: true },
+    { response: "null", stderr: "", used: true, fallback: true },
+    { response: '{"used":false}', stderr: "", used: null, fallback: false },
+  ])(
+    "uses native target proof or keeps the portable fallback for unsupported targets (%j)",
+    ({ response, stderr, used, fallback }) =>
+      Effect.gen(function* () {
+        vnodeFixture();
+        targetFixture();
+        const sendProofRequest = vi.fn();
+        native.execFile.mockImplementation((_file, args, _options, callback) => {
+          if (args[0] === "capture-lsof-v2") {
+            callback(
+              null,
+              helperOutput(
+                emptyFdCapture +
+                  "p456\0\nfcwd\0tDIR\0n/workspace/elsewhere\0\n" +
+                  "f4\0tREG\0D0x12\0i9007199254740993\0n/system/example/file\0\n",
+              ),
+              "",
+            );
+            return;
+          }
+          callback(stderr ? new Error("helper exited") : null, response, stderr);
+          return { stdin: { on: vi.fn(), end: sendProofRequest } };
+        });
+        expect(yield* guard(yield* helperInventory())).toBe(
+          used === null
+            ? objectProofReason
+            : used
+              ? "A process is using a file or directory in the worktree."
+              : null,
+        );
+        expect(sendProofRequest).toHaveBeenCalledWith(
+          JSON.stringify({
+            root: "/workspace/example",
+            identities: [["18", "9007199254740993"]],
+            vanishedSocket: false,
+          }),
+        );
+        expect(native.opendir.mock.calls.length > 0).toBe(fallback);
+      }),
   );
   it.effect("includes target directories in the device-unknown FIFO inode comparison", () =>
     Effect.gen(function* () {

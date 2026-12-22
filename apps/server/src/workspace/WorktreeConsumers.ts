@@ -25,6 +25,7 @@ const MAX_DIAGNOSTIC_PROCESS_NAME_LENGTH = 64;
 const MAX_TRACE_WALK_TRIGGERS = 2_048;
 const nativeIdentities = Symbol("captured vnode identities");
 const nativeProcesses = Symbol("captured process names");
+const nativeInventoryBinaries = new WeakMap<ReadonlyArray<string>, string>();
 type ObjectIdentity = { readonly device: bigint | null; readonly inode: bigint };
 type CapturedObject = ObjectIdentity | "unix-socket" | null;
 type WalkTrigger = Omit<StorageCleanupWalkTrigger, "walks">;
@@ -35,6 +36,7 @@ type CapturedPaths = ReadonlyArray<string> & {
 // oxlint-disable-next-line effecttsgo/extends-native-error -- Native Promise inventory throws this sentinel; worktreeConsumerReason maps it into the Effect failure channel.
 class ObjectProofUnavailable extends Error {}
 class MissingObjectIdentity extends ObjectProofUnavailable {}
+class TargetInventoryLimitExceeded extends ObjectProofUnavailable {}
 const decodeRuntime = Schema.decodeUnknownSync(Schema.fromJsonString(PersistedServerRuntimeState));
 const gone = (error: unknown) =>
   ["ENOENT", "ESRCH"].includes((error as NodeJS.ErrnoException).code ?? "");
@@ -410,7 +412,11 @@ const captureProcessPaths = async (
   if (platform !== "darwin") return null;
   if (binary !== null) {
     const v2 = await runHelperCapture(binary, "capture-lsof-v2", uid);
-    if (v2.paths !== null || !v2.unsupportedCommand) return v2.paths;
+    if (v2.paths !== null) {
+      nativeInventoryBinaries.set(v2.paths, binary);
+      return v2.paths;
+    }
+    if (!v2.unsupportedCommand) return null;
     return (await runHelperCapture(binary, "capture-lsof-v1", uid)).paths;
   }
   return await new Promise<ReadonlyArray<string> | null>((resolve) => {
@@ -516,7 +522,7 @@ const targetIdentities = async (
   let objects = 0;
   const visit = async (path: string, depth: number): Promise<void> => {
     if (++objects > MAX_TARGET_OBJECTS || depth > 128 || performance.now() > deadline)
-      throw new Error("Consumer target inventory limit exceeded");
+      throw new TargetInventoryLimitExceeded("Consumer target inventory limit exceeded");
     if (measurement !== undefined) measurement.objectsVisited++;
     const stat = await targetStat(path);
     if (
@@ -548,10 +554,9 @@ const targetIdentities = async (
   };
   await visit(root, 0);
   for (const directory of directories) {
-    if (
-      performance.now() > deadline ||
-      directoryToken(await targetStat(directory.path)) !== directory.token
-    )
+    if (performance.now() > deadline)
+      throw new TargetInventoryLimitExceeded("Consumer target inventory limit exceeded");
+    if (directoryToken(await targetStat(directory.path)) !== directory.token)
       throw new Error("Consumer target directory changed during observation");
   }
   if (
@@ -892,6 +897,33 @@ const ancestorEvidence = async (
   return null;
 };
 
+const observeTargetWalk = <A>(
+  sweep: SweepInventory | undefined,
+  walkTriggers: ReadonlyArray<WalkTrigger>,
+  walkReasons: ReadonlySet<StorageCleanupWalkReason> | undefined,
+  walk: () => Promise<A>,
+) => {
+  if (sweep === undefined) return walk();
+  const { measurement, walkTriggerCounts } = sweep;
+  const start = performance.now();
+  measurement.treeWalks++;
+  if (walkReasons !== undefined) {
+    for (const reason of walkReasons)
+      measurement.walkReasons[reason] = (measurement.walkReasons[reason] ?? 0) + 1;
+  }
+  for (const trigger of walkTriggers) {
+    const key = `${trigger.kind}\0${trigger.process}`;
+    const previous = walkTriggerCounts.get(key);
+    walkTriggerCounts.set(key, {
+      ...trigger,
+      walks: (previous?.walks ?? 0) + 1,
+    });
+  }
+  return walk().finally(() => {
+    measurement.treeWalkMs += performance.now() - start;
+  });
+};
+
 const targetEvidence = async (
   root: string,
   paths: ReadonlyArray<string>,
@@ -902,27 +934,10 @@ const targetEvidence = async (
 ): Promise<TargetEvidence> => {
   const sweep = observation?.sweep;
   const measurement = sweep?.measurement;
-  const walk = (identities: boolean) => {
-    if (sweep === undefined) return targetIdentities(root, identities, paths);
-    const { measurement, walkTriggerCounts } = sweep;
-    const start = performance.now();
-    measurement.treeWalks++;
-    if (walkReasons !== undefined) {
-      for (const reason of walkReasons)
-        measurement.walkReasons[reason] = (measurement.walkReasons[reason] ?? 0) + 1;
-    }
-    for (const trigger of walkTriggers) {
-      const key = `${trigger.kind}\0${trigger.process}`;
-      const previous = walkTriggerCounts.get(key);
-      walkTriggerCounts.set(key, {
-        ...trigger,
-        walks: (previous?.walks ?? 0) + 1,
-      });
-    }
-    return targetIdentities(root, identities, paths, measurement).finally(() => {
-      measurement.treeWalkMs += performance.now() - start;
-    });
-  };
+  const walk = (identities: boolean) =>
+    observeTargetWalk(sweep, walkTriggers, walkReasons, () =>
+      targetIdentities(root, identities, paths, measurement),
+    );
   const cachedTargets = observation?.targets;
   if (cachedTargets === undefined) return walk(collectIdentities);
   let targets = cachedTargets.get(paths);
@@ -1129,6 +1144,61 @@ export const screenProcessPathsUseRoot = async (
   return "inconclusive";
 };
 
+const nativeTargetUse = (
+  binary: string,
+  root: string,
+  unresolved: ReadonlyArray<ObjectIdentity>,
+  vanishedSocket: boolean,
+) =>
+  new Promise<{ readonly used: boolean; readonly objects: number } | null>((resolve, reject) => {
+    const child = NodeChildProcess.execFile(
+      binary,
+      ["capture-target-v1"],
+      { timeout: 32_000, maxBuffer: 1024 },
+      (error, stdout, stderr) => {
+        if (error && stdout === "" && stderr.includes("Unsupported resource monitor command")) {
+          resolve(null);
+          return;
+        }
+        try {
+          if (error?.killed || stderr.includes("Consumer target inventory limit exceeded"))
+            throw new TargetInventoryLimitExceeded("Consumer target inventory limit exceeded");
+          if (error || stderr !== "") throw new Error("Native consumer target inventory failed");
+          const proof = JSON.parse(stdout) as { used?: unknown; objects?: number } | null;
+          if (proof === null) {
+            resolve(null); // Non-APFS filesystem.
+            return;
+          }
+          const { used, objects } = proof;
+          if (
+            typeof used !== "boolean" ||
+            typeof objects !== "number" ||
+            !Number.isInteger(objects) ||
+            objects < 1 ||
+            objects > MAX_TARGET_OBJECTS
+          )
+            throw new Error("Native consumer target inventory returned invalid evidence");
+          resolve({ used, objects });
+        } catch (cause) {
+          reject(cause);
+        }
+      },
+    );
+    // The helper may exit before consuming stdin, including when a prior version
+    // does not recognize the command. Its exit and response determine proof validity.
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(
+      JSON.stringify({
+        root,
+        identities: unresolved.map(({ device, inode }) => [
+          device?.toString() ?? null,
+          inode.toString(),
+        ]),
+        vanishedSocket,
+      }),
+    );
+  });
+
 /**
  * Darwin D/i identify vnodes; only unresolved objects may use complete unchanged no-follow inventories.
  * Socket paths come from sockaddr_un; vanished paths prove absence only for socket-free targets.
@@ -1144,6 +1214,23 @@ export const processPathsUseRoot = async (
     await scanRootProcessPaths(canonicalRoot, paths, observation, completeProof);
   if (matched && !completeProof) return true;
   if (unresolved.length === 0 && !vanishedSocket) return matched;
+  const binary = nativeInventoryBinaries.get(paths);
+  // Shared tree proofs need directory tokens and candidate paths for revalidation.
+  // A fresh check of a single target only needs the verified result.
+  if (binary !== undefined && observation?.targets === undefined) {
+    const sweep = observation?.sweep;
+    const proof = await observeTargetWalk(sweep, walkTriggers, walkReasons, () =>
+      nativeTargetUse(binary, canonicalRoot, unresolved, vanishedSocket),
+    ).catch((cause: unknown) => {
+      throw new ObjectProofUnavailable("Consumer target inventory could not be verified", {
+        cause,
+      });
+    });
+    if (proof !== null) {
+      if (sweep !== undefined) sweep.measurement.objectsVisited += proof.objects;
+      return matched || proof.used;
+    }
+  }
   const { found } = await targetEvidence(
     canonicalRoot,
     paths,
@@ -1200,13 +1287,39 @@ const runtimeKeptReason = async (root: string): Promise<string | null> => {
   return null;
 };
 
+const processInventoryUnavailable = Effect.annotateCurrentSpan(
+  "worktree.consumer.refusal",
+  "process-inventory",
+).pipe(Effect.as("Process file-consumer inventory is unavailable."));
+
+const classifyConsumerRefusal = (cause: unknown) => {
+  const objectProof = cause instanceof ObjectProofUnavailable;
+  const kind =
+    cause instanceof MissingObjectIdentity
+      ? "missing-object-identity"
+      : objectProof && cause.cause instanceof TargetInventoryLimitExceeded
+        ? "target-inventory-limit"
+        : objectProof
+          ? "object-proof"
+          : "consumer-check";
+  return {
+    kind,
+    reason: objectProof
+      ? "Process object identity or target inventory could not be verified."
+      : "Worktree consumer protection could not be verified.",
+  };
+};
+
+const explainConsumerRefusal = ({ kind, reason }: ReturnType<typeof classifyConsumerRefusal>) =>
+  Effect.annotateCurrentSpan("worktree.consumer.refusal", kind).pipe(Effect.as(reason));
+
 /** Check consumer paths before stopping owned previews. */
 export const worktreeConsumerPreflightReason = Effect.fn(
   "WorktreeConsumers.worktreeConsumerPreflightReason",
 )(function* (canonicalRoot: string) {
   const sweep = yield* WorktreeConsumerSweepContext;
   const paths = yield* captureWorktreePaths(sweep);
-  if (paths === null) return "Process file-consumer inventory is unavailable.";
+  if (paths === null) return yield* processInventoryUnavailable;
   const mounts = yield* yield* DependencyMounts.MountPoints;
   if (mounts === null) return "Mount inventory is unavailable.";
   if (DependencyMounts.containsMount(canonicalRoot, mounts))
@@ -1223,11 +1336,8 @@ export const worktreeConsumerPreflightReason = Effect.fn(
       await screenProcessPathsUseRoot(canonicalRoot, paths, sweep?.freshObservation, true);
       return null;
     },
-    catch: (cause) =>
-      cause instanceof ObjectProofUnavailable
-        ? "Process object identity or target inventory could not be verified."
-        : "Worktree consumer protection could not be verified.",
-  }).pipe(Effect.catch((reason) => Effect.succeed(reason)));
+    catch: classifyConsumerRefusal,
+  }).pipe(Effect.catch(explainConsumerRefusal));
 });
 
 // Both entry points use this span to keep capture and scan timings comparable.
@@ -1239,7 +1349,7 @@ const worktreeConsumerReasonWithCapture = Effect.fn("WorktreeConsumers.worktreeC
     screening = false,
   ) {
     const paths = yield* capture;
-    if (paths === null) return "Process file-consumer inventory is unavailable.";
+    if (paths === null) return yield* processInventoryUnavailable;
     const mounts = yield* yield* DependencyMounts.MountPoints;
     if (mounts === null) return "Mount inventory is unavailable.";
     if (DependencyMounts.containsMount(canonicalRoot, mounts))
@@ -1257,11 +1367,8 @@ const worktreeConsumerReasonWithCapture = Effect.fn("WorktreeConsumers.worktreeC
         if (used) return "A process is using a file or directory in the worktree.";
         return runtimeKeptReason(canonicalRoot);
       },
-      catch: (cause) =>
-        cause instanceof ObjectProofUnavailable
-          ? "Process object identity or target inventory could not be verified."
-          : "Worktree consumer protection could not be verified.",
-    }).pipe(Effect.catch((reason) => Effect.succeed(reason)));
+      catch: classifyConsumerRefusal,
+    }).pipe(Effect.catch(explainConsumerRefusal));
   },
 );
 

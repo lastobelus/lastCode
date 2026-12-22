@@ -8,6 +8,9 @@ use sysinfo::{
     MINIMUM_CPU_UPDATE_INTERVAL, Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind,
 };
 
+#[cfg(target_os = "macos")]
+mod target_inventory;
+
 const PROTOCOL_VERSION: u32 = 3;
 const MIN_SAMPLE_INTERVAL_MS: u64 = 250;
 const MAX_SAMPLE_INTERVAL_MS: u64 = 60_000;
@@ -1685,6 +1688,10 @@ mod lsof_capture {
 fn main() -> io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if !args.is_empty() {
+        #[cfg(target_os = "macos")]
+        if args == ["capture-target-v1"] {
+            return target_inventory::run();
+        }
         #[cfg(target_os = "macos")]
         if args.len() == 2 && (args[0] == "capture-lsof-v1" || args[0] == "capture-lsof-v2") {
             let uid = args[1]
