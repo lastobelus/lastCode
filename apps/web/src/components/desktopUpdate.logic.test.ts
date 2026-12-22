@@ -2,14 +2,15 @@ import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import {
-  getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
+  getDesktopUpdateButtonTooltip,
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
 const baseState: DesktopUpdateState = {
   enabled: true,
+  source: "hosted",
   status: "idle",
   channel: "latest",
   currentVersion: "1.0.0",
@@ -21,6 +22,8 @@ const baseState: DesktopUpdateState = {
   releaseNotes: [],
   omittedReleaseCount: 0,
   downloadPercent: null,
+  localBuildProgress: null,
+  localBuildFailure: null,
   checkedAt: null,
   message: null,
   errorContext: null,
@@ -37,6 +40,13 @@ describe("desktop update button state", () => {
     expect(getDesktopUpdateActionError(result, "1.1.0")).toContain("1.2.0");
     expect(getDesktopUpdateActionError(result, "1.2.0")).toBeNull();
     expect(getDesktopUpdateActionError(result)).toBeNull();
+  });
+
+  it("shows a pending checkpoint instead of claiming to be up to date", () => {
+    const message = "Checkpoint requested. A later update check will pick up the result.";
+    expect(getDesktopUpdateButtonTooltip({ ...baseState, source: "lastcode-local", message })).toBe(
+      message,
+    );
   });
 
   it("keeps retry action available after a download error", () => {

@@ -318,6 +318,7 @@ import type { TelemetryOwner } from "./telemetry/Identify.ts";
 import * as UsageService from "./usage/UsageService.ts";
 import * as TraceDiagnostics from "./diagnostics/TraceDiagnostics.ts";
 import * as TriageService from "./triage/TriageService.ts";
+import { loadTriageConfig } from "./triage/LastCodeTriageConfig.ts";
 import * as PullRequestService from "./pullRequest/PullRequestService.ts";
 import * as IssueService from "./issue/IssueService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -2290,6 +2291,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const triage = yield* TriageService.TriageService;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2318,6 +2320,7 @@ export const layerServerConfigWsRpc = (options: {
         readonly directEndpoints?: Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
       }) {
         const {
+          triageConfig,
           keybindingsConfig,
           currentProviders,
           currentSettings,
@@ -2327,6 +2330,7 @@ export const layerServerConfigWsRpc = (options: {
           lastEventLoopStall,
         } = yield* Effect.all(
           {
+            triageConfig: loadTriageConfig(triage),
             keybindingsConfig: loadOptions.omitKeybindings
               ? Effect.succeed({ keybindings: [], issues: [] })
               : keybindings.loadConfigState,
@@ -2375,6 +2379,7 @@ export const layerServerConfigWsRpc = (options: {
         });
 
         return {
+          ...triageConfig,
           environment:
             directFileAttachments && environment.capabilities.fileAttachments !== undefined
               ? {
@@ -4365,6 +4370,11 @@ const layerWsRpc = (
             serverSelfUpdate.commitDesktopUpdate(input.requestId),
           [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+          [WS_METHODS.serverGetBuildReviewTargets]: (input) =>
+            storageCleanup.buildReviewTargets(input),
+          [WS_METHODS.serverPreviewBuildReview]: (input) =>
+            storageCleanup.previewBuildReview(input),
+          [WS_METHODS.serverSelectBuildReview]: (input) => storageCleanup.selectBuildReview(input),
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
           [WS_METHODS.peerLinksList]: (_input) =>
