@@ -1,6 +1,11 @@
-import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
+import type {
+  DesktopBridge,
+  DesktopUpdateReleaseNote,
+  DesktopUpdateState,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { ExternalLinkIcon } from "lucide-react";
+import type { ReactNode } from "react";
 
 import {
   getDesktopUpdateCardTitle,
@@ -33,6 +38,28 @@ function formatReleaseAge(releasedAt: string, resolve: MessageResolver): string 
     (today - Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) / 86_400_000,
   );
   return days <= 0 ? resolve(msg("today")) : resolve(msg`${{ days }}d ago`);
+}
+
+export function resolveReleaseNoteHeading(
+  releaseNote: DesktopUpdateReleaseNote,
+  index: number,
+  fallback?: ReactNode,
+): ReactNode {
+  return (
+    releaseNote.heading ??
+    fallback ??
+    (index === 0 ? "What's changed" : `Changes in ${releaseNote.version}`)
+  );
+}
+
+export function keyReleaseNoteGroups(releaseNotes: ReadonlyArray<DesktopUpdateReleaseNote>) {
+  const occurrences = new Map<string, number>();
+  return releaseNotes.map((releaseNote) => {
+    const identity = JSON.stringify([releaseNote.version, releaseNote.heading ?? null]);
+    const occurrence = occurrences.get(identity) ?? 0;
+    occurrences.set(identity, occurrence + 1);
+    return { releaseNote, key: JSON.stringify([identity, occurrence]) };
+  });
 }
 
 function ReleaseLink({
@@ -76,7 +103,13 @@ export function SidebarUpdateReleaseNotes({
   return (
     <div className="flex max-h-[calc(var(--available-height)-0.5rem)] min-h-0 w-fit max-w-[min(24rem,calc(100vw-2rem))] flex-col text-left text-pretty">
       <div className="shrink-0 px-1">
-        <div className="text-sm leading-5 font-medium">{getDesktopUpdateCardTitle(state, m)}</div>
+        <div className="text-sm leading-5 font-medium">
+          {state.status === "available" && state.source === "lastcode-local" ? (
+            <T>Local nightly ready to build</T>
+          ) : (
+            getDesktopUpdateCardTitle(state, m)
+          )}
+        </div>
         {version ? (
           <div className="mt-0.5 text-xs leading-4 text-muted-foreground">
             {releasedAt ? `${version} · ${formatReleaseAge(releasedAt, m)}` : version}
@@ -84,7 +117,7 @@ export function SidebarUpdateReleaseNotes({
         ) : null}
       </div>
       <div className="min-h-0 max-h-[min(28rem,calc(100vh-6rem))] overflow-y-auto px-1 pt-3 pb-1">
-        {state.releaseNotes.map((releaseNote, index) => {
+        {keyReleaseNoteGroups(state.releaseNotes).map(({ releaseNote, key }, index) => {
           const releaseUrl = getDesktopUpdateReleaseUrl(releaseNote.version);
           const omittedItemCount = Math.max(0, releaseNote.totalItems - releaseNote.items.length);
           const linkLabel =
@@ -101,7 +134,7 @@ export function SidebarUpdateReleaseNotes({
 
           const generated = releaseNote.stats !== undefined || releaseNote.intro !== undefined;
           return (
-            <section className={index > 0 ? "mt-4" : undefined} key={releaseNote.version}>
+            <section className={index > 0 ? "mt-4" : undefined} key={key}>
               {generated ? (
                 releaseNote.version !== version && (
                   <h3 className="mb-1 text-xs leading-4 font-medium text-muted-foreground">
@@ -112,12 +145,16 @@ export function SidebarUpdateReleaseNotes({
                 )
               ) : (
                 <h3 className="mb-2 text-foreground text-xs leading-4 font-semibold">
-                  {index === 0 ? (
-                    <T>What's changed</T>
-                  ) : (
-                    <T>
-                      Changes in <Var>{releaseNote.version}</Var>
-                    </T>
+                  {resolveReleaseNoteHeading(
+                    releaseNote,
+                    index,
+                    index === 0 ? (
+                      <T>What's changed</T>
+                    ) : (
+                      <T>
+                        Changes in <Var>{releaseNote.version}</Var>
+                      </T>
+                    ),
                   )}
                 </h3>
               )}
@@ -142,6 +179,17 @@ export function SidebarUpdateReleaseNotes({
                     );
                   })}
                 </ul>
+              ) : null}
+              {releaseNote.summaries && releaseNote.summaries.length > 0 ? (
+                <div className="mt-2 space-y-1 text-xs leading-5 text-popover-foreground/70">
+                  {keyReleaseNoteItems(releaseNote.summaries).map(
+                    ({ item: summary, key: summaryKey }) => (
+                      <p className="break-words" key={summaryKey}>
+                        {summary}
+                      </p>
+                    ),
+                  )}
+                </div>
               ) : null}
               {releaseNote.footer && (
                 <p className="mt-2 text-xs leading-5 font-semibold">{releaseNote.footer}</p>
