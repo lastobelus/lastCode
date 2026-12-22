@@ -84,6 +84,7 @@ terminalManagerTests("TerminalManager first-input ordering", (it) => {
 
         const metadata = yield* manager.refreshMetadata;
         yield* manager.closeIdle({ ...terminal, expectedPid: process.pid });
+        yield* manager.waitForThreadShutdown(terminal.threadId);
         const killed = process.killed;
         if (!killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
         expect(metadata[0]?.hasRunningSubprocess).toBe(active);
