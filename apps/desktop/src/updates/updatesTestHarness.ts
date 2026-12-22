@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as PlatformError from "effect/PlatformError";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
@@ -57,6 +58,7 @@ export interface UpdatesHarnessOptions {
   readonly wslBackend?: boolean;
   readonly metered?: boolean;
   readonly localNightliesEnabled?: boolean;
+  readonly localPackageReady?: LastCodeLocalUpdates.LastCodeLocalUpdates["Service"]["packageReady"];
   readonly localInspection?: LastCodeLocalUpdates.LastCodeLocalUpdateInspection;
   readonly localInspect?: LastCodeLocalUpdates.LastCodeLocalUpdates["Service"]["inspect"];
   readonly localBuild?: LastCodeLocalUpdates.LastCodeLocalUpdateBuild;
@@ -395,6 +397,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
 
   const layerLocalUpdates = LastCodeLocalUpdates.layerTest({
     supported: options.localNightliesEnabled ?? false,
+    packageReady: options.localPackageReady ?? (() => Stream.empty),
     buildLogPath: `/tmp/t3-desktop-updates-home-${process.pid}/.lastcode/local-updates/build.log`,
     inspect: (currentVersion, requestCheckpoint) =>
       options.localInspect

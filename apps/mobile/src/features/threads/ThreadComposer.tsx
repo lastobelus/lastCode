@@ -1,3 +1,5 @@
+import { useLinkedEnvironments } from "../../state/peerLinks";
+import { promptSnippetWordAtCursor } from "@t3tools/shared/promptSnippetSearch";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
@@ -84,12 +86,12 @@ import {
 import type { ComposerDocumentAttachment } from "../../lib/composerContext";
 import { useProject, useProjects, useVisibleThreadShells } from "../../state/entities";
 import { useMentionableEnvironments } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { PromptSnippetSheet } from "./PromptSnippetSheet";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
 import { useSecurePastedKeys } from "./useSecurePastedKeys";
@@ -216,6 +218,8 @@ export interface ThreadComposerProps {
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
   readonly hidden: boolean;
+  /** Recovery requires new follow-ups to wait even if the runtime looks idle. */
+  readonly forceQueue: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
   readonly onPickDraftMedia: (source: ComposerMediaSource) => Promise<void>;
@@ -313,6 +317,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const inputRef = props.editorRef ?? fallbackInputRef;
   const { rowRef, rowHeight } = props;
   const acceptedSuggestionRef = useRef<string | null>(null);
+  const [promptSnippetSession, setPromptSnippetSession] = useState<{
+    ownerKey: string;
+    text: string;
+    cursor: number;
+    word: ReturnType<typeof promptSnippetWordAtCursor>;
+  } | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
@@ -437,6 +447,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
+      forceQueue: props.forceQueue && !draftRunsLocally,
       followUpBehavior: props.followUpBehavior,
       deliveryDeferred:
         !draftRunsLocally &&
@@ -509,10 +520,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     ownerKey: composerDraftKey,
     environmentId: props.environmentId,
     threadShells: useVisibleThreadShells(draftMessage.includes("@")),
+    linkedEnvironments: useLinkedEnvironments(props.environmentId),
     environments: offersLinkedEnvironments(props.serverConfig)
       ? mentionableEnvironments
       : NO_MACHINES,
-    linkedEnvironments: useLinkedEnvironments(props.environmentId),
     currentThreadId: props.selectedThread.id,
     projectCwd: props.projectCwd,
     pullRequestProjectId: props.serverConfig ? (project?.id ?? null) : null,
@@ -1007,6 +1018,38 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         className="relative w-full self-center"
         style={{ maxWidth: props.contentMaxWidth }}
       >
+        {promptSnippetSession?.ownerKey === composerOwnerKey &&
+        !isSubmissionLocked &&
+        !props.hidden ? (
+          <PromptSnippetSheet
+            key={composerOwnerKey}
+            environmentId={props.environmentId}
+            initialQuery={promptSnippetSession.word?.query ?? ""}
+            onClose={() => setPromptSnippetSession(null)}
+            onSelect={(snippet) => {
+              if (isSubmissionLocked) return false;
+              const draft = getComposerDraftSnapshot(composerDraftKey);
+              if (draft.text !== promptSnippetSession.text) {
+                setPromptSnippetSession(null);
+                inputRef.current?.focus();
+                return false;
+              }
+              const cursor = promptSnippetSession.cursor;
+              const word = promptSnippetSession.word;
+              const insertion = replaceTextSelection({
+                value: draft.text,
+                selection: word ?? { start: cursor, end: cursor },
+                text: word
+                  ? snippet.text
+                  : `${cursor > 0 && !/\s/u.test(draft.text[cursor - 1] ?? "") ? " " : ""}${snippet.text}\n`,
+              });
+              props.onChangeDraftMessage(insertion.value);
+              composerMenu.onSelectionChange({ start: insertion.cursor, end: insertion.cursor });
+              setPromptSnippetSession(null);
+              inputRef.current?.focus();
+            }}
+          />
+        ) : null}
         {props.draftControls}
         {showsCommandMenu || showDictationLevel ? (
           <ComposerPopoverAnchor passthrough={!showsCommandMenu}>
@@ -1127,6 +1170,16 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 supportsFiles={
                   props.serverConfig?.environment.capabilities.fileAttachments !== undefined
                 }
+                onPickPromptSnippet={() => {
+                  const draft = getComposerDraftSnapshot(composerDraftKey);
+                  const cursor = Math.min(composerMenu.selection.end, draft.text.length);
+                  setPromptSnippetSession({
+                    ownerKey: composerOwnerKey,
+                    text: draft.text,
+                    cursor,
+                    word: promptSnippetWordAtCursor(draft.text, cursor),
+                  });
+                }}
                 onPickMedia={props.onPickDraftMedia}
                 onPickFiles={props.onPickDraftFiles}
                 {...(canAddSecret

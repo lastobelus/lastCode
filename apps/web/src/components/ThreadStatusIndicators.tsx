@@ -843,15 +843,21 @@ export function ThreadPullRequestsMiniList({
   pullRequests,
   onOpenPullRequest,
   onShowAll,
+  plain = false,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
   pullRequests: ReadonlyArray<ThreadPullRequestLink>;
-  onOpenPullRequest?: (event: MouseEvent<HTMLAnchorElement>, url: string) => void;
+  onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
   onShowAll?: (() => void) | undefined;
+  plain?: boolean;
 }) {
   const gt = useGT();
-  const { shown, hiddenCount } = previewChains(openFirstPullRequestListLines(pullRequests));
+  const lines = openFirstPullRequestListLines(pullRequests);
+  const { shown, hiddenCount } = previewChains(
+    lines,
+    plain ? lines.length : LINKED_ITEMS_PREVIEW_LIMIT,
+  );
   if (shown.length === 0) return null;
   // A thread can link stacks from more than one host, so each stack names its own.
   const stackTerm = (lines: ReadonlyArray<PullRequestListLine>) =>
@@ -860,13 +866,14 @@ export function ThreadPullRequestsMiniList({
         sourceControlClients.get(undefined).changeRequest,
     );
   // Interactive rows carry their own hover padding; the stack heading lines up with them.
-  const inset = onOpenPullRequest ? "px-1" : undefined;
+  const inset = onOpenPullRequest && !plain ? "px-1" : undefined;
   const row = (line: PullRequestListLine) => (
     <LinkedPullRequestMiniListItem
       key={`${line.link.host}/${line.link.repository}#${line.link.number}`}
       environmentId={environmentId}
       projectId={projectId}
       line={line}
+      plain={plain}
       onOpenPullRequest={onOpenPullRequest}
     />
   );
@@ -919,14 +926,14 @@ export function ThreadPullRequestsMiniList({
   );
 }
 
-function previewChains(lines: ReadonlyArray<PullRequestListLine>) {
+function previewChains(lines: ReadonlyArray<PullRequestListLine>, limit: number) {
   const shown: Array<Array<PullRequestListLine>> = [];
-  for (const line of lines.slice(0, LINKED_ITEMS_PREVIEW_LIMIT)) {
+  for (const line of lines.slice(0, limit)) {
     const last = shown.at(-1);
     if (last !== undefined && last[0]!.chainKey === line.chainKey) last.push(line);
     else shown.push([line]);
   }
-  return { shown, hiddenCount: lines.length - LINKED_ITEMS_PREVIEW_LIMIT };
+  return { shown, hiddenCount: lines.length - limit };
 }
 
 function LinkedPullRequestMiniListItem({
@@ -934,10 +941,12 @@ function LinkedPullRequestMiniListItem({
   projectId,
   line,
   onOpenPullRequest,
+  plain,
 }: {
   environmentId: EnvironmentId;
   projectId: ProjectId | null;
   line: PullRequestListLine;
+  plain: boolean;
   onOpenPullRequest: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }) {
   const m = useMessages();
@@ -953,6 +962,7 @@ function LinkedPullRequestMiniListItem({
           : resolvePullRequestState({ state: pr.state, isDraft: pr.isDraft ?? false }, m)
       }
       onOpenPullRequest={onOpenPullRequest}
+      plain={plain}
     />
   );
 }
@@ -963,12 +973,14 @@ function ThreadPullRequestMiniListItem({
   title,
   presentation,
   onOpenPullRequest,
+  plain = false,
 }: {
   number: number;
   url: string;
   title: string;
   presentation: Pick<ThreadPullRequestBadgePresentation, "Icon" | "toneClassName"> | null;
   onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
+  plain?: boolean;
 }) {
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
   const content = (
@@ -990,7 +1002,10 @@ function ThreadPullRequestMiniListItem({
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className={cn(
+            "flex min-w-0 cursor-pointer items-center gap-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring",
+            !plain && "rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent",
+          )}
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}
           onPointerDown={(event) => event.stopPropagation()}
@@ -1043,7 +1058,7 @@ export function ChangeRequestStatusIcon({
   return <presentation.Icon className={className} />;
 }
 
-function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
+export function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
   return (
     <span className="flex max-w-[min(34rem,calc(100vw-2rem))] items-stretch overflow-hidden whitespace-nowrap">
       <span className="shrink-0 pr-2 font-medium">{status.tooltipLead}</span>
@@ -1325,12 +1340,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest?.sourceControlProvider ?? resolveDisplayedThreadPrProvider(displayedPrInput),
     m,
   );
-  const threadStatus = resolveThreadStatusPill({
-    thread: {
-      ...thread,
-      lastVisitedAt,
-    },
-  });
+  const threadStatus = resolveThreadStatusPill({ thread: { ...thread, lastVisitedAt } }, m);
 
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const pendingLink =

@@ -1157,7 +1157,9 @@ it.live("deletes the branch it made when cancelled during a checkout hook", () =
             ),
           ),
       );
-      const hook = path.join(app, ".git", "hooks", "post-checkout");
+      const hooks = path.join(app, ".git", "hooks");
+      yield* run(app, "config", "--local", "core.hooksPath", hooks);
+      const hook = path.join(hooks, "post-checkout");
       yield* fileSystem.writeFileString(
         hook,
         `#!/bin/sh\ngit worktree unlock "$PWD"\necho started > "${started}"\nsleep 2\n`,

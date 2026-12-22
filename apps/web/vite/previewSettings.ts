@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Vite initializes browser storage before the app runtime starts.
+// oxlint-disable effecttsgo/node-builtin-import -- Vite initializes browser storage before the app runtime starts.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { Plugin } from "vite-plus";

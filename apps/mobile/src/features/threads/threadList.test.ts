@@ -16,7 +16,10 @@ import {
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
-import { planPinnedReorder, sortActiveThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
+import {
+  planPinnedReorder,
+  sortActiveThreadsByOrderKey,
+} from "@t3tools/client-runtime/state/thread-sort";
 import {
   createPendingThreadOrder,
   createThreadMovePlanner,
@@ -62,11 +65,7 @@ import {
   threadHasUnseenCompletion,
 } from "./threadList";
 
-import {
-  resolveThreadStatus,
-  resolveWorktreeCleanupStatus,
-  shouldShowActionWaitingIndicator,
-} from "./thread-status";
+import { resolveThreadStatus, resolveWorktreeCleanupStatus } from "./thread-status";
 
 const environmentId = EnvironmentId.make("environment-1");
 const decodeThreadShell = Schema.decodeUnknownSync(OrchestrationV2ThreadShell);
@@ -1541,9 +1540,7 @@ it.each(["stopping", "failed"] as const)(
     expect(layout.items.map((item) => [item.thread.id, item.variant])).toEqual([
       [child.id, "card"],
     ]);
-    expect(getThreadListOrderedSection({ threads, section: "active", now: NOW })).toEqual([
-      child,
-    ]);
+    expect(getThreadListOrderedSection({ threads, section: "active", now: NOW })).toEqual([child]);
     expect(getThreadListOrderedSection({ threads, section: "pinned", now: NOW })).toEqual([]);
     expect(
       buildThreadListItems({
@@ -2082,39 +2079,14 @@ describe("thread multi-select state and bulk action planning", () => {
 });
 
 describe("LastCode mobile thread state", () => {
-  const actionResume = {
-    runId: "action-1",
-    threadId: ThreadId.make("action-thread"),
-    projectId: ProjectId.make("project-1"),
-    actionId: "wait-for-pr",
-    actionName: "Wait for PR",
-    terminalId: "action-terminal",
-    outcome: "running" as const,
-    delivery: "pending" as const,
-    startedAt: NOW,
-    finishedAt: null,
-    exitCode: null,
-    exitSignal: null,
-  };
-
-  it("keeps Action waiting/progress visible behind guest requests and runtime priorities", () => {
-    const thread = makeThread({ id: actionResume.threadId, title: "Action", actionResume });
-    expect(resolveThreadListStatus(thread)).toBe("waiting");
-    expect(resolveThreadStatus(thread)?.kind).toBe("waiting");
-    expect(shouldShowActionWaitingIndicator(thread, "waiting")).toBe(false);
-    expect(
-      resolveThreadListStatus({
-        ...thread,
-        actionResume: {
-          ...actionResume,
-          progress: { version: 1, state: "working", summary: "Checking reviews", updatedAt: NOW },
-        },
-      }),
-    ).toBe("working");
+  it("keeps guest and input status ahead of ordinary thread status", () => {
+    const thread = makeThread({ id: ThreadId.make("thread"), title: "Thread" });
     const request = { ...thread, pendingGuestMessageCount: 1 };
     expect(resolveThreadListStatus(request)).toBe("request");
     expect(resolveThreadListStatus({ ...request, hasPendingApprovals: true })).toBe("approval");
     expect(resolveThreadListStatus({ ...request, hasPendingUserInput: true })).toBe("input");
+    expect(resolveThreadListStatus({ ...thread, hasPendingApprovals: true })).toBe("approval");
+    expect(resolveThreadListStatus({ ...thread, hasPendingUserInput: true })).toBe("input");
     const runtime = {
       status: "running" as const,
       activeRunId: RunId.make("run-1"),
@@ -2125,24 +2097,9 @@ describe("LastCode mobile thread state", () => {
     };
     expect(resolveThreadListStatus({ ...thread, runtime })).toBe("working");
     expect(resolveThreadStatus({ ...thread, runtime })?.kind).toBe("working");
-    expect(shouldShowActionWaitingIndicator(thread, "working")).toBe(true);
-    const workingAction = {
-      ...thread,
-      actionResume: {
-        ...actionResume,
-        progress: {
-          version: 1 as const,
-          state: "working" as const,
-          summary: "Checking reviews",
-          updatedAt: NOW,
-        },
-      },
-    };
-    expect(resolveThreadStatus(workingAction)?.kind).toBe("working");
-    expect(shouldShowActionWaitingIndicator(workingAction, "working")).toBe(false);
-    expect(
-      resolveThreadListStatus({ ...thread, runtime: { ...runtime, status: "failed" } }),
-    ).toBe("failed");
+    expect(resolveThreadListStatus({ ...thread, runtime: { ...runtime, status: "failed" } })).toBe(
+      "failed",
+    );
   });
 
   it("surfaces cleanup recovery ahead of stale settled, snooze and pin metadata", () => {

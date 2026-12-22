@@ -5,7 +5,7 @@ import type { ComposerThreadDraftState } from "../../composerDraftStore";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
 import {
   composerDraftContentChanged,
-  environmentsReadingEveryThread,
+  loadBalancingSendWarning,
   multipleModelSendBlock,
 } from "./composerSend.logic";
 
@@ -101,28 +101,12 @@ describe("multipleModelSendBlock", () => {
   });
 });
 
-describe("environmentsReadingEveryThread", () => {
-  const remote = EnvironmentId.make("remote");
-  const remoteThread = threadContextRecord(scopeThreadRef(remote, ThreadId.make("b")), "Remote");
-  const readers = (
-    threadContexts: ReadonlyArray<typeof localThread>,
-    draftEnvironmentId: EnvironmentId,
-    linked: ReadonlyArray<EnvironmentId>,
-  ) =>
-    environmentsReadingEveryThread({
-      threadContexts,
-      candidateEnvironmentIds: [local, remote],
-      draftEnvironmentId,
-      linkedEnvironments: new Map(linked.map((id) => [id, id])),
-    });
-
-  it("keeps only a machine holding every thread, even when the draft's machine links to it", () => {
-    expect(readers([remoteThread], local, [remote])).toEqual([remote]);
-  });
-
-  it("counts the draft's machine through its links when the threads are split", () => {
-    expect(readers([localThread, remoteThread], local, [remote])).toEqual([local]);
-    expect(readers([localThread, remoteThread], local, [])).toEqual([]);
-    expect(readers([localThread, remoteThread], remote, [])).toEqual([]);
-  });
+it("distinguishes unreadable references from unavailable load-balancing resources", () => {
+  expect(
+    loadBalancingSendWarning({ pending: false, hasReadableReferenceDestination: false })
+      .description,
+  ).toContain("No available machine can read every attached thread");
+  expect(
+    loadBalancingSendWarning({ pending: false, hasReadableReferenceDestination: true }).description,
+  ).toContain("No eligible machine has available resources");
 });

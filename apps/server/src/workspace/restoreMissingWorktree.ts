@@ -264,7 +264,6 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd });
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
@@ -325,7 +324,24 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
-  return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
+  const requiresExclusive = Effect.fn("restoreMissingWorktree.requiresExclusive")(function* (
+    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+  ) {
+    const { worktreePath, branch } = thread;
+    if (worktreePath === null) return false;
+    if (!(yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))))
+      return true;
+    if (branch === null) return false;
+    // Task-folder restore checks every sibling checkout and can repair the layout.
+    const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+    return (
+      taskFolder !== null ||
+      (yield* isLeftoverFolder(worktreePath)) ||
+      (yield* findPendingSubmodules(worktreePath)) !== null
+    );
+  });
+
+  const restore = Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
@@ -439,6 +455,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     }
     return { project, worktreePath };
   });
+  return Object.assign(restore, { requiresExclusive });
 });
 
 type RestoreError =

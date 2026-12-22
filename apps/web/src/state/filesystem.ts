@@ -2,7 +2,11 @@ import {
   createFilesystemEnvironmentAtoms,
   resolveFilesystemReadAccess,
 } from "@t3tools/client-runtime/state/filesystem";
-import type { EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  sessionGrantsScope,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { useMessages } from "gt-react";
@@ -24,13 +28,19 @@ export function useFilesystemReadAccess(
     resolve,
   );
   const environment = useEnvironmentConnection(environmentId);
-  return resolveFilesystemReadAccess(
-    {
-      isCatalogReady: environment.isReady,
-      connection: environment.connection,
-      session: session.data,
-      sessionError: session.error,
-    },
-    resolve,
-  );
+  return {
+    ...resolveFilesystemReadAccess(
+      {
+        isCatalogReady: environment.isReady,
+        connection: environment.connection,
+        session: session.data,
+        sessionError: session.error,
+      },
+      resolve,
+    ),
+    canReadThreadFiles:
+      session.error === null &&
+      session.data !== null &&
+      sessionGrantsScope(session.data, AuthOrchestrationReadScope),
+  };
 }

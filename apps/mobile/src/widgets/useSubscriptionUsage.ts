@@ -1,4 +1,4 @@
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { makeSubscriptionWidgetQuotaRefresh } from "@t3tools/client-runtime/state/lastcode-subscription-widget-quota";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
@@ -20,17 +20,11 @@ const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-/**
- * Connected environments whose thread list has loaded. A refresh re-probes every provider on
- * the host, so on a cold start it waits until it cannot compete with the thread list.
- */
-const refreshableEnvironmentsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId)),
-    )
-    .map(([environmentId]) => environmentId),
+const quotaRefresh = makeSubscriptionWidgetQuotaRefresh(
+  appAtomRegistry,
+  serverEnvironment,
+  environmentPresentations.presentationsAtom,
+  shellSettledAtom,
 );
 
 /**
@@ -42,18 +36,11 @@ export function installSubscriptionUsageRefresh(): () => void {
   return installGatedSubscriptionUsageRefresh({
     isAppActive,
     isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
-    getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
-    refreshEnvironment: (environmentId: EnvironmentId) =>
-      runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.refreshProviders,
-        { environmentId, input: { limitsOnly: true } },
-        { label: serverEnvironment.refreshProviders.label, reportFailure: false },
-      ),
+    getRefreshableEnvironments: quotaRefresh.getTargets,
+    refreshEnvironment: quotaRefresh.refreshTarget,
     subscribeCatalog: (onChange) =>
       appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onChange),
-    subscribeEnvironments: (onChange) =>
-      appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange, { immediate: true }),
+    subscribeEnvironments: quotaRefresh.subscribeTargets,
     subscribeAppState,
     widgetPresence: subscriptionUsageWidgetPresence,
   });

@@ -5639,6 +5639,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 boundaryMessageId = openCodeBoundaryAfterProviderTurn(sourceTurns, selected.id);
               }
               const nativeSession = yield* forkAtBoundary(sourceSessionId, boundaryMessageId);
+              yield* sdkCall("session.update", { sessionID: nativeSession.id }, () =>
+                client.session.update({
+                  sessionID: nativeSession.id,
+                  permission: openCodePermissionRules(
+                    forkInput.runtimePolicy ?? input.runtimePolicy,
+                  ),
+                }),
+              );
               const forkedAt = yield* DateTime.now;
               const providerThread = makeProviderThread({
                 idAllocator,

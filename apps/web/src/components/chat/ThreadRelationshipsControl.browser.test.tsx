@@ -381,11 +381,25 @@ it("shows a queued follow-up to a linked-environment thread in that thread's one
   expect(screen.getByRole("button", { name: /Remote work/ }).all()).toHaveLength(1);
 });
 
-it("formats subagent tooltip previews as plain text and hides completion placeholders", async () => {
+// Each preview starts with a fresh render because a selectable card can cover another row.
+it.each([
+  {
+    title: "Markdown child",
+    result: "## Heading\n**Result:** fixed `src/*.ts`",
+    expected: "Heading Result: fixed src/*.ts",
+    unwanted: /## Heading|\*\*Result:\*\*/,
+  },
+  {
+    title: "Placeholder child",
+    result: "Child task ended with status completed",
+    expected: "Placeholder child",
+    unwanted: /Child task ended with status completed/,
+  },
+])("formats the $title tooltip preview", async ({ title, result, expected, unwanted }) => {
   setup();
   const projection = makeThreadProjectionFixture();
-  const completed = (id: string, title: string, result: string) => ({
-    id: NodeId.make(id),
+  const completed = {
+    id: NodeId.make("completed-child"),
     threadId: projection.thread.id,
     runId: null,
     parentNodeId: NodeId.make("parent"),
@@ -394,7 +408,7 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     driver: "codex",
     providerInstanceId: projection.thread.providerInstanceId,
     providerThreadId: null,
-    childThreadId: ThreadId.make(id),
+    childThreadId: ThreadId.make("completed-child"),
     nativeTaskRef: null,
     prompt: title,
     title,
@@ -404,13 +418,10 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     startedAt: null,
     completedAt: projection.thread.updatedAt,
     updatedAt: projection.thread.updatedAt,
-  });
+  };
   state.projection = {
     ...projection,
-    subagents: [
-      completed("md-child", "Markdown child", "## Heading\n**Result:** fixed `src/*.ts`"),
-      completed("placeholder-child", "Placeholder child", "Child task ended with status completed"),
-    ],
+    subagents: [completed],
   };
   await using screen = await render(
     <ThreadRelationshipsPanel
@@ -421,24 +432,12 @@ it("formats subagent tooltip previews as plain text and hides completion placeho
     />,
   );
   await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await screen.getByRole("button", { name: title, exact: false }).hover();
 
-  const waitForTooltip = async (title: string) => {
-    let text = "";
-    await vi.waitFor(() => {
-      const popup = document.querySelector("[data-slot='tooltip-popup']");
-      expect(popup?.textContent).toContain(title);
-      text = popup?.textContent ?? "";
-    });
-    return text;
-  };
-
-  await screen.getByRole("button", { name: /Markdown child/ }).hover();
-  const markdownTooltip = await waitForTooltip("Markdown child");
-  expect(markdownTooltip).toContain("Heading Result: fixed src/*.ts");
-  expect(markdownTooltip).not.toContain("## Heading");
-  expect(markdownTooltip).not.toContain("**Result:**");
-
-  await screen.getByRole("button", { name: /Placeholder child/ }).hover();
-  const placeholderTooltip = await waitForTooltip("Placeholder child");
-  expect(placeholderTooltip).not.toContain("Child task ended with status completed");
+  await vi.waitFor(() => {
+    const text = document.querySelector("[data-slot='tooltip-popup']")?.textContent;
+    expect(text).toContain(title);
+    expect(text).toContain(expected);
+    expect(text).not.toMatch(unwanted);
+  });
 });

@@ -1,4 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { useWorkspaceLifecycleConfirmation } from "../../hooks/useWorkspaceLifecycleConfirmation";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
@@ -32,7 +33,11 @@ import {
   type SidebarProjectSnapshot,
 } from "../../sidebarProjectGrouping";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
-import { readThreadShells, waitForProjectRemoval } from "../../state/entities";
+import {
+  readThreadShells,
+  useThreadShellsForProjectRefs,
+  waitForProjectRemoval,
+} from "../../state/entities";
 import { refreshProjectFaviconUrl } from "../../state/assets";
 import { projectEnvironment } from "../../state/projects";
 import { ProjectFavicon } from "../ProjectFavicon";
@@ -56,6 +61,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
+import { KeepTemporaryProjectRows } from "./KeepTemporaryProjectRows";
 import {
   defaultProjectIcon,
   hasDefaultProjectIcon,
@@ -70,6 +76,7 @@ import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
+import { projectsContainPersistentThread } from "../projectPersistence.logic";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -294,6 +301,11 @@ function ProjectDetail({
   });
   const projectNameEditedRef = useRef(false);
 
+  const threads = useThreadShellsForProjectRefs(group.memberProjectRefs);
+  const projectRemovalBlocked = projectsContainPersistentThread({
+    members: group.memberProjects,
+    threads,
+  });
   const faviconPath = group.faviconPath ?? null;
   const projectIcon = group.projectIcon ?? null;
   const pickProjectFavicon =
@@ -359,33 +371,69 @@ function ProjectDetail({
     group.memberProjects.every((member) => member.isScratch) &&
     group.memberProjects.some((member) => member.title !== SCRATCH_PROJECT_TITLE);
 
+  const lifecycle = useWorkspaceLifecycleConfirmation();
   const removeMembers = async (members: ReadonlyArray<SidebarProjectGroupMember>) => {
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
     const api = readLocalApi();
     if (!api) return;
 
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
-      planProjectRemoval(
-        {
-          members,
-          groupMemberCount: group.memberProjects.length,
-          hasOtherMembers,
-          displayName: group.displayName,
-          threads,
-          unloadedThreadCount: readUnloadedThreadCount(members, threads),
-          snapshotSequence: (environmentId) =>
-            shellSnapshotSequence(
-              appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
-            ),
-        },
-        resolveMessage,
+    if (projectsContainPersistentThread({ members, threads })) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Persistent thread protected`,
+          description: gt`Disable persistence or move it to another thread before removing this project.`,
+        }),
       );
+      return;
+    }
+
+    const { isWholeGroup, confirmationMessage, confirmedThreads } = planProjectRemoval(
+      {
+        members,
+        groupMemberCount: group.memberProjects.length,
+        hasOtherMembers,
+        displayName: group.displayName,
+        threads,
+        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
+      },
+      resolveMessage,
+    );
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      lifecycle.confirm(
+        members.map((member) => ({
+          environmentId: member.environmentId,
+          input: {
+            operation: "delete" as const,
+            target: { kind: "project" as const, projectId: member.id },
+          },
+        })),
+        { title: gt`Remove project?`, description: confirmationMessage },
+      ),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return;
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return;
+
+    const currentThreads = readThreadShells();
+    if (projectsContainPersistentThread({ members, threads: currentThreads })) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Persistent thread protected`,
+          description: gt`Disable persistence or move it to another thread before removing this project.`,
+        }),
+      );
+      return;
+    }
+    const memberKeys = new Set(members.map((member) => `${member.environmentId}:${member.id}`));
+    const currentProjectThreads = currentThreads.filter((thread) =>
+      memberKeys.has(`${thread.environmentId}:${thread.projectId}`),
+    );
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -395,9 +443,9 @@ function ProjectDetail({
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const [memberIndex, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return;
-      const memberThreads = projectThreads.filter(
+      const memberThreads = currentProjectThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
       const result = mapAtomCommandResult(
@@ -407,6 +455,9 @@ function ProjectDetail({
             projectId: member.id,
             force: true,
             ...confirmedThreads(member),
+            ...(confirmed.value.dispositions[memberIndex]
+              ? { savedWorkspace: confirmed.value.dispositions[memberIndex] }
+              : {}),
           },
         }),
         () => undefined,
@@ -569,6 +620,7 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
+          <KeepTemporaryProjectRows members={group.memberProjects} />
           {!canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
@@ -732,30 +784,34 @@ function ProjectDetail({
                   : gt`Remove project`
             }
             description={
-              hasOtherMembers
-                ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
-                : group.memberProjects.length > 1
-                  ? gt`${plural(
-                      { count: group.memberProjects.length },
-                      {
-                        other: part`Deletes all ${{ count: group.memberProjects.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
-                      },
-                    )}`
-                  : gt`Deletes the project entry and its threads. Files on disk are not touched.`
+              projectRemovalBlocked
+                ? gt`Disable persistence or move it to another thread before removing this project.`
+                : hasOtherMembers
+                  ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
+                  : group.memberProjects.length > 1
+                    ? gt`${plural(
+                        { count: group.memberProjects.length },
+                        {
+                          other: part`Deletes all ${{ count: group.memberProjects.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
+                        },
+                      )}`
+                    : gt`Deletes the project entry and its threads. Files on disk are not touched.`
             }
             control={
               <Button
                 size="sm"
                 variant="destructive-outline"
-                disabled={!canEditGroup}
+                disabled={!canEditGroup || projectRemovalBlocked}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
                 <Trash2Icon />
-                {hasOtherMembers
-                  ? gt`Remove checkout`
-                  : group.memberProjects.length > 1
-                    ? gt`Remove all entries`
-                    : gt`Remove project`}
+                {projectRemovalBlocked
+                  ? gt`Disable persistence first`
+                  : hasOtherMembers
+                    ? gt`Remove checkout`
+                    : group.memberProjects.length > 1
+                      ? gt`Remove all entries`
+                      : gt`Remove project`}
               </Button>
             }
           />

@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -15,6 +16,7 @@ const entities = vi.hoisted(() => ({
   projects: [] as ReadonlyArray<Project>,
   threads: [] as ReadonlyArray<Thread>,
   activeThread: undefined as Thread | undefined,
+  connectedEnvironmentIds: ["local"] as readonly string[],
   handleNewThread: vi.fn(async () => undefined),
   preloadThreadPullRequestsPanel: vi.fn(),
 }));
@@ -53,7 +55,30 @@ vi.mock("../state/entities", async (original) => ({
   usePaletteThreadShells: () => entities.threads,
   readVisibleThreadShells: () => entities.threads,
   useServerConfigs: () =>
-    new Map([[EnvironmentId.make("local"), { environment: { capabilities: {} } }]]),
+    new Map([
+      [
+        EnvironmentId.make("local"),
+        { environment: { capabilities: {} }, settings: DEFAULT_SERVER_SETTINGS },
+      ],
+    ]),
+}));
+vi.mock("../state/environments", async (original) => ({
+  ...(await original<typeof import("../state/environments")>()),
+  // New-thread project rows are selectable only while their environment is connected.
+  useEnvironments: () => ({
+    environments: entities.connectedEnvironmentIds.map((environmentId) => ({
+      environmentId,
+      label: environmentId === "local" ? "Local" : "Remote",
+      connection: { phase: "connected" },
+      entry: {
+        target:
+          environmentId === "local"
+            ? { _tag: "PrimaryConnectionTarget" }
+            : { _tag: "BearerConnectionTarget", connectionId: `paired-${environmentId}` },
+      },
+      serverConfig: null,
+    })),
+  }),
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -64,6 +89,7 @@ function setup(state: Partial<typeof entities> = {}) {
   entities.projects = state.projects ?? [];
   entities.threads = state.threads ?? [];
   entities.activeThread = state.activeThread;
+  entities.connectedEnvironmentIds = state.connectedEnvironmentIds ?? ["local"];
   entities.handleNewThread.mockClear();
   entities.preloadThreadPullRequestsPanel.mockClear();
 }
@@ -186,10 +212,13 @@ describe("CommandPalette open intents", () => {
     await userEvent.keyboard("{Control>}1{/Control}");
 
     await vi.waitFor(() =>
-      expect(entities.handleNewThread).toHaveBeenCalledWith({
-        environmentId: EnvironmentId.make("local"),
-        projectId: ProjectId.make("lima"),
-      }),
+      expect(entities.handleNewThread).toHaveBeenCalledWith(
+        {
+          environmentId: EnvironmentId.make("local"),
+          projectId: ProjectId.make("lima"),
+        },
+        { environmentSelection: "manual" },
+      ),
     );
   });
 

@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
+import { needsWorkspaceBasenameLookup } from "@t3tools/shared/workspaceBasenameLookup";
 import {
   deriveTurnRepositoryChanges,
   isRelativePathInsideFolder,

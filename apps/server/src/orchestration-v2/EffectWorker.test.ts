@@ -1,8 +1,11 @@
 import { assert, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  EnvironmentPauseError,
+  ProjectId,
   MessageId,
   ProviderInstanceId,
   ProviderSessionId,
@@ -12,6 +15,9 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  UpdateDrainAdmissionError,
+  UpdateDrainRequestId,
+  UpdateDrainTargetVersion,
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -35,16 +41,21 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { OrchestratorDispatchError } from "./Orchestrator.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as IncomingMessageSummaryService from "./IncomingMessageSummaryService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { PullRequestWatchDeliveryAuthorization } from "./Orchestrator.ts";
+import * as RunFinalizationService from "./RunFinalizationService.ts";
+import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
-import * as ResourceCleanupService from "./ResourceCleanupService.ts";
-import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as ServerConfig from "../config.ts";
+import * as PauseStore from "../environment/EnvironmentPauseStore.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const providerThreadId = ProviderThreadId.make("provider-thread:effect-worker-restart");
@@ -78,8 +89,12 @@ function makeExecutorLayer(input: {
   readonly decorateThreads?: (
     threads: ThreadManagementService.ThreadManagementService["Service"],
   ) => ThreadManagementService.ThreadManagementService["Service"];
+  readonly outbox?: EffectOutbox.EffectOutboxV2Shape;
+  readonly start?: ProviderTurnStartService.ProviderTurnStartServiceV2Shape["start"];
 }) {
-  const layerDatabase = SqlitePersistence.layerMemory;
+  // Receipt tests already supply a file database. Run setup for this separate
+  // in-memory runtime instead of sharing the file database's migration layer.
+  const layerDatabase = Layer.fresh(SqlitePersistence.layerMemory);
   const baseRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "effect-worker-executor" },
     ProviderAdapterRegistry.layerFromAdapters([]),
@@ -106,6 +121,9 @@ function makeExecutorLayer(input: {
   const steer = input.steer;
   const overrides = Layer.mergeAll(
     input.cleanup ?? Layer.empty,
+    ...(input.outbox === undefined
+      ? []
+      : [Layer.succeed(EffectOutbox.EffectOutboxV2, input.outbox)]),
     decoratedThreads,
     ServerSettings.layerTest(
       input.continueAfterRestart === true ? { continueThreadsAfterServerUpdate: true } : {},
@@ -123,7 +141,7 @@ function makeExecutorLayer(input: {
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
         failStartingRun: () => Effect.void,
-        start: () => Effect.void,
+        start: input.start ?? (() => Effect.void),
       }),
     ),
     Layer.succeed(
@@ -133,6 +151,11 @@ function makeExecutorLayer(input: {
     Layer.succeed(
       RuntimeRequestService.RuntimeRequestServiceV2,
       RuntimeRequestService.RuntimeRequestServiceV2.of({ respond: () => Effect.void }),
+    ),
+    IncomingMessageSummaryService.layer.pipe(
+      Layer.provide(decoratedThreads),
+      Layer.provide(baseRuntime),
+      Layer.provide(ProviderInstanceRegistry.layerEmpty),
     ),
     Layer.succeed(
       CheckpointRollbackService.CheckpointRollbackServiceV2,
@@ -145,6 +168,267 @@ function makeExecutorLayer(input: {
     Layer.provide(Layer.merge(baseRuntime, overrides)),
   );
 }
+
+const layerReceiptTest = Layer.mergeAll(PauseStore.layer, EffectOutbox.layer).pipe(
+  Layer.provideMerge(SqlitePersistence.layerConfig),
+  Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "pause-receipt-test-" })),
+  Layer.provideMerge(NodeServices.layer),
+);
+
+const receiptHarness = Effect.fnUntraced(function* (
+  direction: "pause" | "resume",
+  delivered: boolean | null,
+) {
+  const store = yield* PauseStore.EnvironmentPauseStore;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const now = yield* DateTime.now;
+  const timestamp = DateTime.formatIso(now);
+  const session: PauseStore.StoredSession = {
+    id: "session-example",
+    phase: direction === "pause" ? "pausing" : "resuming",
+    createdAt: timestamp,
+    targets: [
+      {
+        threadId,
+        projectId: ProjectId.make("project-example"),
+        title: "Example thread",
+        pause: direction === "pause" ? "pending" : "sent",
+        resume: "pending",
+        pauseAttempt: 0,
+        resumeAttempt: 0,
+        pauseAccepted: true,
+        resumeAccepted: direction === "resume",
+        error: null,
+      },
+    ],
+  };
+  yield* store.update(() => session);
+  const { commandId, messageId } = PauseStore.deliveryIdentity(
+    session,
+    session.targets[0]!,
+    direction,
+  );
+  const sourceId = "effect:pause-native-start";
+  yield* outbox.enqueue([
+    {
+      id: sourceId,
+      commandId,
+      threadId,
+      request: { type: "provider-turn.start", runId },
+    },
+  ]);
+  const outage = yield* Ref.make(true);
+  const persistenceFailed = yield* Deferred.make<void>();
+  const nativeCalls = yield* Ref.make(0);
+  const failingStore = PauseStore.EnvironmentPauseStore.of({
+    ...store,
+    recordDelivery: (id, received) =>
+      Ref.get(outage).pipe(
+        Effect.flatMap((failed) =>
+          failed
+            ? Deferred.succeed(persistenceFailed, undefined).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new EnvironmentPauseError({ operation: "persist", reason: "unavailable" }),
+                  ),
+                ),
+              )
+            : store.recordDelivery(id, received),
+        ),
+      ),
+  });
+  const executorLayer = (receiptStore = failingStore, receiptOutbox = outbox) =>
+    makeExecutorLayer({
+      outbox: receiptOutbox,
+      start: (input) =>
+        Effect.gen(function* () {
+          yield* Ref.update(nativeCalls, (count) => count + 1);
+          if (delivered === null) {
+            return yield* new ProviderTurnStartService.ProviderTurnStartError({
+              runId,
+              cause: "Native acknowledgement was lost.",
+            });
+          }
+          yield* input.onMessageDelivery?.(messageId, delivered) ?? Effect.void;
+        }),
+    }).pipe(Layer.provide(Layer.succeed(PauseStore.EnvironmentPauseStore, receiptStore)));
+  const runOnce = (receiptStore = failingStore, receiptOutbox = outbox) =>
+    EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => worker.runOnce()),
+      Effect.provide(
+        EffectWorker.layerWithOptions({ workerId: "receipt-worker", maxAttempts: 1 }).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(EffectOutbox.EffectOutboxV2, receiptOutbox),
+              Layer.succeed(PauseStore.EnvironmentPauseStore, receiptStore),
+              executorLayer(receiptStore, receiptOutbox),
+            ),
+          ),
+        ),
+      ),
+    );
+  return {
+    store,
+    outbox,
+    outage,
+    persistenceFailed,
+    nativeCalls,
+    session,
+    messageId,
+    commandId,
+    sourceId,
+    runOnce,
+  };
+});
+
+it.effect.each([
+  { direction: "pause" as const, delivered: true },
+  { direction: "resume" as const, delivered: true },
+  { direction: "pause" as const, delivered: false },
+  { direction: "resume" as const, delivered: false },
+])(
+  "recovers $direction receipt ($delivered) after persistence failure and restart without another send",
+  (input) =>
+    Effect.gen(function* () {
+      const h = yield* receiptHarness(input.direction, input.delivered);
+      assert.isTrue(yield* h.runOnce());
+      assert.equal((yield* h.store.get)?.targets[0]?.[input.direction], "pending");
+      const journal = (yield* h.outbox.listByCommandId(h.commandId)).find(
+        (row) => row.request.type === "environment-pause.record-delivery",
+      );
+      assert.isDefined(journal);
+      assert.equal((yield* h.outbox.get(h.sourceId)).pipe(Option.getOrThrow).status, "succeeded");
+      // Even the final ordinary attempt must leave receipt-only work recoverable.
+      assert.isTrue(yield* h.runOnce());
+      const retry = (yield* h.outbox.get(journal!.id)).pipe(Option.getOrThrow);
+      assert.equal(retry.status, "pending");
+      assert.equal(retry.attemptCount, 1);
+      yield* TestClock.adjust("100 millis");
+      const claimed = yield* h.outbox.claimNext({
+        workerId: "ended-process",
+      });
+      assert.equal(Option.getOrThrow(claimed).id, journal!.id);
+      // Construct fresh services from persisted state and reconcile the old lease.
+      yield* Effect.gen(function* () {
+        const restartedOutbox = yield* EffectOutbox.EffectOutboxV2;
+        const restartedStore = yield* PauseStore.EnvironmentPauseStore;
+        assert.equal((yield* restartedStore.get)?.targets[0]?.[input.direction], "pending");
+        assert.deepEqual(yield* restartedOutbox.reconcileAfterProcessLoss, {
+          requeued: 1,
+          cancelled: 0,
+        });
+        assert.isTrue(yield* h.runOnce(restartedStore, restartedOutbox));
+        assert.equal(
+          (yield* restartedStore.get)?.targets[0]?.[input.direction],
+          input.delivered ? "sent" : "failed",
+        );
+        assert.isFalse(yield* h.runOnce(restartedStore, restartedOutbox));
+      }).pipe(Effect.provide(Layer.fresh(Layer.mergeAll(PauseStore.layer, EffectOutbox.layer))));
+      const finalStore = yield* PauseStore.EnvironmentPauseStore.pipe(
+        Effect.provide(Layer.fresh(PauseStore.layer)),
+      );
+      assert.equal(
+        (yield* finalStore.get)?.targets[0]?.[input.direction],
+        input.delivered ? "sent" : "failed",
+      );
+      assert.equal(yield* Ref.get(h.nativeCalls), 1);
+    }).pipe(Effect.provide(layerReceiptTest)),
+);
+
+it.effect("does not turn an ambiguous native outcome into a durable receipt", () =>
+  Effect.gen(function* () {
+    const h = yield* receiptHarness("pause", null);
+    assert.isTrue(yield* h.runOnce());
+    yield* Ref.set(h.outage, false);
+    assert.isFalse(yield* h.runOnce());
+    assert.equal((yield* h.store.get)?.targets[0]?.pause, "pending");
+    assert.deepEqual(
+      (yield* h.outbox.listByCommandId(h.commandId)).map((row) => row.request.type),
+      ["provider-turn.start"],
+    );
+    assert.equal(yield* Ref.get(h.nativeCalls), 1);
+  }).pipe(Effect.provide(layerReceiptTest)),
+);
+
+it.effect("ignores a recovered receipt for an older pause attempt", () =>
+  Effect.gen(function* () {
+    const h = yield* receiptHarness("pause", true);
+    yield* h.runOnce();
+    yield* h.store.update((session) =>
+      session === null
+        ? session
+        : {
+            ...session,
+            targets: session.targets.map((target) => ({
+              ...target,
+              pauseAttempt: 1,
+              pauseAccepted: false,
+            })),
+          },
+    );
+    const restartedStore = yield* PauseStore.EnvironmentPauseStore.pipe(
+      Effect.provide(Layer.fresh(PauseStore.layer)),
+    );
+    yield* h.runOnce(restartedStore);
+    assert.equal((yield* restartedStore.get)?.targets[0]?.pause, "pending");
+    assert.isFalse((yield* restartedStore.get)?.targets[0]?.pauseAccepted);
+    assert.equal(yield* Ref.get(h.nativeCalls), 1);
+  }).pipe(Effect.provide(layerReceiptTest)),
+);
+
+it.effect("retries a failed receipt journal write without repeating the native start", () =>
+  Effect.gen(function* () {
+    const h = yield* receiptHarness("pause", true);
+    const failed = yield* Deferred.make<void>();
+    const attempts = yield* Ref.make(0);
+    const receiptOutbox = EffectOutbox.EffectOutboxV2.of({
+      ...h.outbox,
+      enqueue: (effects) =>
+        Effect.gen(function* () {
+          if ((yield* Ref.updateAndGet(attempts, (count) => count + 1)) === 1) {
+            yield* Deferred.succeed(failed, undefined);
+            return yield* new EffectOutbox.EffectOutboxError({
+              operation: "enqueue",
+              cause: "Temporary journal outage.",
+            });
+          }
+          yield* h.outbox.enqueue(effects);
+        }),
+    });
+    const running = yield* h.runOnce(undefined, receiptOutbox).pipe(Effect.forkChild);
+    yield* Deferred.await(failed);
+    yield* Deferred.await(h.persistenceFailed);
+    assert.equal((yield* h.store.get)?.targets[0]?.pause, "pending");
+    yield* Ref.set(h.outage, false);
+    yield* TestClock.adjust("1 second");
+    assert.isTrue(yield* Fiber.join(running));
+    assert.equal((yield* h.store.get)?.targets[0]?.pause, "sent");
+    assert.equal(yield* Ref.get(h.nativeCalls), 1);
+    assert.equal(yield* Ref.get(attempts), 2);
+  }).pipe(Effect.provide(layerReceiptTest)),
+);
+
+it.effect("persists the native receipt directly when only the journal write fails", () =>
+  Effect.gen(function* () {
+    const h = yield* receiptHarness("pause", true);
+    const receiptOutbox = EffectOutbox.EffectOutboxV2.of({
+      ...h.outbox,
+      enqueue: () =>
+        Effect.fail(
+          new EffectOutbox.EffectOutboxError({
+            operation: "enqueue",
+            cause: "Temporary journal outage.",
+          }),
+        ),
+    });
+    assert.isTrue(yield* h.runOnce(h.store, receiptOutbox));
+    const restartedStore = yield* PauseStore.EnvironmentPauseStore.pipe(
+      Effect.provide(Layer.fresh(PauseStore.layer)),
+    );
+    assert.equal((yield* restartedStore.get)?.targets[0]?.pause, "sent");
+    assert.equal(yield* Ref.get(h.nativeCalls), 1);
+  }).pipe(Effect.provide(layerReceiptTest)),
+);
 
 it.effect(
   "a 429 delays only that provider and retries rotate parents at the configured capacity",
@@ -751,4 +1035,131 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
       assert.include(stored.value.lastError ?? "", "simulated success settlement failure");
     }
   }).pipe(Effect.provide(Layer.fresh(layerPersistence))),
+);
+
+it.effect(
+  "retries watch admission with a fresh command identity and the same authorized saved event",
+  () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      const generation = "watch-generation";
+      const messageId = MessageId.make("saved-watch-message");
+      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2.pipe(
+        Effect.provide(
+          makeExecutorLayer({
+            decorateThreads: (threads) => ({
+              ...threads,
+              dispatch: (command) =>
+                Effect.gen(function* () {
+                  assert.equal(command.type, "thread.pull-request-watch.deliver");
+                  if (command.type !== "thread.pull-request-watch.deliver")
+                    throw new Error("Expected watch delivery");
+                  assert.equal(command.messageId, messageId);
+                  assert.equal(command.generation, generation);
+                  assert.equal(yield* PullRequestWatchDeliveryAuthorization, generation);
+                  commands.push(command.commandId);
+                  return { sequence: 1, storedEvents: [] };
+                }),
+            }),
+          }),
+        ),
+      );
+      const base = runningEffect(yield* DateTime.now);
+      for (const attemptCount of [1, 2])
+        yield* executor.execute({
+          ...base,
+          attemptCount,
+          request: { type: "pull-request-watch.deliver", generation, messageId },
+        });
+      assert.lengthOf(commands, 2);
+      assert.notEqual(commands[0], commands[1]);
+    }),
+);
+
+it.effect("lets cleanup pass a watch wake refused by maintenance admission", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const layerExecutor = makeExecutorLayer({
+      outbox,
+      decorateThreads: (threads) => ({
+        ...threads,
+        dispatch: (command) =>
+          Effect.fail(
+            new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: new UpdateDrainAdmissionError({
+                reason: "update_draining",
+                requestId: UpdateDrainRequestId.make("test-maintenance"),
+                targetVersion: UpdateDrainTargetVersion.make("tool-maintenance"),
+                message: "Maintenance holds admission.",
+              }),
+            }),
+          ),
+      }),
+    });
+    yield* outbox.enqueue([
+      {
+        id: "test:watch-wake",
+        commandId: CommandId.make("test:watch-wake"),
+        threadId,
+        request: {
+          type: "pull-request-watch.deliver",
+          generation: "watch",
+          messageId: MessageId.make("test-wake"),
+        },
+      },
+      {
+        id: "test:watch-cleanup",
+        commandId: CommandId.make("test:watch-cleanup"),
+        threadId,
+        request: { type: "terminal.cleanup" },
+      },
+    ]);
+    yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+      Effect.flatMap((worker) => Effect.andThen(worker.runOnce(), worker.runOnce())),
+      Effect.provide(
+        EffectWorker.layerWithOptions({ workerId: "test-watch-cleanup" }).pipe(
+          Layer.provide(
+            Layer.merge(layerExecutor, Layer.succeed(EffectOutbox.EffectOutboxV2, outbox)),
+          ),
+        ),
+      ),
+    );
+    assert.isEmpty(yield* outbox.pendingCleanup);
+  }).pipe(Effect.provide(layerReceiptTest)),
+);
+
+it.effect("shares thread health checks across worker lanes without blocking effect work", () =>
+  Effect.gen(function* () {
+    const checks = yield* Ref.make(0);
+    const attempts = yield* Ref.make(0);
+    const checkStarted = yield* Deferred.make<void>();
+    const releaseCheck = yield* Deferred.make<void>();
+    const worker = EffectWorker.OrchestrationEffectWorkerV2.of({
+      awaitWork: () => Effect.never,
+      runRecoveryOnce: Effect.succeed(false),
+      runOnce: () => Ref.update(attempts, (count) => count + 1).pipe(Effect.as(false)),
+      nextClaimableAt: () => Effect.succeedNone,
+      drain: () => Effect.succeed(0),
+    });
+    yield* EffectWorker.runDaemonWithOptions({
+      lanes: { turns: { concurrency: 4 } },
+      livenessPollIntervalMs: 1_000,
+      reconcileThreadHealth: Ref.update(checks, (count) => count + 1).pipe(
+        Effect.andThen(Deferred.succeed(checkStarted, undefined)),
+        Effect.andThen(Deferred.await(releaseCheck)),
+      ),
+    }).pipe(
+      Effect.provideService(EffectWorker.OrchestrationEffectWorkerV2, worker),
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(checkStarted);
+    yield* TestClock.adjust("2 seconds");
+    assert.equal(yield* Ref.get(checks), 1);
+    assert.isAtLeast(yield* Ref.get(attempts), 8);
+    yield* Deferred.succeed(releaseCheck, undefined);
+    yield* TestClock.adjust("1 second");
+    assert.equal(yield* Ref.get(checks), 2);
+  }).pipe(Effect.provide(TestClock.layer())),
 );

@@ -67,6 +67,25 @@ const STARTUP_FAILURE_OUTPUT_CHARS = 4_000;
 const { logWarning: logBackendProcessWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-process");
 
+function recordDesktopBrowserStreamFailure<E>(
+  kind: "command" | "reply",
+  fd: number,
+  cause: Cause.Cause<E>,
+) {
+  // Both streams live until the backend run scope closes. Its cancellation
+  // is a normal stop, rather than evidence of a broken inherited pipe.
+  if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+  return Effect.failCause(cause).pipe(
+    Effect.withSpan(`desktop.browser.${kind}Stream`, { attributes: { fd } }),
+    Effect.catchCause(() =>
+      logBackendProcessWarning(`desktop browser ${kind} stream stopped`, {
+        fd,
+        cause: Cause.pretty(cause),
+      }),
+    ),
+  );
+}
+
 type BackendProcessLayerServices =
   | ChildProcessSpawner.ChildProcessSpawner
   | HttpClient.HttpClient
@@ -284,13 +303,15 @@ export interface BackendInstanceSpec {
   readonly trackProcess?: TrackBackendProcess;
   /** Receives the ready run's URL and pid; reading current config could race a subsequent restart. */
   readonly onReady?: (httpBaseUrl: URL, pid: number) => Effect.Effect<void>;
+  /** Runs once per backend run before its first inherited-fd browser command. */
+  readonly prepareDesktopBrowser?: Effect.Effect<void>;
   readonly onShutdown?: () => Effect.Effect<void>;
   readonly onPreflightFailed?: (failure: PreflightFailure) => Effect.Effect<boolean>;
   /** Receives the refused run's WSL fields: a WSL backend's home is the distro's, not the desktop's. */
   readonly onStateDirOwned?: (
     run: Pick<DesktopBackendStartConfig, "runningDistro" | "wslT3Home">,
   ) => Effect.Effect<void>;
-  /** Reports refusals immediately, as well as repeated crashes and readiness timeouts. */
+  /** Reports refusals and the first failed startup, followed by repeated crashes and readiness timeouts. */
   readonly onStartupFailure?: (failure: BackendStartupFailure) => Effect.Effect<void>;
   readonly onMigrationProgress?: (
     progress: DatabaseMigrationProgress | null,
@@ -554,7 +575,6 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     ) {
       additionalFds[`fd${options.bootstrap.desktopBrowserFd}`] = {
         type: "input",
-        stream: options.desktopBrowserStream,
       };
     }
     if (options.bootstrap.desktopBrowserControlFd !== undefined) {
@@ -592,6 +612,19 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
     : undefined;
   const outputFibers: Array<Fiber.Fiber<void, never>> = [];
   const serverReady = yield* Deferred.make<void>();
+
+  if (
+    options.bootstrapDelivery === "fd3" &&
+    options.bootstrap.desktopBrowserFd !== undefined &&
+    options.desktopBrowserStream !== undefined
+  ) {
+    const browserFd = options.bootstrap.desktopBrowserFd;
+    yield* options.desktopBrowserStream.pipe(
+      Stream.run(handle.getInputFd(browserFd)),
+      Effect.catchCause((cause) => recordDesktopBrowserStreamFailure("reply", browserFd, cause)),
+      Effect.forkScoped,
+    );
+  }
 
   yield* options.onStarted?.(handle.pid) ?? Effect.void;
   if (options.bootstrap.desktopTelemetryControlFd !== undefined) {
@@ -643,12 +676,7 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       Stream.splitLines,
       Stream.filter((line) => line.length > 0),
       Stream.runForEach(handleCommand),
-      Effect.catchCause((cause) =>
-        logBackendProcessWarning("desktop browser command stream stopped", {
-          fd: browserFd,
-          cause: Cause.pretty(cause),
-        }),
-      ),
+      Effect.catchCause((cause) => recordDesktopBrowserStreamFailure("command", browserFd, cause)),
       Effect.forkScoped,
     );
   }
@@ -847,6 +875,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
   const httpClient = yield* HttpClient.HttpClient;
   const net = yield* NetService.NetService;
   const state = yield* SubscriptionRef.make(initialState);
+  const startupSettled = yield* Ref.make(false);
   const mutex = yield* Semaphore.make(1);
   const outputTail = yield* Ref.make("");
   const migrationProgress = yield* Ref.make<DatabaseMigrationProgress | null>(null);
@@ -1096,6 +1125,18 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                   }
                   if (wasReady) {
                     yield* spec.onShutdown?.() ?? Effect.void;
+                  } else if (
+                    exitObserved &&
+                    !stopRequested &&
+                    !stateDirOwned &&
+                    !incompatibleDatabase &&
+                    nextState.desiredRunning &&
+                    !(yield* Ref.getAndSet(startupSettled, true))
+                  ) {
+                    yield* reportStartupFailure(
+                      `The server could not start (${reason}).`,
+                      exitCode === SERVER_EXIT_CODE_MANAGED_POLICY ? "managed-policy" : "generic",
+                    );
                   }
                 }
 
@@ -1128,12 +1169,23 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
             );
           });
 
+          const prepareDesktopBrowser = yield* Effect.cached(
+            Effect.void.pipe(
+              // A completed marker survives even when preparation never completes.
+              Effect.withSpan("desktop.browser.prepareStarted"),
+              Effect.andThen(spec.prepareDesktopBrowser ?? Effect.void),
+              Effect.withSpan("desktop.browser.prepare"),
+            ),
+          );
           const program = runBackendProcess({
             ...config.value,
             ...(spec.trackProcess === undefined ? {} : { trackProcess: spec.trackProcess }),
             desktopTelemetryStream: desktopTelemetryPublisher.encoded,
             desktopBrowserStream: desktopBrowserHost.events,
-            onDesktopBrowserCommand: desktopBrowserHost.handleCommandLine,
+            onDesktopBrowserCommand: (line) =>
+              prepareDesktopBrowser.pipe(
+                Effect.andThen(desktopBrowserHost.handleCommandLine(line)),
+              ),
             onDesktopTelemetryControl: (message) =>
               desktopTelemetryPublisher.handleControlForSource(spec.id, message),
             onStarted: Effect.fn("desktop.backendInstance.onStarted")(function* (pid) {
@@ -1182,6 +1234,7 @@ export const makeBackendInstance = Effect.fn("makeBackendInstance")(function* (
                     return false;
                   }
 
+                  yield* Ref.set(startupSettled, true);
                   yield* Ref.set(migrationProgress, null);
                   yield* spec.onMigrationProgress?.(null) ?? Effect.void;
                   yield* spec.onReady?.(config.value.httpBaseUrl, pid) ?? Effect.void;

@@ -113,7 +113,7 @@ describe("settings scope navigation", () => {
       history: createMemoryHistory({ initialEntries: ["/settings/access"] }),
     });
     await router.navigate({ href: "/settings#authorized-clients" });
-    expect(router.state.redirect?.options.href).toBe("/settings/general#authorized-clients");
+    expect(router.state.redirect?.options.href).toBe("/settings/access#authorized-clients");
     await router.navigate({ href: "/settings/general#authorized-clients" });
     expect(router.state.redirect?.options.href).toBe("/settings/access#authorized-clients");
   });

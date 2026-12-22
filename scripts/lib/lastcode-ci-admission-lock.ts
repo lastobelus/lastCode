@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host-side admission requires atomic local filesystem operations.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side admission requires atomic local filesystem operations.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

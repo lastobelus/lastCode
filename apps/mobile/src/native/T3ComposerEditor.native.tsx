@@ -1,15 +1,15 @@
 import { PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES } from "@t3tools/client-runtime/text-paste";
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
-import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
-import { markdownMathRanges } from "@t3tools/shared/markdownMath";
+import { useComposerInlineTokens } from "./useComposerInlineTokens";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { recordMobileOwnerInteraction } from "../connection/owner-interaction";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
 import { TextInputWrapper } from "expo-paste-input";
-import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
+import { useImperativeHandle, useMemo, useRef, type Ref } from "react";
 import type { NativeSyntheticEvent, ViewProps } from "react-native";
 import { Platform, StyleSheet } from "react-native";
 
@@ -28,14 +28,7 @@ import { useNativePaste } from "../lib/useNativePaste";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { createNativeComposerTheme } from "../lib/nativeComposerTheme";
-import {
-  acknowledgeComposerNativeEvent,
-  assumeComposerControlledState,
-  isComposerNativeEcho,
-  pruneAcknowledgedComposerNativeEvents,
-  resolveComposerControlledEventCount,
-  type ComposerNativeEventSnapshot,
-} from "./composerEditorRevision";
+import { useNativeComposerRevision } from "./useNativeComposerRevision";
 import type { ComposerEditorProps, ComposerEditorSelection } from "./T3ComposerEditor.types";
 
 const NATIVE_MODULE_NAME = "T3ComposerEditor";
@@ -136,25 +129,7 @@ export function ComposerEditor({
   const messages = useMessages();
   const locale = useFormattingLocale();
   const nativeRef = useRef<NativeComposerEditorRef>(null);
-  const mostRecentEventCountRef = useRef(0);
-  const [mostRecentEventCount, setMostRecentEventCount] = useState(0);
-  const [, forceNativeEventRender] = useState(0);
-  // Start history empty so restored drafts or recycled views receive a non-echo controlled payload.
-  const nativeEventSnapshotsRef = useRef<ComposerNativeEventSnapshot[]>([]);
-  // Tokens advance from the previous committed value; render-phase state keeps
-  // an abandoned render from leaking a trailing token into the next one.
-  const [confirmedTokens, setConfirmedTokens] = useState(() => ({
-    value: props.value,
-    tokens: collectComposerInlineTokens(props.value, { findMath: markdownMathRanges }),
-  }));
-  let tokens = confirmedTokens.tokens;
-  if (confirmedTokens.value !== props.value) {
-    tokens = collectComposerInlineTokens(props.value, {
-      findMath: markdownMathRanges,
-      preserveTrailingFrom: confirmedTokens.tokens,
-    });
-    setConfirmedTokens({ value: props.value, tokens });
-  }
+  const tokens = useComposerInlineTokens(props.value);
   const theme = useUniwindTheme();
   const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
 
@@ -221,90 +196,25 @@ export function ComposerEditor({
     messages,
     locale,
   ]);
-  // Every render resolves against the snapshot history, so a render whose
-  // (value, selection) lags the acknowledged native state is stamped behind
-  // the native revision and rejected by the editor instead of re-applying a
-  // stale caret or stale text mid-typing.
-  /* oxlint-disable react/refs -- Native controlled edits must reconcile against the last acknowledged native event before sending the next payload. */
-  // A rebase can produce the same text as a previously rejected update, at a newer caret revision.
-  const dictationId = props.dictationEdit?.idFor(props.value);
-  const controlledEventCount =
-    dictationId !== undefined
-      ? mostRecentEventCount
-      : resolveComposerControlledEventCount(
-          props.value,
-          selection ?? null,
-          mostRecentEventCount,
-          nativeEventSnapshotsRef.current,
-        );
-  const acknowledgesLatestNativeEvent = isComposerNativeEcho(
-    props.value,
-    selection ?? null,
-    mostRecentEventCount,
-    nativeEventSnapshotsRef.current,
-  );
-  /* oxlint-enable react/refs */
-  const isNativeEcho =
-    dictationId === undefined &&
-    controlledEventCount === mostRecentEventCount &&
-    acknowledgesLatestNativeEvent;
-  const controlledDocumentJson = JSON.stringify({
-    value: props.value,
-    selection: isNativeEcho ? null : (selection ?? null),
-    tokensJson,
-    mostRecentEventCount: controlledEventCount,
-    dictationId,
-    isNativeEcho,
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- prunes native editor event snapshots once a committed payload acknowledges them
-  useEffect(() => {
-    if (!acknowledgesLatestNativeEvent) return;
-    nativeEventSnapshotsRef.current = pruneAcknowledgedComposerNativeEvents(
-      nativeEventSnapshotsRef.current,
-      mostRecentEventCount,
+  const { controlledDocumentJson, acceptNativeEvent, commitNativeEvent, hasPendingPaste } =
+    useNativeComposerRevision(
+      props.value,
+      selection,
+      tokensJson,
+      props.dictationEdit?.idFor(props.value),
     );
-  }, [acknowledgesLatestNativeEvent, mostRecentEventCount, nativeEventSnapshotsRef]);
-  const assumedValue = props.value;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records the committed controlled payload as the native editor's assumed state
-  useEffect(() => {
-    // Newer native events make this payload stale; do not record it as applied.
-    if (isNativeEcho || controlledEventCount !== mostRecentEventCountRef.current) return;
-    nativeEventSnapshotsRef.current = assumeComposerControlledState(
-      nativeEventSnapshotsRef.current,
-      controlledEventCount,
-      assumedValue,
-    );
-  }, [
-    assumedValue,
-    controlledEventCount,
-    isNativeEcho,
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Every changed native payload, including selection-only changes, must update the assumed native snapshot.
-    controlledDocumentJson,
-    nativeEventSnapshotsRef,
-  ]);
   const applyNativeChange = <T extends NativeEditorEvent["nativeEvent"]>(
     event: T,
     selectionOnly = false,
   ) => {
-    const acknowledgedEventCount = acknowledgeComposerNativeEvent(
-      mostRecentEventCountRef.current,
-      event.eventCount,
-    );
+    const acknowledgedEventCount = acceptNativeEvent(event);
     if (acknowledgedEventCount === null) return;
-    mostRecentEventCountRef.current = acknowledgedEventCount;
-    // The revision describes what native actually showed, before adding any pending transcript.
-    nativeEventSnapshotsRef.current.push({
-      eventCount: acknowledgedEventCount,
-      value: event.value,
-      selection: event.selection,
-    });
     const rebased = props.dictationEdit?.rebase(event);
     const edit = rebased ? { ...event, ...rebased } : event;
     // Selection and paste events can carry a keystroke JS has not received yet.
     if (!selectionOnly || edit.value !== props.value) onChangeText(edit.value);
     onSelectionChange?.(edit.selection);
-    setMostRecentEventCount(acknowledgedEventCount);
-    forceNativeEventRender((sequence) => sequence + 1);
+    commitNativeEvent(acknowledgedEventCount);
     return edit;
   };
   useImperativeHandle(ref, () => ({
@@ -320,11 +230,7 @@ export function ComposerEditor({
       const state = await Promise.resolve()
         .then(() => view.readState?.())
         .catch(() => undefined);
-      if (
-        !state ||
-        view !== nativeRef.current ||
-        state.pasteEventCount > mostRecentEventCountRef.current
-      )
+      if (!state || view !== nativeRef.current || hasPendingPaste(state.pasteEventCount))
         return false;
       applyNativeChange(state);
       return true;
@@ -375,6 +281,7 @@ export function ComposerEditor({
         maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
         style={{ flex: 1, minHeight: 0 }}
         onComposerChange={(event) => {
+          recordMobileOwnerInteraction();
           applyNativeChange(event.nativeEvent);
         }}
         onComposerSelectionChange={(event) => {

@@ -35,6 +35,35 @@ describe("check:changed", () => {
     assert.deepStrictEqual(crossFileTests(["packages/shared/src/String.ts"]), []);
   });
 
+  it("checks checkpoint behavior when only an extracted module changes", () => {
+    assert.deepStrictEqual(crossFileTests(["scripts/lastcode-checkpoint/nightly.ts"]), [
+      "scripts/lastcode-checkpoint.test.ts",
+    ]);
+  });
+
+  it("checks the pre-preview migration ledger when the registry changes", () => {
+    assert.deepStrictEqual(crossFileTests(["apps/server/src/persistence/Migrations.ts"]), [
+      "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
+    ]);
+  });
+
+  it("checks real orchestration intake when reference authority or projection changes", () => {
+    const expected = [
+      "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+      "apps/server/src/mcp/ThreadCommunication.delegate-completion.lastcode.test.ts",
+    ];
+    for (const file of [
+      "apps/server/src/threadReadAuthority/Admission.ts",
+      "apps/server/src/threadReadAuthority/Store.ts",
+      "apps/server/src/orchestration-v2/EventSink.ts",
+      "apps/server/src/orchestration-v2/ThreadMessageIntake.ts",
+      "packages/shared/src/composerContextReferences.ts",
+    ]) {
+      assert.deepStrictEqual(crossFileTests([file]), expected);
+    }
+    assert.deepStrictEqual(crossFileTests(["apps/server/src/project/ProjectService.ts"]), []);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -191,7 +220,7 @@ function launcherFixture(nativeLauncher = false) {
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
     if (process.env.FAIL_STEP === 'mutate' && args[0] === 'exec') fs.appendFileSync(process.env.MUTATE_SOURCE, '// concurrent edit\\n');
-    if (args[0] === process.env.FAIL_STEP) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
+    if (args[0] === process.env.FAIL_STEP && process.env.NOISY_STEP !== args[0]) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -308,7 +337,7 @@ function launcherFixture(nativeLauncher = false) {
 it("invalidates cached checks for same-size tracked binary edits", () => {
   using project = launcherFixture();
   const run = () => {
-    const result = project.run("", ["--compact"]);
+    const result = project.run("", ["HEAD", "--compact"]);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     return result.stdout;
   };

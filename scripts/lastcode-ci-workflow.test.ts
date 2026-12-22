@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -144,11 +144,15 @@ describe("LastCode GitHub CI workflow", () => {
       expect(asRecord(doc?.concurrency)?.group).toContain(
         `format('${metadataRunPrefix}-{0}', github.run_id)`,
       );
-      for (const [id, job] of Object.entries(asRecord(doc?.jobs) ?? {})) {
+      for (const [id, value] of Object.entries(asRecord(doc?.jobs) ?? {})) {
         if (filename === "ci.yml" && id === "ci_gate") continue;
-        expect(asRecord(job)?.if).toContain(
-          "github.event.action != 'edited' || github.event.changes.base",
-        );
+        const job = asRecord(value);
+        if (filename === "mobile-fingerprint-check.yml" && id === "fingerprint") {
+          expect(job?.needs).toBe("detect");
+          expect(job?.if).toBe("needs.detect.outputs.relevant == 'true'");
+          continue;
+        }
+        expect(job?.if).toContain("github.event.action != 'edited' || github.event.changes.base");
       }
     }
     const jobs = asRecord(asRecord(parse(workflow))?.jobs);
@@ -234,8 +238,15 @@ describe("LastCode GitHub CI workflow", () => {
     const check = asRecord(jobs?.check);
     const gate = asRecord(jobs?.ci_gate);
     expect(check?.needs).toEqual([
-      "changes", "lint", "build", "test", "test_web", "test_server", "rust",
-      "mobile_native_static_analysis", "release_smoke",
+      "changes",
+      "lint",
+      "build",
+      "test",
+      "test_web",
+      "test_server",
+      "rust",
+      "mobile_native_static_analysis",
+      "release_smoke",
     ]);
     expect(gate?.needs).toEqual(["check"]);
     expect(gate?.name).toBe("CI Gate");

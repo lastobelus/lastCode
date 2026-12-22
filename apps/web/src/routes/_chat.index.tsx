@@ -3,6 +3,7 @@ import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
 import { deadlineAfter } from "@t3tools/client-runtime/clock";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { isTemporaryProject } from "@t3tools/client-runtime/state/temporary-projects";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -71,7 +72,7 @@ function IndexDraftLanding() {
   const timedOut = useDeadlinePassed(waitingForPrimary ? deadline : null);
 
   const homeProject = pickHomeProject({
-    projects,
+    projects: projects.filter((project) => !isTemporaryProject(project)),
     threads,
     connectedEnvironmentIds: connected,
     primary,

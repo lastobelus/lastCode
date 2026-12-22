@@ -113,7 +113,7 @@ export function buildNewThreadInProjectItems(
           const pathTerm = projectSearchPathTerm(member.workspaceRoot);
           return pathTerm ? [member.title, pathTerm] : [member.title];
         }) ?? []),
-        ...(location ? [location.label] : []),
+        location?.label ?? "Remote",
       ];
     },
     renderDescription: (project) => (

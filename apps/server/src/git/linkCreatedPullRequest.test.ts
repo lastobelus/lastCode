@@ -1,3 +1,5 @@
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -94,6 +96,8 @@ function makeTestLayer() {
     Layer.provideMerge(ServerSettings.layerTest()),
     Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "link-created-pr-" })),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Layer.provide(UpdateDrainAdmissionTestkit.layerOpen),
+    Layer.provide(SuspensionRegistryTestkit.layer),
   );
   return Layer.mergeAll(layerOrchestrator, layerProjects);
 }

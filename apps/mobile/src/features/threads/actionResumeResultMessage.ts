@@ -1,5 +1,5 @@
 import { parseActionResumeFollowUp } from "@t3tools/shared/actionResume";
-import type { ThreadFeedMessage } from "../../lib/threadActivity";
+import type { ThreadFeedMessage } from "@t3tools/client-runtime/work-log/thread-feed";
 
 export function parseActionResumeResultMessage(
   message: Pick<ThreadFeedMessage, "role" | "createdBy" | "text">,
