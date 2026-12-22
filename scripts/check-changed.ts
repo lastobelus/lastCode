@@ -43,7 +43,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
+  checkpointRecoveryStepTimeoutSeconds,
   checkpointReplayTestScope,
+  checkpointServerImporterTests,
   runCheckpointRecoveryTests,
 } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
@@ -487,12 +489,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
       ),
   );
+  const recovery = Option.isSome(input.checkpointRecoveryFiles);
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
-    () => 900,
+    () => (recovery ? checkpointRecoveryStepTimeoutSeconds : 900),
   );
 
-  const recovery = Option.isSome(input.checkpointRecoveryFiles);
   if (!recovery && Option.isSome(input.onto)) {
     return yield* Effect.fail("check:changed: --onto requires --checkpoint-recovery-files.");
   }
@@ -816,7 +818,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       }
     }
   }
-  if (recoveryHead) {
+  if (recoveryHead && recoveryOnto) {
     // This suite builds its own thread projections. A clean upstream replay can
     // change what thread reads require from those fixtures without a conflict.
     const projectionChanges = yield* gitPaths(root, "diff", [
@@ -829,6 +831,20 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ]);
     if (projectionChanges.length > 0) {
       tests.add("apps/server/src/mcp/OrchestratorMcpService.activity.test.ts");
+    }
+    const importers = yield* checkpointServerImporterTests(
+      root,
+      (args) => git(root, args),
+      base,
+      recoveryOnto,
+      recoveryHead,
+      tests,
+    );
+    for (const test of importers.tests) tests.add(test);
+    if (importers.eligible > 0) {
+      yield* Console.log(
+        `Checkpoint preflight selected ${importers.tests.length} of ${importers.eligible} additional server importer test files.`,
+      );
     }
   } else {
     for (const test of crossFileTests(files)) tests.add(test);
@@ -1150,7 +1166,7 @@ export const checkChangedCommand = Command.make(
     ),
     timeout: Flag.Int("timeout").pipe(
       Flag.withDescription(
-        "Seconds before a step is killed; also CHECK_CHANGED_TIMEOUT. Defaults to 900.",
+        `Seconds before a step is killed; also CHECK_CHANGED_TIMEOUT. Defaults to 900, or ${checkpointRecoveryStepTimeoutSeconds} for checkpoint recovery.`,
       ),
       Flag.optional,
     ),
