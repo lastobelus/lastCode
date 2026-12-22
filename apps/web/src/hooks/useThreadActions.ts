@@ -9,9 +9,9 @@ import {
   scopeThreadRef,
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
+import { type EnvironmentThreadShell, threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
@@ -54,6 +54,7 @@ import {
   readDelegatedUnderParent,
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentSupportsWorktreeCleanup,
   readEnvironmentThreadRefs,
   readProject,
   readProjects,
@@ -92,6 +93,65 @@ export class ThreadArchiveBlockedError extends Schema.TaggedError<ThreadArchiveB
   get i18nMessage(): MarkedText {
     return [msg("Cannot archive while the provider is active.")];
   }
+}
+
+export function shouldDeleteWorktreeClientSide(input: {
+  readonly shouldDeleteWorktree: boolean;
+  readonly supportsDurableWorktreeCleanup: boolean;
+}): boolean {
+  return input.shouldDeleteWorktree && !input.supportsDurableWorktreeCleanup;
+}
+
+export type DeleteThreadOptions = {
+  readonly deletedThreadKeys?: ReadonlySet<string>;
+  /** Shells supplied by archived-thread views, which are outside the active store. */
+  readonly archivedThreads?: ReadonlyArray<EnvironmentThreadShell>;
+};
+
+export function resolveThreadTargetWithArchivedFallback<
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "id">,
+>(
+  target: ScopedThreadRef,
+  activeThread: T | null,
+  archivedThreads: ReadonlyArray<T> | undefined,
+): { readonly thread: T; readonly threadRef: ScopedThreadRef } | null {
+  const candidate =
+    activeThread ??
+    archivedThreads?.find(
+      (thread) => thread.environmentId === target.environmentId && thread.id === target.threadId,
+    );
+  if (
+    candidate === undefined ||
+    candidate.environmentId !== target.environmentId ||
+    candidate.id !== target.threadId
+  ) {
+    return null;
+  }
+  return { thread: candidate, threadRef: target };
+}
+
+export function collectThreadDeleteCandidates<
+  T extends Pick<EnvironmentThreadShell, "environmentId" | "id" | "worktreePath">,
+>(
+  activeThreads: ReadonlyArray<T>,
+  targetThread: T,
+  archivedThreads: ReadonlyArray<T>,
+): ReadonlyArray<T> {
+  const candidates = new Map<string, T>();
+  for (const thread of [...archivedThreads, ...activeThreads, targetThread]) {
+    if (thread.environmentId === targetThread.environmentId) candidates.set(thread.id, thread);
+  }
+  return [...candidates.values()];
+}
+
+export function resolveArchivedThreadsForDelete<T>(input: {
+  readonly archivedThreads?: ReadonlyArray<T>;
+  readonly worktreePath: string | null;
+  readonly load: () => Promise<ReadonlyArray<T>>;
+}): Promise<ReadonlyArray<T>> {
+  if (input.archivedThreads !== undefined) return Promise.resolve(input.archivedThreads);
+  if (input.worktreePath === null) return Promise.resolve([]);
+  return input.load();
 }
 
 export class ThreadSettlementUnsupportedError extends Schema.TaggedError<ThreadSettlementUnsupportedError>()(
@@ -552,16 +612,15 @@ export function useThreadActions() {
     return archiveResult;
   };
 
-  const deleteThread = async (
-    target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string> } = {},
-  ) => {
+  const deleteThread = async (target: ScopedThreadRef, opts: DeleteThreadOptions = {}) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
-    const liveResolved = resolveThreadTarget(target);
-    const archivedThread = liveResolved === null ? readArchivedThreadShell(target) : null;
-    const resolved =
-      liveResolved ?? (archivedThread ? { thread: archivedThread, threadRef: target } : null);
+    const liveThread = readThreadShell(target);
+    const resolved = resolveThreadTargetWithArchivedFallback(
+      target,
+      liveThread ?? readArchivedThreadShell(target),
+      opts.archivedThreads,
+    );
     if (!resolved) {
       let threads = readEnvironmentThreadRefs(target.environmentId).flatMap((ref) => {
         const shell = readThreadShell(ref);
@@ -603,28 +662,40 @@ export function useThreadActions() {
       return result;
     }
     const { thread, threadRef } = resolved;
-    const threads = readEnvironmentThreadRefs(threadRef.environmentId).flatMap((ref) => {
+    const isArchivedThread = liveThread === null;
+    const archivedThreadHints = isArchivedThread
+      ? [...(opts.archivedThreads ?? []), ...readArchivedThreadShells(threadRef.environmentId)]
+      : opts.archivedThreads;
+    const archivedThreadsResult = await settlePromise(() =>
+      resolveArchivedThreadsForDelete<
+        Pick<EnvironmentThreadShell, "environmentId" | "id" | "lineage" | "worktreePath">
+      >({
+        ...(archivedThreadHints === undefined ? {} : { archivedThreads: archivedThreadHints }),
+        worktreePath: thread.worktreePath,
+        load: async () => {
+          const result = await loadArchivedShellSnapshot({
+            environmentId: threadRef.environmentId,
+            input: {},
+          });
+          if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+          return result.value.threads.map(({ id, lineage, worktreePath }) => ({
+            environmentId: threadRef.environmentId,
+            id,
+            lineage,
+            worktreePath,
+          }));
+        },
+      }),
+    );
+    const archivedThreads = AsyncResult.getOrElse(archivedThreadsResult, () => []);
+    const activeThreads = readEnvironmentThreadRefs(threadRef.environmentId).flatMap((ref) => {
       const shell = readThreadShell(ref);
       return shell === null ? [] : [shell];
     });
-    const archivedThreads =
-      archivedThread !== null ? readArchivedThreadShells(threadRef.environmentId) : [];
-    const liveThreadIds = new Set(threads.map((entry) => entry.id));
-    const knownThreads = [
-      ...threads,
-      ...archivedThreads.filter((entry) => !liveThreadIds.has(entry.id)),
-    ];
+    const knownThreads = collectThreadDeleteCandidates(activeThreads, thread, archivedThreads);
+    const projectRef = scopeProjectRef(threadRef.environmentId, thread.projectId);
     const threadProject =
-      readProject({
-        environmentId: threadRef.environmentId,
-        projectId: thread.projectId,
-      }) ??
-      (archivedThread !== null
-        ? readArchivedProject({
-            environmentId: threadRef.environmentId,
-            projectId: thread.projectId,
-          })
-        : null);
+      readProject(projectRef) ?? (isArchivedThread ? readArchivedProject(projectRef) : null);
     const deletedIds =
       opts.deletedThreadKeys && opts.deletedThreadKeys.size > 0
         ? new Set<ThreadId>(
@@ -668,14 +739,17 @@ export function useThreadActions() {
           ? []
           : [shell];
       });
+    const supportsDurableWorktreeCleanup = readEnvironmentSupportsWorktreeCleanup(
+      threadRef.environmentId,
+    );
     const findOrphanedWorktreePath = async (
       candidates: ReadonlyArray<Pick<typeof thread, "id" | "worktreePath">>,
+      refreshLegacyArchive: boolean,
     ) => {
       const liveProjects = readProjects().filter(
         (project) => project.environmentId === threadRef.environmentId,
       );
-      const archivedProjects =
-        archivedThread !== null ? readArchivedProjects(threadRef.environmentId) : [];
+      const archivedProjects = readArchivedProjects(threadRef.environmentId);
       const knownProjects = [...liveProjects, ...archivedProjects];
       const worktreePath = getOrphanedWorktreePathForThread(
         candidates,
@@ -699,9 +773,8 @@ export function useThreadActions() {
           ? worktreePath
           : null;
       }
-      // Without worktreeThreadIds, deleting an archived thread must re-check a fresh
-      // archived snapshot so a concurrent archive on another client keeps its checkout.
-      if (archivedThread === null) {
+      // Without worktreeThreadIds, cached shells cannot prove the checkout is unused.
+      if (!refreshLegacyArchive) {
         return worktreePath;
       }
       const freshArchived = await loadArchivedShellSnapshot({
@@ -723,7 +796,10 @@ export function useThreadActions() {
         [...knownProjects, ...currentLiveProjects, ...freshArchived.value.projects],
       );
     };
-    const orphanedWorktreePath = await findOrphanedWorktreePath(survivingThreads);
+    const orphanedWorktreePath =
+      archivedThreadsResult._tag === "Success"
+        ? await findOrphanedWorktreePath(survivingThreads, archivedThreadHints !== undefined)
+        : null;
     const displayWorktreePath = orphanedWorktreePath
       ? formatWorktreePathForDisplay(orphanedWorktreePath)
       : null;
@@ -779,7 +855,7 @@ export function useThreadActions() {
       currentRouteThreadRef?.threadId === threadRef.threadId &&
       currentRouteThreadRef.environmentId === threadRef.environmentId;
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads,
+      threads: activeThreads,
       deletedThreadId: threadRef.threadId,
       deletedThreadIds,
       sortOrder: sidebarThreadSortOrder,
@@ -794,7 +870,12 @@ export function useThreadActions() {
     });
     const deleteResult = await deleteThreadMutation({
       environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId },
+      input: {
+        threadId: threadRef.threadId,
+        ...(shouldDeleteWorktree && supportsDurableWorktreeCleanup
+          ? { deleteWorktree: true }
+          : {}),
+      },
     }).finally(stopWatchingHistory);
     if (deleteResult._tag === "Failure") {
       return deleteResult;
@@ -843,22 +924,29 @@ export function useThreadActions() {
       );
     }
 
-    if (!shouldDeleteWorktree || !orphanedWorktreePath || !threadProject) {
+    if (
+      !shouldDeleteWorktreeClientSide({
+        shouldDeleteWorktree,
+        supportsDurableWorktreeCleanup,
+      }) ||
+      !orphanedWorktreePath ||
+      !threadProject
+    ) {
       return deleteResult;
     }
     // Another thread may have joined the worktree while the confirmation was open.
     const survivingLiveThreads = readSurvivingLiveThreads();
-    const survivingArchivedThreads =
-      archivedThread !== null
-        ? readArchivedThreadShells(threadRef.environmentId).filter(
-            (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
-          )
-        : [];
-    const stillOrphaned = await findOrphanedWorktreePath([
-      { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
-      ...survivingLiveThreads,
-      ...survivingArchivedThreads,
-    ]);
+    const survivingArchivedThreads = readArchivedThreadShells(threadRef.environmentId).filter(
+      (shell) => shell.id !== threadRef.threadId && !removedIds.has(shell.id),
+    );
+    const stillOrphaned = await findOrphanedWorktreePath(
+      [
+        { id: threadRef.threadId, worktreePath: orphanedWorktreePath },
+        ...survivingLiveThreads,
+        ...survivingArchivedThreads,
+      ],
+      true,
+    );
     if (stillOrphaned === null) {
       return deleteResult;
     }
@@ -1248,11 +1336,21 @@ export function useThreadActions() {
     );
   };
 
-  const confirmAndDeleteThread = async (target: ScopedThreadRef, knownTitle?: string) => {
+  const confirmAndDeleteThread = async (
+    target: ScopedThreadRef,
+    knownTitleOrOptions: string | Pick<DeleteThreadOptions, "archivedThreads"> = {},
+  ) => {
+    const knownTitle = typeof knownTitleOrOptions === "string" ? knownTitleOrOptions : undefined;
+    const opts: Pick<DeleteThreadOptions, "archivedThreads"> =
+      typeof knownTitleOrOptions === "string" ? {} : knownTitleOrOptions;
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
     const localApi = readLocalApi();
-    const resolved = resolveThreadTarget(target);
+    const resolved = resolveThreadTargetWithArchivedFallback(
+      target,
+      resolveThreadTarget(target)?.thread ?? null,
+      opts.archivedThreads,
+    );
 
     if (confirmThreadDelete && localApi) {
       const title =
@@ -1276,7 +1374,7 @@ export function useThreadActions() {
       }
     }
 
-    return deleteThread(target);
+    return deleteThread(target, opts);
   };
 
   return {

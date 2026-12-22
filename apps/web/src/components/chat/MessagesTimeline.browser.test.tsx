@@ -21,6 +21,7 @@ import {
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
+import * as workLogScrollAnchor from "@t3tools/client-runtime/work-log/scroll-anchor";
 import {
   createRef,
   Profiler,
@@ -62,6 +63,8 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+
+vi.mock(import("@t3tools/client-runtime/work-log/scroll-anchor"), { spy: true });
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -745,6 +748,10 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(4));
     await screen.getByRole("button", { name: "Show less" }).click();
     await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
+    // A thread switch may happen before the viewport can measure the collapsed row.
+    using _scrollAnchor = vi
+      .spyOn(workLogScrollAnchor, "resolveWorkGroupScrollAnchor")
+      .mockReturnValue(undefined);
     await work.click();
     await expect.element(work).toHaveAttribute("aria-expanded", "false");
     await vi.waitFor(() => {

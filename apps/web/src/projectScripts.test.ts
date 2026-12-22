@@ -1,14 +1,44 @@
-import { shortcutLabelForCommand } from "./keybindings";
+import type { KeybindingCommand } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
+
+import { shortcutLabelForCommand } from "./keybindings";
+import {
+  decodeProjectScriptKeybindingRule,
+  keybindingValueForCommand,
+} from "./lib/projectScriptKeybindings";
 
 import {
   commandForProjectScript,
   nextProjectScriptId,
+  projectScriptIdFromCommand,
   releaseClaimedRoles,
 } from "./projectScripts";
 
 describe("projectScripts helpers", () => {
-  it.each(["install-javascript-dependencies"])(
+  it("builds and parses script run commands", () => {
+    const command = commandForProjectScript("lint");
+    expect(command).toBe("script.lint.run");
+    expect(projectScriptIdFromCommand(command ?? "")).toBe("lint");
+
+    expect(projectScriptIdFromCommand("script. lint .run")).toBeNull();
+    expect(projectScriptIdFromCommand("terminal.toggle")).toBeNull();
+  });
+
+  it.each([
+    "install-javascript-dependencies",
+    "123e4567-e89b-42d3-a456-426614174000",
+    "A",
+    "a.b",
+    "a b",
+    "-a",
+    "a".repeat(25),
+  ])("round-trips supported external script ID %j", (id) => {
+    const command = commandForProjectScript(id);
+    expect(command).toBe(`script.${id}.run`);
+    expect(projectScriptIdFromCommand(command ?? "")).toBe(id);
+  });
+
+  it.each(["", " ", " lint", "lint "])(
     "omits the shortcut for legacy script ID %j without crashing script menus",
     (id) => {
       const commands = ["lint", id, "test"].map(commandForProjectScript);
@@ -54,5 +84,34 @@ describe("projectScripts helpers", () => {
     expect(
       releaseClaimedRoles(holder, { ...input, runOnWorktreeCreate: false, runOnSettle: false }),
     ).toBe(holder);
+  });
+});
+
+describe("projectScriptKeybindings", () => {
+  it("rejects invalid commands", () => {
+    expect(() =>
+      decodeProjectScriptKeybindingRule({
+        keybinding: "mod+k",
+        command: "script..run" as KeybindingCommand,
+      }),
+    ).toThrow(Error);
+  });
+
+  it("supports adding a shortcut to an externally supplied script ID", () => {
+    const command = commandForProjectScript("install-javascript-dependencies");
+    expect(keybindingValueForCommand([], command)).toBeNull();
+    expect(decodeProjectScriptKeybindingRule({ keybinding: null, command })).toBeNull();
+    expect(decodeProjectScriptKeybindingRule({ keybinding: "mod+k", command })).toEqual({
+      key: "mod+k",
+      command: "script.install-javascript-dependencies.run",
+    });
+  });
+
+  it("can edit or delete an invalid script without assigning a shortcut", () => {
+    const command = commandForProjectScript("");
+    expect(command).toBeNull();
+    expect(keybindingValueForCommand([], command)).toBeNull();
+    expect(decodeProjectScriptKeybindingRule({ keybinding: null, command })).toBeNull();
+    expect(() => decodeProjectScriptKeybindingRule({ keybinding: "mod+k", command })).toThrow(Error);
   });
 });

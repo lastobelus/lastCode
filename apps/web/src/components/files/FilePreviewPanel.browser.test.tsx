@@ -1063,7 +1063,7 @@ describe("rendered Markdown keyboard scrolling", () => {
     };
     await using _screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
-        {markdownPreview(false, longMarkdown, "long.md")}
+        {markdownPreview(false, longMarkdown, "space-paging.md")}
       </div>,
     );
     window.addEventListener("keydown", redirect, true);
@@ -1075,19 +1075,32 @@ describe("rendered Markdown keyboard scrolling", () => {
       expect(first).not.toBeNull();
       return first!;
     });
+    const viewport = scroller();
+    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
     await userEvent.click(heading);
-    // Space pages with a smooth scroll; a key pressed mid-animation stops short of the edge.
-    const scrollEnd = () =>
-      new Promise((resolve) => scroller().addEventListener("scrollend", resolve, { once: true }));
-    const settled = scrollEnd();
+    expect(document.activeElement).toBe(viewport);
+    expect(viewport.scrollTop).toBe(0);
+
+    // A scrollend queued by setup or the click can arrive before Space pages down.
+    const listener = new AbortController();
+    using _scrollEnd = { [Symbol.dispose]: () => listener.abort() };
+    const settled = new Promise<void>((resolve) => {
+      viewport.addEventListener(
+        "scrollend",
+        () => {
+          if (viewport.scrollTop > 0) resolve();
+        },
+        { signal: listener.signal },
+      );
+    });
     await userEvent.keyboard(" ");
     await settled;
     expect(typed).toEqual([]);
-    const paged = scroller().scrollTop;
+    const paged = viewport.scrollTop;
     expect(paged).toBeGreaterThan(0);
     await userEvent.keyboard("{Shift>} {/Shift}");
     // The smooth scroll back can end a few pixels short of the top under load.
-    await vi.waitFor(() => expect(scroller().scrollTop).toBeLessThan(paged));
+    await vi.waitFor(() => expect(viewport.scrollTop).toBeLessThan(paged));
     expect(typed).toEqual([]);
   });
 

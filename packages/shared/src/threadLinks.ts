@@ -178,7 +178,6 @@ function findCodeSpanEnd(
 const decodeThreadId = Schema.decodeUnknownOption(ThreadId);
 const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
 
-/** A v1 link names no environment; the message's own, or a unique match, stands in. */
 export interface ThreadLink {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
@@ -200,18 +199,26 @@ export function hostedThreadLink(ref: ScopedThreadRef, origin = DEFAULT_HOSTED_A
 
 const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
 
-function parseHostedThreadLinkPath(path: string): ThreadLink | null {
-  const match = HOSTED_PATH.exec(path);
-  if (!match) return null;
+function parseV2ThreadLinkSegments(
+  encodedEnvironmentId: string,
+  encodedThreadId: string,
+): ThreadLink | null {
   try {
-    const environmentId = Option.getOrNull(decodeEnvironmentId(decodeURIComponent(match[1]!)));
-    const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(match[2]!)));
-    return environmentId === null || threadId === null
-      ? null
-      : { environmentId, threadId, hosted: true };
+    const environmentId = Option.getOrNull(
+      decodeEnvironmentId(decodeURIComponent(encodedEnvironmentId)),
+    );
+    const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(encodedThreadId)));
+    return environmentId === null || threadId === null ? null : { environmentId, threadId };
   } catch {
     return null;
   }
+}
+
+function parseHostedThreadLinkPath(path: string): ThreadLink | null {
+  const match = HOSTED_PATH.exec(path);
+  if (!match) return null;
+  const link = parseV2ThreadLinkSegments(match[1]!, match[2]!);
+  return link === null ? null : { ...link, hosted: true };
 }
 
 // First path segments the web app or its server serve as something other than `/$env/$thread`.
@@ -240,11 +247,7 @@ function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): Th
     : parseHostedThreadLinkPath(path);
 }
 
-/**
- * The ids as written. Thread ids can hold percent escapes of their own, so they are not decoded,
- * except in a hosted link, which escapes them itself. `appOrigins` are origins serving T3 Code
- * (the page's own, a self-hosted server's), whose thread routes are hosted links too.
- */
+/** V2 segments decode once. V1 ids preserve their literal percent escapes. */
 export function parseThreadLinkHref(
   href: string,
   appOrigins: ReadonlyArray<string> = [],
@@ -258,12 +261,8 @@ export function parseThreadLinkHref(
     return threadId === null ? null : { environmentId: null, threadId };
   }
   if (!href.startsWith(V2_PREFIX)) return null;
-  const path = href.slice(V2_PREFIX.length);
-  const slash = path.indexOf("/");
-  if (slash < 0) return null;
-  const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, slash)));
-  const threadId = Option.getOrNull(decodeThreadId(path.slice(slash + 1)));
-  return environmentId === null || threadId === null ? null : { environmentId, threadId };
+  const segments = href.slice(V2_PREFIX.length).split("/");
+  return segments.length === 2 ? parseV2ThreadLinkSegments(segments[0]!, segments[1]!) : null;
 }
 
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
@@ -275,14 +274,14 @@ function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
   }
 }
 
-/** The threads a link can name, in its own environment or else the message's: as written, then decoded for custom-scheme links. */
+/** V2 names one exact target. V1 tries the written ID, then the decoded ID. */
 export function threadLinkCandidates(
   link: ThreadLink,
   messageEnvironmentId: EnvironmentId,
 ): ReadonlyArray<ScopedThreadRef> {
   const environmentId = link.environmentId ?? messageEnvironmentId;
   const written = { environmentId, threadId: link.threadId };
-  if (link.hosted) return [written];
+  if (link.environmentId !== null) return [written];
   const decodedId = percentDecodedThreadLinkId(link.threadId);
   return decodedId === null ? [written] : [written, { environmentId, threadId: decodedId }];
 }
@@ -306,18 +305,20 @@ export function guessThreadLinkRef(
   return null;
 }
 
-// A Markdown destination cannot hold these verbatim. v2 ids are written unescaped, so those links
-// become hosted links, which escape; v1 ids may be escaped because their readers also try decoding.
+// V1 readers try the literal spelling first, then decode IDs escaped for Markdown destinations.
 const UNSAFE_HREF = /[\s<>\\\p{Cc}]/u;
 
 function threadLinkHref({ environmentId, threadId }: ThreadLink): string {
   if (environmentId === null) {
     return V1_PREFIX + (UNSAFE_HREF.test(threadId) ? encodeURIComponent(threadId) : threadId);
   }
-  // A v2 link splits at its first slash, so an environment id holding one cannot be written there.
-  return environmentId.includes("/") || UNSAFE_HREF.test(environmentId + threadId)
-    ? hostedThreadLink({ environmentId, threadId })
-    : `${V2_PREFIX}${environmentId}/${threadId}`;
+  return `${V2_PREFIX}${encodeLinkSegment(environmentId)}/${encodeLinkSegment(threadId)}`;
+}
+
+function encodeLinkSegment(id: string): string {
+  return encodeURIComponent(id).replace(/[()]/g, (character) =>
+    character === "(" ? "%28" : "%29",
+  );
 }
 
 // A label is plain text, such as a thread's title: escaped, its brackets, backslashes and inline
@@ -391,7 +392,7 @@ export function threadLinkRefs(
   const refs = new Map<string, ScopedThreadRef>();
   replaceThreadLinks(markdown, (link) => {
     for (const ref of threadLinkCandidates(link, messageEnvironmentId)) {
-      refs.set(`${ref.environmentId}/${ref.threadId}`, ref);
+      refs.set(JSON.stringify([ref.environmentId, ref.threadId]), ref);
     }
     return undefined;
   });

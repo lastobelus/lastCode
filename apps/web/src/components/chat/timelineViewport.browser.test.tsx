@@ -1,7 +1,7 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { fakeTimers, render } from "../../../test/render";
 import { attachTimelineViewport, navigationReleasesFollow } from "./timelineViewport";
 
 describe("attachTimelineViewport", () => {
@@ -95,6 +95,49 @@ describe("attachTimelineViewport", () => {
     await scrolled;
     expect(releases).toEqual([false, true]);
   });
+
+  it.each([
+    { frames: 0, delay: 151, shrink: 0, extraUp: 100, releases: true },
+    { frames: 0, delay: 151, shrink: 20, extraUp: 100, releases: true },
+    { frames: 0, delay: 80, shrink: 20, extraUp: 100, releases: true },
+    { frames: 0, delay: 151, shrink: 20, extraUp: 0, releases: false },
+    { frames: 3, delay: 151, shrink: 0, extraUp: 100, releases: false },
+    { frames: 3, delay: 80, shrink: 0, extraUp: 100, releases: true },
+  ])(
+    "classifies a diagonal scroll after $frames frames and $delay ms with $shrink px of shrink and $extraUp px of upward motion",
+    async ({ frames, delay, shrink, extraUp, releases }) => {
+      await using screen = await render(
+        <div data-testid="timeline" style={{ height: 300, width: 400, overflowY: "auto" }}>
+          <div data-testid="content" style={{ height: 1200 }} />
+        </div>,
+        { router: false },
+      );
+      const timeline = screen.getByTestId("timeline").element() as HTMLElement;
+      const content = screen.getByTestId("content").element() as HTMLElement;
+      timeline.scrollTop = 900;
+
+      using _timers = fakeTimers();
+      const viewport = attachTimelineViewport(timeline);
+      using _viewport = { [Symbol.dispose]: viewport.dispose };
+      const navigations: unknown[] = [];
+      viewport.subscribe((navigation) => navigations.push(navigation));
+
+      const wheel = new WheelEvent("wheel", { bubbles: true, deltaX: 180, deltaY: -100 });
+      Object.defineProperty(wheel, "timeStamp", { value: 1000 });
+      content.dispatchEvent(wheel);
+      expect(navigations).toEqual([]);
+
+      for (let index = 0; index < frames; index++) vi.advanceTimersToNextFrame();
+      content.style.height = `${1200 - shrink}px`;
+      timeline.scrollTop = 900 - shrink - extraUp;
+      const scroll = new Event("scroll");
+      Object.defineProperty(scroll, "timeStamp", { value: 1000 + delay });
+      timeline.dispatchEvent(scroll);
+
+      expect(timeline.scrollTop).toBe(900 - shrink - extraUp);
+      expect(navigations).toEqual(releases ? [{ source: "scroll" }] : []);
+    },
+  );
 
   it("reports Shift+Space as upward key navigation without firing on space-activated controls", async () => {
     await using screen = await render(

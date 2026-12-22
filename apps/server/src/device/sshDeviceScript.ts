@@ -25,10 +25,12 @@ const sshDeviceSource = rawAsset("device/sshDevice.raw.cjs");
 export const remoteDeviceScript = (
   owner: string,
   mode: "probe" | "start" | "agent-start" | "stop-agent" | "stop",
+  agentRuntimeId?: string,
 ) =>
   `
 const owner = ${JSON.stringify(owner)};
 const mode = ${JSON.stringify(mode)};
+const agentRuntimeId = ${JSON.stringify(agentRuntimeId ?? null)};
 const hubVersion = ${JSON.stringify(DEVICE_HUB_VERSION)};
 const agentVersion = ${JSON.stringify(AGENT_DEVICE_VERSION)};
 ` +

@@ -81,14 +81,21 @@ describe("timeline scroll targets", () => {
 
 describe("timeline scroll follow opt-out", () => {
   it("detects iframe-only upward scrolling after following streaming content", () => {
-    const scrolledUp = createUpwardScrollDetector({ top: 1000, height: 1500 });
-    expect(scrolledUp({ top: 1000, height: 1800 })).toBe(false);
-    expect(scrolledUp({ top: 1300, height: 1800 })).toBe(false);
-    expect(scrolledUp({ top: 1200, height: 1700 })).toBe(false);
+    const scrolledUp = createUpwardScrollDetector({ top: 1000, maxTop: 1500 });
+    expect(scrolledUp({ top: 1000, maxTop: 1800 })).toBe(false);
+    expect(scrolledUp({ top: 1300, maxTop: 1800 })).toBe(false);
+    expect(scrolledUp({ top: 1200, maxTop: 1700 })).toBe(false);
 
     // Sandboxed frames deliver no wheel or touch event to the parent timeline.
-    expect(scrolledUp({ top: 1199.5, height: 1700 })).toBe(false);
-    expect(scrolledUp({ top: 1199, height: 1700 })).toBe(false);
-    expect(scrolledUp({ top: 1198.5, height: 1700 })).toBe(true);
+    expect(scrolledUp({ top: 1199.5, maxTop: 1700 })).toBe(false);
+    expect(scrolledUp({ top: 1199, maxTop: 1700 })).toBe(false);
+    expect(scrolledUp({ top: 1198.5, maxTop: 1700 })).toBe(true);
+  });
+
+  it("distinguishes upward motion from a clamp when the scroll range shrinks", () => {
+    const scrolledUp = createUpwardScrollDetector({ top: 900, maxTop: 900 });
+    expect(scrolledUp({ top: 880, maxTop: 880 })).toBe(false);
+    expect(scrolledUp({ top: 760, maxTop: 860 })).toBe(true);
+    expect(scrolledUp({ top: 600, maxTop: 860, programmatic: true })).toBe(false);
   });
 });
