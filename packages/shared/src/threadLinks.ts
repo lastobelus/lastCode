@@ -964,25 +964,19 @@ export function browserThreadLinkTarget(
   sourceEnvironmentId: EnvironmentId,
   refs: ReadonlyArray<ScopedThreadRef>,
 ): ScopedThreadRef | null {
-  const reference = parseThreadLinkReference(href);
-  if (reference === null) return null;
-  const resolved = resolveThreadLinkReference(reference, (threadId, environmentId) =>
-    refs.find(
-      (ref) =>
-        ref.threadId === threadId && ref.environmentId === (environmentId ?? sourceEnvironmentId),
-    ),
-  );
-  if (resolved.value) return resolved.value;
-  const link = {
-    environmentId: reference.environmentId ?? null,
-    threadId: reference.threadId,
-    version: reference.version,
-    legacyThreadId: reference.legacyThreadId,
-  };
+  const link = parseThreadLinkHref(href);
+  if (link === null) return null;
+  const candidates = threadLinkCandidates(link, sourceEnvironmentId);
+  const written = candidates[0]!;
+  if (link.environmentId !== null) return written;
   return (
-    guessThreadLinkRef(link, refs) ?? {
-      environmentId: resolved.environmentId ?? sourceEnvironmentId,
-      threadId: resolved.threadId,
-    }
+    candidates.find((candidate) =>
+      refs.some(
+        (ref) =>
+          ref.environmentId === candidate.environmentId && ref.threadId === candidate.threadId,
+      ),
+    ) ??
+    guessThreadLinkRef(link, refs) ??
+    written
   );
 }
