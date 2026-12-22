@@ -5,8 +5,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Scheduler from "effect/Scheduler";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   FakePtyAdapter,
   openInput,
@@ -21,6 +23,74 @@ import {
 } from "./Manager.processes.testkit.ts";
 
 terminalManagerTests("TerminalManager first-input ordering", (it) => {
+  it.effect.each([
+    { label: "idle setup prompt", root: "zsh", children: [], probeSucceeds: true, active: false },
+    { label: "childless exec", root: "node", children: [], probeSucceeds: true, active: true },
+    {
+      label: "background job",
+      root: "zsh",
+      children: [{ pid: 102, ppid: 9000, name: "node" }],
+      probeSucceeds: true,
+      active: true,
+    },
+    { label: "unconfirmed root", root: "zsh", children: [], probeSucceeds: false, active: true },
+  ])(
+    "identifies the first macOS zsh input independently of a slow census: $label",
+    ({ root, children, probeSucceeds, active }) =>
+      Effect.gen(function* () {
+        const releaseCensus = yield* Deferred.make<void>();
+        const processRunner: ProcessRunner.ProcessRunner["Service"] = {
+          run: ({ args }) => {
+            expect(args).toEqual(["-p", "9000", "-o", "comm="]);
+            return probeSucceeds
+              ? Effect.succeed({
+                  stdout: "/bin/zsh\n",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                })
+              : Effect.never;
+          },
+        };
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => "/bin/zsh",
+          subprocessPollIntervalMs: 60_000,
+          processTable: Deferred.await(releaseCensus).pipe(
+            Effect.as([
+              { pid: 9000, ppid: 1, name: root },
+              { pid: 100, ppid: 1, name: "zsh" },
+              { pid: 101, ppid: 100, name: "gitstatusd" },
+              ...children,
+            ]),
+          ),
+        }).pipe(
+          Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+          Effect.provide(layerWithHostPlatform("darwin")),
+        );
+        const terminal = openInput({ terminalId: "setup-worktree" });
+        yield* manager.open(terminal);
+        const process = ptyAdapter.processes[0]!;
+        process.exitOnKill = "SIGTERM";
+        const writing = yield* manager
+          .write({ ...terminal, expectedPid: process.pid, data: "prepare\r" })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("100 millis");
+        yield* Fiber.join(writing);
+        yield* Deferred.succeed(releaseCensus, undefined);
+
+        const metadata = yield* manager.refreshMetadata;
+        yield* manager.closeIdle({ ...terminal, expectedPid: process.pid });
+        const killed = process.killed;
+        if (!killed) yield* exitSnapshotTestProcesses(manager, ptyAdapter, [terminal]);
+        expect(metadata[0]?.hasRunningSubprocess).toBe(active);
+        expect(killed).toBe(!active);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
   it.effect("keeps later input behind the first PTY write after capture completes", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
