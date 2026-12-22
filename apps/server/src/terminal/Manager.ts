@@ -4122,18 +4122,37 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             startedShellFamily = spawnResult.shellFamily;
 
             const processPid = ptyProcess.pid;
+            const readStartupIdentity = TerminalProcessInspection.readStartupShellIdentity(
+              processSnapshots.shared,
+              processPid,
+              spawnResult.shellName,
+              platform,
+              normalizeRootCommandName,
+            );
+            // Let the shared census win fast reads, then probe this PID independently
+            // if macOS process-table collection is slow. Both run before input is sent.
             const captureShellIdentity =
               platform === "win32" || customSubprocessInspector !== undefined
                 ? null
                 : TerminalInput.captureTerminalShellIdentity(
                     session,
-                    TerminalProcessInspection.readStartupShellIdentity(
-                      processSnapshots.shared,
-                      processPid,
-                      spawnResult.shellName,
-                      platform,
-                      normalizeRootCommandName,
-                    ),
+                    platform === "darwin" && spawnResult.shellName === "zsh"
+                      ? Effect.race(
+                          readStartupIdentity,
+                          processSnapshots
+                            .withGeneration(
+                              TerminalProcessInspection.readDarwinStartupShellIdentity(
+                                fallbackPosixPsCommand ?? "ps",
+                                processPid,
+                                normalizeRootCommandName,
+                                workerScope,
+                              ).pipe(
+                                Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+                              ),
+                            )
+                            .pipe(Effect.delay("20 millis")),
+                        )
+                      : readStartupIdentity,
                     () => session.process === spawnResult.process,
                   );
             let eventsActivated = false;
