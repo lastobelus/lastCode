@@ -25,6 +25,7 @@ import { makeThreadFixture } from "~/test-fixtures";
 import { formatOutgoingPrompt } from "~/components/ChatView.logic";
 import { filterLinkedChildApprovals } from "./linkedChildApprovals";
 import { quickReplySendContext } from "./OpenDocketQuickReply";
+import { registerSidebarAskView, sidebarAskViewConflicts } from "./sidebar/sidebarAskIntent";
 import { verifySidebarAskReply } from "./sidebar/sidebarAskReply";
 import {
   collectReadyFamilies,
@@ -184,23 +185,53 @@ it("limits unloaded family reads across environments and fills a slot when a rea
   expect(read.mock.calls.map(([environmentId]) => environmentId)).toEqual(ids.slice(0, 5));
 });
 
-it("shows History after a sidebar Open while retaining the existing draft target", () => {
-  const sidebarAsk = LastCodeOpenDocketAskId.make("sidebar-ask");
+it("retains the draft while browsing another ask but blocks sending it to the old target", () => {
+  const sidebarAsk = { ...sample("sidebar-ask", "ready"), version: 2 };
+  const sidebarReply = openDocketReply(thread, sidebarAsk);
+  const composer = {};
+  const anotherComposer = {};
+  const threadKey = scopedThreadKey(thread);
+  const closeView = registerSidebarAskView(composer, threadKey, sidebarReply.ask);
   const drafts = useComposerDraftStore.getState();
   drafts.setPrompt(thread, "A reply I’m still writing");
   drafts.setReplyTo(thread, reply);
   try {
-    expect(openDocketPanelAskId(false, sidebarAsk, reply)).toBe(sidebarAsk);
-    expect(openDocketPanelAskId(true, sidebarAsk, reply)).toBeNull();
+    expect(openDocketPanelAskId(false, sidebarAsk.id, reply)).toBe(sidebarAsk.id);
+    expect(sidebarAskViewConflicts(composer, thread, reply)).toBe(true);
+    expect(sidebarAskViewConflicts(composer, thread, null)).toBe(true);
+    expect(sidebarAskViewConflicts(composer, thread, sidebarReply)).toBe(false);
+    expect(
+      sidebarAskViewConflicts(
+        composer,
+        thread,
+        openDocketReply(thread, { ...sidebarAsk, version: 1 }),
+      ),
+    ).toBe(true);
+    expect(
+      sidebarAskViewConflicts(
+        composer,
+        scopeThreadRef(EnvironmentId.make("other"), thread.threadId),
+        reply,
+      ),
+    ).toBe(false);
+
+    const closeAnotherView = registerSidebarAskView(anotherComposer, threadKey, reply.ask);
+    expect(sidebarAskViewConflicts(anotherComposer, thread, reply)).toBe(false);
+    closeAnotherView();
+    expect(sidebarAskViewConflicts(composer, thread, reply)).toBe(true);
+
+    expect(openDocketPanelAskId(true, sidebarAsk.id, reply)).toBeNull();
     expect(useComposerDraftStore.getState().getComposerDraft(thread)).toMatchObject({
       prompt: "A reply I’m still writing",
       replyTo: reply,
     });
-    expect(openDocketPanelAskId(false, sidebarAsk, reply)).toBe(sidebarAsk);
+    expect(openDocketPanelAskId(false, sidebarAsk.id, reply)).toBe(sidebarAsk.id);
   } finally {
+    closeView();
     drafts.setPrompt(thread, "");
     drafts.setReplyTo(thread, null);
   }
+  expect(sidebarAskViewConflicts(composer, thread, reply)).toBe(false);
 });
 
 it("queues the displayed ask version without needing or consuming a composer", () => {

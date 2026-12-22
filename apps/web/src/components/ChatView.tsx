@@ -4616,6 +4616,7 @@ export default function ChatView(props: ChatViewProps) {
                     <OpenDocketStrip
                       threadRef={activeThreadRef}
                       listRef={legendListRef}
+                      composerScope={promptRef}
                       draftTarget={baseComposerDraftTarget}
                       editingQueuedRun={queuedRunEdit.isEditing}
                       answeringProviderQuestion={activePendingUserInput !== null}

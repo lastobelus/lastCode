@@ -26,6 +26,7 @@ import type { ComposerSendRuntime } from "./useComposerSendRuntime";
 import { sendComposerSideChat } from "./composerSendSideChat";
 import { submitComposerDraft } from "./composerSendDraft";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { warnBeforeSendingFromAskView } from "~/lastcode/openDocket/OpenDocketReply";
 import { askSendTarget } from "~/lastcode/openDocket/OpenDocketStrip.logic";
 import {
   quickReplySendContext,
@@ -295,6 +296,19 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
     }
     if (sendIsBlocked(runtime, dispatchMode, promptAtSend, directAnnotation) || !activeThread)
       return;
+    const thread = scopeThreadRef(environmentId, activeThread.id);
+    const opensEmptySideChat = () =>
+      startsSideChat &&
+      sideChatCommand.prompt === "" &&
+      !detachedOverride &&
+      !draftHasNonPromptContent(composerDraftTarget) &&
+      countPreparingComposerImages(composerTargetKey(composerDraftTarget)) === 0;
+    const blockedByAskView = () =>
+      !quickReply &&
+      !queuedRunEdit.isEditing &&
+      !opensEmptySideChat() &&
+      warnBeforeSendingFromAskView(promptRef, thread, readDraft()?.replyTo, m);
+    if (blockedByAskView()) return;
     // Where side chats are unavailable, `/side` text can still be a literal answer.
     if (sideChatDisabledReason !== null && sideChatCommand && !answeringQuestion) {
       toastManager.add(
@@ -310,6 +324,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       directAnnotation || quickReply ? null : holdComposerSend(composerDraftTarget);
     if (heldForImages) {
       if ((await heldForImages).status === "cancelled") return;
+      if (blockedByAskView()) return;
       const draftAfterHold = readDraft();
       if (!draftAfterHold) return;
       // A dictation sent after leaving the thread carries its transcript outside the draft.
@@ -329,7 +344,7 @@ export function createComposerSend(runtime: ComposerSendRuntime) {
       }
     }
     const askTarget = askSendTarget(
-      scopeThreadRef(environmentId, activeThread.id),
+      thread,
       quickReply?.displayedReply ?? readDraft()?.replyTo ?? null,
       startsSideChat
         ? "side-chat"
