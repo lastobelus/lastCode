@@ -1,6 +1,6 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { ThreadId, type EnvironmentId, type PreviewThreadLinkIntent } from "@t3tools/contracts";
-import { parseThreadLinkReference } from "@t3tools/shared/threadLinks";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 
 import { previewStateAtom } from "~/previewStateStore";
 import { rightPanelHostRef, useRightPanelStore } from "~/rightPanelStore";
@@ -55,13 +55,13 @@ export function handleBrowserThreadLinkIntent(
     previous?.cancel();
     return false;
   }
-  const target = parseThreadLinkReference(href);
+  const target = parseThreadLinkHref(href);
   if (
     !source ||
     source.signal?.aborted ||
     intent.inputAt < getLastAppInputAt() ||
-    target?.version !== 2 ||
-    target.environmentId === undefined
+    target === null ||
+    target.environmentId === null
   )
     return true;
   const ref = { environmentId: target.environmentId, threadId: target.threadId };

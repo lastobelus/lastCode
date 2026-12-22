@@ -401,7 +401,6 @@
   "apps/web/src/components/chat/ThreadServersPanel.browser.test.tsx",
   "apps/web/src/components/chat/ThreadVisitWatermark.browser.test.tsx",
   "apps/web/src/components/chat/composerImagePersistence.test.ts",
-  "apps/web/src/components/chat/lastcodeMarkdownThreadLink.browser.test.tsx",
   "apps/web/src/components/chat/useComposerAttachmentIntake.browser.test.tsx",
   "apps/web/src/components/chat/useComposerContextImport.browser.test.tsx",
   "apps/web/src/components/chat/useComposerResume.browser.test.tsx",

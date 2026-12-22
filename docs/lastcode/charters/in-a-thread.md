@@ -16,7 +16,6 @@ paths:
   - apps/server/src/terminal/
   - apps/web/src/components/chat/MarkdownFileLink.tsx
   - apps/web/src/components/chat/MarkdownThreadLink.tsx
-  - apps/web/src/components/chat/lastcodeMarkdownThreadLink.ts
   - packages/shared/src/threadLinks.ts
   - packages/shared/src/threadLinksCopy.ts
 ---

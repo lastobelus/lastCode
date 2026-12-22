@@ -175,22 +175,14 @@ async function renderThreadLink(ui: ReactNode) {
   );
 }
 
-it.each([
-  { legacy: false, encoded: false },
-  { legacy: true, encoded: false },
-  { legacy: false, encoded: true },
-])(
+it.each([{ legacy: false }, { legacy: true }])(
   "resolves an unloaded thread with its icon and the correct destination, %j",
-  async ({ legacy, encoded }) => {
+  async ({ legacy }) => {
     const { reply, registry } = setup();
     using _registry = { [Symbol.dispose]: () => registry.dispose() };
     const environmentId = EnvironmentId.make("environment");
     const linkTarget = parseThreadLinkHref(
-      legacy
-        ? "t3-thread://v1/older-thread"
-        : encoded
-          ? "t3-thread://v1/environment/older%2Dthread"
-          : "t3-thread://v2/environment/older-thread",
+      legacy ? "t3-thread://v1/older-thread" : "t3-thread://v2/environment/older-thread",
     )!;
     const { threadId } = linkTarget;
     await using screen = await renderThreadLink(
@@ -210,14 +202,6 @@ it.each([
         reply,
         AsyncResult.success({
           [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
-          ...(encoded
-            ? {
-                "older-thread": {
-                  title: "Decoded essay",
-                  projectId: ProjectId.make("essay-project"),
-                },
-              }
-            : {}),
         }),
       ),
     );
@@ -230,22 +214,6 @@ it.each([
         `/environment/${encodeURIComponent(threadId)}`,
       ),
     );
-    if (encoded) {
-      await act(() =>
-        registry.set(
-          reply,
-          AsyncResult.success({
-            "older-thread": { title: "Decoded essay", projectId: ProjectId.make("essay-project") },
-          }),
-        ),
-      );
-      const decoded = screen.getByRole("link", { name: "Thread, Decoded essay" });
-      await expect.element(decoded).toBeVisible();
-      await decoded.click();
-      await vi.waitFor(() =>
-        expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
-      );
-    }
     await act(() => registry.set(reply, AsyncResult.success({})));
     if (legacy) {
       const remote = screen.getByRole("link", { name: "Thread, Remote thread" });
