@@ -257,12 +257,6 @@ export function resolveThreadLink(
     return AsyncResult.getOrElse(metadata, () => null)?.[ref.threadId] !== undefined;
   });
   if (known) return known;
-  if (link.legacyThreadId !== undefined) {
-    return (
-      guessThreadLinkRef(link, read(environmentThreadShells.threadRefsAtom)) ??
-      scopeThreadRef(messageEnvironmentId, link.legacyThreadId)
-    );
-  }
   return link.environmentId === null
     ? guessThreadLinkRef(link, read(environmentThreadShells.threadRefsAtom))
     : scopeThreadRef(link.environmentId, link.threadId);

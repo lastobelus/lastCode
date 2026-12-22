@@ -247,9 +247,6 @@ export interface ThreadLink {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId;
   readonly hosted?: boolean;
-  // Scoped V1 paths also name a legacy local ID; keep that ambiguity through client resolution.
-  readonly version?: 1 | 2;
-  readonly legacyThreadId?: ThreadId | undefined;
 }
 
 // Escapes even URL-safe punctuation, so a sentence's closing period never reads as part of an id.
@@ -270,94 +267,23 @@ const HOSTED_PATH = new RegExp(`^(${HOSTED_SEGMENT})/(${HOSTED_SEGMENT})$`);
 function parseV2ThreadLinkSegments(
   encodedEnvironmentId: string,
   encodedThreadId: string,
-): ThreadLinkReference | null {
+): ThreadLink | null {
   try {
     const environmentId = Option.getOrNull(
       decodeEnvironmentId(decodeURIComponent(encodedEnvironmentId)),
     );
     const threadId = Option.getOrNull(decodeThreadId(decodeURIComponent(encodedThreadId)));
-    return environmentId === null || threadId === null
-      ? null
-      : { environmentId, threadId, version: 2 };
+    return environmentId === null || threadId === null ? null : { environmentId, threadId };
   } catch {
     return null;
   }
 }
 
-export interface ThreadLinkReference {
-  readonly threadId: ThreadId;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly version: 1 | 2;
-  readonly legacyThreadId?: ThreadId | undefined;
-}
-
-function parseV1ThreadLinkPath(path: string): ThreadLinkReference | null {
-  const separator = path.indexOf("/");
-  const legacyThreadId = Option.getOrNull(decodeThreadId(path));
-  if (separator !== -1) {
-    const threadId = Option.getOrNull(decodeThreadId(path.slice(separator + 1)));
-    if (threadId !== null) {
-      const environmentId = Option.getOrNull(decodeEnvironmentId(path.slice(0, separator)));
-      if (environmentId !== null) {
-        return { environmentId, threadId, version: 1, legacyThreadId: legacyThreadId ?? undefined };
-      }
-    }
-  }
-  return legacyThreadId === null ? null : { threadId: legacyThreadId, version: 1 };
-}
-
-function parseHostedThreadLinkPath(path: string): ThreadLinkReference | null {
+function parseHostedThreadLinkPath(path: string): ThreadLink | null {
   const match = HOSTED_PATH.exec(path);
-  return match ? parseV2ThreadLinkSegments(match[1]!, match[2]!) : null;
-}
-
-/** V2 segments decode once. V1 ids preserve their literal percent escapes. */
-export function parseThreadLinkReference(href: string): ThreadLinkReference | null {
-  if (href.startsWith(HOSTED_PREFIX)) {
-    return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
-  }
-  if (href.startsWith(V2_PREFIX)) {
-    const segments = href.slice(V2_PREFIX.length).split("/");
-    return segments.length === 2 ? parseV2ThreadLinkSegments(segments[0]!, segments[1]!) : null;
-  }
-  return href.startsWith(V1_PREFIX) ? parseV1ThreadLinkPath(href.slice(V1_PREFIX.length)) : null;
-}
-
-function referenceCandidates(reference: ThreadLinkReference) {
-  const primary = { threadId: reference.threadId, environmentId: reference.environmentId };
-  const candidates = [primary];
-  if (reference.version !== 1) return candidates;
-
-  const decoded = percentDecodedThreadLinkId(reference.threadId);
-  if (decoded !== null) candidates.push({ ...primary, threadId: decoded });
-  if (reference.legacyThreadId === undefined) return candidates;
-
-  candidates.push({ threadId: reference.legacyThreadId, environmentId: undefined });
-  const decodedLegacy = percentDecodedThreadLinkId(reference.legacyThreadId);
-  if (decodedLegacy !== null)
-    candidates.push({ threadId: decodedLegacy, environmentId: undefined });
-  return candidates;
-}
-
-/** Prefer existing scoped V1 targets; unresolved ambiguous V1 paths retain their legacy local target. */
-export function resolveThreadLinkReference<T>(
-  reference: ThreadLinkReference,
-  lookup: (threadId: ThreadId, environmentId?: EnvironmentId) => T | undefined,
-): {
-  readonly threadId: ThreadId;
-  readonly environmentId?: EnvironmentId | undefined;
-  readonly value: T | undefined;
-} {
-  const primary = { threadId: reference.threadId, environmentId: reference.environmentId };
-  const candidates = referenceCandidates(reference);
-  for (const candidate of candidates) {
-    const value = lookup(candidate.threadId, candidate.environmentId);
-    if (value !== undefined) return { ...candidate, value };
-  }
-  if (reference.version === 1 && reference.legacyThreadId !== undefined) {
-    return { threadId: reference.legacyThreadId, environmentId: undefined, value: undefined };
-  }
-  return { ...primary, value: undefined };
+  if (!match) return null;
+  const link = parseV2ThreadLinkSegments(match[1]!, match[2]!);
+  return link === null ? null : { ...link, hosted: true };
 }
 
 // First path segments the web app or its server serve as something other than `/$env/$thread`.
@@ -372,10 +298,7 @@ const NON_THREAD_SEGMENTS = new Set([
   "settings",
 ]);
 
-function parseAppThreadLink(
-  href: string,
-  appOrigins: ReadonlyArray<string>,
-): ThreadLinkReference | null {
+function parseAppThreadLink(href: string, appOrigins: ReadonlyArray<string>): ThreadLink | null {
   const url = parseUrl(href);
   // Opaque origins all serialize as "null", so they never name an app.
   if (!url || url.origin === "null" || url.search || url.hash) return null;
@@ -389,31 +312,22 @@ function parseAppThreadLink(
     : parseHostedThreadLinkPath(path);
 }
 
-/** An app origin can also serve hosted thread routes. */
+/** V2 segments decode once. V1 ids preserve their literal percent escapes. */
 export function parseThreadLinkHref(
   href: string,
   appOrigins: ReadonlyArray<string> = [],
 ): ThreadLink | null {
-  const isHosted = href.startsWith(HOSTED_PREFIX);
-  const checkAppOrigin = !isHosted && appOrigins.length > 0 && /^https?:/i.test(href);
-  const reference = checkAppOrigin
-    ? parseAppThreadLink(href, appOrigins)
-    : parseThreadLinkReference(href);
-  if (reference === null) return null;
-  const link = { environmentId: reference.environmentId ?? null, threadId: reference.threadId };
-  if (isHosted || checkAppOrigin) return { ...link, hosted: true };
-  return reference.legacyThreadId === undefined
-    ? link
-    : { ...link, version: reference.version, legacyThreadId: reference.legacyThreadId };
-}
-
-export function linkReference(link: ThreadLink): ThreadLinkReference {
-  return {
-    threadId: link.threadId,
-    environmentId: link.environmentId ?? undefined,
-    version: link.version ?? (link.environmentId === null ? 1 : 2),
-    legacyThreadId: link.legacyThreadId,
-  };
+  if (href.startsWith(HOSTED_PREFIX)) {
+    return parseHostedThreadLinkPath(href.slice(HOSTED_PREFIX.length));
+  }
+  if (appOrigins.length > 0 && /^https?:/i.test(href)) return parseAppThreadLink(href, appOrigins);
+  if (href.startsWith(V1_PREFIX)) {
+    const threadId = Option.getOrNull(decodeThreadId(href.slice(V1_PREFIX.length)));
+    return threadId === null ? null : { environmentId: null, threadId };
+  }
+  if (!href.startsWith(V2_PREFIX)) return null;
+  const segments = href.slice(V2_PREFIX.length).split("/");
+  return segments.length === 2 ? parseV2ThreadLinkSegments(segments[0]!, segments[1]!) : null;
 }
 
 function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
@@ -425,15 +339,16 @@ function percentDecodedThreadLinkId(threadId: ThreadId): ThreadId | null {
   }
 }
 
-/** V2 names one exact target. V1 tries literal, decoded, then legacy local slash IDs. */
+/** V2 names one exact target. V1 tries the written ID, then the decoded ID. */
 export function threadLinkCandidates(
   link: ThreadLink,
   messageEnvironmentId: EnvironmentId,
 ): ReadonlyArray<ScopedThreadRef> {
-  return referenceCandidates(linkReference(link)).map(({ environmentId, threadId }) => ({
-    environmentId: environmentId ?? messageEnvironmentId,
-    threadId,
-  }));
+  const environmentId = link.environmentId ?? messageEnvironmentId;
+  const written = { environmentId, threadId: link.threadId };
+  if (link.environmentId !== null) return [written];
+  const decodedId = percentDecodedThreadLinkId(link.threadId);
+  return decodedId === null ? [written] : [written, { environmentId, threadId: decodedId }];
 }
 
 /** A v1 link its message's environment lacks opens a unique match elsewhere; a v2 link never does. */
@@ -441,11 +356,9 @@ export function guessThreadLinkRef(
   link: ThreadLink,
   refs: ReadonlyArray<ScopedThreadRef>,
 ): ScopedThreadRef | null {
-  const reference = linkReference(link);
-  if (reference.version === 2) return null;
-  const legacyId = reference.legacyThreadId ?? reference.threadId;
-  const decodedId = percentDecodedThreadLinkId(legacyId);
-  for (const threadId of decodedId === null ? [legacyId] : [legacyId, decodedId]) {
+  if (link.environmentId !== null) return null;
+  const decodedId = percentDecodedThreadLinkId(link.threadId);
+  for (const threadId of decodedId === null ? [link.threadId] : [link.threadId, decodedId]) {
     let match: ScopedThreadRef | null = null;
     for (const ref of refs) {
       if (ref.threadId !== threadId) continue;
@@ -455,20 +368,6 @@ export function guessThreadLinkRef(
     if (match !== null) return match;
   }
   return null;
-}
-
-export function resolveThreadLinkRef(
-  source: ScopedThreadRef,
-  refs: ReadonlyArray<ScopedThreadRef>,
-): ScopedThreadRef | null {
-  const link = { environmentId: null, threadId: source.threadId };
-  for (const candidate of threadLinkCandidates(link, source.environmentId)) {
-    const local = refs.find(
-      (ref) => ref.environmentId === candidate.environmentId && ref.threadId === candidate.threadId,
-    );
-    if (local) return local;
-  }
-  return guessThreadLinkRef(link, refs);
 }
 
 // V1 readers try the literal spelling first, then decode IDs escaped for Markdown destinations.

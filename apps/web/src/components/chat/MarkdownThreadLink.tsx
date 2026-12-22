@@ -27,7 +27,6 @@ import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { UnresolvedChip } from "../contextChipParts";
 import { ThreadContextChip } from "../ThreadContextChip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useLegacyMarkdownThreadTarget } from "./lastcodeMarkdownThreadLink";
 
 const NO_THREAD_SHELL = Atom.make<EnvironmentThreadShell | null>(null);
 const selectShellTitle = (shell: EnvironmentThreadShell | null) =>
@@ -77,9 +76,8 @@ export function MarkdownThreadLink(props: {
       linked: linkedLabel !== undefined,
     }) === "linked";
   const reachable = saved && !linked;
-  const legacy = useLegacyMarkdownThreadTarget(props.link, props.environmentId, candidates, linked);
   const lookup = useEnvironmentQuery(
-    legacy === null && written === null && reachable
+    written === null && reachable
       ? orchestrationEnvironment.threadLinkMetadata({
           environmentId: writtenRef.environmentId,
           input: { threadIds: candidates.map((ref) => ref.threadId) },
@@ -87,31 +85,26 @@ export function MarkdownThreadLink(props: {
       : null,
   );
   const settled = lookup.isSuccess && !lookup.isPending;
-  const directTarget =
+  const target =
     written !== null
       ? { ref: writtenRef, metadata: written }
       : (candidates.flatMap((ref) => {
           const metadata = lookup.data?.[ref.threadId];
           return metadata ? [{ ref, metadata }] : [];
         })[0] ?? null);
-  const target = legacy === null ? directTarget : legacy.target;
-  const missing = legacy?.missing ?? (target === null && (settled || !reachable));
-  const guess =
-    missing && (props.link.environmentId === null || props.link.legacyThreadId !== undefined);
+  const missing = target === null && (settled || !reachable);
+  const guess = missing && props.link.environmentId === null;
   const refs = useThreadRefs(guess);
   const remoteRef = guess
     ? guessThreadLinkRef(
         props.link,
-        refs.filter(
-          (ref) => !candidates.some((candidate) => candidate.environmentId === ref.environmentId),
-        ),
+        refs.filter((ref) => ref.environmentId !== writtenRef.environmentId),
       )
     : null;
   const remote = useThreadLinkShellSummary(remoteRef);
   const resolved = target ?? (remoteRef && remote ? { ref: remoteRef, metadata: remote } : null);
-  const ref = resolved?.ref ?? legacy?.fallbackRef ?? writtenRef;
-  if (linked && linkedLabel !== undefined && ref.environmentId === writtenRef.environmentId) {
-    const knownTitle = props.label ?? resolved?.metadata.title ?? null;
+  if (linked && linkedLabel !== undefined) {
+    const knownTitle = props.label ?? written?.title ?? null;
     const title = knownTitle ?? gt`Thread on ${{ label: linkedLabel }}`;
     return (
       <SharedTooltipTrigger
@@ -127,7 +120,7 @@ export function MarkdownThreadLink(props: {
                       panelRef,
                       target: {
                         viaEnvironmentId: props.environmentId,
-                        ...ref,
+                        ...writtenRef,
                         label: linkedLabel,
                         title: knownTitle,
                       },
@@ -140,7 +133,7 @@ export function MarkdownThreadLink(props: {
               />
             }
             aria-label={gt`Thread, ${{ title }}`}
-            data-markdown-copy={formatHostedThreadLink(ref, title, configuredHostedAppUrl())}
+            data-markdown-copy={formatHostedThreadLink(writtenRef, title, configuredHostedAppUrl())}
           >
             <MessagesSquareIcon />
             <ContextChipLabel>{title}</ContextChipLabel>
@@ -154,6 +147,7 @@ export function MarkdownThreadLink(props: {
     const unknown = unknownThreadLinkLabel(props.link, props.environmentId, messages);
     return <UnresolvedChip label={props.label ?? unknown} tooltip={unknown} />;
   }
+  const ref = resolved?.ref ?? writtenRef;
   const title = resolved?.metadata.title.trim() || props.label || gt`Thread`;
   return (
     <ThreadContextChip
