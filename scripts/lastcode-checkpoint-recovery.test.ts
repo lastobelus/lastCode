@@ -114,7 +114,7 @@ effectIt.effect("bounds extra server importer tests while keeping narrower carri
     for (let index = 0; index < 81; index++) {
       write(`carried-${index}.test.ts`, 'import "./broad.ts";\n');
     }
-    write("z-carried.test.ts", 'import "./narrow.ts";\n');
+    write("z-carried.story.ts", 'import "./narrow.ts";\n');
     const baseline = commit("carry server tests");
 
     git(repository, ["checkout", "--detach", common]);
@@ -134,7 +134,7 @@ effectIt.effect("bounds extra server importer tests while keeping narrower carri
     ).pipe(Effect.provide(NodeServices.layer));
     expect(eligible).toBe(81);
     expect(tests).toHaveLength(80);
-    expect(tests).toContain("apps/server/z-carried.test.ts");
+    expect(tests).toContain("apps/server/z-carried.story.ts");
     expect(tests).not.toContain(alreadySelected);
     expect(tests).not.toContain("apps/server/upstream.test.ts");
   }),

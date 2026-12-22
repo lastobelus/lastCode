@@ -10,7 +10,7 @@ const webBrowserTest = /^apps\/web\/src\/.+\.browser\.test\.tsx?$/u;
 // This fixture calls host tooling if a stub is missing, even in a clean replay.
 const sshDeviceTest = "apps/server/src/device/sshDeviceScript.test.ts";
 const serverRoot = "apps/server/";
-const serverTest = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+const serverTest = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/u;
 const serverModule = /\.[cm]?[jt]sx?$/u;
 const importerTestLimit = 80;
 
