@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { runThreadAnnotationBodySave } from "../thread-annotation/ThreadAnnotation";
+import { ordinaryMinimapMessage } from "./LastCodeTimelineMinimapTestFixtures";
 import { TimelineMinimap } from "./TimelineMinimap";
 import type { TimelineMinimapItem } from "./timelineMinimapItems";
 import "~/index.css";
@@ -38,15 +39,10 @@ function setup() {
   ];
   const annotation = { ...notes[0]!, otherAnnotations: notes.slice(1) };
   const items: TimelineMinimapItem[] = ["loaded", "newest"].map((id, rowIndex) => ({
-    id,
-    messageId: MessageId.make(id),
+    ...ordinaryMinimapMessage(id),
     rowIndex,
     userText: id,
     assistantText: null,
-    isIncoming: false,
-    summaryPending: false,
-    isSummary: false,
-    isShortOriginal: false,
   }));
   const props = {
     annotation,
