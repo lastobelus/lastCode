@@ -3,6 +3,7 @@ import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/enviro
 import {
   createOpenDocketAtoms,
   openDocketExchangeCopy,
+  openDocketResponseItem,
   openDocketTriggerSender,
   orderOpenAsks,
   linkedRequestDecision,
@@ -11,6 +12,7 @@ import {
 import {
   AuthOrchestrationReadScope,
   type LastCodeOpenDocketSummary,
+  type MessageId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -22,8 +24,10 @@ import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
 import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { appAtomRegistry } from "../../state/atom-registry";
 import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails } from "../../state/threads";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
 import { THREAD_CONTENT_READY } from "./threadContentPresentation";
 import { useThreadFeedMediaPreview } from "./useThreadFeedMediaPreview";
@@ -79,11 +83,21 @@ function Exchange({
     );
   const origin = result.value;
   const { onLinkPress, windowsDrivePaths } = media.markdownLinkHandlers;
-  const renderMarkdown = (markdown: string) => (
+  const renderMarkdown = (markdown: string, responseId?: MessageId) => (
     <SelectableMarkdownText
       markdown={markdown}
       textStyle={nativeTextStyle}
-      onLinkPress={onLinkPress}
+      onLinkPress={(href) =>
+        onLinkPress(
+          href,
+          responseId === undefined
+            ? undefined
+            : openDocketResponseItem(
+                appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(thread)),
+                responseId,
+              ),
+        )
+      }
       {...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths })}
       preserveSoftBreaks
     />
@@ -137,7 +151,7 @@ function Exchange({
           )}
         </AppText>
       ) : (
-        renderMarkdown(origin.response.text)
+        renderMarkdown(origin.response.text, origin.response.id)
       )}
       {origin.unblocks === null ? null : (
         <>

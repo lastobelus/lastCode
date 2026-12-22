@@ -1,28 +1,61 @@
 import {
   openDocketExchangeCopy,
+  openDocketResponseItem,
   openDocketTriggerSender,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
-import type { LastCodeOpenDocketOrigin, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  agentDelegateWorktrees,
+  agentWorkingDirectories,
+  type AgentDirectoryGroup,
+} from "@t3tools/client-runtime/workspace-basename-lookup";
+import type { LastCodeOpenDocketOrigin, MessageId, ScopedThreadRef } from "@t3tools/contracts";
 import { msg, useMessages } from "gt-react";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { threadPanelRoot } from "~/components/chat/ChatMarkdownMedia";
+import { readEnvironmentThreadsWithFamily, readThreadTurnItems } from "~/state/entities";
 import { openDocketCopy } from "./OpenDocketCopy";
+
+function responseDirectories(
+  thread: ScopedThreadRef,
+  cwd: string,
+  messageId: MessageId,
+): ReadonlyArray<AgentDirectoryGroup> {
+  const items = readThreadTurnItems(thread);
+  const reply = openDocketResponseItem(items, messageId);
+  if (!reply) return [];
+  const visited = agentWorkingDirectories(items, reply, cwd);
+  return [
+    () => visited,
+    async () =>
+      agentDelegateWorktrees(
+        items,
+        reply,
+        [cwd, ...visited],
+        await readEnvironmentThreadsWithFamily(thread.environmentId, reply.sourceThreadId),
+      ),
+  ];
+}
 
 function OpenDocketMarkdown({
   thread,
   cwd,
   text,
   className,
+  responseId,
 }: {
   thread: ScopedThreadRef;
   cwd: string | undefined;
   text: string;
   className: string;
+  responseId?: MessageId;
 }) {
   return (
     <ChatMarkdown
       text={text}
       cwd={cwd}
+      agentDirectories={
+        cwd && responseId ? () => responseDirectories(thread, cwd, responseId) : undefined
+      }
       threadRef={thread}
       lineBreaks
       parseRawHtml={false}
@@ -110,6 +143,7 @@ export function OpenDocketExchange({
               thread={thread}
               cwd={cwd}
               text={response.text}
+              responseId={response.id}
               className="mt-1 text-xs text-muted-foreground"
             />
           )}

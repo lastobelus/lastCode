@@ -3,6 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createOpenDocketAtoms,
   openDocketExchangeCopy,
+  openDocketResponseItem,
   openDocketTriggerSender,
   orderOpenAsks,
   linkedRequestDecision,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
+  type LastCodeOpenDocketOrigin,
   type LastCodeOpenDocketSummary,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -20,6 +22,7 @@ import { ScrollView, ScrollViewContent, Text, View, useKeyboardInset } from "nit
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
@@ -34,6 +37,19 @@ const statuses = {
   resolved: msg("Resolved"),
   dropped: msg("Dropped"),
 };
+
+function ResponseMarkdown({
+  thread,
+  response,
+}: {
+  thread: ScopedThreadRef;
+  response: NonNullable<LastCodeOpenDocketOrigin["response"]>;
+}) {
+  const reply = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(thread), (items) =>
+    openDocketResponseItem(items, response.id),
+  );
+  return <MessageMarkdown text={response.text} threadRef={thread} reply={reply} />;
+}
 
 function Exchange({
   thread,
@@ -114,7 +130,7 @@ function Exchange({
           )}
         </Text>
       ) : (
-        <MessageMarkdown text={origin.response.text} threadRef={thread} />
+        <ResponseMarkdown response={origin.response} thread={thread} />
       )}
       {origin.unblocks === null ? null : (
         <>
