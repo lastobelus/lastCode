@@ -36,15 +36,15 @@ function responseDirectories(
   ];
 }
 
-function OpenDocketMarkdown({
+export function OpenDocketMarkdown({
   thread,
-  cwd,
+  cwd = threadPanelRoot(thread),
   text,
   className,
   responseId,
 }: {
   thread: ScopedThreadRef;
-  cwd: string | undefined;
+  cwd?: string | undefined;
   text: string;
   className: string;
   responseId?: MessageId;

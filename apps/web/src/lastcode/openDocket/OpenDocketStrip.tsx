@@ -67,7 +67,7 @@ import {
   undoRowVisible,
 } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
-import { OpenDocketExchange } from "./OpenDocketExchange";
+import { OpenDocketExchange, OpenDocketMarkdown } from "./OpenDocketExchange";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
 import { subscribeDraftWorkCompletion } from "./draftWorkCompletion";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
@@ -261,7 +261,13 @@ function AskDetails(props: {
                     )}
                   </span>
                 ))}
-                {change.note === null ? null : <span className="break-words">{change.note}</span>}
+                {change.note === null ? null : (
+                  <OpenDocketMarkdown
+                    thread={props.thread}
+                    text={change.note}
+                    className="min-w-0 basis-full text-xs"
+                  />
+                )}
               </li>
             ))}
           </ul>
