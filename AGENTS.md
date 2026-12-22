@@ -48,6 +48,10 @@ confirm it. Report status as distance from that condition.
 
 ## Status and next steps
 
+When you are coordinating work and a turn starts from an agent callback or scheduled wake, read [the Coordinator reports section of user-report](.agents/skills/user-report/SKILL.md#coordinator-reports) before deciding how to respond, even if you expect to stay silent.
+
+When you send a callback to a thread you know is coordinating work, or schedule a wake for one (your own thread included), explicitly invoke `$user-report` in the message or wake prompt, because coordinators can miss the skill when only their standing instructions mention it.
+
 A status answer, including one given mid-task, ends with what happens next:
 what you are doing about each open item, and what, if anything, you need from
 me. If the next step is within what I already asked for, do it rather than
