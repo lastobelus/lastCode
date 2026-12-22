@@ -335,6 +335,8 @@ your shell's working directory and pass the same full upstream SHA.
    do not crowd out narrower tests. The focused run always includes the SSH
    device script tests and uses Full CI's process guard, which fails the gate if
    the test launcher leaves child processes running.
+   Recovery steps have a 40-minute default timeout so a larger test selection
+   can finish and report its failures.
    If `packages/contracts/src/orchestrationV2.ts` differs from the pre-replay
    head, it also runs the server's MCP activity tests, which build their own
    thread projections. A clean upstream replay can change what those fixtures

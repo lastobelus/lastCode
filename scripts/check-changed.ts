@@ -43,6 +43,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 import {
+  checkpointRecoveryStepTimeoutSeconds,
   checkpointReplayTestScope,
   checkpointServerImporterTests,
   runCheckpointRecoveryTests,
@@ -488,12 +489,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
         platform === "darwin" ? NodeOS.totalmem() : process.availableMemory(),
       ),
   );
+  const recovery = Option.isSome(input.checkpointRecoveryFiles);
   const timeoutSeconds = Option.getOrElse(
     yield* override("timeout", input.timeout, "CHECK_CHANGED_TIMEOUT"),
-    () => 900,
+    () => (recovery ? checkpointRecoveryStepTimeoutSeconds : 900),
   );
 
-  const recovery = Option.isSome(input.checkpointRecoveryFiles);
   if (!recovery && Option.isSome(input.onto)) {
     return yield* Effect.fail("check:changed: --onto requires --checkpoint-recovery-files.");
   }
@@ -1165,7 +1166,7 @@ export const checkChangedCommand = Command.make(
     ),
     timeout: Flag.Int("timeout").pipe(
       Flag.withDescription(
-        "Seconds before a step is killed; also CHECK_CHANGED_TIMEOUT. Defaults to 900.",
+        `Seconds before a step is killed; also CHECK_CHANGED_TIMEOUT. Defaults to 900, or ${checkpointRecoveryStepTimeoutSeconds} for checkpoint recovery.`,
       ),
       Flag.optional,
     ),

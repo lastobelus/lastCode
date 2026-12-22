@@ -14,6 +14,8 @@ const serverTest = /\.(?:test|spec|story)\.[cm]?[jt]sx?$/u;
 const serverModule = /\.[cm]?[jt]sx?$/u;
 const importerTestLimit = 80;
 
+export const checkpointRecoveryStepTimeoutSeconds = 2_400;
+
 export const checkpointReplayTestScope = Effect.fn("checkChanged.checkpointReplayTestScope")(
   function* <E, R>(
     git: (args: ReadonlyArray<string>) => Effect.Effect<Buffer, E, R>,
