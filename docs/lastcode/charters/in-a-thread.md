@@ -5,6 +5,7 @@ tier: prefer-ours
 paths:
   - apps/web/src/lastcodeScrollKeys.ts
   - docs/lastcode/keyboard-scrolling.md
+  - apps/web/src/components/chat/useTimelineFollow.ts
   - apps/server/src/promptSnippets/
   - apps/web/src/lastcodeComposerSourceEdits.ts
   - apps/web/src/lastcodeComposerSourceHooks.ts
@@ -13,6 +14,11 @@ paths:
   - apps/web/src/components/ComposerPromptEditorTiptap.tsx
   - apps/web/src/components/chat/ChatComposer.tsx
   - apps/server/src/terminal/
+  - apps/web/src/components/chat/MarkdownFileLink.tsx
+  - apps/web/src/components/chat/MarkdownThreadLink.tsx
+  - apps/web/src/components/chat/lastcodeMarkdownThreadLink.ts
+  - packages/shared/src/threadLinks.ts
+  - packages/shared/src/threadLinksCopy.ts
 ---
 
 # Working inside a thread
@@ -31,7 +37,7 @@ The owner spends the day reading, writing and steering inside threads, mostly fr
 
 ### Keyboard scrolling and focus
 
-- Arrow and page keys scroll the pane under the pointer, while focus decides what happens inside a pane, as set out in `docs/lastcode/keyboard-scrolling.md`.
+- Arrow and page keys scroll the pane under the pointer, while focus decides what happens inside a pane, as set out in `docs/lastcode/keyboard-scrolling.md`. That includes page keys in the conversation paging only the part visible above the composer, with the optional one-line overlap.
 - Upstream's ArrowUp prompt recall stays. When upstream changes how these keys behave, the owner decides, as that document describes.
 
 ### Terminal
@@ -46,3 +52,8 @@ The owner spends the day reading, writing and steering inside threads, mostly fr
 ### File links in chat
 
 - No intents of its own. Upstream keeps the words of a descriptive file-link label beside the file chip, which was the reason LastCode imported its own version. How labels render, copy and index for thread find follows lean upstream: when a replay conflicts here, take upstream's behaviour and retire ours.
+
+### Thread links in chat
+
+- No intents of its own. Parsing, routing, labels, relabelling and copy of thread links in chat follow lean upstream: when a replay conflicts here, take upstream's behaviour and retire ours. This includes LastCode's lookup for its older `v1/<environment>/<thread>` links; those links stop resolving in place, and an agent can open one from the IDs it contains.
+- Two behaviours that live in the same files belong to other areas. Opening a thread link from inside the in-app browser takes the tier of **Seeing what agents build**. Labelling a link to a thread on a linked machine takes the tier of **Machines and worktrees**.
