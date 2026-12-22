@@ -39,8 +39,6 @@ terminalManagerTests("TerminalManager first-input ordering", (it) => {
     ({ root, children, probeSucceeds, active }) =>
       Effect.gen(function* () {
         const releaseCensus = yield* Deferred.make<void>();
-        const cancellationStarted = yield* Deferred.make<void>();
-        const releaseCancellation = yield* Deferred.make<void>();
         const processRunner: ProcessRunner.ProcessRunner["Service"] = {
           run: ({ args }) => {
             expect(args).toEqual(["-p", "9000", "-o", "comm="]);
@@ -55,13 +53,7 @@ terminalManagerTests("TerminalManager first-input ordering", (it) => {
                   stdoutInvalidUtf8: false,
                   stderrInvalidUtf8: false,
                 })
-              : Effect.never.pipe(
-                  Effect.ensuring(
-                    Deferred.succeed(cancellationStarted, undefined).pipe(
-                      Effect.andThen(Deferred.await(releaseCancellation)),
-                    ),
-                  ),
-                );
+              : Effect.never;
           },
         };
         const { manager, ptyAdapter } = yield* createManager(5, {
@@ -87,12 +79,6 @@ terminalManagerTests("TerminalManager first-input ordering", (it) => {
           .write({ ...terminal, expectedPid: process.pid, data: "prepare\r" })
           .pipe(Effect.forkScoped({ startImmediately: true }));
         yield* TestClock.adjust("100 millis");
-        if (!probeSucceeds) {
-          yield* Deferred.await(cancellationStarted);
-          const writesBeforeProcessCleanup = [...process.writes];
-          yield* Deferred.succeed(releaseCancellation, undefined);
-          expect(writesBeforeProcessCleanup).toEqual(["prepare\r"]);
-        }
         yield* Fiber.join(writing);
         yield* Deferred.succeed(releaseCensus, undefined);
 

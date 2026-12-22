@@ -75,10 +75,7 @@ export const readDarwinStartupShellIdentity = Effect.fn("terminal.readDarwinStar
       (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
     ).pipe(
       Effect.map((result) =>
-        result.code === 0 &&
-        !result.timedOut &&
-        !result.stdoutTruncated &&
-        !result.stdoutInvalidUtf8
+        result.code === 0 && !result.timedOut && !result.stdoutInvalidUtf8
           ? normalizeRootCommandName(result.stdout.trim(), "darwin")
           : null,
       ),
