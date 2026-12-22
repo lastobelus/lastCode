@@ -14,27 +14,19 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
-import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
-import { useNavigation } from "@react-navigation/native";
 import { msg, part, plural, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
+import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { connectionAtomRuntime } from "../../connection/runtime";
-import { resolveMarkdownLinkPresentation } from "../../lib/markdownLinks";
 import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
-import { useOpenPullRequest } from "../../native/useOpenPullRequest";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { resolveThreadLink, useProject, useThreadShell } from "../../state/entities";
-import { serverEnvironment } from "../../state/server";
+import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
-import {
-  fileRoutePathSegments,
-  resolveFileLinkPath,
-  resolveWorkspaceRelativeFilePath,
-} from "../files/filePath";
 import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
-import { useOpenThreadLink } from "./useOpenThreadLink";
+import { THREAD_CONTENT_READY } from "./threadContentPresentation";
+import { useThreadFeedMediaPreview } from "./useThreadFeedMediaPreview";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
 
@@ -48,56 +40,6 @@ const statuses = {
   dropped: msg("Dropped"),
 };
 
-function useExchangeMarkdown(thread: ScopedThreadRef) {
-  const { environmentId, threadId } = thread;
-  const navigation = useNavigation();
-  const shell = useThreadShell(thread);
-  const project = useProject(
-    shell?.projectId ? scopeProjectRef(environmentId, shell.projectId) : null,
-  );
-  const workspaceRoot = shell?.worktreePath ?? project?.workspaceRoot ?? null;
-  const { nativeTextStyle } = useMarkdownPreviewStyles();
-  const openThreadLink = useOpenThreadLink(environmentId);
-  const openPullRequest = useOpenPullRequest();
-  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const onLinkPress = (href: string) => {
-    const threadLink = parseThreadLinkHref(href);
-    if (threadLink) {
-      const target = resolveThreadLink(
-        (atom) => appAtomRegistry.get(atom),
-        threadLink,
-        environmentId,
-      );
-      if (target) openThreadLink(target);
-      return;
-    }
-    const link = resolveMarkdownLinkPresentation(href);
-    if (link.kind !== "file") {
-      if (link.href) void openPullRequest(link.href);
-      return;
-    }
-    const path = resolveFileLinkPath(workspaceRoot, link.path, config?.homeDirectory);
-    if (path === null) return;
-    navigation.navigate("ThreadFile", {
-      environmentId: String(environmentId),
-      threadId: String(threadId),
-      path: fileRoutePathSegments(resolveWorkspaceRelativeFilePath(workspaceRoot, path) ?? path),
-      ...(link.line ? { line: String(link.line) } : {}),
-    });
-  };
-  return (markdown: string) => (
-    <SelectableMarkdownText
-      markdown={markdown}
-      textStyle={nativeTextStyle}
-      onLinkPress={onLinkPress}
-      {...(config?.environment.capabilities.windowsDrivePaths === undefined
-        ? {}
-        : { windowsDrivePaths: config.environment.capabilities.windowsDrivePaths })}
-      preserveSoftBreaks
-    />
-  );
-}
-
 function Exchange({
   thread,
   ask,
@@ -108,7 +50,17 @@ function Exchange({
   historyRevision: string;
 }) {
   const m = useMessages();
-  const renderMarkdown = useExchangeMarkdown(thread);
+  const shell = useThreadShell(thread);
+  const project = useProject(
+    shell?.projectId ? scopeProjectRef(thread.environmentId, shell.projectId) : null,
+  );
+  const { nativeTextStyle } = useMarkdownPreviewStyles();
+  const media = useThreadFeedMediaPreview({
+    ...thread,
+    detailRef: thread,
+    workspaceRoot: shell?.worktreePath ?? project?.workspaceRoot ?? null,
+    contentPresentation: THREAD_CONTENT_READY,
+  });
   const result = useAtomValue(
     atoms.origin({
       environmentId: thread.environmentId,
@@ -126,6 +78,16 @@ function Exchange({
       </AppText>
     );
   const origin = result.value;
+  const { onLinkPress, windowsDrivePaths } = media.markdownLinkHandlers;
+  const renderMarkdown = (markdown: string) => (
+    <SelectableMarkdownText
+      markdown={markdown}
+      textStyle={nativeTextStyle}
+      onLinkPress={onLinkPress}
+      {...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths })}
+      preserveSoftBreaks
+    />
+  );
   return (
     <View className="gap-2 rounded-md bg-muted p-2">
       {renderMarkdown(origin.detail)}
@@ -185,6 +147,8 @@ function Exchange({
           {renderMarkdown(origin.unblocks)}
         </>
       )}
+      <FilePreviewModal source={media.expandedFile} onRequestClose={media.closeFilePreview} />
+      <VideoPreviewModal source={media.expandedVideo} onRequestClose={media.closeVideoPreview} />
     </View>
   );
 }

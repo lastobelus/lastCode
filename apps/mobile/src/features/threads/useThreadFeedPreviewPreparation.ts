@@ -1,4 +1,4 @@
-import { type PreviewHostingLeaseSummary } from "@t3tools/contracts";
+import { type PreviewHostingLeaseSummary, type ScopedThreadRef } from "@t3tools/contracts";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { previewEnvironment } from "../../state/preview";
 import {
@@ -10,9 +10,8 @@ import { usePreparedConnection, useConfiguredPreviewEnvironmentUrl } from "../..
 import { prepareThenOpenThreadFeedUrl } from "../../lib/prepareThreadFeedPreview";
 import * as Option from "effect/Option";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { type ThreadFeedProps } from "./threadFeedProps";
 
-export function useThreadFeedPreviewPreparation(props: ThreadFeedProps) {
+export function useThreadFeedPreviewPreparation(props: ScopedThreadRef) {
   const listHostedPreviews = useAtomCommand(previewEnvironment.hostingList, {
     reportFailure: false,
   });

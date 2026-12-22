@@ -37,7 +37,12 @@ import { openThreadFeedMarkdownLink } from "./threadFeedMarkdownLinkPress";
 import { type MarkdownLinkReply, type MarkdownLinkHandlers } from "./threadFeedMarkdownTypes";
 import { useThreadFeedPreviewPreparation } from "./useThreadFeedPreviewPreparation";
 
-export function useThreadFeedMediaPreview(props: ThreadFeedProps, onSavedToPhotos: () => void) {
+type ThreadMediaContext = Pick<
+  ThreadFeedProps,
+  "environmentId" | "threadId" | "workspaceRoot" | "contentPresentation" | "detailRef" | "skills"
+>;
+
+export function useThreadFeedMediaPreview(props: ThreadMediaContext, onSavedToPhotos?: () => void) {
   const m = useMessages();
   const gt = useGT();
   const openPullRequest = useOpenPullRequest();
