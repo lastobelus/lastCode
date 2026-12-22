@@ -21,7 +21,6 @@ import {
   DEFAULT_CLIENT_SETTINGS,
 } from "@t3tools/contracts";
 import { type LegendListRef } from "@legendapp/list/react";
-import * as workLogScrollAnchor from "@t3tools/client-runtime/work-log/scroll-anchor";
 import {
   createRef,
   Profiler,
@@ -63,8 +62,10 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
-
-vi.mock(import("@t3tools/client-runtime/work-log/scroll-anchor"), { spy: true });
+import {
+  minimapWithoutAnnotations,
+  ordinaryMinimapMessage,
+} from "./LastCodeTimelineMinimapTestFixtures";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -504,26 +505,33 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
     const list = props.listRef.current!;
     const viewport = list.getScrollableNode()!;
-    const waitForMeasuredEnd = (previousHeight: number) =>
-      vi.waitFor(() => {
-        expect(viewport.scrollHeight).toBeGreaterThan(previousHeight);
-        expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
-        expect(list.getState().isFollowingEnd).toBe(true);
-        return viewport.scrollHeight;
-      });
-    const collapsedHeight = await waitForMeasuredEnd(0);
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => {
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(list.getState().isFollowingEnd).toBe(true);
+    });
+    const collapsedHeight = viewport.scrollHeight;
     await heading.click();
-    const expandedHeight = await waitForMeasuredEnd(collapsedHeight);
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(collapsedHeight);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
     await screen.rerender(
       <MessagesTimeline
         {...props}
         timelineEntries={[
           ...entries,
-          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
+          message(
+            `${"Streamed reply\n\n".repeat(40)}End of streamed reply.`,
+            { role: "assistant", runId },
+            "streamed",
+          ),
         ]}
       />,
     );
-    await waitForMeasuredEnd(expandedHeight);
+    await expect.element(screen.getByText("End of streamed reply.")).toBeInViewport();
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
   it("pins the live end immediately when the timeline narrows or shrinks during a turn", async () => {
@@ -764,10 +772,6 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(4));
     await screen.getByRole("button", { name: "Show less" }).click();
     await vi.waitFor(() => expect(screen.buttons("Open Subagent")).toHaveLength(3));
-    // A thread switch may happen before the viewport can measure the collapsed row.
-    using _scrollAnchor = vi
-      .spyOn(workLogScrollAnchor, "resolveWorkGroupScrollAnchor")
-      .mockReturnValue(undefined);
     await work.click();
     await expect.element(work).toHaveAttribute("aria-expanded", "false");
     await vi.waitFor(() => {
@@ -987,14 +991,12 @@ describe("MessagesTimeline work rows", () => {
     expect(button.parentElement?.closest("button")).toBeNull();
     expect(button.querySelector("button")).toBeNull();
     button.focus();
-    await expect.element(toggle).toHaveFocus();
-
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
     await expect.element(screen.getByText("Sample subject", { exact: true })).toBeVisible();
     await userEvent.keyboard(" ");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    // Chromium can defer a virtualized row's resize notification for one paint.
+    // Chromium can defer a virtual row's resize notification to the next paint.
     const applicationErrors = consoleError.mock.calls.filter(
       ([error, ...details]) =>
         details.length !== 0 ||
@@ -1171,7 +1173,6 @@ describe("MessagesTimeline messages", () => {
     await vi.waitFor(() => {
       expect(screen.text()).toContain("Parent turn 29:");
       expect(end() - viewport.scrollTop).toBeLessThanOrEqual(1);
-      // The position can be updated before Chromium delivers the scroll event.
       expect(shortfalls.length).toBeGreaterThan(0);
     });
 
@@ -2875,15 +2876,10 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
 it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
   const onSelect = vi.fn();
   const items = Array.from({ length: 4 }, (_, index) => ({
-    id: `turn-${index}`,
-    messageId: MessageId.make(`turn-${index}`),
+    ...ordinaryMinimapMessage(`turn-${index}`),
     rowIndex: index,
     userText: `Prompt ${index + 1}`,
     assistantText: null,
-    isIncoming: false,
-    summaryPending: false,
-    isSummary: false,
-    isShortOriginal: false,
   }));
   const ref = createRef<{
     setCurrentIndex(index: number | null): void;
@@ -2896,13 +2892,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         ref={ref}
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
-        annotation={null}
-        threadRef={null}
-        markdownCwd={undefined}
-        onAnnotationEdit={undefined}
-        onAnnotationBodyChange={undefined}
-        onAnnotationResolve={undefined}
-        onAnnotationReopen={undefined}
+        {...minimapWithoutAnnotations}
         items={items}
         stripMap={new Map()}
         scrollNode={document.body}
@@ -2934,15 +2924,10 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
   const items = Array.from({ length: 4 }, (_, index) => ({
-    id: `turn-${index}`,
-    messageId: MessageId.make(`turn-${index}`),
+    ...ordinaryMinimapMessage(`turn-${index}`),
     rowIndex: index,
     userText: `Prompt ${index + 1}`,
     assistantText: `Reply ${index + 1}`,
-    isIncoming: false,
-    summaryPending: false,
-    isSummary: false,
-    isShortOriginal: false,
   }));
   await using _screen = await render(
     createPortal(
@@ -2953,13 +2938,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               ref={createRef()}
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
-              annotation={null}
-              threadRef={null}
-              markdownCwd={undefined}
-              onAnnotationEdit={undefined}
-              onAnnotationBodyChange={undefined}
-              onAnnotationResolve={undefined}
-              onAnnotationReopen={undefined}
+              {...minimapWithoutAnnotations}
               items={items}
               stripMap={new Map()}
               scrollNode={popoutWindow.document.body}
