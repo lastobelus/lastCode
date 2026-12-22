@@ -4311,16 +4311,13 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           page.setContent(`<button onclick="document.title += 'clicked'">Go</button><p>old</p>
           <select disabled><option>a<option>b</select>
           <script>
-            const [news, choice] = document.querySelectorAll("p, select");
+            const news = document.querySelector("p");
             let changes = 0;
             document.addEventListener("visibilitychange", async () => {
               const current = ++changes;
-              choice.disabled = true;
-              for (let frame = 1; !document.hidden && current === changes; frame++) {
+              for (let frame = 0; frame < 10 && !document.hidden && current === changes; frame++)
                 await new Promise(requestAnimationFrame);
-                if (frame === 10) news.textContent = "new";
-                if (frame === 60) choice.disabled = false;
-              }
+              if (!document.hidden && current === changes) news.textContent = "new";
             });
           </script>`),
         );
@@ -4360,11 +4357,39 @@ it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
         expect(yield* Effect.promise(() => page.title())).toBe("clicked");
         yield* leaveAlone;
 
-        // Its clock includes the wake-up, so it ends before the dropdown becomes active.
-        const select = { locator: "select", values: ["b"] };
-        yield* broker
-          .invoke<void>({ scope, tabId, operation: "select", input: select, timeoutMs: 900 })
-          .pipe(Effect.flip);
+        // Chromium frames do not advance the request clock. Keep the dropdown disabled while
+        // the page wakes and advance the clock to the request deadline explicitly.
+        const select = {
+          scope,
+          tabId,
+          operation: "select",
+          input: { locator: "select", values: ["b"] },
+        } as const;
+        const selection = yield* broker
+          .invoke({ ...select, timeoutMs: 900 })
+          .pipe(Effect.flip, Effect.orDie, Effect.forkScoped);
+        yield* becomes("visible");
+        yield* TestClock.adjust(900);
+        expect(yield* Fiber.join(selection)).toMatchObject({
+          _tag: "PreviewAutomationTimeoutError",
+        });
+
+        // Read through the broker so the expired request drains before the dropdown is enabled.
+        expect(
+          yield* broker.invoke({
+            scope,
+            tabId,
+            operation: "evaluate",
+            input: {
+              expression: `(() => {
+            const choice = document.querySelector("select");
+            choice.disabled = false;
+            return choice.value;
+          })()`,
+            },
+          }),
+        ).toBe("a");
+        expect(yield* broker.invoke(select)).toEqual({ selected: ["b"] });
         yield* leaveAlone;
 
         const viewer = yield* browser.attachViewer(viewerInput(tabId, false));

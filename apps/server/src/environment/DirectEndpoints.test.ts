@@ -477,6 +477,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             ),
             Layer.succeed(HostProcess.Platform, "darwin"),
             Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+            Layer.succeed(DirectEndpoints.CloudMetadataProbe, Effect.succeed(false)),
             FileSystem.layerNoop({}),
             layerTailscaleUp,
             layerServeProbe(200, environmentId),
