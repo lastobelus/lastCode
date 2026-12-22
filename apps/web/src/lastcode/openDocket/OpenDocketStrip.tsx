@@ -4,8 +4,6 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   linkedRequestDecision,
   linkedRequestStatus,
-  openDocketExchangeCopy,
-  openDocketTriggerSender,
   orderOpenAsks,
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
@@ -37,7 +35,6 @@ import {
   type MouseEvent,
   type RefObject,
 } from "react";
-import ChatMarkdown from "~/components/ChatMarkdown";
 import { RelativeTime } from "~/components/RelativeTime";
 import { ComposerBanner } from "~/components/chat/ComposerBanner";
 import { TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR } from "~/components/chat/composerFocusRedirect";
@@ -70,6 +67,7 @@ import {
   undoRowVisible,
 } from "./OpenDocketStrip.logic";
 import { OpenDocketLinkedRequest } from "./OpenDocketLinkedRequest";
+import { OpenDocketExchange } from "./OpenDocketExchange";
 import { submitOpenDocketQuickReply, type QuickReplyAnswer } from "./OpenDocketQuickReply";
 import { subscribeDraftWorkCompletion } from "./draftWorkCompletion";
 import { openDocketAtoms as atoms, useOpenDocketListing } from "./openDocketAtoms";
@@ -236,71 +234,11 @@ function AskDetails(props: {
   const onQuickReply = props.onQuickReply;
   return (
     <div className="space-y-3 px-3 pt-3 [&>*:first-child]:pe-8">
-      {props.ask.state === "waiting" ? (
-        <div className="flex flex-wrap items-baseline gap-x-2">
-          <span className="font-medium">
-            {m(origin.waitsOn ? openDocketExchangeCopy.waitsOn : stateNames.waiting)}
-          </span>
-          {origin.waitsOn ? (
-            <span className="whitespace-pre-wrap break-words text-muted-foreground">
-              {origin.waitsOn}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <p className="pb-4 whitespace-pre-wrap break-words">{origin.detail}</p>
-      <div className="space-y-2 border-s-2 border-border ps-2.5">
-        <div>
-          <p className="flex flex-wrap items-baseline gap-x-2 font-medium">
-            {m(openDocketExchangeCopy.turnStartedBy)}
-            {origin.trigger === null ? null : (
-              <span className="font-normal text-muted-foreground">
-                {m(openDocketTriggerSender(origin.trigger))}
-                {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
-              </span>
-            )}
-          </p>
-          <p className="whitespace-pre-wrap break-words text-muted-foreground">
-            {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
-          </p>
-          {origin.trigger?.attachments.length ? (
-            <ul className="break-words text-muted-foreground">
-              {origin.trigger.attachments.map(({ id, name }) => (
-                <li key={id}>{name}</li>
-              ))}
-            </ul>
-          ) : null}
-        </div>
-        <div>
-          <p className="font-medium">{m(msg("Agent response"))}</p>
-          {origin.response === null ? (
-            <p className="text-muted-foreground">
-              {m(
-                origin.missingResponse
-                  ? msg("The agent response is unavailable.")
-                  : msg("The agent is still working on this response."),
-              )}
-            </p>
-          ) : (
-            <ChatMarkdown
-              text={origin.response.text}
-              cwd={undefined}
-              threadRef={props.thread}
-              parseRawHtml={false}
-              renderInsights={false}
-              taskListDisabled
-              headingLevelOffset={3}
-              className="mt-1 text-xs text-muted-foreground"
-            />
-          )}
-        </div>
-      </div>
-      {origin.unblocks === null ? null : (
-        <div>
-          <p className="font-medium">{m(msg("What it unblocks"))}</p>
-          <p className="whitespace-pre-wrap break-words text-muted-foreground">{origin.unblocks}</p>
-        </div>
-      )}
+      <OpenDocketExchange
+        thread={props.thread}
+        origin={origin}
+        waiting={props.ask.state === "waiting"}
+      />
       {origin.changes.length < 2 ? null : (
         <div>
           <p className="font-medium">{m(msg("What changed"))}</p>
