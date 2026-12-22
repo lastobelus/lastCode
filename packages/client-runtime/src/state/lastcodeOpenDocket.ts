@@ -8,6 +8,7 @@ import {
   type LastCodeOpenDocketOrigin,
   type LastCodeOpenDocketReadyUpdate,
   type LastCodeOpenDocketSummary,
+  type MessageId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -19,6 +20,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { parseScopedThreadKey, scopedThreadKey } from "../environment/index.ts";
 import { request, subscribe, subscribeDynamicWithSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import type { ThreadStructureVisibleTurnItem } from "./models.ts";
 import {
   createEnvironmentQueryAtomFamily,
   createEnvironmentCommand,
@@ -221,4 +223,13 @@ const triggerSenders = {
 
 export function openDocketTriggerSender(trigger: NonNullable<LastCodeOpenDocketOrigin["trigger"]>) {
   return trigger.isChildThread ? msg("Child thread") : triggerSenders[trigger.sender];
+}
+
+export function openDocketResponseItem(
+  items: ReadonlyArray<ThreadStructureVisibleTurnItem>,
+  messageId: MessageId,
+) {
+  return items.find(
+    ({ item }) => item.type === "assistant_message" && item.messageId === messageId,
+  );
 }

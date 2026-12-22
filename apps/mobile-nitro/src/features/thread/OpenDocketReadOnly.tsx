@@ -3,6 +3,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createOpenDocketAtoms,
   openDocketExchangeCopy,
+  openDocketResponseItem,
   openDocketTriggerSender,
   orderOpenAsks,
   linkedRequestDecision,
@@ -10,6 +11,7 @@ import {
 } from "@t3tools/client-runtime/state/lastcode-open-docket";
 import {
   AuthOrchestrationReadScope,
+  type LastCodeOpenDocketOrigin,
   type LastCodeOpenDocketSummary,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -20,8 +22,10 @@ import { ScrollView, ScrollViewContent, Text, View, useKeyboardInset } from "nit
 import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
 const statuses = {
@@ -33,6 +37,19 @@ const statuses = {
   resolved: msg("Resolved"),
   dropped: msg("Dropped"),
 };
+
+function ResponseMarkdown({
+  thread,
+  response,
+}: {
+  thread: ScopedThreadRef;
+  response: NonNullable<LastCodeOpenDocketOrigin["response"]>;
+}) {
+  const reply = useAtomValue(environmentThreadDetails.quietVisibleTurnItemsAtom(thread), (items) =>
+    openDocketResponseItem(items, response.id),
+  );
+  return <MessageMarkdown text={response.text} threadRef={thread} reply={reply} />;
+}
 
 function Exchange({
   thread,
@@ -64,13 +81,14 @@ function Exchange({
   const origin = result.value;
   return (
     <View layout={{ gap: 4, padding: 8 }} style={{ background: theme.cardAlt, cornerRadius: 8 }}>
-      <Text fontSize={12} color={theme.foreground}>
-        {origin.detail}
-      </Text>
+      <MessageMarkdown text={origin.detail} threadRef={thread} />
       {ask.state === "waiting" && origin.waitsOn ? (
-        <Text fontSize={12} color={theme.muted}>
-          {m(openDocketExchangeCopy.waitsOn)} · {origin.waitsOn}
-        </Text>
+        <>
+          <Text fontSize={12} color={theme.muted}>
+            {m(openDocketExchangeCopy.waitsOn)}
+          </Text>
+          <MessageMarkdown text={origin.waitsOn} threadRef={thread} />
+        </>
       ) : null}
       <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
         {m(
@@ -88,11 +106,13 @@ function Exchange({
           {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
         </Text>
       )}
-      {origin.trigger?.text === "" ? null : (
+      {origin.trigger === null ? (
         <Text fontSize={12} color={theme.muted}>
-          {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+          {m(msg("The triggering message is unavailable."))}
         </Text>
-      )}
+      ) : origin.trigger.text ? (
+        <MessageMarkdown text={origin.trigger.text} threadRef={thread} />
+      ) : null}
       {origin.trigger?.attachments.length ? (
         <Text fontSize={12} color={theme.muted}>
           {origin.trigger.attachments.map(({ name }) => name).join("\n")}
@@ -101,22 +121,23 @@ function Exchange({
       <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
         {m(msg("Agent response"))}
       </Text>
-      <Text fontSize={12} color={theme.muted}>
-        {origin.response?.text ??
-          m(
+      {origin.response === null ? (
+        <Text fontSize={12} color={theme.muted}>
+          {m(
             origin.missingResponse
               ? msg("The agent response is unavailable.")
               : msg("The agent is still working on this response."),
           )}
-      </Text>
+        </Text>
+      ) : (
+        <ResponseMarkdown response={origin.response} thread={thread} />
+      )}
       {origin.unblocks === null ? null : (
         <>
           <Text fontSize={12} fontWeight="bold" color={theme.foreground}>
             {m(msg("What it unblocks"))}
           </Text>
-          <Text fontSize={12} color={theme.muted}>
-            {origin.unblocks}
-          </Text>
+          <MessageMarkdown text={origin.unblocks} threadRef={thread} />
         </>
       )}
     </View>

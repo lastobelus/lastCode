@@ -1,8 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   createOpenDocketAtoms,
   openDocketExchangeCopy,
+  openDocketResponseItem,
   openDocketTriggerSender,
   orderOpenAsks,
   linkedRequestDecision,
@@ -11,6 +12,7 @@ import {
 import {
   AuthOrchestrationReadScope,
   type LastCodeOpenDocketSummary,
+  type MessageId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -18,8 +20,17 @@ import { msg, part, plural, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { AppText } from "../../components/ui/AppText";
+import { FilePreviewModal } from "../../components/ui/FilePreviewModal";
+import { VideoPreviewModal } from "../../components/ui/VideoPreviewModal";
 import { connectionAtomRuntime } from "../../connection/runtime";
+import { SelectableMarkdownText } from "../../native/SelectableMarkdownText";
+import { appAtomRegistry } from "../../state/atom-registry";
+import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentScope } from "../../state/session";
+import { environmentThreadDetails } from "../../state/threads";
+import { useMarkdownPreviewStyles } from "../files/FileMarkdownPreview";
+import { THREAD_CONTENT_READY } from "./threadContentPresentation";
+import { useThreadFeedMediaPreview } from "./useThreadFeedMediaPreview";
 
 const atoms = createOpenDocketAtoms(connectionAtomRuntime);
 
@@ -43,6 +54,17 @@ function Exchange({
   historyRevision: string;
 }) {
   const m = useMessages();
+  const shell = useThreadShell(thread);
+  const project = useProject(
+    shell?.projectId ? scopeProjectRef(thread.environmentId, shell.projectId) : null,
+  );
+  const { nativeTextStyle } = useMarkdownPreviewStyles();
+  const media = useThreadFeedMediaPreview({
+    ...thread,
+    detailRef: thread,
+    workspaceRoot: shell?.worktreePath ?? project?.workspaceRoot ?? null,
+    contentPresentation: THREAD_CONTENT_READY,
+  });
   const result = useAtomValue(
     atoms.origin({
       environmentId: thread.environmentId,
@@ -60,13 +82,36 @@ function Exchange({
       </AppText>
     );
   const origin = result.value;
+  const { onLinkPress, windowsDrivePaths } = media.markdownLinkHandlers;
+  const renderMarkdown = (markdown: string, responseId?: MessageId) => (
+    <SelectableMarkdownText
+      markdown={markdown}
+      textStyle={nativeTextStyle}
+      onLinkPress={(href) =>
+        onLinkPress(
+          href,
+          responseId === undefined
+            ? undefined
+            : openDocketResponseItem(
+                appAtomRegistry.get(environmentThreadDetails.quietVisibleTurnItemsAtom(thread)),
+                responseId,
+              ),
+        )
+      }
+      {...(windowsDrivePaths === undefined ? {} : { windowsDrivePaths })}
+      preserveSoftBreaks
+    />
+  );
   return (
     <View className="gap-2 rounded-md bg-muted p-2">
-      <AppText className="text-xs text-foreground">{origin.detail}</AppText>
+      {renderMarkdown(origin.detail)}
       {ask.state === "waiting" && origin.waitsOn ? (
-        <AppText className="text-xs text-muted-foreground">
-          {m(openDocketExchangeCopy.waitsOn)} · {origin.waitsOn}
-        </AppText>
+        <>
+          <AppText className="text-xs text-muted-foreground">
+            {m(openDocketExchangeCopy.waitsOn)}
+          </AppText>
+          {renderMarkdown(origin.waitsOn)}
+        </>
       ) : null}
       <AppText className="font-t3-bold text-xs text-foreground">
         {m(
@@ -84,33 +129,40 @@ function Exchange({
           {origin.trigger.senderTitle === null ? "" : ` · ${origin.trigger.senderTitle}`}
         </AppText>
       )}
-      {origin.trigger?.text === "" ? null : (
+      {origin.trigger === null ? (
         <AppText className="text-xs text-muted-foreground">
-          {origin.trigger?.text ?? m(msg("The triggering message is unavailable."))}
+          {m(msg("The triggering message is unavailable."))}
         </AppText>
-      )}
+      ) : origin.trigger.text ? (
+        renderMarkdown(origin.trigger.text)
+      ) : null}
       {origin.trigger?.attachments.length ? (
         <AppText className="text-xs text-muted-foreground">
           {origin.trigger.attachments.map(({ name }) => name).join("\n")}
         </AppText>
       ) : null}
       <AppText className="font-t3-bold text-xs text-foreground">{m(msg("Agent response"))}</AppText>
-      <AppText className="text-xs text-muted-foreground">
-        {origin.response?.text ??
-          m(
+      {origin.response === null ? (
+        <AppText className="text-xs text-muted-foreground">
+          {m(
             origin.missingResponse
               ? msg("The agent response is unavailable.")
               : msg("The agent is still working on this response."),
           )}
-      </AppText>
+        </AppText>
+      ) : (
+        renderMarkdown(origin.response.text, origin.response.id)
+      )}
       {origin.unblocks === null ? null : (
         <>
           <AppText className="font-t3-bold text-xs text-foreground">
             {m(msg("What it unblocks"))}
           </AppText>
-          <AppText className="text-xs text-muted-foreground">{origin.unblocks}</AppText>
+          {renderMarkdown(origin.unblocks)}
         </>
       )}
+      <FilePreviewModal source={media.expandedFile} onRequestClose={media.closeFilePreview} />
+      <VideoPreviewModal source={media.expandedVideo} onRequestClose={media.closeVideoPreview} />
     </View>
   );
 }
