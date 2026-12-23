@@ -1197,6 +1197,13 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         id: `old-${index}`,
         createdAt: "1900-01-01T00:00:00.000Z",
       }));
+      const oldCommentWithReaction: PullRequestComment = {
+        ...firstTen[0]!,
+        id: "own-old-comment",
+        kind: "issue-comment",
+        author: detail.author,
+        reactions: [{ content: "heart", count: 1, actors: ["reviewer"], viewerHasReacted: false }],
+      };
       const eleventh = {
         ...remark,
         id: "reply-11",
@@ -1242,8 +1249,8 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                     createdAt: eleventh.createdAt,
                   };
                   return Effect.succeed({
-                    comments: [middle ? remark : last],
-                    commentCount: 1,
+                    comments: middle ? [remark] : [last, oldCommentWithReaction],
+                    commentCount: middle ? 1 : 2,
                     commentsTruncated: middle || !recovering,
                     reviewThreadsTruncated: false,
                     ...((middle || !recovering) && {
@@ -1357,12 +1364,15 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         messages.flatMap((message) =>
           message.notification === undefined ? [] : [message.notification.summary],
         ),
-        ["#7: new comments"],
+        [overflow ? "#7: new comments, new reactions" : "#7: new comments"],
       );
       if (mode !== "single page") {
         const wake = messages.at(-1);
         assert.include(wake?.text ?? "", overflow ? "4 new comments" : "3 new comments");
-        if (overflow) assert.include(wake?.text ?? "", "Last page.");
+        if (overflow) {
+          assert.include(wake?.text ?? "", "Last page.");
+          assert.include(wake?.text ?? "", "reviewer: heart");
+        }
         assert.include(wake?.text ?? "", "Eleventh reply.");
         assert.include(wake?.text ?? "", "Twelfth reply.");
       }

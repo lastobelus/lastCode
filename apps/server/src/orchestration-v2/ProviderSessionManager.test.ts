@@ -40,11 +40,6 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { applyOrchestrationV2ProjectionEvent } from "../../../../packages/client-runtime/src/state/orchestrationV2Projection.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
-import * as ProjectFaviconResolver from "../project/ProjectFaviconResolver.ts";
-import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
-import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
-import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -69,7 +64,6 @@ import * as PortScanner from "../preview/PortScanner.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { makeRun } from "../../testkit/PersistenceFixtures.ts";
 import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
-import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -823,18 +817,7 @@ function layerTest(input: {
     input.pauseResolve === undefined
       ? layerTestMcpRegistry
       : layerPausingMcpRegistry(input.pauseResolve);
-  const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
-    Layer.provide(RepositoryIdentityResolver.layer),
-    Layer.provide(ProjectFaviconResolver.layer.pipe(Layer.provide(T3ProjectFileLoader.layer))),
-    Layer.provideMerge(WorkspacePaths.layer),
-  );
-  const layerTestProjectService = RuntimeLayer.layerProjectService.pipe(
-    Layer.provide(layerProjectMetadata),
-    Layer.provide(layerRealGit),
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provideMerge(ProjectStore.layer),
-    Layer.provide(layerTestDatabase),
-  );
+  const layerTestProjectStore = ProjectStore.layer.pipe(Layer.provide(layerTestDatabase));
   const layerProviderEventIngestorTest = ProviderEventIngestor.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -854,7 +837,7 @@ function layerTest(input: {
   return Layer.mergeAll(
     layerTestStores,
     layerConfiguredEventSink,
-    layerTestProjectService,
+    layerTestProjectStore,
     EffectOutbox.layer.pipe(Layer.provide(layerTestDatabase)),
     IdAllocator.layer,
     layerConfiguredMcpRegistry,
@@ -876,7 +859,7 @@ function layerTest(input: {
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ThreadCommandExecutor.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
-          layerTestProjectService,
+          layerTestProjectStore,
           ...(input.portDiscoveryLayer === undefined ? [] : [input.portDiscoveryLayer]),
           ...(input.toolCallSweepGate === undefined
             ? []

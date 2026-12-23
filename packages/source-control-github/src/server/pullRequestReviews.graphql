@@ -177,18 +177,6 @@ fragment ReviewThreadsFields on PullRequest {
     avatarUrl
   }
   ...Reactions
-  comments(first: 100) {
-    nodes {
-      id
-      lastEditedAt
-      author {
-        __typename
-        login
-        avatarUrl
-      }
-      ...Reactions
-    }
-  }
   # For their reactions and edit times: the words and the verdict arrive with the activity read.
   reviews(first: 100) {
     nodes {
@@ -332,10 +320,11 @@ fragment ConversationComment on PullRequestReviewComment {
   lastEditedAt
   url
   isMinimized
+  ...Reactions
 }
 
-# Agents and watches need remarks and their links. Without a reactors connection per
-# comment we can read 100 threads and the top-level conversation in the same request.
+# Agents and watches need remarks and their links. Reaction counts come with the remarks,
+# and the reader asks for names by ID only when someone reacted.
 query PullRequestConversation(
   $owner: String!
   $name: String!
@@ -368,6 +357,7 @@ query PullRequestConversation(
           submittedAt
           lastEditedAt
           url
+          ...Reactions
         }
       }
     }
@@ -405,6 +395,7 @@ query PullRequestConversationLegacy(
           submittedAt
           lastEditedAt
           url
+          ...Reactions
         }
       }
     }
@@ -427,6 +418,7 @@ fragment PullRequestConversationFields on PullRequest {
       lastEditedAt
       url
       isMinimized
+      ...Reactions
     }
   }
   reviewThreads(first: 100, after: $threadsAfter) @include(if: $withThreads) {

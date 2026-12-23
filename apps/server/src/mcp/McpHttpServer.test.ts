@@ -30,7 +30,14 @@ import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
-import { HttpBody, HttpClient, HttpClientRequest, HttpRouter, HttpServer } from "effect/http";
+import {
+  FetchHttpClient,
+  HttpBody,
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServer,
+} from "effect/http";
 import * as NetAddress from "effect/net/NetAddress";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
@@ -39,12 +46,14 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpOAuth from "../auth/McpOAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
+import * as DeviceAgentAccess from "../device/DeviceAgentAccess.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { FEEDBACK_CLI_CLIENT_LABEL } from "../feedback/FeedbackReport.ts";
 import * as Feedback from "../feedback/FeedbackService.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as ServerHttp from "../http.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as PullRequestSyncReactor from "../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -69,6 +78,7 @@ import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -89,9 +99,12 @@ const layerSessionRegistry = McpSessionRegistry.layer.pipe(
   Layer.provide(NodeCrypto.layer),
 );
 
-const makeLayerMcpSupport = (prefix: string) =>
+const makeLayerMcpSupport = (
+  prefix: string,
+  settings?: Parameters<typeof ServerSettings.layerTest>[0],
+) =>
   Layer.mergeAll(
-    OrchestratorMcpService.layer,
+    OrchestratorMcpService.layer.pipe(Layer.provide(ThreadReadBroker.layer)),
     PreviewManager.layer,
     PreviewAutomationBroker.layer,
     DocumentText.layer,
@@ -101,6 +114,7 @@ const makeLayerMcpSupport = (prefix: string) =>
         prefix,
         name: prefix,
         environmentDescriptor,
+        ...(settings === undefined ? {} : { settings }),
       }),
     ),
   );
@@ -347,8 +361,9 @@ it.effect.each([
           tabId: alternateTabId,
           threadId,
         });
+        const capture = requests > 6 || images;
         expect(event.request.input).toEqual(
-          images && requests !== 7 ? {} : { pixelsRequired: false },
+          images && requests !== 7 ? {} : { includeImage: false },
         );
         return broker.respond({
           clientId: "mcp-image-option-client",
@@ -358,8 +373,7 @@ it.effect.each([
           result: {
             ...page,
             title: `Snapshot ${requests}`,
-            screenshot:
-              images || requests === 7 ? { ...screenshot, data: png } : { width: 1, height: 1 },
+            ...(capture ? { screenshot: { ...screenshot, data: png } } : {}),
           },
         });
       }).pipe(Effect.forkScoped);
@@ -375,7 +389,7 @@ it.effect.each([
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
-        const metadata = { ...page, title: `Snapshot ${call}`, screenshot };
+        const metadata = { ...page, title: `Snapshot ${call}`, ...(images ? { screenshot } : {}) };
         const { accessibilityTree: _tree, ...boundedMetadata } = metadata;
         expect(snapshot.isError).toBe(false);
         expect(snapshot.structuredContent).toEqual({
@@ -1724,10 +1738,23 @@ it.effect(
             }),
           ),
         );
-        yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
-          Layer.build,
+        const web = yield* Effect.acquireRelease(
+          Effect.sync(() => HttpRouter.toWebHandler(serverLayer, { disableLogger: true })),
+          (web) => Effect.promise(() => web.dispose()),
         );
-        const httpClient = yield* HttpClient.HttpClient;
+        const clientContext = yield* Layer.build(
+          FetchHttpClient.layer.pipe(
+            Layer.provide(
+              Layer.succeed(FetchHttpClient.Fetch)((input, init) =>
+                web.handler(new Request(input, init)),
+              ),
+            ),
+          ),
+        );
+        const httpClient = HttpClient.mapRequest(
+          Context.get(clientContext, HttpClient.HttpClient),
+          HttpClientRequest.prependUrl("http://mcp.example"),
+        );
         const decodeOutcome = Schema.decodeUnknownEffect(
           Schema.fromJsonString(
             Schema.Struct({
@@ -1804,7 +1831,7 @@ it.effect(
         expect(yield* start("auto/default/extra")).toBe(400);
         expect(yield* start("root/default")).toBe(400);
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ),
 );
 
 it.effect("lists optional tools to a deferring client only after tool_search loads them", () =>
@@ -1896,7 +1923,47 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
               }),
           }),
         ),
-      ).pipe(Layer.provide(DeviceService.layer.pipe(Layer.provide(NetService.layer))));
+      ).pipe(
+        Layer.provide(
+          DeviceService.layer.pipe(
+            Layer.provide(DeviceAgentAccess.layer),
+            Layer.provide(NetService.layer),
+            Layer.provide(FetchHttpClient.layer),
+          ),
+        ),
+      );
+      const projectId = ProjectId.make("project:mcp-test");
+      const layerSeedDeviceAccess = Layer.effectDiscard(
+        Effect.gen(function* () {
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const events = yield* EventSink.EventSinkV2;
+          const timestamp = "2026-01-01T00:00:00.000Z";
+          yield* projects.apply({
+            sequence: 1,
+            eventId: EventId.make("seed:project:mcp-device-proxy"),
+            aggregateKind: "project",
+            aggregateId: projectId,
+            occurredAt: timestamp,
+            commandId: null,
+            causationEventId: null,
+            correlationId: null,
+            metadata: {},
+            type: "project.created",
+            payload: {
+              projectId,
+              title: "Device test project",
+              workspaceRoot: "/test/project",
+              defaultModelSelection: null,
+              scripts: [],
+              createdAt: timestamp,
+              updatedAt: timestamp,
+            },
+          });
+          for (const name of ["deferringToken", "proxyToken", "otherToken"]) {
+            yield* seedThread(events, ThreadId.make(`thread-${name}`), projectId);
+          }
+        }),
+      );
       const serverLayer = McpHttpServer.layerMcpTransport(
         Layer.mergeAll(
           McpHttpServer.toolkitRegistration(
@@ -1916,7 +1983,13 @@ it.effect("lists optional tools to a deferring client only after tool_search loa
       ).pipe(
         Layer.provide(layerDevice),
         Layer.provide(layerLiveThreadShell),
-        Layer.provide(makeLayerMcpSupport("t3-mcp-proxy-test-")),
+        Layer.provide(layerSeedDeviceAccess),
+        Layer.provide(
+          makeLayerMcpSupport("t3-mcp-proxy-test-", {
+            enableDeviceSupport: true,
+            enableAgentDeviceAccess: true,
+          }),
+        ),
         Layer.provide(Layer.succeedContext(registryContext)),
       );
       yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
