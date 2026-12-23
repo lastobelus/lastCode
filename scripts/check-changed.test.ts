@@ -41,6 +41,19 @@ describe("check:changed", () => {
     ]);
   });
 
+  it("checks checkpoint subprocesses when their launcher, runtime or fixture changes", () => {
+    for (const file of [
+      "scripts/lastcode-checkpoint-lifecycle.fixture.ts",
+      "scripts/lastcode-checkpoint-supervisor.mjs",
+      "scripts/lastcode-checkpoint/validation.ts",
+      "scripts/lastcode-local-ci.ts",
+      "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+      "scripts/lib/lastcode-ci-workspace-test.ts",
+    ]) {
+      assert.include(crossFileTests([file]), "scripts/lastcode-checkpoint-lifecycle.test.ts");
+    }
+  });
+
   it("checks the pre-preview migration ledger when the registry changes", () => {
     assert.deepStrictEqual(crossFileTests(["apps/server/src/persistence/Migrations.ts"]), [
       "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
@@ -390,6 +403,7 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   const result = project.run("", args, {
     PATH: `${project.root}/node_modules/.bin:${process.env.PATH ?? ""}:/ambient-test-path`,
     RECOVERY_AMBIENT: "interactive shell only",
+    VITEST_MAX_WORKERS: "3",
   });
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls();
@@ -429,7 +443,7 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   }
   expect(result.stdout).not.toContain("cache:");
   expect(commands).toContainEqual(["exec", "effect-tsgo", "vp", "check"]);
-  expect(commands).toContainEqual(["test", "run", "--passWithNoTests", test]);
+  expect(commands).toContainEqual(["test", "run", "--passWithNoTests", "--maxWorkers=3", test]);
   expect(
     commands.some(
       ([command = "", ...args]) =>

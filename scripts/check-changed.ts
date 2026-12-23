@@ -452,6 +452,18 @@ export const crossFileTests = (files: ReadonlyArray<string>) => [
     : []),
   ...(files.some((file) =>
     [
+      "scripts/lastcode-checkpoint-lifecycle.fixture.ts",
+      "scripts/lastcode-checkpoint-supervisor.mjs",
+      "scripts/lastcode-checkpoint/validation.ts",
+      "scripts/lastcode-local-ci.ts",
+      "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+      "scripts/lib/lastcode-ci-workspace-test.ts",
+    ].includes(file),
+  )
+    ? ["scripts/lastcode-checkpoint-lifecycle.test.ts"]
+    : []),
+  ...(files.some((file) =>
+    [
       "packages/shared/src/generatedBuildOwnership.ts",
       "packages/shared/src/nativeFileSystem.ts",
     ].includes(file),

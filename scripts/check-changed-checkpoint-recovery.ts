@@ -146,9 +146,18 @@ export const checkpointRecoveryTestBatches = Effect.fn(
   }
   const remaining = files.filter((file) => !workspaces.some(({ root }) => file.startsWith(root)));
   if (remaining.length > 0) {
+    // Keep the operator's worker budget for the focused launcher. The Full CI
+    // workspace tasks above always use their own fixed worker count.
+    const workerLimit = (yield* HostProcess.Environment).VITEST_MAX_WORKERS;
     tasks.push({
       name: `test (${remaining.length} files)`,
-      args: ["test", "run", "--passWithNoTests", ...remaining],
+      args: [
+        "test",
+        "run",
+        "--passWithNoTests",
+        ...(workerLimit ? [`--maxWorkers=${workerLimit}`] : []),
+        ...remaining,
+      ],
     });
   }
   return tasks;
