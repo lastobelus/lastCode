@@ -94,6 +94,12 @@ The last matching rule in `keybindings.json` wins, even across different command
 - To switch by visit history, assign shortcuts to `thread.recent.next` and `thread.recent.previous` in **Settings → Keybindings**. With a Ctrl shortcut, hold Ctrl to see the list, press Tab to move, then release Ctrl to open the selected thread. Press Escape to cancel.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 
+`sidebar.mode.toggle` has no default shortcut; add one in **Settings → Keybindings**
+under **Sidebar: Toggle Presentation**. With **Settings → LastCode → Appearance →
+LastCode sidebar** enabled, it switches between LastCode and the v2 sidebar for this
+session without changing the setting. With LastCode off, it turns that setting on.
+The tree button uses the same behavior.
+
 ## Reserved and platform shortcuts
 
 - `mod+w` (desktop) closes the focused terminal, the selected range of right-panel tabs, or the active tab if there is no range. On web, browsers intercept `mod+w`. Rebind `rightPanel.close` and `terminal.close` to a shortcut such as `alt+w`.

@@ -112,7 +112,8 @@ export function SidebarThreadSearchResults({
   projectIconFallbacksByKey: ReadonlyMap<string, NonNullable<RowProps["projectIconFallbacks"]>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   environmentLabelById: ReadonlyMap<string, string>;
-  environmentMachineById: ReadonlyMap<string, RowProps["environmentMachine"]>;
+  environmentIconColors: Readonly<Record<string, RowProps["configuredEnvironmentIconColor"]>>;
+  providerBadgePreferences: RowProps["providerBadgePreferences"];
   providerEntriesByEnvironment: ReadonlyMap<string, RowProps["providerEntryByInstanceId"]>;
   matchByKey: ReadonlyMap<string, NonNullable<RowProps["searchMatch"]>>;
   searchQuery: string;
@@ -155,7 +156,9 @@ export function SidebarThreadSearchResults({
             projectIconFallbacks={props.projectIconFallbacksByKey.get(projectKey)}
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             environmentLabel={props.environmentLabelById.get(thread.environmentId) ?? null}
-            environmentMachine={props.environmentMachineById.get(thread.environmentId) ?? "server"}
+            environmentKnown={props.environmentLabelById.has(thread.environmentId)}
+            configuredEnvironmentIconColor={props.environmentIconColors[thread.environmentId]}
+            providerBadgePreferences={props.providerBadgePreferences}
             providerEntryByInstanceId={
               props.providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
             }

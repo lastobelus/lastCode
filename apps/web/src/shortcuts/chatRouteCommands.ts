@@ -23,7 +23,7 @@ import {
   resolveDefaultProjectRef,
 } from "../hooks/useHandleNewThread";
 import { createScratchProjectActions } from "../hooks/useScratchProject";
-import { getClientSettings } from "../hooks/useSettings";
+import { getClientSettings, getClientSettingsHydratedSnapshot } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { readNewThreadProjectRef } from "../lib/newThreadProject";
 import {
@@ -36,6 +36,7 @@ import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScopeKeys,
 } from "../sidebarProjectGrouping";
+import { resolveSidebarMode, useSidebarModeStore } from "../sidebarMode";
 import { readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { environmentPresentations } from "../state/presentation";
@@ -164,7 +165,13 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           useUiStateStore.getState();
         const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
         const groups = readProjectGroups(excludedEnvironmentIds);
+        // Pre-hydration settings are the defaults, where the LastCode sidebar is off.
         const settings = getClientSettings();
+        const sidebarMode = resolveSidebarMode(
+          settings,
+          getClientSettingsHydratedSnapshot(),
+          useSidebarModeStore.getState().lastcodeHidden,
+        );
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
           keys: sidebarProjectScopeKeys,
@@ -189,6 +196,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           return;
         }
         if (
+          sidebarMode === "inbox" &&
           !shouldCreateNewThreadInCurrentProject(
             hasEnvironmentFilter,
             visibleGroups.length,
