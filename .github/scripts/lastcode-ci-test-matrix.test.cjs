@@ -38,6 +38,7 @@ test("filtered CI schedules only affected packages", () => {
     { name: "Test Scripts", filters: "@t3tools/scripts" },
   ]);
   assert.deepEqual(testMatrix(mobile.test_packages).include, [
+    { name: "Test", filters: "@t3tools/evals" },
     { name: "Test Mobile", filters: "@t3tools/mobile" },
     { name: "Test Scripts", filters: "@t3tools/scripts" },
   ]);
