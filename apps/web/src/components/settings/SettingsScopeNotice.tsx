@@ -33,13 +33,7 @@ interface ScopeChoice {
   search: SettingsScopeSearch;
 }
 
-export function SettingsScopeNotice({
-  children,
-  target,
-  targetId,
-  eligibleEnvironmentIds,
-  inline = false,
-}: {
+interface SettingsScopeNoticeProps {
   /** A line above the choices; leave it out when the page already says what to pick. */
   children?: string;
   /** Renders inside a section instead of as its own page. */
@@ -47,7 +41,21 @@ export function SettingsScopeNotice({
   target: "environment" | "all" | "project" | "checkout";
   targetId?: string;
   eligibleEnvironmentIds?: readonly EnvironmentId[];
-}) {
+}
+
+/** Offer an explicit target change when a category has no settings at this scope. */
+export function SettingsScopeNotice({ inline = false, ...props }: SettingsScopeNoticeProps) {
+  const notice = <SettingsScopeNoticeContent {...props} />;
+  return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
+}
+
+/** Scope recovery within a section that already belongs to a settings page. */
+export function SettingsScopeNoticeContent({
+  children,
+  target,
+  targetId,
+  eligibleEnvironmentIds,
+}: SettingsScopeNoticeProps) {
   const gt = useGT();
   const { selectScope, search, groups } = useSettingsScope();
   const navigate = useNavigate({ from: "/settings" });
@@ -175,7 +183,7 @@ export function SettingsScopeNotice({
       </button>
     ));
   };
-  const notice = (
+  return (
     <div className="space-y-3">
       {children ? (
         <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
@@ -195,5 +203,4 @@ export function SettingsScopeNotice({
       </div>
     </div>
   );
-  return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
 }

@@ -9,6 +9,7 @@ import {
   type PersistedUiState,
   persistState,
   reorderProjects,
+  setThreadAnnotationExpanded,
   type UiState,
 } from "./uiStateStore";
 
@@ -19,6 +20,7 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     sidebarProjectScopeKeys: [],
     sidebarExcludedEnvironmentIds: [],
     threadLastVisitedAtById: {},
+    threadAnnotationExpandedById: {},
     defaultAdvertisedEndpointKey: null,
     pullRequestMergeMethod: "merge",
     ...overrides,
@@ -63,6 +65,17 @@ describe("uiStateStore pure functions", () => {
 
     expect(next.projectOrder).toEqual(["local:b", "local:c", "local:a", "remote:a"]);
   });
+
+  it("remembers expanded annotations by scoped thread and removes collapsed defaults", () => {
+    const threadKey = "environment:thread-1";
+    const expanded = setThreadAnnotationExpanded(makeUiState(), threadKey, true);
+
+    expect(expanded.threadAnnotationExpandedById).toEqual({ [threadKey]: true });
+    expect(setThreadAnnotationExpanded(expanded, threadKey, true)).toBe(expanded);
+    expect(
+      setThreadAnnotationExpanded(expanded, threadKey, false).threadAnnotationExpandedById,
+    ).toEqual({});
+  });
 });
 
 describe("parsePersistedState", () => {
@@ -79,6 +92,9 @@ describe("parsePersistedState", () => {
         invalid: "not-a-date",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      threadAnnotationExpandedById: {
+        "environment:thread-1": true,
+      },
     });
 
     expect(parsed).toEqual({
@@ -93,7 +109,24 @@ describe("parsePersistedState", () => {
       sidebarProjectScopeKeys: [],
       sidebarExcludedEnvironmentIds: ["studio", "offline-host"],
       pullRequestMergeMethod: "merge",
+      threadAnnotationExpandedById: {
+        "environment:thread-1": true,
+      },
     });
+  });
+
+  it.each([undefined, 1, 2])("ignores changed-file expansion version %s", (version) => {
+    const persisted = {
+      defaultAdvertisedEndpointKey: "desktop-core:lan:http",
+      ...(version === undefined ? {} : { threadChangedFilesExpansionVersion: version }),
+      threadChangedFilesExpandedById: {
+        "environment:thread-1": {
+          "turn-1": false,
+        },
+      },
+    };
+
+    expect(parsePersistedState(persisted)).not.toHaveProperty("threadChangedFilesExpandedById");
   });
 });
 
@@ -174,6 +207,9 @@ describe("uiStateStore persistence", () => {
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
+      threadAnnotationExpandedById: {
+        "environment:thread-1": true,
+      },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
     });
 
@@ -195,6 +231,9 @@ describe("uiStateStore persistence", () => {
       sidebarProjectScopeKey: null,
       sidebarExcludedEnvironmentIds: ["studio"],
       pullRequestMergeMethod: "merge",
+      threadAnnotationExpandedById: {
+        "environment:thread-1": true,
+      },
     });
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
