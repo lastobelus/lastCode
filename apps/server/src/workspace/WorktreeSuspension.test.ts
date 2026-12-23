@@ -53,7 +53,9 @@ import * as ManagedFolders from "../project/ManagedProjectFolders.ts";
 import * as CommandReceipts from "../orchestration-v2/CommandReceiptStore.ts";
 import * as ProviderSessions from "../orchestration-v2/ProviderSessionManager.ts";
 import * as Cleanup from "../orchestration-v2/WorktreeCleanupService.ts";
+import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as PreviewHosting from "../preview/Hosting.ts";
+import * as ProjectService from "../project/ProjectService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -62,6 +64,7 @@ import * as Lifecycle from "./WorkspaceLifecycle.ts";
 import * as Suspension from "./WorktreeSuspension.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import * as Registry from "./WorktreeSuspensionRegistry.ts";
+import { layerThreadWorktreeRestore, ThreadWorktreeRestore } from "./restoreMissingWorktree.ts";
 import * as Consumers from "./WorktreeConsumers.ts";
 import * as Mounts from "./DependencyMounts.ts";
 import { withWorkspaceLease, resolveWorkspaceLeaseRoot } from "./workspaceLease.ts";
@@ -639,6 +642,85 @@ const realGit = <A, E, R>(test: (fixture: Fixture) => Effect.Effect<A, E, R>) =>
     (fixture) => provide(test(fixture), fixture),
     (fixture) => Effect.promise(() => fixture[Symbol.asyncDispose]()),
   );
+
+it.live(
+  "leaves a suspended checkout to provider acquisition when a send checks its workspace",
+  () =>
+    realGit((f) =>
+      Effect.gen(function* () {
+        const entered = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const h = yield* harness(f, {
+          onStoreBoundary: async (phase) => {
+            if (phase !== "restoring") return;
+            entered.resolve();
+            await release.promise;
+          },
+        });
+        const beforeSave = h.threads.get(firstId)!;
+        const head = yield* Effect.promise(() => git(f.workspace, "rev-parse", "HEAD"));
+        const saved = yield* h.suspend;
+        const fs = yield* FileSystem.FileSystem;
+        const settings = ServerSettings.layerTest({
+          worktreesDirectory: NodePath.join(f.root, "worktrees"),
+        });
+        const restoreLayer = layerThreadWorktreeRestore.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ProjectService.ProjectService)({
+                getById: () => Effect.die("Send attempted to recreate the saved checkout"),
+              }),
+              Layer.mock(GitWorkflowService.GitWorkflowService)({}),
+              Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) }),
+              settings,
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const restore = yield* ThreadWorktreeRestore;
+          // Also cover a send which read the thread before capture published its new state.
+          yield* restore.restore(beforeSave);
+          yield* restore.restore(h.threads.get(firstId)!);
+          expect(yield* fs.exists(f.workspace)).toBe(false);
+          const acquisition = yield* h.acquisition
+            .withAcquiredWorkspace(
+              { path: f.workspace, threadId: firstId, purpose: "provider" },
+              (workspace) =>
+                Effect.gen(function* () {
+                  expect(
+                    yield* Effect.promise(() => git(workspace.path, "rev-parse", "HEAD")),
+                  ).toBe(head);
+                  expect(yield* Effect.promise(() => git(workspace.path, "show", ":tracked"))).toBe(
+                    "staged",
+                  );
+                  expect(
+                    yield* Effect.promise(() =>
+                      NodeFSP.readFile(NodePath.join(workspace.path, "tracked"), "utf8"),
+                    ),
+                  ).toBe("working\n");
+                  return workspace;
+                }),
+            )
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Effect.promise(() => entered.promise);
+          const restoring = h.threads.get(firstId)!;
+          yield* Effect.gen(function* () {
+            expect(restoring.worktreeSuspension?.state).toBe("restoring");
+            expect(yield* fs.exists(f.workspace)).toBe(false);
+            yield* restore.restore(restoring);
+            yield* restore.restore(beforeSave);
+          }).pipe(
+            Effect.timeout("2 seconds"),
+            Effect.ensuring(Effect.sync(() => release.resolve())),
+          );
+          const acquired = yield* Fiber.join(acquisition);
+          expect(acquired).toEqual({ path: f.workspace, branch: "topic", restored: true });
+          expect(yield* restore.pendingSetup(restoring)).toBeUndefined();
+          expect((yield* h.registry.list)[0]?.history).toContain(saved.summary.snapshotId);
+        }).pipe(Effect.provide(restoreLayer));
+      }),
+    ),
+);
 
 it.effect.each([
   "device-only",
