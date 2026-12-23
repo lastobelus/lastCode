@@ -17,7 +17,6 @@ export function useLastCodeProjectSorting(
   orderedProjectKeys: readonly string[],
 ) {
   const manual = useClientSetting("sidebarProjectSortOrder") === "manual";
-  const reorderProjects = useUiStateStore((state) => state.reorderProjects);
   const dragInProgressRef = useRef(false);
   const suppressProjectClickAfterDragRef = useRef(false);
   const suppressProjectClickForContextMenuRef = useRef(false);
@@ -44,14 +43,58 @@ export function useLastCodeProjectSorting(
     const activeProject = projects.find((project) => project.projectKey === active.id);
     const overProject = projects.find((project) => project.projectKey === over.id);
     if (!activeProject || !overProject) return;
-    reorderProjects(
-      [...orderedProjectKeys],
-      activeProject.memberProjects.map((member) => member.physicalProjectKey),
-      overProject.memberProjects.map((member) => member.physicalProjectKey),
-    );
+    useUiStateStore.setState((state) => ({
+      projectOrder: reorderLastCodeProjects(
+        state.projectOrder,
+        orderedProjectKeys,
+        activeProject.memberProjects.map((member) => member.physicalProjectKey),
+        overProject.memberProjects.map((member) => member.physicalProjectKey),
+      ),
+    }));
   };
   const onDragCancel = () => {
     dragInProgressRef.current = false;
   };
   return { manual, gestures, sensors, collisionDetection, onDragStart, onDragEnd, onDragCancel };
+}
+
+function reorderLastCodeProjects(
+  previousProjectOrder: string[],
+  currentProjectOrder: readonly string[],
+  draggedProjectIds: readonly string[],
+  targetProjectIds: readonly string[],
+): string[] {
+  if (draggedProjectIds.length === 0) {
+    return previousProjectOrder;
+  }
+  const draggedSet = new Set(draggedProjectIds);
+  const targetSet = new Set(targetProjectIds);
+  if (draggedProjectIds.every((id) => targetSet.has(id))) {
+    return previousProjectOrder;
+  }
+
+  const originalTargetIndex = currentProjectOrder.findIndex((id) => targetSet.has(id));
+  if (originalTargetIndex < 0) {
+    return previousProjectOrder;
+  }
+
+  const projectOrder = [...currentProjectOrder];
+
+  const removed: string[] = [];
+  let draggedBeforeTarget = 0;
+  for (let i = projectOrder.length - 1; i >= 0; i--) {
+    if (draggedSet.has(projectOrder[i]!)) {
+      removed.unshift(projectOrder.splice(i, 1)[0]!);
+      if (i < originalTargetIndex) {
+        draggedBeforeTarget++;
+      }
+    }
+  }
+  if (removed.length === 0) {
+    return previousProjectOrder;
+  }
+
+  const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
+  projectOrder.splice(insertIndex, 0, ...removed);
+  return projectOrder;
 }

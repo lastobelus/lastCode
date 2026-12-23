@@ -42,6 +42,7 @@ import {
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  isUserThread,
   type ThreadNotificationKind,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -191,8 +192,14 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const { notificationMode, inAppNotificationsEnabled, notificationsOnlyWhenNeeded } =
-      getClientSettings();
+    const {
+      notificationMode,
+      inAppNotificationsEnabled,
+      notificationsOnlyWhenNeeded,
+      finishedThreadAlerts,
+    } = getClientSettings();
+    const finished = kind === "completion" || status === "failed" || status === "limited";
+    if (finished && finishedThreadAlerts === "mine" && !isUserThread(state.raw)) return;
     // Only when needed quiets sounds and system notifications for finished turns; toasts are their own setting.
     const mode =
       kind === "completion" &&
@@ -315,6 +322,7 @@ export function startThreadNotifications(
     const changed: Array<[NotificationState | undefined, NotificationState]> = [];
     for (const rawThread of threads) {
       if (
+        rawThread.lineage.independent !== true &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,

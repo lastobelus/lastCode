@@ -1,9 +1,23 @@
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type OrchestrationV2ThreadShell,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  RouterProvider,
+} from "@tanstack/react-router";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { Profiler } from "react";
+import { Profiler, type ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -33,53 +47,46 @@ const makePhases = (
 ): ReadonlyMap<EnvironmentId, TestConnectionPhase> =>
   new Map(entries.map(([id, phase]) => [EnvironmentId.make(id), phase]));
 
-const state = vi.hoisted(() => ({
-  reply: null as unknown,
-  remote: null as unknown,
-  cached: null as unknown,
-  linkedLinksAtom: null as Atom.Writable<
-    AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
-  > | null,
-  catalogAtom: null as Atom.Writable<TestCatalogState> | null,
-  phasesAtom: null as Atom.Writable<ReadonlyMap<EnvironmentId, TestConnectionPhase>> | null,
-}));
-vi.mock(import("../../state/threads"), async () => {
-  const { Atom: EffectAtom } = await import("effect/reactivity");
-  const byEnvironment = new Map<string, Atom.Atom<unknown>>();
+type Shell = Pick<OrchestrationV2ThreadShell, "id" | "title" | "projectId" | "lineage"> & {
+  readonly environmentId: EnvironmentId;
+};
+
+const state = await vi.hoisted(async () => {
+  const { Atom } = await import("effect/reactivity");
   return {
-    environmentThreadShells: {
-      quietThreadShellAtom: (ref: { environmentId: string }) => {
-        let atom = byEnvironment.get(ref.environmentId);
-        if (atom === undefined) {
-          atom = EffectAtom.make(() =>
-            ref.environmentId === "remote"
-              ? state.remote
-              : ref.environmentId === "saved-vm"
-                ? state.cached
-                : null,
-          );
-          byEnvironment.set(ref.environmentId, atom);
-        }
-        return atom;
-      },
-    } as never,
+    reply: null as unknown,
+    linkedLinksAtom: null as Atom.Writable<
+      AsyncResult.AsyncResult<{ readonly links: ReadonlyArray<TestPeerLink> }, never>
+    > | null,
+    catalogAtom: null as Atom.Writable<TestCatalogState> | null,
+    phasesAtom: null as Atom.Writable<ReadonlyMap<EnvironmentId, TestConnectionPhase>> | null,
+    threadRefsAtom: Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive),
+    threadShellAtom: Atom.family((_key: string) =>
+      Atom.make<Shell | null>(null).pipe(Atom.keepAlive),
+    ),
   };
 });
-vi.mock(import("../../state/entities"), () => ({
-  readThreadShell: ((ref: { environmentId: string } | null) =>
-    ref?.environmentId === "remote"
-      ? state.remote
-      : ref?.environmentId === "saved-vm"
-        ? state.cached
-        : null) as never,
-  // oxlint-disable-next-line typescript/no-useless-default-assignment -- mirrors the real useThreadRefs(enabled = true), which callers may call with no argument
-  useThreadRefs: (enabled = true) =>
-    enabled
-      ? [{ environmentId: EnvironmentId.make("remote"), threadId: ThreadId.make("older-thread") }]
-      : [],
-  useProject: (ref: { projectId: string } | null) =>
-    ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
+vi.mock(import("../../state/threads"), () => ({
+  environmentThreadShells: {
+    threadRefsAtom: state.threadRefsAtom,
+    quietThreadShellAtom: (ref: ScopedThreadRef) =>
+      state.threadShellAtom(JSON.stringify([ref.environmentId, ref.threadId])),
+    threadShellAtom: (ref: ScopedThreadRef) =>
+      state.threadShellAtom(JSON.stringify([ref.environmentId, ref.threadId])),
+  } as never,
 }));
+vi.mock(import("../../state/entities"), async () => {
+  const { useAtomValue } = await import("@effect/atom-react");
+  const { Atom } = await import("effect/reactivity");
+  const emptyRefs = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
+  return {
+    // oxlint-disable-next-line typescript/no-useless-default-assignment -- matches the optional hook argument
+    useThreadRefs: (enabled = true) => useAtomValue(enabled ? state.threadRefsAtom : emptyRefs),
+    readThreadShell: () => null,
+    useProject: (ref) =>
+      ref?.projectId === "essay-project" ? ({ title: "Essays" } as never) : null,
+  };
+});
 vi.mock(import("../../connection/catalog"), async (importOriginal) => {
   const { Atom: EffectAtom } = await import("effect/reactivity");
   const actual = await importOriginal();
@@ -116,6 +123,14 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
   );
   return {
     ...actual,
+    useEnvironmentPresentation: () =>
+      ({
+        isReady: true,
+        presentation: {
+          connection: { phase: "connected" },
+          serverConfig: { environment: { capabilities: { universalThreadReferences: true } } },
+        },
+      }) as never,
     environmentPresentations: {
       ...actual.environmentPresentations,
       connectionPhaseAtom: connectionPhaseAtom as never,
@@ -148,6 +163,21 @@ vi.mock(import("../../state/environments"), async (importOriginal) => {
     usePrimaryEnvironment: (() => null) as never,
   };
 });
+vi.mock(import("../../state/session"), async (importOriginal) => ({
+  ...(await importOriginal()),
+  useEnvironmentScope: () => true,
+}));
+vi.mock(import("../../state/queries"), () => ({
+  useThreadSearch: () => ({
+    matches: [],
+    query: "",
+    isPending: false,
+    isSettled: false,
+    failed: false,
+    mentionCandidates: [],
+    mentionResolvedEnvironments: [],
+  }),
+}));
 vi.mock(import("../ProjectFavicon"), () => ({
   ProjectFavicon: () => (
     <span role="img" aria-label="Essays project icon">
@@ -169,7 +199,6 @@ function setup() {
   >(AsyncResult.initial());
   const registry = AtomRegistry.make();
   state.reply = reply;
-  state.cached = null;
   registry.set(state.linkedLinksAtom!, AsyncResult.success({ links: [] }));
   registry.set(state.catalogAtom!, {
     isReady: true,
@@ -188,7 +217,7 @@ function setup() {
     ]),
   );
   useRightPanelStore.setState({ byThreadKey: {} });
-  state.remote = {
+  const remote: Shell = {
     environmentId: EnvironmentId.make("remote"),
     id: ThreadId.make("older-thread"),
     title: "Remote thread",
@@ -199,50 +228,126 @@ function setup() {
       relationshipToParent: null,
     },
   };
+  const remoteRef = { environmentId: remote.environmentId, threadId: remote.id };
+  registry.set(state.threadRefsAtom, [remoteRef]);
+  registry.set(
+    state.threadShellAtom(JSON.stringify([remoteRef.environmentId, remoteRef.threadId])),
+    remote,
+  );
   return { reply, registry };
 }
 
-it("resolves an unloaded thread with its icon and the correct destination", async () => {
-  const { reply, registry } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  const environmentId = EnvironmentId.make("environment");
-  const threadId = ThreadId.make("older-thread");
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <MarkdownThreadLink
-        environmentId={environmentId}
-        link={{ environmentId, threadId }}
-        label={null}
-      />
-    </RegistryContext>,
+async function renderThreadLink(ui: ReactNode) {
+  const root = createRootRoute({ component: () => ui });
+  const index = createRoute({ getParentRoute: () => root, path: "/" });
+  const chat = createRoute({ getParentRoute: () => root, id: "_chat" });
+  const thread = createRoute({
+    getParentRoute: () => chat,
+    path: "$environmentId/$threadId",
+  });
+  const linkedThread = createRoute({
+    getParentRoute: () => chat,
+    path: "linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+  });
+  const router = createRouter({
+    routeTree: root.addChildren([index, chat.addChildren([thread, linkedThread])]),
+    history: createMemoryHistory({ initialEntries: ["/"] }),
+    disableGlobalCatchBoundary: true,
+  });
+  await router.load();
+  return Object.assign(
+    await render(<RouterProvider router={router} />, {
+      // The chip validates its destination against the matching thread route.
+      router: false,
+    }),
+    { router },
   );
-  await expect
-    .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
-    .toBeVisible();
-  await act(() => registry.set(reply, AsyncResult.failure(Cause.fail("offline"))));
-  await expect
-    .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
-    .toBeVisible();
-  await act(() =>
-    registry.set(
-      reply,
-      AsyncResult.success({
-        [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
-      }),
-    ),
-  );
-  const link = screen.getByRole("link", { name: "Thread, Older essay" });
-  await expect.element(link).toBeVisible();
-  await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
-  await link.click();
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
-  );
-  await act(() => registry.set(reply, AsyncResult.success({})));
-  await expect
-    .element(screen.getByText("Thread no longer available", { exact: true }))
-    .toBeVisible();
-});
+}
+
+it.each([
+  { legacy: false, encoded: false },
+  { legacy: true, encoded: false },
+  { legacy: true, encoded: true },
+])(
+  "resolves an unloaded thread with its icon and the correct destination, %j",
+  async ({ legacy, encoded }) => {
+    const { reply, registry } = setup();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const environmentId = EnvironmentId.make("environment");
+    const linkTarget = parseThreadLinkHref(
+      legacy
+        ? `t3-thread://v1/${encoded ? "older%2Dthread" : "older-thread"}`
+        : "t3-thread://v2/environment/older-thread",
+    )!;
+    const { threadId } = linkTarget;
+    await using screen = await renderThreadLink(
+      <RegistryContext value={registry}>
+        <MarkdownThreadLink environmentId={environmentId} link={linkTarget} label={null} />
+      </RegistryContext>,
+    );
+    await expect
+      .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
+      .toBeVisible();
+    await act(() => registry.set(reply, AsyncResult.failure(Cause.fail("offline"))));
+    await expect
+      .element(screen.getByRole("link", { name: "Thread, Thread", exact: true }))
+      .toBeVisible();
+    await act(() =>
+      registry.set(
+        reply,
+        AsyncResult.success({
+          [threadId]: { title: "Older essay", projectId: ProjectId.make("essay-project") },
+          ...(encoded
+            ? {
+                "older-thread": {
+                  title: "Decoded essay",
+                  projectId: ProjectId.make("essay-project"),
+                },
+              }
+            : {}),
+        }),
+      ),
+    );
+    const link = screen.getByRole("link", { name: "Thread, Older essay" });
+    await expect.element(link).toBeVisible();
+    await expect.element(screen.getByRole("img", { name: "Essays project icon" })).toBeVisible();
+    await link.click();
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe(
+        `/environment/${encodeURIComponent(threadId)}`,
+      ),
+    );
+    if (encoded) {
+      await act(() =>
+        registry.set(
+          reply,
+          AsyncResult.success({
+            "older-thread": { title: "Decoded essay", projectId: ProjectId.make("essay-project") },
+          }),
+        ),
+      );
+      const decoded = screen.getByRole("link", { name: "Thread, Decoded essay" });
+      await expect.element(decoded).toBeVisible();
+      await decoded.click();
+      await vi.waitFor(() =>
+        expect(screen.router?.state.location.pathname).toBe("/environment/older-thread"),
+      );
+    }
+    await act(() => registry.set(reply, AsyncResult.success({})));
+    if (legacy) {
+      const remote = screen.getByRole("link", { name: "Thread, Remote thread" });
+      await expect.element(remote).toBeVisible();
+      await remote.click();
+      await vi.waitFor(() =>
+        expect(screen.router?.state.location.pathname).toBe("/remote/older-thread"),
+      );
+    } else {
+      await expect
+        .element(screen.getByText("Thread no longer available", { exact: true }))
+        .toBeVisible();
+    }
+  },
+);
 
 it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm" }])(
   "opens a thread on $name as a read through the link",
@@ -257,7 +362,7 @@ it.for([{ name: "a machine only this environment links to", linkedId: "linked-vm
     );
     const environmentId = EnvironmentId.make("environment");
     const link = { environmentId: EnvironmentId.make(linkedId), threadId: ThreadId.make("there") };
-    await using screen = await render(
+    await using screen = await renderThreadLink(
       <RegistryContext value={registry}>
         <MarkdownThreadLink
           environmentId={environmentId}
@@ -301,7 +406,7 @@ it("skips re-renders on unrelated environment changes while tracking its target 
       links: [{ environmentId: EnvironmentId.make("saved-vm"), label: "Saved VM (remote)" }],
     }),
   );
-  state.cached = {
+  const cached: Shell = {
     environmentId: EnvironmentId.make("saved-vm"),
     id: ThreadId.make("there"),
     title: "Saved thread",
@@ -312,13 +417,14 @@ it("skips re-renders on unrelated environment changes while tracking its target 
       relationshipToParent: null,
     },
   };
+  registry.set(state.threadShellAtom(JSON.stringify([cached.environmentId, cached.id])), cached);
   let renders = 0;
   const environmentId = EnvironmentId.make("environment");
   const link = {
     environmentId: EnvironmentId.make("saved-vm"),
     threadId: ThreadId.make("there"),
   };
-  await using screen = await render(
+  await using screen = await renderThreadLink(
     <RegistryContext value={registry}>
       <Profiler
         id="markdown-thread-link"
@@ -399,7 +505,7 @@ it("becomes unreachable when its target environment is removed", async () => {
     environmentId: EnvironmentId.make("saved-vm"),
     threadId: ThreadId.make("there"),
   };
-  await using screen = await render(
+  await using screen = await renderThreadLink(
     <RegistryContext value={registry}>
       <MarkdownThreadLink environmentId={environmentId} threadRef={HERE} link={link} label={null} />
     </RegistryContext>,
@@ -424,4 +530,38 @@ it("becomes unreachable when its target environment is removed", async () => {
   await expect
     .element(screen.getByText("Thread on another machine", { exact: true }))
     .toBeVisible();
+});
+
+it("opens a linked machine's thread directly once this client is connected to it", async () => {
+  const { registry, reply } = setup();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
+  registry.set(
+    state.linkedLinksAtom!,
+    AsyncResult.success({
+      links: [{ environmentId: EnvironmentId.make("saved-vm"), label: "fs-17" }],
+    }),
+  );
+  registry.set(
+    state.phasesAtom!,
+    makePhases([
+      ["environment", "connected"],
+      ["remote", "connected"],
+      ["saved-vm", "connected"],
+    ]),
+  );
+  registry.set(reply, AsyncResult.success({ there: { title: "Fix the build", projectId: null } }));
+  await using screen = await renderThreadLink(
+    <RegistryContext value={registry}>
+      <MarkdownThreadLink
+        environmentId={EnvironmentId.make("environment")}
+        threadRef={HERE}
+        link={parseThreadLinkHref("t3-thread://v2/saved-vm/there")!}
+        label={null}
+      />
+    </RegistryContext>,
+  );
+  await expect.element(screen.getByText("Fix the build")).toBeVisible();
+  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
+  await screen.getByRole("link", { name: "Thread, Fix the build" }).click();
+  await vi.waitFor(() => expect(screen.router.state.location.pathname).toBe("/saved-vm/there"));
 });

@@ -1,5 +1,16 @@
+import { CapacityMode, CapacityModeSetting } from "./capacity.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
+import {
+  DEFAULT_LASTCODE_ANNOTATION_PR_CHECK_MINUTES,
+  DEFAULT_LASTCODE_PULL_REQUEST_WATCH_QUIET_MINUTES,
+  LastCodeAnnotationPrCheckMinutes,
+  LastCodePullRequestWatchQuietMinutes,
+} from "./lastcodePullRequestWatchSettings.ts";
+import {
+  StorageCleanupSchedule,
+  StorageCleanupSchedulePatch,
+} from "./lastcodeStorageCleanupSchedule.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -7,6 +18,7 @@ import {
   AuthProvidersManageScope,
   type AuthEnvironmentScope,
 } from "./auth.ts";
+import { SAVED_WORKSPACE_DISCARD_SCOPES } from "./workspaceLifecycle.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
@@ -365,6 +377,10 @@ export const NotificationMode = Schema.Literals([
 ]);
 export type NotificationMode = typeof NotificationMode.Type;
 
+/** Which threads alert when they finish; "mine" leaves agent-run threads to their parent's report. */
+export const FinishedThreadAlerts = Schema.Literals(["mine", "all"]);
+export type FinishedThreadAlerts = typeof FinishedThreadAlerts.Type;
+
 export const QuitConfirmationMode = Schema.Literals(["direct", "hold", "double-click"]);
 export type QuitConfirmationMode = typeof QuitConfirmationMode.Type;
 const DEFAULT_QUIT_CONFIRMATION_MODE: QuitConfirmationMode = "hold";
@@ -566,6 +582,9 @@ export const ClientSettingsSchema = Schema.Struct({
   notificationsOnlyWhenNeeded: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  finishedThreadAlerts: FinishedThreadAlerts.pipe(
+    Schema.withDecodingDefault(Effect.succeed("mine" as const)),
+  ),
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
@@ -575,6 +594,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   usageLimitsShowUsed: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   effortDisplay: EffortDisplay.pipe(Schema.withDecodingDefault(Effect.succeed("label" as const))),
+  expandThreadAnnotations: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   incomingMessageStyle: IncomingMessageStyle.pipe(
     Schema.withDecodingDefault(Effect.succeed("neutral" as const)),
   ),
@@ -752,6 +772,12 @@ export const ClientSettingsSchema = Schema.Struct({
   // When `sidebarRowLayout` last changed here or by an agent; only newer agent sets apply.
   sidebarRowLayoutSetAt: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   lastcodeSidebarEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  lastcodeThreadTagsHeaderEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  lastcodeThreadTagsSidebarEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
   sidebarWorkingShelfEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   sidebarThreadGroupTint: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   lastcodeSidebarFamilyStatusSubheaders: Schema.Boolean.pipe(
@@ -765,6 +791,7 @@ export const ClientSettingsSchema = Schema.Struct({
   legacySidebarScale: LegacySidebarScale.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LEGACY_SIDEBAR_SCALE)),
   ),
+  pageScrollOverlapEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   largerScrollbarsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   scrollbarWidth: ScrollbarWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SCROLLBAR_WIDTH)),
@@ -1455,8 +1482,37 @@ export const WorktreeCleanup = Schema.NullOr(
 );
 export type WorktreeCleanup = typeof WorktreeCleanup.Type;
 
+export const MIN_WORKTREE_SUSPENSION_AFTER_DAYS = 1;
+export const MAX_WORKTREE_SUSPENSION_AFTER_DAYS = 3650;
+export const WorktreeSuspensionAfterDays = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_WORKTREE_SUSPENSION_AFTER_DAYS,
+    maximum: MAX_WORKTREE_SUSPENSION_AFTER_DAYS,
+  }),
+);
+export type WorktreeSuspensionAfterDays = typeof WorktreeSuspensionAfterDays.Type;
+
+export const WorktreeSuspensionScopes = Schema.Struct({
+  subagents: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  untouchedChildren: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  otherThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+});
+export type WorktreeSuspensionScopes = typeof WorktreeSuspensionScopes.Type;
+
+export const WorktreeSuspensionPolicy = Schema.Union([
+  Schema.Struct({ mode: Schema.Literal("off") }),
+  Schema.Struct({
+    mode: Schema.Literal("custom"),
+    afterDays: WorktreeSuspensionAfterDays,
+    scopes: WorktreeSuspensionScopes.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  }),
+]);
+export type WorktreeSuspensionPolicy = typeof WorktreeSuspensionPolicy.Type;
+const DEFAULT_WORKTREE_SUSPENSION_POLICY: WorktreeSuspensionPolicy = { mode: "off" };
+
 export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "worktreeCleanup",
+  "worktreeSuspension",
   "defaultModelSelection",
   "defaultRuntimeMode",
   "defaultThreadEnvMode",
@@ -1497,6 +1553,7 @@ export type ProjectProviderInstanceOverride = typeof ProjectProviderInstanceOver
  * providerInstances overrides fields per instance; other keys replace the whole setting. */
 export const ProjectSettingsOverrides = Schema.Struct({
   worktreeCleanup: Schema.optionalKey(WorktreeCleanup),
+  worktreeSuspension: Schema.optionalKey(WorktreeSuspensionPolicy),
   defaultModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   defaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   defaultThreadEnvMode: Schema.optionalKey(ThreadEnvMode),
@@ -1695,6 +1752,8 @@ export const LastCodeLocalCiSettings = Schema.Struct({
 export type LastCodeLocalCiSettings = typeof LastCodeLocalCiSettings.Type;
 export const DEFAULT_LASTCODE_LOCAL_CI_SETTINGS = Schema.decodeSync(LastCodeLocalCiSettings)({});
 
+const UsageLimitPaceMultiplier = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }));
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1702,12 +1761,28 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   environmentPauseEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Enables LastCode background waits in new provider sessions. */
+  lastcodeBackgroundWaitEnabled: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(true)),
+  ),
+  lastcodePullRequestWatchQuietMinutes: LastCodePullRequestWatchQuietMinutes.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LASTCODE_PULL_REQUEST_WATCH_QUIET_MINUTES)),
+  ),
+  lastcodeAnnotationPrCheckMinutes: LastCodeAnnotationPrCheckMinutes.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LASTCODE_ANNOTATION_PR_CHECK_MINUTES)),
+  ),
   lastcodeLocalCi: LastCodeLocalCiSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LASTCODE_LOCAL_CI_SETTINGS)),
   ),
   worktreeCleanup: WorktreeCleanup.pipe(Schema.withDecodingDefault(Effect.succeed(null))),
+  worktreeSuspension: WorktreeSuspensionPolicy.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_WORKTREE_SUSPENSION_POLICY)),
+  ),
   storageCleanup: StorageCleanupSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSettings)({}))),
+  ),
+  storageCleanupSchedule: StorageCleanupSchedule.pipe(
+    Schema.withDecodingDefault(Effect.succeed(Schema.decodeSync(StorageCleanupSchedule)({}))),
   ),
 
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
@@ -1723,9 +1798,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
   agentFeedback: Schema.Struct({
-    mode: AgentFeedbackMode.pipe(
-      Schema.withDecodingDefaultKey(Effect.succeed("on-request" as const)),
-    ),
+    mode: AgentFeedbackMode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("off" as const))),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** This host's telemetry choice. Set it through `server.setTelemetryTier`, which checks locks. */
   telemetryTier: SavedTelemetryTier,
@@ -1816,6 +1889,9 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  usageLimitPaceMultiplier: UsageLimitPaceMultiplier.pipe(
+    Schema.withDecodingDefault(Effect.succeed(3)),
+  ),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -1865,6 +1941,7 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
   sidebarAutoSettleOnMerge: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  capacityMode: CapacityModeSetting,
   backgroundActivity: BackgroundActivitySettings,
 
   automaticGitFetchInterval: Schema.DurationFromMillis.pipe(
@@ -2517,6 +2594,9 @@ export const ServerSettingsPatch = Schema.Struct({
     }),
   ),
   environmentPauseEnabled: Schema.optionalKey(Schema.Boolean),
+  lastcodeBackgroundWaitEnabled: Schema.optionalKey(Schema.Boolean),
+  lastcodePullRequestWatchQuietMinutes: Schema.optionalKey(LastCodePullRequestWatchQuietMinutes),
+  lastcodeAnnotationPrCheckMinutes: Schema.optionalKey(LastCodeAnnotationPrCheckMinutes),
   lastcodeLocalCi: Schema.optionalKey(
     Schema.Struct({
       quickCiMode: Schema.optionalKey(LastCodeQuickCiMode),
@@ -2545,6 +2625,7 @@ export const ServerSettingsPatch = Schema.Struct({
       ]),
     ),
   ),
+  worktreeSuspension: Schema.optionalKey(WorktreeSuspensionPolicy),
   storageCleanup: Schema.optionalKey(
     Schema.Struct({
       worktreeKeepWhen: Schema.optionalKey(WorktreeKeepWhen),
@@ -2558,6 +2639,7 @@ export const ServerSettingsPatch = Schema.Struct({
       logsAfterDays: Schema.optionalKey(StorageRetentionDays),
     }),
   ),
+  storageCleanupSchedule: Schema.optionalKey(StorageCleanupSchedulePatch),
   worktreesDirectory: Schema.optionalKey(TrimmedString),
   fastWorktreeCheckout: Schema.optionalKey(Schema.Boolean),
   deleteOldToolCalls: Schema.optionalKey(Schema.Boolean),
@@ -2627,6 +2709,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  usageLimitPaceMultiplier: Schema.optionalKey(UsageLimitPaceMultiplier),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -2647,6 +2730,7 @@ export const ServerSettingsPatch = Schema.Struct({
   setAgentMcpServerOff: Schema.optionalKey(
     Schema.Struct({ name: Schema.String, off: Schema.Boolean }),
   ),
+  capacityMode: Schema.optionalKey(CapacityMode),
   backgroundActivity: Schema.optionalKey(
     Schema.Struct({
       schemaVersion: Schema.optionalKey(Schema.Literal(1)),
@@ -2821,6 +2905,9 @@ export function requiredScopesForServerSettingsPatch(
 export function requiredScopesForProjectMutation(
   mutation: ProjectMutation,
 ): ReadonlyArray<AuthEnvironmentScope> {
+  if (mutation.type === "project.delete" && mutation.savedWorkspace?.mode === "discard") {
+    return SAVED_WORKSPACE_DISCARD_SCOPES;
+  }
   if (mutation.type === "project.delete" || mutation.scripts === undefined) {
     return [AuthOrchestrationOperateScope];
   }

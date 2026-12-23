@@ -1,4 +1,9 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ScopedThreadRef,
+  ThreadAnnotation,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -9,6 +14,7 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
@@ -37,6 +43,7 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly annotation?: ThreadAnnotation | null | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -317,6 +324,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     if (
       retryPending ||
       hasUnseenCompletion ||
+      isThreadAnnotationRevealUnseen(shell.annotation, shell.lastVisitedAt) ||
       hasUnseenWake ||
       elapsed >= VISIT_DISPATCH_THROTTLE_MS
     ) {

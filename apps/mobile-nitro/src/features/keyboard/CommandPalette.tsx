@@ -1,5 +1,5 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import { threadRuntimeBlocksMarkUnread } from "@t3tools/client-runtime/state/models";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
@@ -587,7 +587,7 @@ function OpenCommandPaletteContent() {
         canMoveWorkspace &&
         activeThread != null &&
         threadCanChangeProject(activeThread) &&
-        threadRuntimeCanArchive(activeThread.runtime)
+        !threadRuntimeBlocksMarkUnread(activeThread.runtime)
       ) {
         actions.push({
           key: "moveWorkspace",

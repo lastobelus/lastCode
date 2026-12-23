@@ -1549,6 +1549,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         signedIn: true,
         usageVersion: "1.5.22",
       });
+      yield* h.instance.snapshot.refreshUsage!();
       const snapshot = yield* usageLimitsMatching(h);
       expect(snapshot.usageLimits?.unavailable?.reason).toBe("unsupported");
       expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
@@ -1584,6 +1585,10 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         h.launches
           .filter((launch) => launch.args.includes("usage"))
           .map((launch) => launch.args.slice(-2));
+      yield* h.instance.snapshot.refresh;
+      yield* h.instance.snapshot.refreshUsage!();
+      // The health check pairs file-backed usage limits with the saved account.
+      yield* h.instance.snapshot.refresh;
       const before = yield* usageLimitsMatching(h);
       expect(before.usageLimits?.windows.map((window) => window.id)).toEqual(["gemini-weekly"]);
       expect(before.auth.email).toBe("person@example.com");

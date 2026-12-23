@@ -13,7 +13,9 @@
     "prompt-suggestions": "node prompt-suggestions/run.ts",
     "voice-cleanup": "node --env-file-if-exists=../.env voice-cleanup/run.ts",
     "test-signal": "node --env-file-if-exists=../.env test-signal/run.ts",
-    "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts"
+    "workflow-authoring": "node --env-file-if-exists=../.env workflow-authoring/run.ts",
+    "background-wait:make-fixture": "node background-wait/make-fixture.ts",
+    "background-wait:grade-sample": "node background-wait/grade-sample.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",

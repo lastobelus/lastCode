@@ -574,7 +574,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       expect(effortLabels).toContain("Max");
       expect(effortLabels.some((label) => label.includes("capped"))).toBe(false);
       expect(snapshot.auth).toMatchObject({ status: "authenticated", email: "test@example.com" });
-      expect(snapshot.usageLimits?.windows[0]?.usedPercent).toBe(100);
+      expect(snapshot.usageLimits).toBeUndefined();
+      yield* claude!.snapshot.refreshUsage!();
+      const quota = yield* claude!.snapshot.getSnapshot;
+      expect(quota.usageLimits?.windows[0]?.usedPercent).toBe(100);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -802,6 +805,23 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       return { registry, mutator, instanceId, entry, usageReads: () => usageReads };
     });
 
+  const redeemClaudeReset = Effect.gen(function* () {
+    const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed");
+    const instance = yield* registry.getInstance(instanceId);
+    expect(instance).toBeDefined();
+    yield* instance!.snapshot.refresh;
+    yield* instance!.snapshot.refreshUsage!();
+    const before = yield* instance!.snapshot.getSnapshot;
+    expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+    expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
+    const outcome = yield* instance!.consumeResetCredit!(undefined).pipe(Effect.result);
+    return { outcome, after: yield* instance!.snapshot.getSnapshot };
+  }).pipe(
+    // macOS logins live in the Keychain, where resets are never read.
+    Effect.provideService(HostProcess.Platform, "linux"),
+    Effect.provide(layerTest),
+  );
+
   it.live.skipIf(windowsHost)(
     "reads Claude's sign-in for its organization and reset credits only once usage access is allowed",
     () =>
@@ -810,7 +830,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
           yield* makeClaudeResetRegistry(undefined);
         const instance = yield* registry.getInstance(instanceId);
         const before = yield* instance!.snapshot.refresh;
-        expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
+        expect(before.usageLimits).toBeUndefined();
         expect(before.usageLimits?.resetCredits).toBeUndefined();
         expect(before.auth.workspaceId).toBeUndefined();
         expect(usageReads()).toBe(0);
@@ -818,6 +838,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         // The limits-only refresh waits for usage access too.
         yield* instance!.snapshot.refreshUsage!();
         const limitsOnly = yield* instance!.snapshot.getSnapshot;
+        expect(limitsOnly.usageLimits?.windows[0]?.usedPercent).toBe(100);
         expect(limitsOnly.usageLimits?.resetCredits).toBeUndefined();
         expect(limitsOnly.auth.workspaceId).toBeUndefined();
         expect(usageReads()).toBe(0);
@@ -825,28 +846,21 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
         yield* mutator.reconcile({ [instanceId]: { ...entry, usageAccess: "allowed" } });
         // Granting access keeps the running instance, so its sessions survive.
         expect(yield* registry.getInstance(instanceId)).toBe(instance);
-        const after = yield* instance!.snapshot.refresh;
+        yield* instance!.snapshot.refreshUsage!();
+        const after = yield* instance!.snapshot.getSnapshot;
         expect(after.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
         expect(after.auth.workspaceId).toBe("fake-org");
       }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.provide(layerTest)),
   );
 
   it.live.skipIf(windowsHost)("refreshes Claude usage after redeeming a reset", () =>
-    Effect.gen(function* () {
-      const { registry, instanceId } = yield* makeClaudeResetRegistry("allowed");
-      const instance = yield* registry.getInstance(instanceId);
-      expect(instance).toBeDefined();
-      const before = yield* instance!.snapshot.refresh;
-      expect(before.usageLimits?.windows[0]?.usedPercent).toBe(100);
-      expect(before.usageLimits?.resetCredits?.nextCreditId).toBe("grant_a");
-      const outcome = yield* instance!.consumeResetCredit!(undefined).pipe(Effect.result);
-      const after = yield* instance!.snapshot.getSnapshot;
-      expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
-      expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
-    }).pipe(
-      // macOS logins live in the Keychain, where resets are never read.
-      Effect.provideService(HostProcess.Platform, "linux"),
-      Effect.provide(layerTest),
+    redeemClaudeReset.pipe(
+      Effect.tap(({ outcome, after }) =>
+        Effect.sync(() => {
+          expect(outcome).toMatchObject({ _tag: "Success", success: "reset" });
+          expect(after.usageLimits?.windows[0]?.usedPercent).toBe(0);
+        }),
+      ),
     ),
   );
 
@@ -884,6 +898,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     expect(instance).toBeDefined();
     return {
       refresh: instance!.snapshot.refresh,
+      readUsage: () =>
+        instance!.snapshot.refreshUsage!().pipe(Effect.andThen(instance!.snapshot.getSnapshot)),
       recover: fs.writeFileString(recovered, ""),
     };
   });
@@ -891,8 +907,8 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
   for (const state of ["signed-out", "usage-failed"] as const) {
     it.effect.skipIf(windowsHost)(
       state === "signed-out"
-        ? "shows Claude usage on the first refresh after signing back in"
-        : "retries Claude usage on the first refresh after a failed usage read",
+        ? "shows Claude usage on the first quota check after signing back in"
+        : "retries Claude usage on the first quota check after a failed usage read",
       () =>
         Effect.gen(function* () {
           const fixture = yield* makeClaudeCacheFixture(state);
@@ -902,11 +918,15 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
             expect(before.usageLimits).toBeUndefined();
           } else {
             expect(before.auth.status).toBe("authenticated");
-            expect(before.usageLimits?.unavailable?.reason).toBe("probeFailed");
+            expect(before.usageLimits).toBeUndefined();
+            expect((yield* fixture.readUsage()).usageLimits?.unavailable?.reason).toBe(
+              "probeFailed",
+            );
           }
 
           yield* fixture.recover;
-          const after = yield* fixture.refresh;
+          yield* fixture.refresh;
+          const after = yield* fixture.readUsage();
           expect(after.auth.status).toBe("authenticated");
           expect(after.usageLimits?.unavailable).toBeUndefined();
           expect(after.usageLimits?.windows.map((window) => window.id)).toEqual(["five_hour"]);

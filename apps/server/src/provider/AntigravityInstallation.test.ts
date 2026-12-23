@@ -19,6 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -97,11 +98,13 @@ interface HarnessOptions {
     request: HttpClientRequest.HttpClientRequest,
   ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
+  readonly arch?: NodeJS.Architecture;
   readonly path?: string;
   readonly previous?: boolean;
   readonly fileSystem?: FileSystem.FileSystem;
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
+  readonly useDefaultValidation?: boolean;
   readonly manifest?: Effect.Effect<ModelManifest.ModelManifestData>;
   readonly native?: boolean;
   readonly nativeVersion?: string;
@@ -119,10 +122,11 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
   const baseDir =
     options.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-test-" }));
   const platform = options.platform ?? hostPlatform;
+  const arch = options.arch ?? "x64";
   const archive = options.archive ?? completeArchive;
   const asset =
     options.asset === undefined ? yield* releaseAsset(archive, platform) : options.asset;
-  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-x64`);
+  const managedDirectory = path.join(baseDir, "tools", "antigravity-acp", `${platform}-${arch}`);
   if (options.baseDir === undefined && HostProcess.Platform.defaultValue() !== "win32") {
     const versionsDir = path.join(managedDirectory, "versions");
     yield* Effect.addFinalizer(() =>
@@ -167,17 +171,21 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
     ...(options.updateChecksEnabled === undefined
       ? {}
       : { updateChecksEnabled: options.updateChecksEnabled }),
-    validate: (executable, version) =>
-      Effect.sync(() => validations.push({ executable, version })).pipe(
-        Effect.andThen(options.validate?.(executable, version) ?? Effect.void),
-      ),
+    ...(options.useDefaultValidation
+      ? {}
+      : {
+          validate: (executable, version) =>
+            Effect.sync(() => validations.push({ executable, version })).pipe(
+              Effect.andThen(options.validate?.(executable, version) ?? Effect.void),
+            ),
+        }),
   }).pipe(
     options.spawner
       ? Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, options.spawner)
       : (effect) => effect,
     Effect.provideService(FileSystem.FileSystem, trackedFs),
     Effect.provideService(HostProcess.Platform, platform),
-    Effect.provideService(HostProcess.Architecture, "x64"),
+    Effect.provideService(HostProcess.Architecture, arch),
     Effect.provideService(HostProcess.Environment, { PATH: options.path ?? "" }),
     Effect.provideService(ModelManifest.ModelManifest, {
       current: options.manifest ?? Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
@@ -832,6 +840,41 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
       }),
   );
 
+  // The runtime's own abort is a real process; Windows has no POSIX sh.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "explains that the linux-arm64 runtime needs 4 KiB pages when it aborts on a 16 KiB kernel",
+    () =>
+      Effect.gen(function* () {
+        const realSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // Google's linux-arm64 build aborts like this on Asahi and Raspberry Pi 5 kernels.
+        // Read initialize before aborting so the fixture exercises exit handling, not a broken pipe.
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          String(command.command).endsWith(executableName)
+            ? realSpawner.spawn(
+                ChildProcess.make(
+                  "sh",
+                  [
+                    "-c",
+                    "IFS= read -r request; echo 'F1111 11:50:12.383176 page-size.cc:19] Check failed: sysconf(_SC_PAGE_SIZE) == kPageSize (16384 vs. 4096) Compile-time page size does not match runtime page size' >&2; kill -ABRT $$",
+                  ],
+                  { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
+                ),
+              )
+            : realSpawner.spawn(command),
+        );
+        const { installation } = yield* makeHarness({
+          arch: "arm64",
+          useDefaultValidation: true,
+          spawner,
+        });
+        yield* installation.start;
+        const state = yield* terminalState(installation);
+        expect(state.phase).toBe("failed");
+        expect(state.message).toMatch(/4 KiB memory pages/i);
+      }).pipe(TestClock.withLive),
+  );
+
   it.effect.each(["downloaded", "existing", "concurrent"] as const)(
     "reports a verification timeout for a %s runtime without changing the active release",
     (source) =>
@@ -1123,8 +1166,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           "--version|true",
           "acp --help|true",
         ]);
+        const canonicalExternalExecutable = yield* fs.realPath(externalExecutable);
         expect(yield* installation.resolve(externalExecutable)).toMatchObject({
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
           source: "override",
           version: null,
           managedVersionDirectory: null,
@@ -1159,7 +1203,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         yield* installation.remove();
         expect(yield* installation.resolve()).toMatchObject({
           source: "path",
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
           version: "1.5.18",
         });
         expect((yield* installation.state).canRemove).toBe(false);
@@ -1222,15 +1266,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
           yield* isolated.installation.resolve(undefined, { PATH: externalDirectory }),
         ).toMatchObject({
           source: "path",
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
           version: "1.5.19",
         });
         expect(
           yield* isolated.installation.resolve("agy", { PATH: externalDirectory }),
         ).toMatchObject({
           source: "override",
-          executablePath: externalExecutable,
+          executablePath: canonicalExternalExecutable,
           version: null,
+        });
+
+        const nonExecutableDirectory = path.join(baseDir, "non-executable");
+        yield* fs.makeDirectory(nonExecutableDirectory);
+        yield* fs.writeFileString(path.join(nonExecutableDirectory, "agy"), "not executable", {
+          mode: 0o644,
+        });
+        const shadowedPath = { PATH: `${nonExecutableDirectory}:${externalDirectory}` };
+        expect(yield* isolated.installation.resolve(undefined, shadowedPath)).toMatchObject({
+          source: "path",
+          executablePath: canonicalExternalExecutable,
+        });
+        expect(yield* isolated.installation.resolve("agy", shadowedPath)).toMatchObject({
+          source: "override",
+          executablePath: canonicalExternalExecutable,
         });
 
         // A timed-out probe must escalate past SIGTERM and retry after the bounded cooldown.

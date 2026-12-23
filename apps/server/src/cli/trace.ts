@@ -12,6 +12,11 @@ import { Command, Flag } from "effect/cli";
 
 import * as ServerConfig from "../config.ts";
 import { streamTraceFileLines, toRotatedTracePaths } from "../diagnostics/TraceDiagnostics.ts";
+import {
+  formatStorageCleanupInventory,
+  makeStorageCleanupInventorySummary,
+  STORAGE_CLEANUP_INVENTORY_ATTRIBUTE,
+} from "../observability/StorageCleanupInventoryTrace.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import { baseDirFlag, DurationFromString, traceFileConfig, traceMaxFilesConfig } from "./config.ts";
 
@@ -69,6 +74,7 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
   const untilMs = window ? window.nowMs + 1 : Infinity;
   const untilNanos = window ? BigInt(untilMs) * 1_000_000n : undefined;
   const byName = new Map<string, { durations: number[]; interrupted: number; failures: number }>();
+  const cleanupInventory = makeStorageCleanupInventorySummary();
   let spanCount = 0;
   let skippedLineCount = 0;
   let firstEndNanos: bigint | undefined;
@@ -94,6 +100,18 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
         : endMs >= untilMs;
     if (beforeWindow || afterWindow) return;
 
+    // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
+    const interrupted =
+      span.exit?._tag === "Interrupted" ||
+      span.attributes?.["effect.fiber.interrupted"] === true ||
+      (span.status?.code === "1" && span.status.message === "Interrupted");
+    const failed = span.exit?._tag === "Failure" || span.status?.code === "2";
+    if (!interrupted && !failed)
+      cleanupInventory.add(
+        span.name,
+        endMs,
+        span.attributes?.[STORAGE_CLEANUP_INVENTORY_ATTRIBUTE],
+      );
     spanCount += 1;
     // Epoch nanoseconds exceed float precision, so rate bounds stay exact until subtracted.
     const endNanos =
@@ -108,15 +126,8 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
     lastPrintedMs = Math.max(lastPrintedMs, printedMs);
     const stats = byName.get(span.name) ?? { durations: [], interrupted: 0, failures: 0 };
     stats.durations.push(span.durationMs);
-    // OTLP errors use code 2; interrupts carry effect.fiber.interrupted, or code 1 with Interrupted before Effect 4.0.2.
-    if (
-      span.exit?._tag === "Interrupted" ||
-      span.attributes?.["effect.fiber.interrupted"] === true ||
-      (span.status?.code === "1" && span.status.message === "Interrupted")
-    ) {
-      stats.interrupted += 1;
-    }
-    if (span.exit?._tag === "Failure" || span.status?.code === "2") stats.failures += 1;
+    if (interrupted) stats.interrupted += 1;
+    if (failed) stats.failures += 1;
     byName.set(span.name, stats);
   };
 
@@ -146,6 +157,7 @@ export function makeTraceSpanSummary(window?: { nowMs: number; duration: Duratio
       lastEndMs: lastPrintedMs,
       minutes,
       spans,
+      cleanupInventory: cleanupInventory.finish(),
     };
   };
 
@@ -158,7 +170,7 @@ const formatSkippedLines = (count: number) =>
 const formatMs = (ms: number) =>
   Math.round(ms) < 1_000 ? `${Math.round(ms)}ms` : `${Math.round(ms / 100) / 10}s`;
 
-function formatTraceSummary(
+export function formatTraceSummary(
   summary: ReturnType<ReturnType<typeof makeTraceSpanSummary>["finish"]>,
   limit: number,
 ) {
@@ -202,6 +214,7 @@ function formatTraceSummary(
           `${hiddenCount} more ${hiddenCount === 1 ? "span name" : "span names"}. Use --limit to show more.`,
         ]
       : []),
+    ...formatStorageCleanupInventory(summary.cleanupInventory, formatIso, formatMs),
   ].join("\n");
 }
 

@@ -1,4 +1,3 @@
-import { useAtomValue } from "@effect/atom-react";
 import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
@@ -17,8 +16,9 @@ import {
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
-import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useUnlinkedChildApprovals } from "../../lastcode/openDocket/linkedChildApprovals";
 import { ApprovalText } from "./ApprovalText";
 import { InlineButton } from "../ui/button";
 import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions";
@@ -118,7 +118,7 @@ export function ChildThreadApprovals({
   threadRef: ScopedThreadRef | null;
   onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
 }) {
-  const approvals = useAtomValue(childThreadApprovalsAtom(threadRef));
+  const approvals = useUnlinkedChildApprovals(threadRef);
   if (approvals.length === 0) return null;
   return (
     <div className="mb-2 flex max-h-80 flex-col gap-2 overflow-auto">

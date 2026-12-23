@@ -221,7 +221,13 @@ process.kill(process.pid, ${JSON.stringify(signal)});`,
       const requestFile = NodePath.join(directory, "request.json");
       await NodeFSP.writeFile(
         requestFile,
-        JSON.stringify({ run: String(runId), files, groupSize: 1, uncached, advisoryRuntime: runtime }),
+        JSON.stringify({
+          run: String(runId),
+          files,
+          groupSize: 1,
+          uncached,
+          advisoryRuntime: runtime,
+        }),
       );
       return new Promise<number | null>((resolve, reject) => {
         const child = NodeChildProcess.spawn(

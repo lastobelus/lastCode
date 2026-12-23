@@ -74,6 +74,9 @@ import {
   DpopFailureReason,
   AuthSessionId,
   ForwardCompatibleOptional,
+  EnvironmentId,
+  MessageId,
+  RunId,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
@@ -109,7 +112,10 @@ import {
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
   OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2LastUserMessageTarget,
   OrchestrationV2ThreadTranscript,
+  OrchestrationV2Command,
+  OrchestrationV2DispatchCommandResult,
 } from "./orchestrationV2.ts";
 import { Project, ProjectMutation, ProjectSnapshot } from "./project.ts";
 import {
@@ -150,6 +156,7 @@ export const EnvironmentRequestInvalidReason = Schema.Literals([
   "speech_unavailable",
   "speech_busy",
   "session_key_required",
+  "wrong_environment",
 ]);
 export type EnvironmentRequestInvalidReason = typeof EnvironmentRequestInvalidReason.Type;
 
@@ -296,7 +303,10 @@ export class EnvironmentInternalError extends Schema.TaggedError<EnvironmentInte
   }
 }
 
-export const EnvironmentResourceNotFoundReason = Schema.Literals(["thread_not_found"]);
+export const EnvironmentResourceNotFoundReason = Schema.Literals([
+  "thread_not_found",
+  "correlation_not_found",
+]);
 export type EnvironmentResourceNotFoundReason = typeof EnvironmentResourceNotFoundReason.Type;
 
 export class EnvironmentResourceNotFoundError extends Schema.TaggedError<EnvironmentResourceNotFoundError>()(
@@ -398,6 +408,8 @@ export interface EnvironmentSessionPrincipalShape {
   readonly scopes: ReadonlySet<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  /** Null identifies a signed local CLI send without an agent thread. */
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 export class EnvironmentAuthenticatedPrincipal extends Context.Service<
@@ -743,13 +755,84 @@ const EnvironmentOrchestrationThreadHistoryErrors = [
   EnvironmentInternalError,
 ] as const;
 
+export const ThreadWaitHandle = Schema.Struct({
+  kind: Schema.Literal("wait-handle"),
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  messageId: MessageId,
+});
+export type ThreadWaitHandle = typeof ThreadWaitHandle.Type;
+
+export const ThreadWaitResult = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("completed"),
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    runId: RunId,
+    response: Schema.String,
+    responseTruncated: Schema.Boolean,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["error", "interrupted"]),
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    runId: Schema.optional(RunId),
+  }),
+  Schema.Struct({ kind: Schema.Literal("timed-out"), waitHandle: ThreadWaitHandle }),
+]);
+export type ThreadWaitResult = typeof ThreadWaitResult.Type;
+
+const ThreadWaitInput = Schema.Struct({
+  waitHandle: ThreadWaitHandle,
+  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 600_000 })),
+});
+
 class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
+  .add(
+    HttpApiEndpoint.post("dispatch", "/api/orchestration/dispatch", {
+      headers: OrchestrationProtocolHeaders,
+      payload: OrchestrationV2Command,
+      success: OrchestrationV2DispatchCommandResult,
+      error: [
+        EnvironmentRequestInvalidError,
+        EnvironmentScopeRequiredError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.post("waitThread", "/api/orchestration/thread-wait", {
+      headers: OrchestrationProtocolHeaders,
+      payload: ThreadWaitInput,
+      success: ThreadWaitResult,
+      error: [
+        EnvironmentRequestInvalidError,
+        EnvironmentScopeRequiredError,
+        EnvironmentResourceNotFoundError,
+        EnvironmentInternalError,
+      ],
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OrchestrationProtocolHeaders,
       query: EnvironmentOrchestrationShellSnapshotQuery,
       success: [OrchestrationV2ShellHttpSnapshot, OrchestrationV2ShellResumable],
       error: EnvironmentOrchestrationSnapshotErrors,
+    }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get("threadSendTarget", "/api/orchestration/threads/:threadId/send-target", {
+      headers: OrchestrationProtocolHeaders,
+      params: EnvironmentOrchestrationThreadSnapshotParams,
+      success: Schema.Struct({
+        id: ThreadId,
+        activeRunId: Schema.NullOr(RunId),
+        active: Schema.Boolean,
+      }),
+      error: EnvironmentOrchestrationThreadSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )
   .add(
@@ -785,6 +868,18 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
       success: OrchestrationV2ThreadHistoryPage,
       error: EnvironmentOrchestrationThreadHistoryErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
+  )
+  .add(
+    HttpApiEndpoint.get(
+      "threadLastUserMessageTarget",
+      "/api/orchestration/threads/:threadId/last-user-message",
+      {
+        headers: OrchestrationProtocolHeaders,
+        params: EnvironmentOrchestrationThreadSnapshotParams,
+        success: Schema.NullOr(OrchestrationV2LastUserMessageTarget),
+        error: EnvironmentOrchestrationThreadHistoryErrors,
+      },
+    ).middleware(EnvironmentAuthenticatedAuth),
   ) {}
 
 class EnvironmentProjectsHttpApi extends HttpApiGroup.make("projects")

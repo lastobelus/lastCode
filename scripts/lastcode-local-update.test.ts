@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - exercises the dependency-free Node helper against real files and Git worktrees.
+// oxlint-disable effecttsgo/node-builtin-import -- exercises the dependency-free Node helper against real files and Git worktrees.
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
+import { acquirePortableLock } from "./lastcode-lock.mjs";
 import {
   acquireBuildLock,
   boundedLocalBuildDiagnostic,
@@ -58,6 +59,7 @@ function inspectRepository(
   currentVersion: string,
   grouped: boolean,
   requestCheckpoint = false,
+  trackSelection = false,
 ): unknown {
   const output = NodeChildProcess.execFileSync(
     process.execPath,
@@ -73,7 +75,10 @@ function inspectRepository(
       ...(grouped ? ["--release-notes-format", "grouped-v1"] : []),
       ...(requestCheckpoint ? ["--request-checkpoint"] : []),
     ],
-    { encoding: "utf8" },
+    {
+      encoding: "utf8",
+      env: { ...process.env, LASTCODE_TRACK_UPDATE_SELECTION: trackSelection ? "1" : "0" },
+    },
   );
   const resultLine = output
     .split(/\r?\n/)
@@ -175,11 +180,11 @@ describe("lastcode-local-update", () => {
     try {
       NodeFS.mkdirSync(NodePath.dirname(executable), { recursive: true });
       NodeFS.writeFileSync(executable, "");
-      for (const version of ["26.12.1", "24.13.1"]) {
+      for (const version of ["26.15.1", "24.13.1"]) {
         NodeFS.writeFileSync(
           NodePath.join(root, "package.json"),
           JSON.stringify({
-            engines: { node: "26.12.1" },
+            engines: { node: "26.15.1" },
             scripts: {
               "lastcode:ci": `MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@${version} -- node scripts/lastcode-local-ci.ts --full`,
             },
@@ -1106,6 +1111,30 @@ describe("lastcode-local-update", () => {
         inspectRepository(repo, root, "0.0.34-nightly.20260813.1088", false),
         "build",
       );
+      const updateRoot = NodePath.join(root, ".lastcode", "local-updates");
+      const trackedInspect = () =>
+        inspectRepository(repo, root, "0.0.34-nightly.20260813.1088", true, false, true);
+      const releaseInstall = acquirePortableLock(updateRoot, "install.lock", "install");
+      try {
+        assert.nestedPropertyVal(trackedInspect(), "build.dmgPath", dmgPath);
+        const selectionPath = NodePath.join(
+          updateRoot,
+          "package-selections",
+          `${process.pid}.json`,
+        );
+        assert.deepEqual(JSON.parse(NodeFS.readFileSync(selectionPath, "utf8")), { outputDir });
+        const releaseBuild = acquireBuildLock(updateRoot);
+        try {
+          const busy = trackedInspect();
+          assert.propertyVal(busy, "status", "available");
+          assert.notProperty(busy, "build");
+          assert.deepEqual(JSON.parse(NodeFS.readFileSync(selectionPath, "utf8")), { outputDir });
+        } finally {
+          releaseBuild();
+        }
+      } finally {
+        releaseInstall();
+      }
       const cachePath = NodePath.join(outputDir, ".dmg-verification.json");
       const verifiedCache = NodeFS.readFileSync(cachePath, "utf8");
       const cacheMtime = NodeFS.statSync(cachePath, { bigint: true }).mtimeNs;

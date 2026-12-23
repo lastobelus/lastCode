@@ -645,12 +645,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
         ),
       );
       const command = "/bin/sh";
+      // macOS ps hides the system sleep binary's environment, including the cleanup marker.
+      // Open the FIFO from Node so readiness also means the marked executable is running.
       const args = [
         "-c",
         `read -r line
-        perl -e 'setpgrp(0,0); exec @ARGV' sh -c 'sleep 600 > alive & echo $! > pid'
+        perl -e 'setpgrp(0,0); exec @ARGV' sh -c '"$@" & echo $! > pid' sh "$@"
         echo '{"id":1,"result":{"capabilities":{}}}'
         cat >/dev/null`,
+        "sh",
+        process.execPath,
+        "-e",
+        'require("node:fs").openSync("alive", "w"); setTimeout(() => {}, 600_000);',
       ];
       const session = yield* runner.open({
         threadId,
@@ -815,11 +821,18 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
       const cli = fakeClaudeCli(
         [
           'dir=$(dirname "$0")',
-          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c 'sleep 600 > "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
+          `perl -e 'setpgrp(0, 0); exec @ARGV' sh -c '"$1/node" "$1/detached.cjs" "$1/alive" & echo $! > "$1/leftover.pid"' sh "$dir"`,
           "cat > /dev/null",
         ].join("\n"),
       );
       const dir = NodePath.dirname(cli);
+      // macOS ps hides the environment of the system sleep binary. Use a process
+      // whose marker is observable, and open the FIFO after Node has started.
+      NodeFS.symlinkSync(process.execPath, NodePath.join(dir, "node"));
+      NodeFS.writeFileSync(
+        NodePath.join(dir, "detached.cjs"),
+        'require("node:fs").openSync(process.argv[2], "w"); setTimeout(() => {}, 600_000);',
+      );
       NodeChildProcess.execFileSync("mkfifo", [NodePath.join(dir, "alive")]);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {

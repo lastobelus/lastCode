@@ -291,6 +291,7 @@ function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadStat
         ? value.status
         : statusWithoutLiveData(value.data),
     error: Option.none(),
+    authorization: value.authorization === "denied" ? "denied" : undefined,
     history: { ...value.history, loading: false, error: null },
   };
 }
@@ -471,7 +472,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           (resumedFromMemory && onlyOpenStatsChanged(committed.state, items))),
     };
     if (resumeCache?.owner === owner) {
-      resumeCache.snapshot = retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
+      resumeCache.snapshot =
+        retainSnapshot && (yield* isEnvironmentRegistered) ? committed : undefined;
     }
   });
   const persistence = yield* Queue.sliding<OrchestrationV2ThreadDetailSnapshot>(1);
@@ -589,7 +591,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       status: current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
     }));
   });
-  const setStreamError = (error: ThreadSyncError) =>
+  const setStreamError = (error: ThreadSyncError, authorizationDenied = false) =>
     Ref.set(awaitingCompletion, false).pipe(
       Effect.andThen(
         SubscriptionRef.update(state, (current) => ({
@@ -597,6 +599,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           status:
             current.status === "deleted" ? current.status : statusWithoutLiveData(current.data),
           error: Option.some(error),
+          authorization: authorizationDenied ? "denied" : current.authorization,
         })),
       ),
     );
@@ -613,6 +616,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     thread: OrchestrationV2ThreadProjection,
     options?: {
       readonly resetHistory?: boolean;
+      readonly authorizedSnapshot?: true;
       readonly history?: ThreadHistoryMeta;
     },
   ) {
@@ -641,6 +645,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? ("synchronizing" as const)
             : ("live" as const),
         error: previous.error,
+        authorization: options?.authorizedSnapshot === true ? "allowed" : previous.authorization,
         history,
         sequence,
       };
@@ -1021,6 +1026,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             {
               ...current,
               status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              authorization: liveAfterBatch ? "allowed" : current.authorization,
               sequence: committedSequence,
             },
           ];
@@ -1108,9 +1114,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* SubscriptionRef.updateSome(state, (current) =>
         Option.isSome(current.data) &&
         current.status !== "deleted" &&
-        current.status !== "live" &&
-        Option.isNone(current.error)
-          ? Option.some({ ...current, status: "live" as const })
+        (current.authorization !== "allowed" ||
+          (current.status !== "live" && Option.isNone(current.error)))
+          ? Option.some({
+              ...current,
+              status: "live" as const,
+              error: Option.none(),
+              authorization: "allowed" as const,
+            })
           : Option.none(),
       );
       return;
@@ -1127,8 +1138,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       yield* setThread(
         projection,
         hasProgressiveHistory
-          ? { history: historyMetaFromSnapshot({ ...item, projection }) }
-          : { resetHistory: true },
+          ? { authorizedSnapshot: true, history: historyMetaFromSnapshot({ ...item, projection }) }
+          : { authorizedSnapshot: true, resetHistory: true },
       );
       return;
     }
@@ -1231,7 +1242,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // Every row the timeline lacks is older than its lowest gap, so a jump asks from there.
     const gap =
       gapSeamItemId === undefined
-        ? detach
+        ? detach && range?.fromTop !== true
           ? gaps.at(-1)
           : undefined
         : gaps.find((candidate) => candidate.seamItemId === gapSeamItemId);
@@ -1721,12 +1732,13 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   });
   // A stream defect parks the subscription until something resubscribes it.
   const resubscribes = yield* Queue.unbounded<void>();
-  const waitForRecreatedThread = threadCreated === undefined
-    ? Effect.never
-    : Queue.take(threadCreated).pipe(
-        Effect.andThen(Queue.offer(resubscribes, undefined)),
-        Effect.andThen(Effect.never),
-      );
+  const waitForRecreatedThread =
+    threadCreated === undefined
+      ? Effect.never
+      : Queue.take(threadCreated).pipe(
+          Effect.andThen(Queue.offer(resubscribes, undefined)),
+          Effect.andThen(Effect.never),
+        );
   // A resumed replay that dies (an event this client cannot decode) dies the same
   // way from the same cursor, so later attempts reload the full snapshot until one applies.
   const resuming = yield* Ref.make(false);
@@ -1832,7 +1844,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
                     httpResult.history !== undefined
                       ? historyMetaFromSnapshot({ ...httpResult.snapshot, ...httpResult.history })
                       : EMPTY_THREAD_HISTORY_META;
-                  yield* setThread(httpResult.snapshot.projection, { history });
+                  yield* setThread(httpResult.snapshot.projection, {
+                    authorizedSnapshot: true,
+                    history,
+                  });
                   yield* remember();
                 }),
               );
@@ -1913,8 +1928,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           yield* Queue.offer(resubscribes, undefined);
         }),
         onExpectedFailure: Effect.fn("EnvironmentThreadState.onExpectedFailure")(function* (cause) {
-          const retryOverHttp = !isAuthorizationFailure(cause) && (yield* failedSocketOnlyOpen);
-          if (!retryOverHttp) yield* setStreamError(threadSyncError(cause));
+          if (isAuthorizationFailure(cause)) {
+            yield* setStreamError(threadSyncError(cause), true);
+            yield* remember();
+          } else if (!(yield* failedSocketOnlyOpen)) {
+            yield* setStreamError(threadSyncError(cause));
+          }
         }),
         retryExpectedFailureAfter: THREAD_SUBSCRIPTION_RETRY_DELAY,
         resubscribe: Stream.merge(foregroundResubscriptions, Stream.fromQueue(resubscribes)),
@@ -1978,6 +1997,7 @@ export class EnvironmentThreads extends Context.Service<
         readonly gapSeamItemId?: string | undefined;
         readonly runId?: RunId | null | undefined;
         readonly throughStart?: boolean | undefined;
+        readonly fromTop?: true | undefined;
       },
     ) => Effect.Effect<ThreadHistoryController.ThreadHistoryLoadEarlierResult>;
     /** Asks the server about the open thread's pending background items and settles them. */
@@ -2061,7 +2081,9 @@ const make = Effect.gen(function* () {
       yield* followStreamInEnvironment(
         environmentId,
         Stream.unwrap(
-          makeEnvironmentThreadState(threadId, resume, threadCreated).pipe(Effect.map(SubscriptionRef.changes)),
+          makeEnvironmentThreadState(threadId, resume, threadCreated).pipe(
+            Effect.map(SubscriptionRef.changes),
+          ),
         ),
         {
           onRemoved: Stream.fromEffect(
@@ -2109,7 +2131,8 @@ const make = Effect.gen(function* () {
         options?.detach === undefined &&
           options?.gapSeamItemId === undefined &&
           options?.runId === undefined &&
-          options?.throughStart === undefined
+          options?.throughStart === undefined &&
+          options?.fromTop === undefined
           ? undefined
           : {
               ...(options.detach === undefined ? {} : { detach: options.detach }),
@@ -2118,6 +2141,7 @@ const make = Effect.gen(function* () {
                 : { gapSeamItemId: options.gapSeamItemId }),
               ...(options.runId === undefined ? {} : { runId: options.runId }),
               ...(options.throughStart === undefined ? {} : { throughStart: options.throughStart }),
+              ...(options.fromTop === undefined ? {} : { fromTop: options.fromTop }),
             },
       );
     }),

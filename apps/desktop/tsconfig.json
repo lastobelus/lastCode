@@ -4,5 +4,11 @@
     "types": ["node", "electron", "vite-plus/client"],
     "lib": ["ESNext", "DOM", "esnext.disposable"]
   },
-  "include": ["src", "vite.config.ts", "../../scripts/lib"]
+  "include": [
+    "src",
+    "vite.config.ts",
+    "../../scripts/lib",
+    "../../packages/contracts/src/lastcodePullRequestWatchQuietMinutes.ts",
+    "../../packages/contracts/src/lastcodePullRequestWatchSettings.ts"
+  ]
 }

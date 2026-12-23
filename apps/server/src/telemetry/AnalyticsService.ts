@@ -115,6 +115,8 @@ const TelemetryEnvConfig = Config.all({
   ingestHost: Config.String("T3CODE_TELEMETRY_HOST").pipe(
     Config.withDefault("https://ingest.t3.codes"),
   ),
+  copyHost: Config.String("LASTCODE_TELEMETRY_COPY_HOST").pipe(Config.option),
+  copyKey: Config.String("LASTCODE_TELEMETRY_COPY_KEY").pipe(Config.option),
   flushBatchSize: Config.Number("T3CODE_TELEMETRY_FLUSH_BATCH_SIZE").pipe(Config.withDefault(20)),
   maxBufferedEvents: Config.Number("T3CODE_TELEMETRY_MAX_BUFFERED_EVENTS").pipe(
     Config.withDefault(1_000),
@@ -219,6 +221,7 @@ export const make = Effect.gen(function* () {
   const telemetryConfig = yield* TelemetryEnvConfig;
   // Desktop shell discovery updates this record in place, so it is read again for each status.
   const hostEnvironment = yield* HostProcess.Environment;
+  const awaitingShellConsent = hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1";
   // A managed policy can switch analytics off over the environment, never on.
   const deniedByPolicy = ManagedPolicy.deniedBy(yield* ManagedPolicy.ManagedPolicy, "telemetry");
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
@@ -248,16 +251,41 @@ export const make = Effect.gen(function* () {
     getTelemetryIdentity.pipe(Effect.provide(identityServices)),
   );
   const crypto = yield* SecureRandom.SecureRandom;
-  const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
-  const deliveryRef = yield* Ref.make<DeliveryState>(IDLE_DELIVERY);
+  // Desktop shell discovery can finish after this service reads its initial config.
+  const copyDestination = () => {
+    const host = (
+      awaitingShellConsent
+        ? hostEnvironment.LASTCODE_TELEMETRY_COPY_HOST
+        : Option.getOrUndefined(telemetryConfig.copyHost)
+    )
+      ?.trim()
+      .replace(/\/+$/u, "");
+    const key = (
+      awaitingShellConsent
+        ? hostEnvironment.LASTCODE_TELEMETRY_COPY_KEY
+        : Option.getOrUndefined(telemetryConfig.copyKey)
+    )?.trim();
+    return host && key ? { host, key } : null;
+  };
+
+  // Each destination owns its buffer, retries, and lock. A hung copy cannot hold up upstream.
+  const makeDelivery = Effect.gen(function* () {
+    return {
+      buffer: yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]),
+      state: yield* Ref.make<DeliveryState>(IDLE_DELIVERY),
+      lock: yield* Semaphore.make(1),
+    };
+  });
+  const upstream = yield* makeDelivery;
+  const copy = awaitingShellConsent || copyDestination() ? yield* makeDelivery : null;
+  const destinations = copy === null ? [upstream] : [upstream, copy];
+
   const recordedOwnersRef = yield* Ref.make<
     Readonly<Record<"server" | "client", ReadonlySet<string>>>
   >({ server: new Set(), client: new Set() });
   const errorReportsRef = yield* Ref.make<
     ReadonlyMap<string, { readonly sentAt: number; readonly suppressed: number }>
   >(new Map());
-  // The background flush and the shutdown flush must not send the same batch at once.
-  const flushLock = yield* Semaphore.make(1);
   // One tier write at a time, so an older fleet sync cannot land after a newer opt-out.
   const setTierLock = yield* Semaphore.make(1);
   const hostPlatform = yield* HostProcess.Platform;
@@ -317,13 +345,15 @@ export const make = Effect.gen(function* () {
     if (isTelemetryTierBelow(tier, sendingTelemetryTier(previous))) {
       revoked.full += 1;
       if (tier === "off") revoked.all += 1;
-      yield* Ref.update(bufferRef, (events) => fitToTier(events, tier));
       // Repeat counts from before the reduction never ride on a later opt-in.
       yield* Ref.set(errorReportsRef, new Map());
-      yield* Ref.update(deliveryRef, (delivery) => {
-        const failedBatch = fitToTier(delivery.failedBatch, tier);
-        return failedBatch.length === 0 ? IDLE_DELIVERY : { ...delivery, failedBatch };
-      });
+      for (const { buffer, state } of destinations) {
+        yield* Ref.update(buffer, (events) => fitToTier(events, tier));
+        yield* Ref.update(state, (delivery) => {
+          const failedBatch = fitToTier(delivery.failedBatch, tier);
+          return failedBatch.length === 0 ? IDLE_DELIVERY : { ...delivery, failedBatch };
+        });
+      }
       if (tier === "off") {
         yield* Ref.set(recordedOwnersRef, { server: new Set<string>(), client: new Set<string>() });
       }
@@ -375,85 +405,139 @@ export const make = Effect.gen(function* () {
     );
   };
 
-  // A batch holds one tier. Events without an install ID go out alone.
-  const takeBatch = Ref.modify(bufferRef, (current) => {
-    const first = current[0];
-    if (first === undefined) return [current, current] as const;
-    let size = 1;
-    while (
-      first.installId !== null &&
-      size < telemetryConfig.flushBatchSize &&
-      current[size]?.tier === first.tier &&
-      current[size]?.installId === first.installId
-    ) {
-      size += 1;
-    }
-    return [current.slice(0, size), current.slice(size)] as const;
-  });
+  const postCopy = (_tier: SendingTier, events: ReadonlyArray<BufferedAnalyticsEvent>) => {
+    const destination = copyDestination();
+    if (destination === null) return Effect.void;
+    return HttpClientRequest.post(`${destination.host}/batch/`).pipe(
+      HttpClientRequest.bodyJson({
+        api_key: destination.key,
+        batch: events.map(({ uuid, event, installId, properties, capturedAt }) => ({
+          uuid,
+          event,
+          distinct_id: installId ?? uuid,
+          properties: {
+            ...properties,
+            $process_person_profile: false,
+            t3CodeVersion: releaseContext.appVersion,
+            telemetryChannel: releaseContext.channel,
+            ...(installId === null
+              ? {}
+              : {
+                  installId,
+                  platform: hostContext.platform,
+                  wsl: wslDistro,
+                  arch: hostContext.arch,
+                  clientType: hostContext.clientType,
+                  serverOs: hostContext.os,
+                  serverArch: hostContext.arch,
+                  serverWslDistro: wslDistro,
+                  serverAppVersion: releaseContext.appVersion,
+                  serverMode: hostContext.serverMode,
+                }),
+          },
+          timestamp: capturedAt,
+        })),
+      }),
+      Effect.flatMap(httpClient.execute),
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.timeout(SEND_TIMEOUT),
+      Effect.asVoid,
+    );
+  };
 
-  // Back off even after dropping rejected batches so a bad payload cannot drain the queue in a tight loop.
-  const flush: AnalyticsService["Service"]["flush"] = Effect.gen(function* () {
-    while (true) {
-      if ((yield* sendingTier) === "off") return;
-      const delivery = yield* Ref.get(deliveryRef);
-      const batch = delivery.failedBatch.length > 0 ? delivery.failedBatch : yield* takeBatch;
-      const first = batch[0];
-      if (first === undefined) return;
-
-      const before = { ...revoked };
-      const sent = yield* Effect.result(postEvents(first.tier, batch));
-      if (Result.isSuccess(sent)) {
-        yield* Ref.set(deliveryRef, IDLE_DELIVERY);
-        continue;
+  const makeFlush = (
+    { buffer, state, lock }: Effect.Success<typeof makeDelivery>,
+    send: (
+      tier: SendingTier,
+      events: ReadonlyArray<BufferedAnalyticsEvent>,
+    ) => ReturnType<typeof postCopy>,
+  ) => {
+    // A batch holds one tier. Events without an install ID go out alone.
+    const takeBatch = Ref.modify(buffer, (current) => {
+      const first = current[0];
+      if (first === undefined) return [current, current] as const;
+      let size = 1;
+      while (
+        first.installId !== null &&
+        size < telemetryConfig.flushBatchSize &&
+        current[size]?.tier === first.tier &&
+        current[size]?.installId === first.installId
+      ) {
+        size += 1;
       }
-      // Consent for this batch ended while the request was out, so it is never tried again.
-      if (revokedSince(before, first.tier)) {
-        yield* Ref.set(deliveryRef, IDLE_DELIVERY);
-        return;
-      }
+      return [current.slice(0, size), current.slice(size)] as const;
+    });
 
-      const now = yield* Clock.currentTimeMillis;
-      const failures = delivery.failures + 1;
-      const batchAttempts = delivery.batchAttempts + 1;
-      const firstFailedAt = delivery.batchAttempts === 0 ? now : delivery.firstFailedAt;
-      const retryAt = now + retryDelayMs(failures, yield* Random.next);
-      const error = sent.failure;
-      const rejected =
-        error._tag === "HttpClientError" &&
-        error.reason._tag === "StatusCodeError" &&
-        REJECTED_BATCH_STATUSES.has(error.reason.response.status);
-      if (!rejected && now - firstFailedAt < MAX_BATCH_RETRY_MS) {
-        // Checked again in the write itself: a reduction since the check above drops the batch.
-        yield* Ref.update(deliveryRef, () =>
-          revokedSince(before, first.tier)
-            ? IDLE_DELIVERY
-            : { failedBatch: batch, batchAttempts, firstFailedAt, failures, retryAt },
+    // Back off even after dropping rejected batches so a bad payload cannot drain the queue in a tight loop.
+    const flush = Effect.gen(function* () {
+      while (true) {
+        if ((yield* sendingTier) === "off") return;
+        const delivery = yield* Ref.get(state);
+        const batch = delivery.failedBatch.length > 0 ? delivery.failedBatch : yield* takeBatch;
+        const first = batch[0];
+        if (first === undefined) return;
+
+        const before = { ...revoked };
+        const sent = yield* Effect.result(send(first.tier, batch));
+        if (Result.isSuccess(sent)) {
+          yield* Ref.set(state, IDLE_DELIVERY);
+          continue;
+        }
+        // Consent for this batch ended while the request was out, so it is never tried again.
+        if (revokedSince(before, first.tier)) {
+          yield* Ref.set(state, IDLE_DELIVERY);
+          return;
+        }
+
+        const now = yield* Clock.currentTimeMillis;
+        const failures = delivery.failures + 1;
+        const batchAttempts = delivery.batchAttempts + 1;
+        const firstFailedAt = delivery.batchAttempts === 0 ? now : delivery.firstFailedAt;
+        const retryAt = now + retryDelayMs(failures, yield* Random.next);
+        const error = sent.failure;
+        const rejected =
+          error._tag === "HttpClientError" &&
+          error.reason._tag === "StatusCodeError" &&
+          REJECTED_BATCH_STATUSES.has(error.reason.response.status);
+        if (!rejected && now - firstFailedAt < MAX_BATCH_RETRY_MS) {
+          // Checked again in the write itself: a reduction since the check above drops the batch.
+          yield* Ref.update(state, () =>
+            revokedSince(before, first.tier)
+              ? IDLE_DELIVERY
+              : { failedBatch: batch, batchAttempts, firstFailedAt, failures, retryAt },
+          );
+          yield* Effect.logDebug("Failed to send telemetry batch; will retry", {
+            attempt: batchAttempts,
+            cause: error,
+          });
+          return;
+        }
+        yield* Ref.set(state, { ...IDLE_DELIVERY, failures, retryAt });
+        yield* Effect.logWarning(
+          rejected
+            ? "Dropped telemetry batch the endpoint rejected"
+            : "Dropped telemetry batch after repeated send failures",
+          { events: batch.length, attempts: batchAttempts, cause: error },
         );
-        yield* Effect.logDebug("Failed to send telemetry batch; will retry", {
-          attempt: batchAttempts,
-          cause: error,
-        });
         return;
       }
-      yield* Ref.set(deliveryRef, { ...IDLE_DELIVERY, failures, retryAt });
-      yield* Effect.logWarning(
-        rejected
-          ? "Dropped telemetry batch the endpoint rejected"
-          : "Dropped telemetry batch after repeated send failures",
-        { events: batch.length, attempts: batchAttempts, cause: error },
-      );
-      return;
-    }
-  }).pipe(flushLock.withPermit);
+    }).pipe(lock.withPermit);
 
-  // Also the only place a finished desktop shell discovery is noticed, so it runs every interval.
-  const flushWhenDue = Effect.gen(function* () {
-    yield* syncStatus;
-    const { retryAt } = yield* Ref.get(deliveryRef);
-    if ((yield* Clock.currentTimeMillis) >= retryAt) {
-      yield* flush;
-    }
-  });
+    // Also the only place a finished desktop shell discovery is noticed, so it runs every interval.
+    const flushWhenDue = Effect.gen(function* () {
+      yield* syncStatus;
+      const { retryAt } = yield* Ref.get(state);
+      if ((yield* Clock.currentTimeMillis) >= retryAt) {
+        yield* flush;
+      }
+    });
+
+    return { flush, flushWhenDue };
+  };
+  const upstreamSender = makeFlush(upstream, (tier, events) =>
+    postEvents(tier, events).pipe(Effect.asVoid),
+  );
+  const copySender = copy === null ? null : makeFlush(copy, postCopy);
 
   const record: AnalyticsService["Service"]["record"] = Effect.fn("AnalyticsService.record")(
     function* (event, properties) {
@@ -469,24 +553,26 @@ export const make = Effect.gen(function* () {
       const uuid = yield* Effect.exit(crypto.uuidV7());
       if (Exit.isFailure(uuid)) return false;
 
-      const capturedAt = DateTime.formatIso(yield* DateTime.now);
-      const dropped = yield* Ref.modify(bufferRef, (current) => {
-        // The tier dropped while this event was being prepared, so it is not queued.
-        if (revokedSince(before, tier)) return [undefined, current] as const;
-        const next = [
-          ...current,
-          {
-            uuid: uuid.value,
-            event,
-            tier,
-            capturedAt,
-            properties: projected.properties,
-            installId: projected.omitInstallId ? null : installId,
-          },
-        ];
-        const overflow = Math.max(0, next.length - telemetryConfig.maxBufferedEvents);
-        return [overflow > 0, next.slice(overflow)] as const;
-      });
+      const bufferedEvent: BufferedAnalyticsEvent = {
+        uuid: uuid.value,
+        event,
+        tier,
+        capturedAt: DateTime.formatIso(yield* DateTime.now),
+        properties: projected.properties,
+        installId: projected.omitInstallId ? null : installId,
+      };
+      const enqueue = (buffer: typeof upstream.buffer) =>
+        Ref.modify(buffer, (current) => {
+          // The tier dropped while this event was being prepared, so it is not queued.
+          if (revokedSince(before, tier)) return [undefined, current] as const;
+          const next = [...current, bufferedEvent];
+          const overflow = Math.max(0, next.length - telemetryConfig.maxBufferedEvents);
+          return [overflow > 0, next.slice(overflow)] as const;
+        });
+      const dropped = yield* enqueue(upstream.buffer);
+      if (dropped !== undefined && copy !== null && copyDestination() !== null) {
+        yield* enqueue(copy.buffer);
+      }
       if (dropped === undefined) return false;
       if (dropped) {
         yield* Effect.logDebug("analytics buffer full; dropping oldest event", { event });
@@ -636,12 +722,17 @@ export const make = Effect.gen(function* () {
     for (const { owners, observedBy } of watched) yield* recordOwners(owners, observedBy);
   });
 
-  yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
-    disableYield: true,
-  }).pipe(Effect.forkScoped);
-
+  const senders = copySender === null ? [upstreamSender] : [upstreamSender, copySender];
+  for (const { flushWhenDue } of senders) {
+    yield* Effect.forever(Effect.sleep(FLUSH_INTERVAL_MS).pipe(Effect.andThen(flushWhenDue)), {
+      disableYield: true,
+    }).pipe(Effect.forkScoped);
+  }
   yield* Effect.addFinalizer(() =>
-    flush.pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
+    Effect.forEach(senders, (sender) => sender.flush, {
+      concurrency: "unbounded",
+      discard: true,
+    }).pipe(Effect.timeout(SHUTDOWN_FLUSH_TIMEOUT), Effect.ignore),
   );
 
   return AnalyticsService.of({
@@ -650,7 +741,7 @@ export const make = Effect.gen(function* () {
     record,
     recordError,
     setTier,
-    flush,
+    flush: upstreamSender.flush,
     recordOwners,
     watchOwners,
   });

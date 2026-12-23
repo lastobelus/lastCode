@@ -1,9 +1,9 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { MarkedText, messageFromError, translatableMessage } from "@t3tools/client-runtime/errors";
-import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   assetUrlStateFromResult,
   blockedAssetUrlState,
+  fileAssetResourceForAccess,
   createAssetEnvironmentAtoms,
   createProjectFaviconUrlAtomFamily,
   EMPTY_ASSET_URL_ATOM,
@@ -14,9 +14,13 @@ import {
   type ShownAssetUrl,
 } from "@t3tools/client-runtime/state/assets";
 import { executeAtomQuery, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, useMessages } from "gt-react-native";
+import { msg } from "gt-react-native";
 import { useState } from "react";
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthFilesystemReadScope,
+  type AssetResource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -27,10 +31,10 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { projectFaviconDatabaseCache } from "../lib/projectFaviconDatabaseCache";
 import { type AssetUrlState, deriveAssetUrlState } from "./asset-url-state";
 import { appAtomRegistry } from "./atom-registry";
+import { useHostFileAccess } from "./lastcodeHostFileAccess";
 import { environmentProjectCloneListAtom } from "./projectClones";
-import { environmentSession, usePreparedConnection } from "./session";
+import { environmentSession, readEnvironmentScope, usePreparedConnection } from "./session";
 import { useEnvironmentConnection } from "./presentation";
-import { useEnvironmentQuery } from "./query";
 import { useAtomQueryRunner } from "./use-atom-query-runner";
 
 export type { AssetUrlFailureReason, AssetUrlState } from "./asset-url-state";
@@ -85,29 +89,22 @@ function useDerivedAssetUrlState(
   revision: string | null | undefined,
   requiresConnection: boolean,
 ): AssetUrlState {
-  const fileAccessSession = useEnvironmentQuery(
-    environmentId === null ? null : environmentSession.sessionStateAtom(environmentId),
-  );
-  const messages = useMessages();
+  const fileAccess = useHostFileAccess(environmentId);
   const fileEnvironment = useEnvironmentConnection(environmentId);
-  const fileAccess = resolveFilesystemReadAccess(
-    {
-      isCatalogReady: fileEnvironment.isReady,
-      connection: fileEnvironment.connection,
-      session: fileAccessSession.data,
-      sessionError: fileAccessSession.error,
-    },
-    messages,
-  );
-  const blocked = blockedAssetUrlState(resource, fileAccess);
+  const scopedResource =
+    resource === null ? null : fileAssetResourceForAccess(resource, fileAccess.canReadFiles);
+  const blocked = blockedAssetUrlState(scopedResource, {
+    ...fileAccess,
+    canReadThreadFiles: fileAccess.canReadLinkedFiles,
+  });
   const preparedConnection = usePreparedConnection(environmentId);
   const connectionPhase = fileEnvironment.connection?.phase ?? "available";
   const result = useAtomValue(
-    blocked !== null || environmentId === null || resource === null
+    blocked !== null || environmentId === null || scopedResource === null
       ? EMPTY_ASSET_URL_ATOM
       : revision === undefined
-        ? assetEnvironment.createUrl({ environmentId, input: { resource } })
-        : revisionedAssetUrl({ environmentId, input: { resource }, revision }),
+        ? assetEnvironment.createUrl({ environmentId, input: { resource: scopedResource } })
+        : revisionedAssetUrl({ environmentId, input: { resource: scopedResource }, revision }),
   );
   const shared =
     blocked ??
@@ -144,6 +141,7 @@ export function useRefreshAssetUrlSuccess(
   environmentId: EnvironmentId | null,
   resource: AssetResource | null,
 ) {
+  const fileAccess = useHostFileAccess(environmentId);
   const connection = usePreparedConnection(environmentId);
   const httpBaseUrl = connection._tag === "Some" ? connection.value.httpBaseUrl : null;
   const createUrl = useAtomQueryRunner(assetEnvironment.createUrl, {
@@ -153,7 +151,10 @@ export function useRefreshAssetUrlSuccess(
   return async () => {
     if (environmentId === null || resource === null || httpBaseUrl === null) return null;
     const state = assetUrlStateFromResult(
-      await createUrl({ environmentId, input: { resource } }),
+      await createUrl({
+        environmentId,
+        input: { resource: fileAssetResourceForAccess(resource, fileAccess.canReadFiles) },
+      }),
       httpBaseUrl,
     );
     return state._tag === "Success" ? state : null;
@@ -171,7 +172,11 @@ export async function refreshAssetUrl(
 ): Promise<string | null> {
   const connectionAtom = environmentSession.preparedConnectionValueAtom(environmentId);
   if (appAtomRegistry.get(connectionAtom)._tag === "None") return null;
-  const atom = assetEnvironment.createUrl({ environmentId, input: { resource } });
+  const scopedResource = fileAssetResourceForAccess(
+    resource,
+    readEnvironmentScope(environmentId, AuthFilesystemReadScope),
+  );
+  const atom = assetEnvironment.createUrl({ environmentId, input: { resource: scopedResource } });
   const result = await executeAtomQuery(appAtomRegistry, atom, {
     label: atom.label?.[0] ?? "asset url",
     refresh: true,

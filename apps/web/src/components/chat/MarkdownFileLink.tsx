@@ -441,6 +441,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         className="select-text"
         aria-haspopup={hasPrimaryAction ? undefined : "menu"}
         data-markdown-copy={copyMarkdown}
+        data-markdown-copy-file-label=""
         onClick={hasPrimaryAction ? handlePrimaryClick : handleContextMenu}
         onAuxClick={preventMiddleClick}
         onContextMenu={handleContextMenu}

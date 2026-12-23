@@ -36,7 +36,10 @@ import {
   makePendingCodexProvider,
   probeCodexSkillsForCwd,
 } from "../CodexProvider.ts";
-import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
+import {
+  bindUsageLimitsReporter,
+  makeManagedServerProvider,
+} from "@t3tools/provider-core/server/managedProvider";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import {
   type ProviderDriverCreateInput,
@@ -357,7 +360,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
     loadModule: () => import("../../orchestration-v2/Adapters/CodexAdapter.ts"),
     create: ({ createCodexAdapter }) =>
       createCodexAdapter(input, {
-        onUsageLimits: (update) => snapshot.applyUsageLimits(update),
+        onUsageLimits: Effect.suspend(() => bindUsageLimitsReporter(snapshot)),
         models,
         resolveRuntime: runtime.resolve,
       }),
@@ -380,6 +383,13 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       ),
     );
   const textGeneration: ProviderInstance["textGeneration"] = {
+    generatePromptSnippets: (value) =>
+      protect("generatePromptSnippets", nativeGeneration.generatePromptSnippets(value)),
+    generateIncomingMessageSummary: (value) =>
+      protect(
+        "generateIncomingMessageSummary",
+        nativeGeneration.generateIncomingMessageSummary(value),
+      ),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

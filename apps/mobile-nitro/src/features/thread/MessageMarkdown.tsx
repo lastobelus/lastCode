@@ -19,15 +19,14 @@ import {
   agentDelegateWorktrees,
   agentWorkingDirectories,
   findAgentReplyFile,
-  needsWorkspaceBasenameLookup,
   pickCaseInsensitiveLinkMatch,
   pickWorkspaceLinkMatch,
-  WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { needsWorkspaceBasenameLookup } from "@t3tools/shared/workspaceBasenameLookup";
 import {
   fileBasename,
   isAbsolutePath,
@@ -41,6 +40,7 @@ import {
   type ThreadLink,
   threadLinkCandidates,
 } from "@t3tools/shared/threadLinks";
+import { WORKSPACE_BASENAME_LOOKUP_LIMIT } from "@t3tools/shared/workspaceBasenameLookup";
 import { msg } from "gt-i18n";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";

@@ -243,6 +243,9 @@ const runId = RunId.make("queued");
 const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }] } }).pipe(
   Atom.keepAlive,
 );
+const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
+  handoff: null,
+});
 
 // Loading these inside a test would count their whole module graph against its timeout.
 const { appAtomRegistry } = await import("./registry.ts");
@@ -276,10 +279,6 @@ it("keeps a queued message's existing mention when the run starts during the edi
   expect(composerDraftKey(target)).toBe(threadKey);
   expect(readComposerDraft(threadKey).text).toBe(revised);
   expect(composerDraftContext(threadKey, revised)).toEqual([record]);
-});
-
-const shell = Atom.make<{ handoff: (typeof ref & { state: "departed" }) | null }>({
-  handoff: null,
 });
 
 it("moves the unsent review note with the draft to the other machine", async () => {

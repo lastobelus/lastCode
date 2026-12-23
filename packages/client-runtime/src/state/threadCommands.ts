@@ -1,16 +1,29 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ModelSelection,
+  type RunId,
+  type ThreadId,
+  type ThreadOwnershipAction,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import {
+  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
 
 import { translatableMessage } from "../errors/translatable.ts";
-import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
+import {
+  EnvironmentRpcUnavailableError,
+  isLostTransportCause,
+  request,
+  type EnvironmentRpcInput,
+} from "../rpc/client.ts";
+import { awaitThreadShell } from "./threadShellAvailability.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import { type EnvironmentShellState, shellCommandHistoryInvalidated } from "./environmentShells.ts";
 
@@ -32,6 +45,12 @@ import {
   cancelQueuedRun,
   confirmSideChatTurn,
   deleteThread,
+  retryThreadWorktreeCleanup,
+  abandonThreadWorktreeCleanup,
+  setThreadPersistence,
+  upsertThreadAnnotation,
+  resolveThreadAnnotation,
+  reopenThreadAnnotation,
   editQueuedRun,
   interruptThreadTurn,
   forkSideChat,
@@ -42,6 +61,7 @@ import {
   reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  acknowledgeWorkspacePreparation,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -78,6 +98,7 @@ import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import { presentThreadShell } from "./models.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -87,7 +108,17 @@ export type LoadEarlierThreadHistoryInput = {
   readonly gapSeamItemId?: string;
   readonly throughStart?: boolean;
   readonly runId?: RunId | null;
+  readonly fromTop?: true;
 };
+
+export type {
+  RetryThreadWorktreeCleanupInput,
+  AbandonThreadWorktreeCleanupInput,
+  SetThreadPersistenceInput,
+  UpsertThreadAnnotationInput,
+  ResolveThreadAnnotationInput,
+  ReopenThreadAnnotationInput,
+} from "../operations/commands.ts";
 
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
@@ -161,6 +192,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         gapSeamItemId: input.gapSeamItemId,
         runId: input.runId,
         throughStart: input.throughStart,
+        fromTop: input.fromTop,
       },
     );
   });
@@ -301,17 +333,32 @@ export function createThreadEnvironmentAtoms<R, E>(
     stopSession: threadCommand("stop-session", stopThreadSession),
     forkFromRun: threadCommand("fork-from-run", forkThreadFromRun, (input) => input.sourceThreadId),
     forkSideChat: threadCommand("fork-side-chat", forkSideChat, (input) => input.sourceThreadId),
-    resumeAction: inThreadOrder(
+    retryWorktreeCleanup: threadCommand("retry-worktree-cleanup", retryThreadWorktreeCleanup),
+    abandonWorktreeCleanup: threadCommand("abandon-worktree-cleanup", abandonThreadWorktreeCleanup),
+    setPersistence: threadCommand("set-persistence", setThreadPersistence),
+    upsertAnnotation: threadCommand("upsertAnnotation", upsertThreadAnnotation),
+    resolveAnnotation: threadCommand("resolveAnnotation", resolveThreadAnnotation),
+    reopenAnnotation: threadCommand("reopenAnnotation", reopenThreadAnnotation),
+    recoverThread: inThreadOrder(
       createEnvironmentRpcCommand(runtime, {
-        label: "environment-data:commands:thread:resumeAction",
-        tag: WS_METHODS.actionResumeResume,
+        label: "environment-data:commands:thread:recoverThread",
+        tag: ORCHESTRATION_V2_WS_METHODS.recoverThread,
       }),
       (input) => input.threadId,
     ),
-    discardAction: inThreadOrder(
-      createEnvironmentRpcCommand(runtime, {
-        label: "environment-data:commands:thread:discardAction",
-        tag: WS_METHODS.actionResumeDiscard,
+    repairThread: inThreadOrder(
+      createEnvironmentCommand(runtime, {
+        label: "environment-data:commands:thread:repairThread",
+        execute: (
+          input: EnvironmentRpcInput<typeof ORCHESTRATION_V2_WS_METHODS.repairThread>,
+          registry,
+          environmentId,
+        ) =>
+          request(ORCHESTRATION_V2_WS_METHODS.repairThread, input).pipe(
+            Effect.tap(({ threadId }) =>
+              awaitThreadShell(registry, snapshotAtom(environmentId), threadId),
+            ),
+          ),
       }),
       (input) => input.threadId,
     ),
@@ -344,6 +391,10 @@ export function createThreadEnvironmentAtoms<R, E>(
         key: ({ environmentId }) => `latest-page:${environmentId}`,
       },
     }),
+    acknowledgeWorkspacePreparation: threadCommand(
+      "acknowledge-workspace-preparation",
+      acknowledgeWorkspacePreparation,
+    ),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:load-earlier-history",
       execute: loadEarlierHistory,
@@ -396,6 +447,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: rowAction(sent.unpin),
     setGroup: rowAction(sent.setGroup),
   };
+  // Inspection may reconcile provider-proven stale activity, so use the write guard.
+  const archiveFamilyCommand = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread:archive-family",
+    tag: ORCHESTRATION_V2_WS_METHODS.getThreadArchiveFamily,
+  });
+  const archiveFamily = inThreadOrder(archiveFamilyCommand, (input) => input.threadId);
   const optimistic = createOptimisticThreadLifecycle(runtime, snapshotAtom);
   /**
    * Shows `update` before the reply. A dropped connection interrupts the request, and callers say
@@ -467,6 +524,48 @@ export function createThreadEnvironmentAtoms<R, E>(
       ),
   };
   return {
+    loadOwnershipAvailability: inThreadOrder(
+      createEnvironmentRpcCommand(runtime, {
+        label: "environment-data:commands:thread:ownership-availability",
+        tag: ORCHESTRATION_V2_WS_METHODS.getThreadOwnershipAvailability,
+      }),
+      (input) => input.threadId,
+    ),
+    changeOwnership: threadCommand(
+      "ownership-change",
+      Effect.fnUntraced(function* (input: { threadId: ThreadId; action: ThreadOwnershipAction }) {
+        const random = yield* SecureRandom.SecureRandom;
+        return yield* request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, {
+          ...input,
+          type: "thread.ownership.change",
+          commandId: CommandId.make(yield* random.uuidV4()),
+        });
+      }),
+    ),
+    loadArchiveFamily: {
+      ...archiveFamilyCommand,
+      run: (...[registry, target]: Parameters<typeof archiveFamily.run>) =>
+        Effect.map(archiveFamily.run(registry, target), (family) => {
+          const threads = family.threads.map((shell) =>
+            presentThreadShell(target.environmentId, shell),
+          );
+          const byId = new Map(threads.map((thread) => [thread.id, thread]));
+          const select = (ids: readonly ThreadId[]) =>
+            ids.flatMap((id) => {
+              const thread = byId.get(id);
+              return thread === undefined ? [] : [thread];
+            });
+          return {
+            ...family,
+            threads,
+            children: select(family.childThreadIds),
+            activeChildren: select(family.activeChildThreadIds),
+            activeThreads: select(family.activeThreadIds),
+            unreadThreads: select(family.unreadThreadIds),
+            protectedChildren: select(family.protectedChildThreadIds),
+          };
+        }),
+    },
     ...commands,
     regenerateTitle,
     rowActionsAtom,

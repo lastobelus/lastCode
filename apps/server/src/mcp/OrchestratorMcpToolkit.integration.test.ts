@@ -56,6 +56,9 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as WorkspaceAcquisitionTestkit from "../workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as ThreadReadBroker from "./ThreadReadBroker.ts";
@@ -224,6 +227,13 @@ describe("orchestrator MCP toolkit", () => {
         Layer.provideMerge(layerEnvironment),
         Layer.provideMerge(layerSecrets),
         Layer.provideMerge(layerThreads),
+        Layer.provide(
+          Layer.mergeAll(
+            UpdateDrainAdmissionTestkit.layerOpen,
+            WorkspaceAcquisitionTestkit.layer,
+            WorktreeSuspensionRegistryTestkit.layer,
+          ),
+        ),
         Layer.provide(FetchHttpClient.layer),
         Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       );
@@ -781,6 +791,8 @@ describe("orchestrator MCP toolkit", () => {
   );
 });
 
+const encodeCallToolResult = Schema.encodeEffect(McpSchema.CallToolResult);
+
 it.effect("encodes a recovered thread detail as a JSON-safe MCP tool result", () =>
   Effect.gen(function* () {
     const environmentId = EnvironmentId.make("recovery-json-environment");
@@ -832,7 +844,7 @@ it.effect("encodes a recovered thread detail as a JSON-safe MCP tool result", ()
           );
         expect(result.isError).toBe(false);
         // The MCP transport validates structuredContent as JSON, after the toolkit returns.
-        const encoded = yield* Schema.encodeEffect(McpSchema.CallToolResult)(result);
+        const encoded = yield* encodeCallToolResult(result);
         return yield* decodeThreadRead(encoded.structuredContent);
       });
       const withoutRecovery = yield* read;

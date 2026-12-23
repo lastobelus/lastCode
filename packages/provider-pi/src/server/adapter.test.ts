@@ -51,7 +51,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
-import { PI_PROVIDER, PiAdapterV2Driver } from "./adapter.ts";
+import { PI_PROVIDER, PiAdapterDriver } from "./adapter.ts";
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -450,7 +450,7 @@ describe("PiAdapter", () => {
       const fake = yield* makeFakePi();
       const host = yield* ProviderHost.ProviderHost;
       const settingsPath = `${host.paths.stateDir}/custom-settings.json`;
-      const adapter = yield* PiAdapterV2Driver.create({
+      const adapter = yield* PiAdapterDriver.create({
         instanceId: PI_INSTANCE_ID,
         displayName: undefined,
         enabled: true,
@@ -476,7 +476,7 @@ describe("PiAdapter", () => {
         threadId: THREAD_ID,
         providerSessionId: SESSION_ID,
         modelSelection: sel("default"),
-        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make(BASE_POLICY),
+        runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy.make(BASE_POLICY),
       });
       assert.equal(fake.lastSpawn().env.T3CODE_LOCAL_CI_SETTINGS_PATH, settingsPath);
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
@@ -2928,7 +2928,8 @@ describe("PiAdapter", () => {
         );
         const resolved = yield* harness.awaitEventOf(
           "runtime_request.updated",
-          ({ runtimeRequest }) => runtimeRequest.id === once.id && runtimeRequest.status === "resolved",
+          ({ runtimeRequest }) =>
+            runtimeRequest.id === once.id && runtimeRequest.status === "resolved",
         );
         assert.equal(resolved.runtimeRequest.decision, decision);
       }

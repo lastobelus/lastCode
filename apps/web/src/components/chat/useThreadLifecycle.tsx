@@ -755,9 +755,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
         !thread ||
         (thread.lastVisitedAt !== undefined &&
           !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) ||
-        !canMarkLatestRunUnread(thread.latestRun) ||
-        !threadRuntimeCanArchive(thread.runtime) ||
-        thread.source.latestRunQuiet === true
+        !canMarkLatestRunUnread(thread.latestRun, thread.source) ||
+        !threadRuntimeCanArchive(thread.runtime)
       ) {
         return false;
       }

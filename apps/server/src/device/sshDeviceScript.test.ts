@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- verifies generated remote scripts using real shell, Node processes, and native HTTP requests.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-fetch-in-effect -- verifies generated remote scripts using real shell, Node processes, and native HTTP requests.
 import * as Effect from "effect/Effect";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "@effect/vitest";
@@ -36,6 +36,7 @@ const probeAndroid = (setup: (home: string) => Promise<Record<string, string>>, 
     try {
       const env = await setup(home);
       await executable(NodePath.join(home, "bin/npm"), "echo 10.0.0");
+      await executable(NodePath.join(home, "bin/xcrun"), "exit 1");
       const probe = NodePath.join(home, "probe.cjs");
       await NodeFSP.writeFile(probe, remoteDeviceScript("fixture", "probe"));
       const result = await exec(
@@ -140,6 +141,7 @@ it.effect("starts the hub requiring a session token and reports the one it print
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
         await completeSdk(NodePath.join(home, "sdk"));
+        await executable(NodePath.join(home, "bin/xcrun"), "exit 1");
         await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
         await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
         // Stands in for the hub: it serves /readyz and prints its startup link.
@@ -274,6 +276,8 @@ process.kill = (pid, signal) => (signal === "SIGKILL" ? true : kill(pid, signal)
         );
         const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
         await completeSdk(NodePath.join(home, "sdk"));
+        // Both start and stop probe iOS availability before touching the fixture hub.
+        await executable(NodePath.join(home, "bin/xcrun"), "exit 1");
         await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
         await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
         await NodeFSP.writeFile(

@@ -62,6 +62,10 @@ import { collectThreadFindRanges } from "./threadFindHighlights";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  minimapWithoutAnnotations,
+  ordinaryMinimapMessage,
+} from "./LastCodeTimelineMinimapTestFixtures";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,
@@ -383,12 +387,15 @@ describe("MessagesTimeline work rows", () => {
       </div>
     );
     await using screen = await render(timeline(initialInset));
-    const viewport = props.listRef.current!.getScrollableNode()!;
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
     const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
     await vi.waitFor(() => {
       expect(screen.container.textContent).toContain("Still working.");
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(distance()).toBeLessThanOrEqual(1);
+      // The initial layout can reach the estimated end before live follow is active.
+      expect(list.getState().isFollowingEnd).toBe(true);
     });
     const shortfalls: number[] = [];
     // Scroll events dispatch a frame late, so one can read the content after the revealed reply
@@ -496,20 +503,34 @@ describe("MessagesTimeline work rows", () => {
     });
     const heading = screen.getByRole("button", { name: /^Worked for/ });
     await expect.element(heading).toHaveStyle({ pointerEvents: "auto" });
-    const viewport = props.listRef.current!.getScrollableNode()!;
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => {
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(list.getState().isFollowingEnd).toBe(true);
+    });
+    const collapsedHeight = viewport.scrollHeight;
     await heading.click();
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight).toBeGreaterThan(collapsedHeight);
+      expect(distanceFromEnd()).toBeLessThan(2);
+    });
     await screen.rerender(
       <MessagesTimeline
         {...props}
         timelineEntries={[
           ...entries,
-          message("Streamed reply\n\n".repeat(40), { role: "assistant", runId }, "streamed"),
+          message(
+            `${"Streamed reply\n\n".repeat(40)}End of streamed reply.`,
+            { role: "assistant", runId },
+            "streamed",
+          ),
         ]}
       />,
     );
+    await expect.element(screen.getByText("End of streamed reply.")).toBeInViewport();
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
@@ -539,10 +560,16 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await render(<MessagesTimeline {...props} timelineEntries={entries} />, {
       container,
     });
-    const viewport = props.listRef.current!.getScrollableNode()!;
+    const list = props.listRef.current!;
+    const viewport = list.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    // The viewport can be at its estimated end before its first layout activates live follow.
+    await vi.waitFor(() => {
+      expect(viewport.scrollTop).toBeGreaterThan(0);
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(list.getState().isFollowingEnd).toBe(true);
+    });
     using scrollTo = vi.spyOn(viewport, "scrollTo");
     const pinnedEnd = (behavior: ScrollBehavior) =>
       vi.waitFor(() => {
@@ -958,12 +985,25 @@ describe("MessagesTimeline work rows", () => {
       }),
     );
     const toggle = screen.getByRole("button", { name: /Feedback for the T3 team/ });
-    toggle.element().focus();
+    await expect.element(toggle).toBeVisible();
+    const button = toggle.element();
+    expect(button).toBeInstanceOf(HTMLButtonElement);
+    expect(button.parentElement?.closest("button")).toBeNull();
+    expect(button.querySelector("button")).toBeNull();
+    button.focus();
     await userEvent.keyboard("{Enter}");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+    await expect.element(screen.getByText("Sample subject", { exact: true })).toBeVisible();
     await userEvent.keyboard(" ");
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(consoleError).not.toHaveBeenCalled();
+    // Chromium can defer a virtual row's resize notification to the next paint.
+    const applicationErrors = consoleError.mock.calls.filter(
+      ([error, ...details]) =>
+        details.length !== 0 ||
+        !(error instanceof Error) ||
+        error.message !== "ResizeObserver loop completed with undelivered notifications.",
+    );
+    expect(applicationErrors).toEqual([]);
   });
 
   it("shows empty answers to a question in the row and its details", async () => {
@@ -1664,9 +1704,9 @@ describe("MessagesTimeline agent messages", () => {
     await using screen = await renderTimeline(
       [
         message(AGENT_MESSAGE, { createdBy: "agent", senderThreadId: SENDER_THREAD_ID }),
-        // Sent from a linked environment this client does not reach.
+        // The thread opener receives the linked environment from the sender reference.
         message(
-          "Linked review finished",
+          "Linked review finished\n\nThe remote review is ready.",
           {
             createdBy: "agent",
             linkedSender: {
@@ -1689,14 +1729,25 @@ describe("MessagesTimeline agent messages", () => {
       SENDER_THREAD_ID,
       EnvironmentId.make("environment-linked"),
     );
-    const row = screen.button("Review finished");
-    expect(row.getAttribute("aria-expanded")).toBe("false");
+    const row = screen.getByRole("button", { name: /^Review finished.*Show full message/ });
+    await expect.element(row).toHaveTextContent("Review finished");
+    await expect.element(row).toHaveAttribute("aria-expanded", "false");
     expect(screen.text()).not.toContain("drops the index");
 
-    await click(row);
+    await row.click();
     expect(screen.text()).toContain("The migration drops the index before backfilling it.");
-    await click(row);
+    await click(screen.button("Open thread"));
+    expect(onOpenThread).toHaveBeenCalledWith(SENDER_THREAD_ID, ENVIRONMENT_ID);
+
+    await click(screen.button("Show less"));
     expect(screen.text()).not.toContain("drops the index");
+
+    // The linked sender shows the title it sent, and its thread cannot be opened from here.
+    expect(screen.text()).toContain("Release lead");
+    await screen
+      .getByRole("button", { name: /^Linked review finished.*Show full message/ })
+      .click();
+    expect(screen.buttons("Open thread")).toHaveLength(0);
   });
 
   it("truncates a right-to-left folded preview from its end", async () => {
@@ -1707,9 +1758,11 @@ describe("MessagesTimeline agent messages", () => {
         senderThreadId: SENDER_THREAD_ID,
       }),
     ]);
-    const [summary] = screen.button("הסקירה הסתיימה").querySelectorAll("span");
-    expect(summary?.getAttribute("dir")).toBe("rtl");
-    expect(screen.button("Agent").hasAttribute("dir")).toBe(false);
+    const summary = screen
+      .getByRole("button", { name: /הסקירה הסתיימה.*Show full message/ })
+      .getByText("הסקירה הסתיימה", { exact: true });
+    await expect.element(summary).toHaveAttribute("dir", "rtl");
+    await expect.element(screen.getByRole("heading", { name: "Agent" })).not.toHaveAttribute("dir");
   });
 
   it("reveals a find match inside a folded agent message", async () => {
@@ -1724,7 +1777,7 @@ describe("MessagesTimeline agent messages", () => {
       },
     );
     await vi.waitFor(() =>
-      expect(screen.button("Checked the next file.").getAttribute("aria-expanded")).toBe("true"),
+      expect(screen.button("Show less").getAttribute("aria-expanded")).toBe("true"),
     );
     const { range } = collectThreadFindRanges(screen.container, "drops the index")[0]!;
     const body = screen.container.querySelector("[data-user-message-body]")!;
@@ -2833,7 +2886,7 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
 it("keeps the selected minimap turn on assistive activation without pointer coordinates", async () => {
   const onSelect = vi.fn();
   const items = Array.from({ length: 4 }, (_, index) => ({
-    id: `turn-${index}`,
+    ...ordinaryMinimapMessage(`turn-${index}`),
     rowIndex: index,
     userText: `Prompt ${index + 1}`,
     assistantText: null,
@@ -2849,6 +2902,7 @@ it("keeps the selected minimap turn on assistive activation without pointer coor
         ref={ref}
         hasPersistentGutter
         hitStrip={{ left: 0, width: 24 }}
+        {...minimapWithoutAnnotations}
         items={items}
         stripMap={new Map()}
         scrollNode={document.body}
@@ -2880,7 +2934,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
   if (popoutWindow === null) throw new Error("expected pop-out window to open");
   using _popout = { [Symbol.dispose]: () => popoutWindow.close() };
   const items = Array.from({ length: 4 }, (_, index) => ({
-    id: `turn-${index}`,
+    ...ordinaryMinimapMessage(`turn-${index}`),
     rowIndex: index,
     userText: `Prompt ${index + 1}`,
     assistantText: `Reply ${index + 1}`,
@@ -2894,6 +2948,7 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
               ref={createRef()}
               hasPersistentGutter
               hitStrip={{ left: 0, width: 24 }}
+              {...minimapWithoutAnnotations}
               items={items}
               stripMap={new Map()}
               scrollNode={popoutWindow.document.body}
@@ -3011,7 +3066,9 @@ it("captures rendered opening text when replying to a formatted response in a th
   await click(replyButton);
 
   expect(replies).toHaveLength(1);
-  const citation = replies[0]!.citation;
+  const [reply] = replies;
+  if (!reply || !("citation" in reply)) throw new Error("Expected an assistant response citation");
+  const { citation } = reply;
   expect(citation.text).toBe("Summary\n\n\nFixed clamp in foo.ts.");
   expect(findAssistantCitationSourceAnchor(popoutWindow.document, citation)).not.toBeNull();
 });

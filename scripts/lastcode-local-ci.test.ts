@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -279,6 +279,7 @@ describe("lastcode-local-ci", () => {
             "--filter",
             "@fixture/later",
             "--fail-if-no-match",
+            "--no-cache",
             "--concurrency-limit",
             "1",
             "test",
@@ -384,6 +385,7 @@ describe("lastcode-local-ci", () => {
       prePush: false,
       requireLocal: true,
     });
+    expect(parseLocalCiOptions(["--full", "--quick"]).mode).toBe("quick");
     expect(() => parseLocalCiOptions(["--require-local"])).toThrow("only supported with --quick");
     expect(() => parseLocalCiOptions(["--full", "--pre-push"])).toThrow(
       "only supported with --quick",
@@ -525,6 +527,7 @@ describe("lastcode-local-ci", () => {
       args: [
         "run",
         "--recursive",
+        "--no-cache",
         "--concurrency-limit",
         "1",
         "test",
@@ -534,6 +537,10 @@ describe("lastcode-local-ci", () => {
     });
     expect(quickSteps.find(({ label }) => label === "Diff whitespace")).toMatchObject({
       kind: "diff-whitespace",
+    });
+    expect(quickSteps.find(({ label }) => label === "Format and lint")).toMatchObject({
+      command: "vp",
+      args: ["exec", "effect-tsgo", "vp", "check"],
     });
     expect(fullLabels.slice(0, 4)).toEqual([
       "Ensure Electron runtime",
@@ -559,6 +566,21 @@ describe("lastcode-local-ci", () => {
       ]);
       expect(fullLabels.indexOf(check.label)).toBeLessThan(fullLabels.indexOf("Desktop build"));
     }
+    const upstream = "a".repeat(40);
+    expect(
+      resolveLocalCiSteps("full", undefined, undefined, undefined, upstream).find(
+        ({ label }) => label === "Check upstream i18n catalog order",
+      ),
+    ).toMatchObject({
+      command: "vp",
+      args: [
+        "exec",
+        "node",
+        NodePath.join(import.meta.dirname, "lastcode-i18n-order.ts"),
+        "--upstream",
+        upstream,
+      ],
+    });
     expect(fullSteps.find(({ label }) => label === "Desktop build")?.dependsOn).toEqual([
       "Ensure Electron runtime",
     ]);
@@ -588,6 +610,9 @@ describe("lastcode-local-ci", () => {
           label: "Format and lint",
           command: "vp",
           args: [
+            "exec",
+            "effect-tsgo",
+            "vp",
             "check",
             "--no-error-on-unmatched-pattern",
             "./src/file.ts",
@@ -1223,16 +1248,19 @@ describe("Quick CI receipt reader", () => {
   it("does not read remaining fields after an obsolete gate with injected getters", () => {
     const { root } = fixture("{}");
     const reads: PropertyKey[] = [];
-    const parsed = new Proxy(
-      { schemaVersion: 1, gateVersion: 0 },
-      {
-        get(target, key) {
-          reads.push(key);
-          if (key === "commit") throw new Error("must stay lazy");
-          return Reflect.get(target, key);
-        },
+    const parsed = {
+      get schemaVersion() {
+        reads.push("schemaVersion");
+        return 1;
       },
-    );
+      get gateVersion() {
+        reads.push("gateVersion");
+        return 0;
+      },
+      get commit() {
+        throw new Error("must stay lazy");
+      },
+    };
     vi.spyOn(JSON, "parse").mockReturnValueOnce(parsed);
     expect(readQuickCiReceipt(root, "head")).toBeUndefined();
     expect(reads).toEqual(["schemaVersion", "gateVersion"]);

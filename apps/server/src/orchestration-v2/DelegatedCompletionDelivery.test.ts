@@ -16,6 +16,7 @@ import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
@@ -310,12 +311,22 @@ it.effect("delivers a background command's wake result to the parent exactly onc
       calls: Calls.make(yield* Quiescence),
       turns: new Map(),
     });
+    // Capture the offers while the test dispatches the continuations itself.
+    const offers =
+      yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+    const continuationRequests = Layer.succeed(
+      ProviderContinuationRequests.ProviderContinuationRequests,
+      {
+        offer: (request) => Queue.offer(offers, request).pipe(Effect.asVoid),
+        take: Effect.never,
+      },
+    );
     const layerDatabase = SqlitePersistence.layerMemory;
     const layer = Layer.merge(
       ProviderReplayHarness.layerWithRegistry(
         { name: "delegated-background-wake" },
         ProviderAdapterRegistry.layerSingle(adapter),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        { databaseLayer: layerDatabase, runEffectWorker: false, continuationRequests },
       ),
       ProjectStore.layer.pipe(Layer.provide(layerDatabase)),
     );
@@ -323,7 +334,7 @@ it.effect("delivers a background command's wake result to the parent exactly onc
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
-      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      const takeWake = Queue.take(offers);
       const now = yield* DateTime.now;
       const parentThreadId = ThreadId.make("thread:background-wake-parent-active");
       const projectId = ProjectId.make("project:background-wake-active");
@@ -346,8 +357,8 @@ it.effect("delivers a background command's wake result to the parent exactly onc
         now,
       });
       yield* orchestrator.recoverDelegatedTasks;
-      let firstWake = yield* requests.take;
-      while (firstWake.threadId !== parentThreadId) firstWake = yield* requests.take;
+      let firstWake = yield* takeWake;
+      while (firstWake.threadId !== parentThreadId) firstWake = yield* takeWake;
       yield* orchestrator.dispatch({
         type: "delegated_task.completion-delivery.acknowledge",
         commandId: CommandId.make("command:background-wake-ack-active"),
@@ -436,12 +447,12 @@ it.effect("delivers a background command's wake result to the parent exactly onc
       assert.equal(followup.status, "completed");
       assert.equal(followup.result, "The background command finished cleanly.");
       assert.equal(followup.completionDelivery?.state, "claimed");
-      let wake = yield* requests.take;
+      let wake = yield* takeWake;
       while (
         wake.threadId !== parentThreadId ||
         wake.delegatedCompletion?.messageId === firstWake.delegatedCompletion?.messageId
       ) {
-        wake = yield* requests.take;
+        wake = yield* takeWake;
       }
       assert.equal(wake.delegatedCompletion?.parentRunId, parentRunId);
       const delivered = yield* orchestrator.getThreadProjection(parentThreadId);

@@ -313,6 +313,7 @@ function useSettingsIndexSections(): SettingsListSection[] {
               : [],
         },
         page("SettingsLabs", "flask", gt`Labs`),
+        page("SettingsLastCode", "gearshape", "LastCode"),
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],

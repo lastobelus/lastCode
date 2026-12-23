@@ -56,11 +56,13 @@ import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
 import * as UpdateDrainRepository from "../persistence/UpdateDrainRepository.ts";
 import * as ServerOwnerLease from "../serverOwnerLease.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 
 const isProjectOperationError = Schema.is(ProjectService.ProjectOperationError);
 const isUpdateDrainAdmissionError = Schema.is(UpdateDrainAdmissionError);
 
 const layerCliRuntime = Layer.mergeAll(
+  ManagedPolicy.layerTest(),
   NodeServices.layer,
   NodeCrypto.layer,
   NetService.layer,
@@ -178,6 +180,7 @@ const withProjectService = <A, E>(
       Layer.provideMerge(ProjectFaviconResolver.layer),
       Layer.provideMerge(T3ProjectFileLoader.layer),
       Layer.provideMerge(WorkspacePaths.layer),
+      Layer.provideMerge(SuspensionRegistryTestkit.layer),
       Layer.provideMerge(
         ServerSettings.layer.pipe(
           Layer.provide(Layer.merge(ServerSecretStore.layer, ManagedPolicy.layerTest())),

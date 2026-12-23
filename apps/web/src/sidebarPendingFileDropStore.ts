@@ -1,8 +1,18 @@
 import { create } from "zustand";
+import type { HistoryState, RouterHistory } from "@tanstack/react-router";
 
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import type { ComposerThreadTarget } from "./composerDraftStore";
+import { onNavigationBlocked } from "./lib/navigationBlockers";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    sidebarFileDropId?: string;
+  }
+}
+
+let nextFileDropNavigationId = 0;
 
 /** Compare both ids; scopedThreadKey can collide when ids contain colons. */
 export function isSameFileDropTarget(a: ComposerThreadTarget, b: ComposerThreadTarget): boolean {
@@ -53,3 +63,41 @@ export const useSidebarPendingFileDropStore = create<SidebarPendingFileDropStore
     },
   }),
 );
+
+export async function queueSidebarFileDrop(
+  router: {
+    readonly history: RouterHistory;
+    readonly state: { readonly location: { readonly pathname: string } };
+  },
+  targetPathname: string,
+  target: ComposerThreadTarget,
+  files: File[],
+  navigate: (state: HistoryState) => Promise<void>,
+): Promise<void> {
+  const drops = useSidebarPendingFileDropStore.getState();
+  if (targetPathname === router.state.location.pathname) {
+    drops.queuePendingFileDrop({ target, files });
+    return;
+  }
+
+  // Hand files to the composer only when this drop's own history entry commits. TanStack
+  // can settle the navigation early or leave it pending when a blocker declines the push.
+  const navigationId = `sidebar-file-drop-${(nextFileDropNavigationId += 1)}`;
+  const settled = Promise.withResolvers<void>();
+  let queuedId: string | null = null;
+  const unsubscribeCommit = router.history.subscribe(({ location }) => {
+    if (location.state.sidebarFileDropId !== navigationId) return;
+    if (queuedId === null) queuedId = drops.queuePendingFileDrop({ target, files });
+    settled.resolve();
+  });
+  const unsubscribeBlocked = onNavigationBlocked(router.history, (state) => {
+    if (state.sidebarFileDropId === navigationId) settled.resolve();
+  });
+  navigate({ sidebarFileDropId: navigationId }).catch(() => {
+    if (queuedId !== null) drops.clearPendingFileDrop(queuedId);
+    settled.resolve();
+  });
+  await settled.promise;
+  unsubscribeCommit();
+  unsubscribeBlocked();
+}

@@ -216,7 +216,12 @@ describe("GuestPage", () => {
 
     await expect.element(screen.getByText("All checks pass.")).toBeVisible();
     // Screen readers name who wrote each message: the owner, the agent, then T3 Code itself.
-    await expect.element(screen.getByText("Continue where you left off.")).toBeInTheDocument();
+    const resumeMessages = screen
+      .getByText("Continue where you left off.")
+      .elements()
+      .filter((element) => !element.closest("[inert]"));
+    expect(resumeMessages).toHaveLength(1);
+    await expect.element(resumeMessages[0]!).toBeVisible();
     expect(
       screen
         .getByRole("heading", { level: 3 })

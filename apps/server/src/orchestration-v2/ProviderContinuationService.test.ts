@@ -12,6 +12,9 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
+  UpdateDrainAdmissionError,
+  UpdateDrainRequestId,
+  UpdateDrainTargetVersion,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -19,11 +22,14 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
@@ -107,6 +113,67 @@ const makeGuard = Effect.fnUntraced(function* () {
 });
 
 describe("ProviderContinuationService", () => {
+  it.effect.each(["adapter_buffered", "message_text"] as const)(
+    "retains a %s wake across update drain without consuming its offer",
+    (delivery) =>
+      Effect.gen(function* () {
+        const attempted = yield* Deferred.make<void>();
+        const consumed = yield* Deferred.make<void>();
+        const closed = yield* Ref.make(true);
+        const admissionLayer = Layer.effect(
+          UpdateDrainAdmission.UpdateDrainAdmission,
+          Effect.map(UpdateDrainAdmission.UpdateDrainAdmission, (open) => ({
+            ...open,
+            admit: (kind, effect) =>
+              Effect.gen(function* () {
+                const isClosed = yield* Ref.get(closed);
+                if (kind !== "thread-turn" || !isClosed) return yield* effect;
+                yield* Deferred.succeed(attempted, undefined);
+                return yield* new UpdateDrainAdmissionError({
+                  reason: "update_draining",
+                  requestId: UpdateDrainRequestId.make("drain:continuation"),
+                  targetVersion: UpdateDrainTargetVersion.make("example-version"),
+                  message: "Update pending.",
+                });
+              }),
+          })),
+        ).pipe(Layer.provide(UpdateDrainAdmissionTestkit.layerOpen));
+
+        yield* Effect.gen(function* () {
+          yield* createThread(threadId);
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const text = "Background work finished.";
+          yield* requests.offer({
+            threadId,
+            providerThreadId,
+            driver,
+            detail: text,
+            delivery,
+            dispatchIfCurrent: (effect) =>
+              effect.pipe(
+                Effect.tap(() => Deferred.succeed(consumed, undefined)),
+                Effect.asSome,
+              ),
+          });
+          yield* Deferred.await(attempted);
+          assert.isFalse(yield* Deferred.isDone(consumed));
+          assert.isEmpty((yield* orchestrator.getThreadProjection(threadId)).messages);
+          yield* Ref.set(closed, false);
+          yield* TestClock.adjust("100 millis");
+          yield* Deferred.await(consumed);
+          const messages = (yield* orchestrator.getThreadProjection(threadId)).messages;
+          assert.deepEqual(
+            messages.map((message) => message.text),
+            [text],
+          );
+        }).pipe(
+          Effect.provide(harnessLayer("continuation-update-drain", { admissionLayer })),
+          Effect.scoped,
+        );
+      }),
+  );
+
   it.effect("delivers a message_text wake as a real prompt, not a buffered wake", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);
