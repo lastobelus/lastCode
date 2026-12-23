@@ -4,6 +4,7 @@ import {
   type Project,
   type ProjectId,
   type TerminalCwdNotFoundError,
+  type WorktreeSuspensionSummary,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -24,7 +25,7 @@ import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
+import { makeDeferSavedWorktreeRestore } from "./deferSavedWorktreeRestore.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
 
@@ -68,6 +69,7 @@ interface WorktreeThread {
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+  readonly worktreeSuspension?: WorktreeSuspensionSummary | undefined;
 }
 
 // Only folders holding nothing but leftovers are cleared, never user files.
@@ -537,6 +539,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
       );
     });
     const restore = yield* makeRestoreMissingWorktree(markSetupPending);
+    const deferSavedWorktreeRestore = yield* makeDeferSavedWorktreeRestore();
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
       function* (thread: WorktreeThread) {
         const result = yield* restore(thread);
@@ -549,7 +552,12 @@ export const layerThreadWorktreeRestore = Layer.effect(
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
           ? restoreLeased(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+          : deferSavedWorktreeRestore(
+              path.resolve(thread.worktreePath),
+              thread.worktreeSuspension,
+              restore.requiresExclusive(thread),
+              restoreLeased(thread),
+            ),
       ),
       restoreLeased,
       markSetupPending,

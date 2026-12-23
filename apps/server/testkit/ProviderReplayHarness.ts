@@ -398,7 +398,6 @@ export function layerWithRegistry<Error, SettingsError = never>(
   const layerLeaves = Layer.mergeAll(
     layerProvidedRegistry,
     WorkspaceAcquisitionTestkit.layer,
-    WorktreeSuspensionRegistryTestkit.layer,
     options.admissionLayer ?? UpdateDrainAdmissionTestkit.layerOpen,
     layerContinuationRequests,
     RuntimePolicy.layerEnforcingCeiling.pipe(
@@ -454,7 +453,7 @@ export function layerWithRegistry<Error, SettingsError = never>(
             }),
           ),
         ).pipe(Layer.provide(layerThreadWorktreeRestore)),
-  );
+  ).pipe(Layer.provideMerge(WorktreeSuspensionRegistryTestkit.layer));
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
     RuntimeLayer.layerEventSink,
