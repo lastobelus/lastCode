@@ -73,23 +73,44 @@ const withCanonicalKey = <A, E, R>(
   );
 
 const makeKeyedLease = () => {
-  const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
+  const leases = new Map<
+    string,
+    { semaphore: Semaphore.Semaphore; users: number; heldPermits: Map<number, number> }
+  >();
   return <A, E, R>(
-    cwd: string,
+    workspacePath: string,
     permits: number,
     effect: Effect.Effect<A, E, R>,
   ): Effect.Effect<A, E, R> =>
-    Effect.suspend(() => {
-      const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
-      leases.set(cwd, lease);
+    Effect.withFiber((fiber) => {
+      const lease = leases.get(workspacePath) ?? {
+        semaphore: Semaphore.makeUnsafe(EXCLUSIVE),
+        users: 0,
+        heldPermits: new Map<number, number>(),
+      };
+      // Nested calls can reuse the permits already held by this fiber.
+      // A child fiber waits independently, even if it inherited the same context.
+      if ((lease.heldPermits.get(fiber.id) ?? 0) >= permits) return effect;
+      leases.set(workspacePath, lease);
       lease.users++;
       return lease.semaphore
-        .withPermits(permits)(effect)
+        .withPermits(permits)(
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              lease.heldPermits.set(fiber.id, permits);
+            }),
+            () => effect,
+            () =>
+              Effect.sync(() => {
+                lease.heldPermits.delete(fiber.id);
+              }),
+          ),
+        )
         .pipe(
           Effect.ensuring(
             Effect.sync(() => {
               lease.users--;
-              if (lease.users === 0) leases.delete(cwd);
+              if (lease.users === 0) leases.delete(workspacePath);
             }),
           ),
         );
@@ -133,6 +154,8 @@ export const withTurnStartLeases = <A, E, R>(
   );
 };
 
+// Each operation takes the workspace before its specialized lease so an
+// exclusive workspace holder can nest operations on the same path.
 // Turn startup can recreate the checkout. Keep it apart from terminal startup
 // and local Git changes, but let it overlap publishing an already prepared branch.
 export const withTurnStartLease = <A, E, R>(
@@ -156,7 +179,7 @@ export const withGitActionLease = <A, E, R>(
       checkoutLease(
         key,
         EXCLUSIVE,
-        run((effect) => turnStartLease(key, 1, effect)),
+        Effect.suspend(() => run((effect) => turnStartLease(key, 1, effect))),
       ),
     ),
   );
@@ -171,20 +194,22 @@ export const withGitCheckoutLease = <A, E, R>(
     withSharedWorkspaceLease(key, turnStartLease(key, 1, checkoutLease(key, EXCLUSIVE, effect))),
   );
 
-// Terminal startup can recreate a removed worktree, so opens on one path exclude
-// each other; they hold the folder shared so they do not wait for Git work.
+// Terminal opens on one path exclude each other while allowing Git operations.
 export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withCanonicalKey(cwd, (key) =>
-    terminalLease(key, EXCLUSIVE, withSharedWorkspaceLease(key, turnStartLease(key, 1, effect))),
+  withCanonicalKey(cwd, (workspacePath) =>
+    workspaceLease(
+      workspacePath,
+      1,
+      terminalLease(workspacePath, EXCLUSIVE, turnStartLease(workspacePath, 1, effect)),
+    ),
   );
 
 // A restore rewrites files under its directory, so it must exclude provider
 // startup in any overlapping workspace: symlink aliases, parents, and children.
-// Kept apart from withWorkspaceLease because that lease is non-reentrant and
-// restores call Git work that leases the project root.
+// Restores also call Git work that leases the project root.
 interface Reservation {
   readonly cwd: string;
   readonly kind: "restore" | "turn-start";
