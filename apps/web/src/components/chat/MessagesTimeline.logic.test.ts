@@ -1,3 +1,4 @@
+import { formatActionResumeFollowUp } from "@t3tools/shared/actionResume";
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import {
   CheckpointRef,
@@ -26,8 +27,11 @@ import {
 } from "../../test-fixtures";
 import type { TurnDiffSummary } from "../../types";
 import { describe, expect, it } from "vite-plus/test";
-import { MessageId, RunId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, RunId } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
+  isActionResumeResultMessage,
+  shouldCollapseUserMessage,
   computeStableMessagesTimelineRows,
   deriveMessagesTimelineRows,
   liveAnswerPreview,
@@ -405,6 +409,29 @@ describe("deriveMessagesTimelineRows", () => {
     expect(rows([compact("c1", 10, "failed"), compact("c2", 11, "running")])).toEqual([
       { active: false, failed: true, label: "Context compaction failed" },
       { active: true, failed: false, label: "Compacting context" },
+    ]);
+  });
+
+  it("keeps idle Action status in the composer while active turns keep timeline activity", () => {
+    const base = {
+      timelineEntries: [],
+      activeTurnStartedAt: "2026-01-01T00:01:00Z",
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    };
+
+    expect(deriveMessagesTimelineRows({ ...base, isWorking: false })).toEqual([]);
+    expect(deriveMessagesTimelineRows({ ...base, isWorking: true })).toEqual([
+      {
+        kind: "working",
+        id: "working-indicator-row",
+        createdAt: "2026-01-01T00:01:00Z",
+      },
+      {
+        kind: "thinking",
+        id: "live-activity-row",
+        createdAt: "2026-01-01T00:01:00Z",
+      },
     ]);
   });
 
@@ -4320,4 +4347,57 @@ describe("deferredTurn anchors under toolCallVisibility", () => {
       expect(legacyCollapsed.some((row) => row.kind === "turn-fold")).toBe(false);
     },
   );
+});
+
+describe("shouldCollapseUserMessage", () => {
+  it("measures a quote chip by its label, not its encoded link", () => {
+    const quote = "A long assistant paragraph that the user quoted. ".repeat(40);
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("source"),
+      text: quote,
+      comment: "Why does this matter?",
+      start: 0,
+      end: quote.length,
+      prefix: "",
+      suffix: "",
+    });
+
+    expect(shouldCollapseUserMessage(`${citation} Can you expand on this?`)).toBe(false);
+    expect(shouldCollapseUserMessage(`${citation} ${"More text. ".repeat(60)}`)).toBe(true);
+  });
+});
+
+describe("V2 Action result attribution", () => {
+  const text = formatActionResumeFollowUp({
+    actionName: "Check project",
+    actionId: "check-project",
+    runId: "action-run-1",
+    validatedStatus: "done",
+    lifecycleOutcome: "succeeded",
+    exitCode: 0,
+    report: undefined,
+    output: "Check completed",
+  });
+
+  it("renders system-created Action follow-ups as results", () => {
+    expect(isActionResumeResultMessage({ role: "user", createdBy: "system", text })).toBe(true);
+  });
+
+  it("keeps user prompts, scheduled tasks, and cross-thread messages on their own paths", () => {
+    expect(isActionResumeResultMessage({ role: "user", createdBy: "user", text })).toBe(false);
+    expect(isActionResumeResultMessage({ role: "user", createdBy: "agent", text })).toBe(false);
+    expect(
+      isActionResumeResultMessage({
+        role: "user",
+        createdBy: "system",
+        text: "Run scheduled maintenance",
+      }),
+    ).toBe(false);
+    expect(isActionResumeResultMessage({ role: "assistant", createdBy: "system", text })).toBe(
+      false,
+    );
+  });
 });

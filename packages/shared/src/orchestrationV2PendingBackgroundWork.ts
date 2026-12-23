@@ -274,6 +274,8 @@ export function derivePendingBackgroundWork(input: {
   readonly turnItems: ReadonlyArray<PendingBackgroundWorkTurnItem>;
   readonly activeProviderThreadId?: string | null;
   readonly hasActiveRun?: boolean;
+  /** Presentation can list ongoing work without treating the active agent as waiting. */
+  readonly includeWhileActive?: boolean;
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
@@ -284,14 +286,14 @@ export function derivePendingBackgroundWork(input: {
       (run) => run.status === "preparing" || run.status === "starting" || run.status === "running",
     ) ??
     false;
-  if (hasActiveRun) {
+  if (hasActiveRun && input.includeWhileActive !== true) {
     return [];
   }
   // A rewind leaves the thread's pull request watches in place.
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
+  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status) && input.includeWhileActive !== true) {
     return [];
   }
 
@@ -332,7 +334,14 @@ export function derivePendingBackgroundWork(input: {
   }
 
   const remoteChildKeyByTaskId = new Map<string, string>();
-  for (const item of pendingBackgroundTurnItems(input)) {
+  const turnItems =
+    input.includeWhileActive === true && !isLatestRunSettledForBackgroundWait(input.latestRun)
+      ? input.turnItems.filter(
+          (item) =>
+            item.type === "subagent" || item.monitor === true || item.runId !== input.latestRun?.id,
+        )
+      : input.turnItems;
+  for (const item of pendingBackgroundTurnItems({ ...input, turnItems })) {
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
     if (existing !== undefined) {

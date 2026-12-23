@@ -113,6 +113,8 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         movedSubagentBranches: _movedSubagentBranches,
         // The source's rewind is not the fork's to wait on.
         rollbackRequestId: _rollbackRequestId,
+        creatorThreadId: _creatorThreadId,
+        creatorGrouping: _creatorGrouping,
         // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
         group: _group,
         ...inherited
@@ -135,6 +137,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         lastTitleRegeneration: null,
         titleRenamed: false,
         activeProviderThreadId: null,
+        subagentPromotion: null,
+        dashboardItems: [],
+        actionResume: null,
         lineage: {
           parentThreadId: input.sourceProjection.thread.id,
           relationshipToParent: "fork",
