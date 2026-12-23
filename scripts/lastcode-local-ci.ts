@@ -1,6 +1,11 @@
 #!/usr/bin/env node
 
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- Host-side CI owns subprocesses and cancellation timers.
+import {
+  CHECKPOINT_TEST_TIMEOUT_FLOOR_MS,
+  fullCiWorkspaceTestArgs,
+  isolatedCiGitConfig,
+} from "./lib/lastcode-ci-workspace-test.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -178,7 +183,6 @@ export function formatLocalCiFailureSummary(error: unknown): string {
 const FORMAT_AND_LINT_LABEL = "Format and lint";
 const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
 const WORKSPACE_TESTS_LABEL = "Workspace tests";
-const CHECKPOINT_TEST_TIMEOUT_FLOOR_MS = 10 * 60_000;
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
@@ -700,17 +704,9 @@ function createWorkspaceCiStep(
     command: "vp",
     label: `${step.label} (${name})`,
     workspaceTask: task,
-    args: [
-      "run",
-      "--filter",
-      name,
-      "--fail-if-no-match",
-      ...(isTest ? ["--no-cache"] : []),
-      "--concurrency-limit",
-      "1",
-      task,
-      ...(isTest ? ["--maxWorkers=2", "--maxConcurrency=1"] : []),
-    ],
+    args: isTest
+      ? fullCiWorkspaceTestArgs(name)
+      : ["run", "--filter", name, "--fail-if-no-match", "--concurrency-limit", "1", task],
     ...(isTest && name === "@t3tools/desktop" ? { dependsOn: ["Ensure Electron runtime"] } : {}),
   };
 }
@@ -1489,17 +1485,7 @@ async function executeLocalCi(
       NodePath.join(NodeOS.tmpdir(), "lastcode-local-ci-"),
     );
     const isolatedGitConfigPath = NodePath.join(transferOutputDirectory, "gitconfig");
-    NodeFS.writeFileSync(
-      isolatedGitConfigPath,
-      [
-        "[user]",
-        "\tname = LastCode Local CI",
-        "\temail = local-ci@lastcode.invalid",
-        "[init]",
-        "\tdefaultBranch = main",
-        "",
-      ].join("\n"),
-    );
+    NodeFS.writeFileSync(isolatedGitConfigPath, isolatedCiGitConfig);
     const diagnosticDirectory =
       options.mode === "full"
         ? NodePath.join(

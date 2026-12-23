@@ -279,8 +279,10 @@ byte change for each value. Growth in any value requires a maintainer to add
 `agent-context-increase` to the PR. Leave snapshot updates to checkpoint regeneration.
 
 The retained recovery worktree is the only checkout that receives committed
-repairs. Incorporate any downstream merges made since that attempt before
-selecting its exact head.
+repairs. Incorporate downstream merges from the LastCode main commit the
+service will use before preparing and gating the completed replay. This also
+brings the current preflight command into a retained replay that began before
+the command was updated.
 
 Record the exact pre-replay head (`<pre-replay-head>`), the replay's upstream
 commit (`<replay-upstream-head>`, the `onto` in the retained replay plan), and
@@ -319,8 +321,17 @@ your shell's working directory and pass the same full upstream SHA.
 
    ```bash
    git checkout --detach <retained-head>
-   vp run check:changed --checkpoint-recovery-files <conflicted-and-repaired-paths-file> --baseline <pre-replay-head> --onto <replay-upstream-head>
+   vp run check:changed --checkpoint-recovery-files <conflicted-and-repaired-paths-file> \
+     --baseline <pre-replay-head> --onto <replay-upstream-head> \
+     --checkpoint-service-node <absolute-supervisor-node> \
+     --checkpoint-ci-source <full-current-main-commit>
    ```
+
+   Run this on the service host. Use the Node executable that actually runs the
+   checkpoint supervisor, following any launcher wrappers in the installed job.
+   Pin the LastCode main commit the service will fetch, the same commit you will
+   pass to `--recovery-source`. If main advances before the retry, rerun the
+   gate with the updated commit.
 
    This runs the repository-wide format, lint, and type checks through
    `effect-tsgo vp check`. It also checks Astro when marketing is affected and
@@ -333,8 +344,16 @@ your shell's working directory and pass the same full upstream SHA.
    directly import server code changed since the pre-replay head. It gives
    priority to changed modules with fewer test importers so shared wiring changes
    do not crowd out narrower tests. The focused run always includes the SSH
-   device script tests and uses Full CI's process guard, which fails the gate if
-   the test launcher leaves child processes running.
+   device script tests and focused cases that find Node for CLI fixtures and
+   exercise native file tools during worktree suspension.
+   The scripts, shared and release-check tests use the supervisor's restricted
+   environment and the Full CI tooling revision's Node pin. The scripts and
+   shared files run through Full CI's uncached workspace tasks with file filters.
+   Other suites use the focused launcher from the operator's shell to keep the
+   recovery run short. Full CI's
+   process guard fails the gate if a launcher leaves child processes running.
+   The preflight reruns tests each time so a previous pass cannot hide changes
+   to tools installed on the host.
    Recovery steps have a 40-minute default timeout so a larger test selection
    can finish and report its failures.
    If `packages/contracts/src/orchestrationV2.ts` differs from the pre-replay

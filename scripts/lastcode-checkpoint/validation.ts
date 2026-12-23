@@ -12,6 +12,7 @@ import { checkpointFailingSteps } from "../lastcode-checkpoint-history.ts";
 import type { CheckpointCiCandidate } from "../lastcode-local-ci.ts";
 import { withCiFailingSteps } from "../lib/lastcode-ci-diagnostics.ts";
 import { CiCommandFailure } from "../lib/lastcode-ci-process.ts";
+import { checkpointCiNodeCommand } from "../lib/lastcode-checkpoint-ci-runtime.ts";
 import { PROJECT_NODE_VERSION } from "../lib/lastcode-git.ts";
 
 export function checkpointSmokeEnvironment(
@@ -121,12 +122,12 @@ function runFullCandidateValidation(
   candidate: CheckpointCiCandidate,
 ): void {
   const ciEntry = NodePath.join(repoRoot, "scripts", "lastcode-local-ci.ts");
-  // The installed supervisor can still use the previous project's Node after fetching new main.
-  const useCurrentNode = process.versions.node === PROJECT_NODE_VERSION;
-  const runtime = useCurrentNode ? process.execPath : "mise";
-  const entry = useCurrentNode
-    ? [ciEntry]
-    : ["exec", `node@${PROJECT_NODE_VERSION}`, "--", "node", ciEntry];
+  const [runtime, entry] = checkpointCiNodeCommand(
+    process.execPath,
+    process.versions.node,
+    PROJECT_NODE_VERSION,
+    [ciEntry],
+  );
   console.log(
     "[lastcode:checkpoint] Collecting complete candidate validation before publication...",
   );
