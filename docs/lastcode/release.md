@@ -346,10 +346,11 @@ your shell's working directory and pass the same full upstream SHA.
    do not crowd out narrower tests. The focused run always includes the SSH
    device script tests and focused cases that find Node for CLI fixtures and
    exercise native file tools during worktree suspension.
-   Tests use the supervisor's restricted environment and the Full CI tooling
-   revision's Node pin. The scripts and shared files run through Full CI's
-   uncached workspace test tasks with file filters. Other files keep the
-   repository's focused test launcher to preserve its file selection. Full CI's
+   The scripts, shared and release-check tests use the supervisor's restricted
+   environment and the Full CI tooling revision's Node pin. The scripts and
+   shared files run through Full CI's uncached workspace tasks with file filters.
+   Other suites use the focused launcher from the operator's shell to keep the
+   recovery run short. Full CI's
    process guard fails the gate if a launcher leaves child processes running.
    The preflight reruns tests each time so a previous pass cannot hide changes
    to tools installed on the host.

@@ -237,7 +237,7 @@ function launcherFixture(nativeLauncher = false) {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS ?? path.resolve(import.meta.dirname, '../../records'), process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(process.env.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS ? { path: process.env.PATH, ambient: process.env.RECOVERY_AMBIENT, globalGitConfig: process.env.GIT_CONFIG_GLOBAL } : {}) }));
+    fs.writeFileSync(path.join(process.env.RECORDS ?? path.resolve(import.meta.dirname, '../../records'), process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(process.env.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS || args[0] === "test" ? { path: process.env.PATH, ambient: process.env.RECOVERY_AMBIENT, workerLimit: process.env.VITEST_MAX_WORKERS, globalGitConfig: process.env.GIT_CONFIG_GLOBAL } : {}) }));
     if (process.env.FAIL_STEP === 'mutate' && args[0] === 'exec') fs.appendFileSync(process.env.MUTATE_SOURCE, '// concurrent edit\\n');
     if (args[0] === process.env.FAIL_STEP && process.env.NOISY_STEP !== args[0]) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
@@ -355,6 +355,7 @@ function launcherFixture(nativeLauncher = false) {
       cwd: string;
       path?: string;
       ambient?: string;
+      workerLimit?: string;
       globalGitConfig?: string;
     }> =>
       NodeFS.readdirSync(records).map((file) =>
@@ -443,7 +444,10 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   }
   expect(result.stdout).not.toContain("cache:");
   expect(commands).toContainEqual(["exec", "effect-tsgo", "vp", "check"]);
-  expect(commands).toContainEqual(["test", "run", "--passWithNoTests", "--maxWorkers=3", test]);
+  const focused = calls.findLast(({ args }) => args[0] === "test");
+  expect(focused?.args).toEqual(["test", "run", "--passWithNoTests", test]);
+  expect(focused?.ambient).toBe("interactive shell only");
+  expect(focused?.workerLimit).toBe("3");
   expect(
     commands.some(
       ([command = "", ...args]) =>

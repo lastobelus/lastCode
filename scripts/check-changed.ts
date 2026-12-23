@@ -49,6 +49,7 @@ import {
   checkpointReplayTestScope,
   checkpointServerImporterTests,
   runCheckpointRecoveryTests,
+  runCheckpointServiceTests,
 } from "./check-changed-checkpoint-recovery.ts";
 import { vitePlusCommand } from "./check-changed-command.ts";
 import { collectCheckOutput, preserveStepOutput } from "./check-changed-output.ts";
@@ -1003,23 +1004,39 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     yield* Console.log(
       `Checkpoint supervisor Node ${runtime.serviceVersion}; Full CI test Node ${runtime.toolingVersion} from ${ciSource.slice(0, 12)}.`,
     );
-    const recovered = (name: string, command: string, args: ReadonlyArray<string>) => ({
+    const serviceStep = (name: string, command: string, args: ReadonlyArray<string>) => ({
       name,
       ...preserveStepOutput(
         root,
         Effect.scoped(
-          runCheckpointRecoveryTests(root, command, args, { ...runtime.env, ...env }),
+          runCheckpointServiceTests(root, command, args, { ...runtime.env, ...env }),
         ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message }))),
       ),
       serial: true,
     });
-    for (const batch of yield* checkpointRecoveryTestBatches(root, vitestTests)) {
-      recoveryTestSteps.push(recovered(batch.name, "vp", batch.args));
+    const { tasks, remaining } = yield* checkpointRecoveryTestBatches(root, vitestTests);
+    for (const task of tasks) {
+      recoveryTestSteps.push(serviceStep(task.name, "vp", task.args));
     }
     if (nodeTests.length > 0) {
       recoveryTestSteps.push(
-        recovered(`node --test (${nodeTests.length} files)`, "node", ["--test", ...nodeTests]),
+        serviceStep(`node --test (${nodeTests.length} files)`, "node", ["--test", ...nodeTests]),
       );
+    }
+    if (remaining.length > 0) {
+      const shell = yield* HostProcess.Environment;
+      const [command, args] = vitePlusCommand(
+        ["test", "run", "--passWithNoTests", ...remaining],
+        platform,
+      );
+      recoveryTestSteps.push({
+        name: `test (${remaining.length} files)`,
+        ...preserveStepOutput(
+          root,
+          runCheckpointRecoveryTests(root, command, args, { ...shell, ...env }),
+        ),
+        serial: true,
+      });
     }
   }
 

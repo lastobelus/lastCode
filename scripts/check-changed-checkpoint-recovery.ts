@@ -145,22 +145,7 @@ export const checkpointRecoveryTestBatches = Effect.fn(
     }
   }
   const remaining = files.filter((file) => !workspaces.some(({ root }) => file.startsWith(root)));
-  if (remaining.length > 0) {
-    // Keep the operator's worker budget for the focused launcher. The Full CI
-    // workspace tasks above always use their own fixed worker count.
-    const workerLimit = (yield* HostProcess.Environment).VITEST_MAX_WORKERS;
-    tasks.push({
-      name: `test (${remaining.length} files)`,
-      args: [
-        "test",
-        "run",
-        "--passWithNoTests",
-        ...(workerLimit ? [`--maxWorkers=${workerLimit}`] : []),
-        ...remaining,
-      ],
-    });
-  }
-  return tasks;
+  return { tasks, remaining };
 });
 
 export const checkpointRecoveryTestEnvironment = Effect.fn(
@@ -173,26 +158,32 @@ export const checkpointRecoveryTestEnvironment = Effect.fn(
   });
 });
 
-export const runCheckpointRecoveryTests = Effect.fn("checkChanged.runCheckpointRecoveryTests")(
+export const runCheckpointServiceTests = Effect.fn("checkChanged.runCheckpointServiceTests")(
   function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {
-    const append = yield* PartialOutputSink;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const directory = yield* fs.makeTempDirectoryScoped({ prefix: "lastcode-preflight-" });
     const gitConfig = path.join(directory, "gitconfig");
     yield* fs.writeFileString(gitConfig, isolatedCiGitConfig);
+    return yield* runCheckpointRecoveryTests(cwd, command, args, {
+      ...env,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      NODE_COMPILE_CACHE: path.join(directory, "node-compile-cache"),
+    });
+  },
+);
+
+export const runCheckpointRecoveryTests = Effect.fn("checkChanged.runCheckpointRecoveryTests")(
+  function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {
+    const append = yield* PartialOutputSink;
     return yield* Effect.callback<{ ok: boolean; output: string }>((resume, signal) => {
       const chunks: Array<string> = [];
       const run = runCiProcess({
         cwd,
         command,
         args,
-        env: {
-          ...env,
-          GIT_CONFIG_GLOBAL: gitConfig,
-          GIT_CONFIG_NOSYSTEM: "1",
-          NODE_COMPILE_CACHE: path.join(directory, "node-compile-cache"),
-        },
+        env,
         signal,
         onOutput: (chunk) => {
           chunks.push(chunk);
