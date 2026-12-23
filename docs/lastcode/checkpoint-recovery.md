@@ -49,14 +49,16 @@ can otherwise fail the final clean-tree check even when every CI step passed.
 
 The recovery gate already checks repository-wide formatting, lint, and types.
 Its tests are selected by path and replay overlap, with extra coverage for
-changed upstream web browser tests, the SSH device script, and server activity
-fixtures when the orchestration contract changes. Clean merges can still break
-consumers beyond that selection, especially test fixtures and mocks that build
-shared data independently. Use the affected contracts and callers to choose
-supplemental checks, including server stories, browser, mobile, or small-package
-suites when relevant. Before spending another Full CI pass on a known intermittent
-failure, fix it or show that the affected suite passes repeatedly under comparable
-conditions. A single isolated pass is weak evidence for a failure seen under load.
+changed upstream web browser tests, the SSH device script, and a bounded set of
+carried server tests that directly import changed server code. It also runs
+server activity fixtures when the orchestration contract changes. Clean merges
+can still break consumers beyond that selection, especially test fixtures and
+mocks that build shared data independently. Use the affected contracts and
+callers to choose supplemental checks, including server stories, browser,
+mobile, or small-package suites when relevant. Before spending another Full CI
+pass on a known intermittent failure, fix it or show that the affected suite
+passes repeatedly under comparable conditions. A single isolated pass is weak
+evidence for a failure seen under load.
 
 Before final selection, refresh `origin/lastcode/main` and check what arrived
 since the retained candidate's source. Incorporate missing downstream work per
