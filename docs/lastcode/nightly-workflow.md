@@ -362,6 +362,9 @@ that transition. No application restart is required.
 
 ### Failure recovery
 
+Start with the [checkpoint recovery runbook](checkpoint-recovery.md) to identify
+what failed and choose how to resume.
+
 Selected repaired-checkpoint publication also pins the source revision. Merges
 after selection follow the same deferred-promotion path as ordinary candidates,
 so a repair never needs reselecting just because work merged. Only a main that
