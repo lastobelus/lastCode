@@ -324,7 +324,8 @@ your shell's working directory and pass the same full upstream SHA.
    vp run check:changed --checkpoint-recovery-files <conflicted-and-repaired-paths-file> \
      --baseline <pre-replay-head> --onto <replay-upstream-head> \
      --checkpoint-service-node <absolute-supervisor-node> \
-     --checkpoint-ci-source <full-current-main-commit>
+     --checkpoint-ci-source <full-current-main-commit> \
+     --checkpoint-installable-tag <planned-checkpoint-or-revision-tag>
    ```
 
    Run this on the service host. Use the Node executable that actually runs the
@@ -332,9 +333,18 @@ your shell's working directory and pass the same full upstream SHA.
    Pin the LastCode main commit the service will fetch, the same commit you will
    pass to `--recovery-source`. If main advances before the retry, rerun the
    gate with the updated commit.
+   The service source must include the migration preflight. If only the replay
+   predates it, run `./scripts/lc-run prepare` in the tooling checkout as well.
+   Then, from the gate checkout, replace `vp run check:changed` with
+   `node <tooling-checkout>/scripts/check-changed.ts`.
 
-   This runs the repository-wide format, lint, and type checks through
-   `effect-tsgo vp check`. It also checks Astro when marketing is affected and
+   Pass the full installable tag the service will publish, including the
+   `lastcode/checkpoint/` or `lastcode/revision/` prefix. Preflight checks that
+   the tag names the pinned upstream nightly and uses the pinned tooling's
+   publication validator to check migration history and run migration tests
+   in the prepared gate checkout. A migration failure stops the gate there.
+   The gate then runs repository-wide format, lint, type and unused-code checks.
+   It also checks Astro when marketing is affected and
    runs tests beside the conflicted or repaired files. It adds tests that changed on either side and
    either changed on both sides or sit beside source files that did. The two
    diffs from the common upstream ancestor to the pinned heads identify those
