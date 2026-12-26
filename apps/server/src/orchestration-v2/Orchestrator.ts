@@ -295,6 +295,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
@@ -878,6 +879,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.tool-overrides.set":
     case "thread.visit":
     case "thread.mark-unread":
+    case "thread.workspace.complete":
     case "thread.metadata.update":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
@@ -2112,6 +2114,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const backgroundCompactions = yield* BackgroundCompactions;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const updateDrainAdmission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
   const runtimePolicy = yield* RuntimePolicyV2;
   // Dispatch records the checkpoint root. ProviderTurnStartService discovers the live folders after commit.
   const resolveCheckpointCwd = (thread: OrchestrationV2AppThread, modelSelection: ModelSelection) =>
@@ -7276,10 +7279,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
-          id: `effect:${command.commandId}:terminal.cleanup`,
+          id: `effect:${command.commandId}:terminal.archive-cleanup`,
           commandId: command.commandId,
           threadId: command.threadId,
-          request: { type: "terminal.cleanup" },
+          request: { type: "terminal.archive-cleanup" },
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
@@ -7948,6 +7951,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly askingProviderThreadId?: OrchestrationV2ConversationMessage["askingProviderThreadId"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly nativeOnly?: boolean;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -8050,6 +8054,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const selectionChanged = !modelSelectionsEqual(targetRun.modelSelection, input.modelSelection);
     const providerInstanceChanged =
       targetRun.providerInstanceId !== input.modelSelection.instanceId;
+    if (input.nativeOnly && selectionChanged) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "Cooperative steering cannot change the active turn's model selection.",
+      });
+    }
     const selectionTransition =
       selectionChanged && !providerInstanceChanged
         ? yield* providerAdapters.get(targetRun.providerInstanceId).pipe(
@@ -8195,6 +8206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: input.command.threadId,
         providerInstanceId: targetRun.providerInstanceId,
         capabilities: session.providerSession.capabilities,
+        nativeOnly: input.nativeOnly === true,
         forceRestart: input.forceRestart || selectionMustApplyNow || attachmentsNeedRestart,
       }),
     );
@@ -8221,11 +8233,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const instanceChanged =
         input.projection.thread.providerInstanceId !== input.modelSelection.instanceId;
-      // Only a user's steer carries the picker's selection; the adapter applies it to the live turn.
+      // Wakes carry the running turn's model. A strict steer without an explicit
+      // selection also leaves the saved next-turn choice alone.
       const steerCarriesSelection =
         input.delegatedCompletion === undefined && input.notification === undefined;
       if (
         steerCarriesSelection &&
+        !(
+          input.nativeOnly &&
+          input.command.type === "message.dispatch" &&
+          input.command.modelSelection === undefined
+        ) &&
         (instanceChanged ||
           !modelSelectionsEqual(input.projection.thread.modelSelection, input.modelSelection))
       ) {
@@ -8270,6 +8288,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: input.command.threadId,
           request: {
             type: "provider-turn.steer",
+            ...(input.nativeOnly ? { nativeOnly: true as const } : {}),
             providerSessionId,
             providerThreadId: providerThread.id,
             providerTurnId: providerTurn.id,
@@ -8842,6 +8861,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId,
       command.delegatedCompletion?.parentRunId,
       ...(command.dispatchMode.type === "steer_active" ||
+      command.dispatchMode.type === "steer_active_native" ||
       command.dispatchMode.type === "restart_active"
         ? [command.dispatchMode.targetRunId]
         : []),
@@ -9726,7 +9746,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
       }
     }
-    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+    if (
+      dispatchMode.type === "steer_active" ||
+      dispatchMode.type === "steer_active_native" ||
+      dispatchMode.type === "restart_active"
+    ) {
       yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
       yield* dispatchSteerIntoRun({
         command,
@@ -9734,10 +9758,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         modelSelection:
-          delegatedCompletion === undefined && notification === undefined
-            ? modelSelection
-            : (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
-              modelSelection),
+          delegatedCompletion !== undefined ||
+          notification !== undefined ||
+          (dispatchMode.type === "steer_active_native" && command.modelSelection === undefined)
+            ? (projection.runs.find((run) => run.id === dispatchMode.targetRunId)?.modelSelection ??
+              modelSelection)
+            : modelSelection,
         delegatedCompletion,
         askingProviderThreadId,
         ...(notification === undefined ? {} : { notification }),
@@ -9755,6 +9781,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.linkedSender === undefined ? {} : { linkedSender: command.linkedSender }),
         ...(command.idleCompaction === undefined ? {} : { idleCompaction: command.idleCompaction }),
         forceRestart: dispatchMode.type === "restart_active",
+        nativeOnly: dispatchMode.type === "steer_active_native",
       });
       return;
     }
@@ -19598,6 +19625,96 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "notification.delivery.accept":
         updateDelegatedCompletionOnlyRunId = yield* dispatchNotificationAccepted(command, events);
         break;
+      case "thread.workspace.complete": {
+        const source = yield* commandReceipts
+          .getByCommandId(command.requestId)
+          .pipe(mapDispatchError(command));
+        if (
+          Option.isNone(source) ||
+          source.value.status !== "accepted" ||
+          source.value.threadId !== command.threadId
+        )
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Workspace completion has no accepted preparation request for this thread.",
+          });
+        const thread = yield* projectionStore
+          .getThread(command.threadId)
+          .pipe(mapDispatchError(command));
+        if (command.runId !== null) {
+          const shell = yield* projectionStore
+            .getThreadShell(command.threadId)
+            .pipe(mapDispatchError(command));
+          const sourceEvents = yield* eventSink
+            .readByCommandId({ commandId: command.requestId })
+            .pipe(Stream.runCollect, mapDispatchError(command));
+          const { runs } = yield* projectionStore
+            .getThreadRecords(command.threadId, ["runs"], { runIds: [command.runId] })
+            .pipe(mapDispatchError(command));
+          const run = runs.find((candidate) => candidate.id === command.runId);
+          if (
+            !["thread.create", "message.dispatch", "prepared-run.retry"].includes(
+              source.value.commandType,
+            ) ||
+            !sourceEvents.some(
+              (stored) =>
+                (stored.event.type === "run.created" || stored.event.type === "run.updated") &&
+                stored.event.payload.id === command.runId,
+            ) ||
+            run?.workspacePreparation === undefined ||
+            (command.worktreePath !== thread.worktreePath &&
+              (command.worktreePath !== null
+                ? run.status !== "preparing" || shell?.activeRunId !== run.id
+                : !["preparing", "cancelled", "interrupted", "failed"].includes(run.status) ||
+                  (shell?.activeRunId !== null && shell?.activeRunId !== run.id)))
+          )
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Workspace completion no longer owns this preparation run.",
+            });
+        } else {
+          if (!["thread.create", "thread.metadata.update"].includes(source.value.commandType))
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Workspace completion has no accepted empty-thread launch.",
+            });
+          if (command.worktreePath !== null && command.worktreePath !== thread.worktreePath) {
+            const { runs } = yield* projectionStore
+              .getThreadRecords(command.threadId, ["runs"])
+              .pipe(mapDispatchError(command));
+            if (
+              runs.length > 0 ||
+              (yield* projectionStore
+                .getMessageCount(command.threadId)
+                .pipe(mapDispatchError(command))) > 0
+            )
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Workspace completion cannot rebind a launch that is no longer empty.",
+              });
+          }
+        }
+        yield* dispatchThreadMutation(
+          {
+            type: "thread.metadata.update",
+            commandId: command.commandId,
+            threadId: command.threadId,
+            branch: command.branch,
+            worktreePath: command.worktreePath,
+            ...(command.expectedBranch === undefined
+              ? {}
+              : { expectedBranch: command.expectedBranch }),
+            expectedWorktreePath: command.expectedWorktreePath,
+          },
+          events,
+          effects,
+        );
+        break;
+      }
       case "prepared-run.release":
         yield* dispatchPreparedRunRelease(command, events, effects);
         break;
@@ -19990,6 +20107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     cascadeIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
     pendingRestartStop?: PendingRestartStop,
+    metadataOnlyRefusal?: OrchestratorDispatchError,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
@@ -20149,6 +20267,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+
+    // A late workspace completion may record an already-finished rename or
+    // removal after activation, but cannot transfer new work to the outbox.
+    // Keep this temporary refusal outside permanent rejection recording.
+    if (
+      metadataOnlyRefusal !== undefined &&
+      (plan.effects.length > 0 ||
+        plan.cancelUnsettledEffects !== undefined ||
+        (command.type === "thread.workspace.complete" &&
+          command.worktreePath !== null &&
+          command.worktreePath !== command.expectedWorktreePath))
+    )
+      return yield* metadataOnlyRefusal;
 
     if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
       // A settle that ended nothing still records its receipt: a replayed Stop
@@ -20485,65 +20616,67 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       : effect;
 
-  // dispatchCommandWithReceipt owns the span; this wrapper selects the participant locks.
+  const admitNewExecution = <A>(
+    command: DispatchCommand,
+    kind: Parameters<UpdateDrainAdmission.UpdateDrainAdmissionShape["admit"]>[0],
+    dispatch: Effect.Effect<A, OrchestratorV2Error>,
+    completeMetadata?: (
+      refusal: OrchestratorDispatchError,
+    ) => Effect.Effect<A, OrchestratorV2Error>,
+    acceptedReplay?: Effect.Effect<boolean, OrchestratorV2Error>,
+  ) =>
+    Effect.gen(function* () {
+      // Replay still uses normal receipt validation under its command locks.
+      // Fresh intake takes admission first, then rechecks the receipt while locked.
+      const receipt = yield* commandReceipts
+        .getByCommandId(command.commandId)
+        .pipe(mapDispatchError(command));
+      if (Option.isSome(receipt) || (acceptedReplay !== undefined && (yield* acceptedReplay))) {
+        return yield* dispatch;
+      }
+      return yield* updateDrainAdmission.admit(kind, dispatch).pipe(
+        Effect.catchTags({
+          UpdateDrainAdmissionError: (cause) =>
+            Effect.gen(function* () {
+              // Intake may have queued behind an original commit and then a drain.
+              // Its newly committed receipt must replay through the normal locks.
+              const recorded = yield* commandReceipts
+                .getByCommandId(command.commandId)
+                .pipe(mapDispatchError(command));
+              if (
+                Option.isSome(recorded) ||
+                (acceptedReplay !== undefined && (yield* acceptedReplay))
+              ) {
+                return yield* dispatch;
+              }
+              if (completeMetadata !== undefined)
+                return yield* completeMetadata(
+                  new OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause,
+                  }),
+                );
+              return yield* cause;
+            }),
+        }),
+        Effect.mapError((cause) =>
+          cause._tag === "UpdateDrainAdmissionError" || cause._tag === "UpdateDrainError"
+            ? new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              })
+            : cause,
+        ),
+      );
+    });
+
+  // dispatchCommandWithReceipt owns the span. This wrapper selects admission and locks.
   const dispatchWithReceipt = Effect.fnUntraced(
-    function* (command: DispatchCommand) {
-      // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
-      // outside the locks its commit takes, so a fork right after a turn starts from that turn.
-      if (
-        (command.type === "thread.fork" || command.type === "thread.merge_back") &&
-        command.sourcePoint.type === "latest_stable"
-      ) {
-        yield* awaitLatestRunCapture(command.sourceThreadId);
-      }
-      if (
-        command.type === "message.dispatch" &&
-        (command.dispatchMode.type === "start_immediately" ||
-          command.dispatchMode.type === "queue_after_active")
-      ) {
-        yield* ensureLaunchWorktree(command);
-      }
-      const message =
-        command.type === "thread.metadata.update"
-          ? metadataUpdateContinuation(command)
-          : command.type === "thread.create"
-            ? threadCreateInitialMessage(command)
-            : command;
-      const threadId = commandThreadId(command);
-      const threadIds = new Set([threadId]);
-      if (message?.type === "message.dispatch" && message.senderThreadId !== undefined) {
-        threadIds.add(message.senderThreadId);
-      }
-      // A fork holds its source's lock, so a source deletion and its fork never interleave. A
-      // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
-      // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
-      if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
-        const source = yield* findThread(command.sourceThreadId);
-        const target = yield* findThread(command.targetThreadId);
-        const skipsSourceLock =
-          source === null ||
-          target !== null ||
-          (command.sideChat === true && source.lineage.sideChat === true);
-        if (!skipsSourceLock) {
-          threadIds.add(command.sourceThreadId);
-          const locked = withThreadDispatchLocks(threadIds, dispatchWithReceiptEffect(command));
-          // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
-          return yield* command.sideChat === true
-            ? locked
-            : threadDispatch.withDeletionLock(locked);
-        }
-      }
-      if (
-        command.type === "runtime-request.respond" ||
-        (command.type !== "thread.create" &&
-          message?.type === "message.dispatch" &&
-          (mayStartSubagentFollowup(message) || advancesQueueBeforeMessage(command)))
-      ) {
-        const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId).pipe(
-          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-        );
-        if (parentThreadId !== undefined) threadIds.add(parentThreadId);
-      }
+    function (
+      command: DispatchCommand,
+    ): Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error> {
       if (
         command.type === "thread.delete" ||
         command.type === "thread.archive" ||
@@ -20558,7 +20691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           while (true) {
             const cascadeIds = yield* readCascadeIds;
             const result = yield* withThreadDispatchLocks(
-              [...threadIds, ...cascadeIds],
+              [command.threadId, ...cascadeIds],
               Effect.gen(function* () {
                 const currentCascadeIds = yield* readCascadeIds;
                 if (currentCascadeIds.some((id) => !cascadeIds.includes(id))) return undefined;
@@ -20568,14 +20701,106 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (result !== undefined) return result;
           }
         });
-        return yield* command.type === "thread.delete"
-          ? threadDispatch.withDeletionLock(cascade)
-          : cascade;
+        if (command.type === "thread.unarchive") return cascade;
+        const dispatch =
+          command.type === "thread.delete" ? threadDispatch.withDeletionLock(cascade) : cascade;
+        return admitNewExecution(
+          command,
+          command.type === "thread.archive" ? "thread-archive" : "thread-delete",
+          dispatch,
+        );
       }
-      return yield* withNativeImportLock(
-        command,
-        withThreadDispatchLocks(threadIds, dispatchWithReceiptEffect(command)),
-      );
+      const dispatch = Effect.gen(function* () {
+        // Wait for the latest completed run's capture before taking locks that its commit needs.
+        if (
+          (command.type === "thread.fork" || command.type === "thread.merge_back") &&
+          command.sourcePoint.type === "latest_stable"
+        ) {
+          yield* awaitLatestRunCapture(command.sourceThreadId);
+        }
+        // Sending, follow-up intake, and Stop serialize every participant once.
+        const message =
+          command.type === "thread.metadata.update"
+            ? metadataUpdateContinuation(command)
+            : command.type === "thread.create"
+              ? threadCreateInitialMessage(command)
+              : command;
+        const threadId = commandThreadId(command);
+        const threadIds = new Set([threadId]);
+        if (message?.type === "message.dispatch" && message.senderThreadId !== undefined) {
+          threadIds.add(message.senderThreadId);
+        }
+        // A fork holds its source's lock, so a source deletion and its fork never interleave. A
+        // parent's lock comes before its side chats' locks. A side chat fork from a side chat or a
+        // fork onto an existing thread would invert that order; dispatch rejects both, so they skip it.
+        if (command.type === "thread.fork" && command.sourceThreadId !== command.targetThreadId) {
+          const source = yield* findThread(command.sourceThreadId);
+          const target = yield* findThread(command.targetThreadId);
+          const skipsSourceLock =
+            source === null ||
+            target !== null ||
+            (command.sideChat === true && source.lineage.sideChat === true);
+          if (!skipsSourceLock) {
+            threadIds.add(command.sourceThreadId);
+            const locked = withThreadDispatchLocks(threadIds, dispatchWithReceiptEffect(command));
+            // A deleted source keeps its files only for its live forks, so none may be deleted meanwhile.
+            return yield* command.sideChat === true
+              ? locked
+              : threadDispatch.withDeletionLock(locked);
+          }
+        }
+        if (
+          command.type === "runtime-request.respond" ||
+          (command.type !== "thread.create" &&
+            message?.type === "message.dispatch" &&
+            (mayStartSubagentFollowup(message) || advancesQueueBeforeMessage(command)))
+        ) {
+          const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId).pipe(
+            Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+          );
+          if (parentThreadId !== undefined) threadIds.add(parentThreadId);
+        }
+        return yield* withNativeImportLock(
+          command,
+          withThreadDispatchLocks(threadIds, dispatchWithReceiptEffect(command)),
+        );
+      });
+      if (
+        command.type === "message.dispatch" ||
+        (command.type === "thread.create" && command.initialMessage !== undefined) ||
+        command.type === "delegated_task.request" ||
+        (command.type === "thread.metadata.update" && command.continuation !== undefined)
+      ) {
+        const admitted = admitNewExecution(command, "thread-turn", dispatch);
+        if (
+          command.type === "message.dispatch" &&
+          (command.dispatchMode.type === "start_immediately" ||
+            command.dispatchMode.type === "queue_after_active")
+        ) {
+          // Setup must acquire update admission to record its workspace and release the hold.
+          return ensureLaunchWorktree(command).pipe(Effect.andThen(admitted));
+        }
+        return admitted;
+      }
+      if (command.type === "thread.workspace.complete")
+        return admitNewExecution(command, "thread-settle", dispatch, (refusal) =>
+          threadDispatch.withLock(
+            command.threadId,
+            dispatchWithReceiptEffect(command, [], undefined, undefined, refusal),
+          ),
+        );
+      if (command.type === "thread.settle" || command.type === "thread.auto-settle")
+        return admitNewExecution(command, "thread-settle", dispatch);
+      if (
+        command.type === "provider-session.detach" ||
+        command.type === "thread.worktree-cleanup.retry" ||
+        command.type === "thread.runtime-mode.set" ||
+        command.type === "thread.model-selection.set" ||
+        command.type === "provider.switch" ||
+        (command.type === "thread.metadata.update" && command.worktreePath !== undefined)
+      )
+        return admitNewExecution(command, "thread-teardown", dispatch);
+      return dispatch;
     },
     (effect, command) => {
       // Taken before the lineage read, so a message whose read yields keeps its
@@ -20871,7 +21096,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { claimed, initialMessage: dispatched };
         }),
       );
-      return yield* withNativeImportLock(claim, dispatch);
+      // Atomic launches record the first run on the claim; a claim-only receipt still needs admission.
+      const acceptedReplay = Effect.gen(function* () {
+        if (claim.type !== "thread.create" || claim.initialMessage === undefined) return false;
+        const receipt = yield* commandReceipts
+          .getByCommandId(claim.commandId)
+          .pipe(mapDispatchError(claim));
+        if (
+          Option.isNone(receipt) ||
+          receipt.value.status !== "accepted" ||
+          receipt.value.commandType !== "thread.create" ||
+          receipt.value.threadId !== claim.threadId
+        ) {
+          return false;
+        }
+        return yield* eventSink.readByCommandId({ commandId: claim.commandId }).pipe(
+          Stream.filter((stored) => stored.event.type === "run.created"),
+          Stream.runHead,
+          Effect.map(Option.isSome),
+          mapDispatchError(claim),
+        );
+      });
+      return yield* admitNewExecution(
+        initialMessage,
+        "thread-turn",
+        withNativeImportLock(claim, dispatch),
+        undefined,
+        acceptedReplay,
+      );
     },
     (effect, input) => messageIntake.withLock(input.initialMessage.threadId, effect),
   );
@@ -21926,6 +22178,7 @@ export const layer: Layer.Layer<
   | RuntimePolicyV2
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
+  | UpdateDrainAdmission.UpdateDrainAdmission
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.

@@ -7,7 +7,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { Project, ProjectTrackedFolder } from "@t3tools/contracts/project";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import {
@@ -28,7 +28,6 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
-
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -44,6 +43,11 @@ import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
 
 const layerWorkspacePaths = Layer.succeed(WorkspacePaths.WorkspacePaths, {
   normalizeWorkspaceRoot: (workspaceRoot) => Effect.succeed(workspaceRoot.replace(/\/$/, "")),
@@ -106,6 +110,7 @@ const layerTestFor = (
   >,
 ) =>
   RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(UpdateDrainAdmissionTestkit.layerOpen),
     Layer.provideMerge(ProjectEnrichmentService.layer),
     Layer.provideMerge(layerWorkspacePaths),
     Layer.provideMerge(projectMetadataLayer),
@@ -213,6 +218,7 @@ it.effect("resolves only the requested active project page in creation order", (
 );
 
 const layerProjectServiceDependencies = Layer.mergeAll(
+  UpdateDrainAdmissionTestkit.layerOpen,
   RuntimeLayer.layerEventSink,
   ProjectStore.layer,
   ProjectionStore.layer,
@@ -327,7 +333,108 @@ const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* 
   );
 });
 
+it.effect("refuses force deletion before touching persistent threads or pending cleanup", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("project:protected-delete");
+    const threadId = ThreadId.make("thread:protected-delete");
+    const shell = {
+      schemaVersion: 2 as const,
+      snapshotSequence: 0,
+      threads: [{ id: threadId, projectId, persistent: true } as OrchestrationV2ThreadShell],
+      archivedThreads: [],
+    };
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...projections,
+        getShellSnapshot: () => Effect.succeed(shell),
+      }),
+    );
+    yield* service.create({
+      commandId: CommandId.make("protected:create"),
+      projectId,
+      title: "Protected",
+      workspaceRoot: "/work/protected",
+    });
+    assert.equal(
+      (yield* Effect.result(
+        service.delete({ commandId: CommandId.make("protected:delete"), projectId, force: true }),
+      ))._tag,
+      "Failure",
+    );
+    assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+    const cleanupService = yield* ProjectService.make.pipe(
+      Effect.provideService(ProjectionStore.ProjectionStoreV2, {
+        ...projections,
+        getWorktreeCleanupThreads: Effect.succeed([
+          { id: threadId, projectId } as OrchestrationV2AppThread,
+        ]),
+      }),
+    );
+    assert.equal(
+      (yield* Effect.result(
+        cleanupService.delete({
+          commandId: CommandId.make("cleanup:delete"),
+          projectId,
+          force: true,
+        }),
+      ))._tag,
+      "Failure",
+    );
+    const deletions = yield* sql<{ count: number }>`
+      SELECT COUNT(*) AS count FROM orchestration_events WHERE event_type = 'thread.deleted'
+    `;
+    assert.equal(deletions[0]!.count, 0);
+    assert.isTrue(Option.isSome(yield* service.getById(projectId)));
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
 it.layer(layerTest)("ProjectService", (it) => {
+  it.effect(
+    "reconciles Actions against their exact prior state and replays the accepted receipt",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ProjectService.ProjectService;
+        const projectId = ProjectId.make("project:actions-reconcile");
+        const action = {
+          id: "managed-action",
+          name: "Managed Action",
+          command: "echo ready",
+          icon: "play" as const,
+          runOnWorktreeCreate: false,
+          allowAgentResume: true,
+        };
+        yield* service.create({
+          commandId: CommandId.make("actions:create"),
+          projectId,
+          title: "Managed Actions",
+          workspaceRoot: "/work/managed-actions",
+        });
+        const input = {
+          commandId: CommandId.make("actions:reconcile"),
+          projectId,
+          expectedScripts: [],
+          scripts: [action],
+        };
+        const reconciled = yield* service.reconcileScripts(input);
+        assert.deepStrictEqual(reconciled.scripts, [action]);
+        assert.deepStrictEqual((yield* service.reconcileScripts(input)).scripts, [action]);
+        const conflict = yield* Effect.result(
+          service.reconcileScripts({
+            ...input,
+            commandId: CommandId.make("actions:stale"),
+            scripts: [],
+          }),
+        );
+        assert.equal(conflict._tag, "Failure");
+        assert.deepStrictEqual(Option.getOrThrow(yield* service.getById(projectId)).scripts, [
+          action,
+        ]);
+        yield* service.delete({ commandId: CommandId.make("actions:cleanup"), projectId });
+      }),
+  );
+
   it.effect("creates, updates, resolves, snapshots, and soft-deletes projects", () =>
     Effect.gen(function* () {
       const service = yield* ProjectService.ProjectService;

@@ -75,6 +75,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
+    nativeOnly: Schema.optional(Schema.Literal(true)),
     providerSessionId: ProviderSessionId,
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
@@ -286,6 +287,11 @@ export interface ClaimOptions {
 }
 
 export interface EffectOutboxV2Shape {
+  /** Unfinished cleanup, including pending retry backoff, without decoding payloads. */
+  readonly pendingCleanup: Effect.Effect<
+    ReadonlyArray<{ readonly threadId: ThreadId }>,
+    EffectOutboxError
+  >;
   readonly awaitAvailable: (lane: EffectLane) => Effect.Effect<void>;
   /** Wakes up to `count` idle workers in each given lane (every lane by default). */
   readonly notifyAvailable: (
@@ -559,6 +565,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       );
 
     const service: EffectOutboxV2Shape = {
+      pendingCleanup: sql<{ thread_id: string }>`
+        SELECT DISTINCT thread_id
+        FROM orchestration_v2_effect_outbox
+        WHERE status IN ('pending', 'running')
+          AND effect_type IN ('provider-session.detach', 'terminal.cleanup', 'terminal.archive-cleanup')
+        ORDER BY thread_id
+      `.pipe(
+        Effect.map((rows) => rows.map((row) => ({ threadId: ThreadId.make(row.thread_id) }))),
+        Effect.mapError((cause) => new EffectOutboxError({ operation: "pending-cleanup", cause })),
+      ),
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
           const now = yield* DateTime.now;

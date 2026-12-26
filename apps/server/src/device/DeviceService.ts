@@ -1879,6 +1879,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     }),
     setHostStatus,
     syncSettings,
+    reconcileAgentAccess: lifecycleLock.withPermit(stopUnusedAgents),
     withLifecycleLock: lifecycleLock.withPermit,
     refreshHosts: Effect.gen(function* () {
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
@@ -2258,7 +2259,11 @@ export const make = Effect.gen(function* () {
   yield* reconcile(configuredHosts(yield* settings.getSettings));
   yield* changes.pipe(
     Stream.runForEach((value) =>
-      service.syncSettings.pipe(Effect.ignore, Effect.andThen(reconcile(configuredHosts(value)))),
+      service.syncSettings.pipe(
+        Effect.ignore,
+        Effect.andThen(reconcile(configuredHosts(value))),
+        Effect.andThen(service.reconcileAgentAccess),
+      ),
     ),
     Effect.forkIn(scope),
   );

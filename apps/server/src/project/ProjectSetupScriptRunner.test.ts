@@ -3,9 +3,10 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { assert, describe, expect, it, vi } from "@effect/vitest";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { TerminalEvent, TerminalSessionSnapshot } from "@t3tools/contracts/terminal";
+import { UpdateDrainRequestId, UpdateDrainTargetVersion } from "@t3tools/contracts/updateDrain";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as PtyAdapter from "@t3tools/shared/PtyAdapter";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -15,12 +16,14 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as Ref from "effect/Ref";
 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerConfig from "../config.ts";
@@ -31,12 +34,17 @@ import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as UpdateDrainRepositoryPersistence from "../persistence/UpdateDrainRepository.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
+import * as UpdateDrain from "../updateDrain/UpdateDrain.ts";
+import * as UpdateDrainAdmission from "../updateDrain/UpdateDrainAdmission.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
@@ -217,6 +225,9 @@ const makeHarness = Effect.fn(function* (options: {
 
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerSettings = ServerSettings.layerTest();
+  const layerAdmissionOpen = Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
+    admit: (_kind, effect) => effect,
+  });
   const layerWorkspacePaths = WorkspacePaths.layer.pipe(Layer.provide(NodeServices.layer));
   const layerConfig = ServerConfig.layerTest(projectRoot, {
     prefix: "t3-setup-runner-config-",
@@ -245,7 +256,9 @@ const makeHarness = Effect.fn(function* (options: {
         layerProjectionStore,
         layerEventSink,
         IdAllocator.layer,
+        ThreadCommandExecutor.layer,
         LegacyV1ThreadImporter.layer.pipe(Layer.provide(layerEventSink)),
+        layerAdmissionOpen,
         layerConfig,
         layerSettings,
         ProjectEnrichmentService.layer.pipe(
@@ -281,6 +294,7 @@ const makeHarness = Effect.fn(function* (options: {
           layerProjectService,
           layerProjectionStore,
           layerSettings,
+          layerAdmissionOpen,
           layerNode,
         ),
       ),
@@ -507,7 +521,7 @@ describe("ProjectSetupScriptRunner", () => {
               );
         const fiber = yield* pending.pipe(Effect.forkChild({ startImmediately: true }));
         if (phase === "opening") yield* Deferred.await(opening);
-        expect(listeners.size).toBe(2);
+        expect(listeners.size).toBe(1);
         yield* Fiber.interrupt(fiber);
         expect(listeners.size).toBe(0);
         yield* emitOutput("\r\n% \x1b[?2004h");
@@ -687,3 +701,225 @@ describe.skipIf(!pwshAvailable)("PowerShell setup completion", () => {
     }),
   );
 });
+
+const startDrain = {
+  type: "update-drain.start" as const,
+  commandId: CommandId.make("close-setup-admission"),
+  requestId: UpdateDrainRequestId.make("setup-update"),
+  targetVersion: UpdateDrainTargetVersion.make("1.2.3"),
+  createdAt: "2026-06-20T00:00:00.000Z",
+};
+
+function makeAdmissionHarness(
+  options: {
+    readonly setupScript?: boolean;
+    readonly writeEffect?: Effect.Effect<void>;
+  } = {},
+) {
+  const open = vi.fn((input: Parameters<TerminalManager.TerminalManager["Service"]["open"]>[0]) =>
+    Effect.void.pipe(
+      Effect.as({
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+        cwd: input.cwd,
+        worktreePath: input.worktreePath ?? null,
+        status: "running" as const,
+        pid: 123,
+        history: "",
+        exitCode: null,
+        exitSignal: null,
+        label: "Shell",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+      }),
+    ),
+  );
+  const write = vi.fn(
+    (_input: Parameters<TerminalManager.TerminalManager["Service"]["write"]>[0]) =>
+      options.writeEffect ?? Effect.void,
+  );
+  const close = vi.fn(() => Effect.void);
+  const closeIdle = vi.fn(
+    (_input: Parameters<TerminalManager.TerminalManager["Service"]["closeIdle"]>[0]) => Effect.void,
+  );
+  const listeners = new Set<
+    Parameters<TerminalManager.TerminalManager["Service"]["subscribe"]>[0]
+  >();
+  const subscribe: TerminalManager.TerminalManager["Service"]["subscribe"] = (listener) =>
+    Effect.sync(() => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    });
+  const projectId = ProjectId.make("project:setup-runner-v2");
+  const project = {
+    id: projectId,
+    title: "Project",
+    workspaceRoot: "/repo",
+    repositoryIdentity: null,
+    faviconPath: null,
+    defaultModelSelection: null,
+    scripts:
+      options.setupScript === false
+        ? []
+        : [
+            {
+              id: "setup",
+              name: "Setup",
+              command: "vp install",
+              icon: "configure" as const,
+              runOnWorktreeCreate: true,
+            },
+            {
+              id: "clean",
+              name: "Clean",
+              command: "cargo clean",
+              icon: "build" as const,
+              runOnWorktreeCreate: false,
+              runOnSettle: true,
+            },
+          ],
+    createdAt: "2026-06-20T00:00:00.000Z",
+    updatedAt: "2026-06-20T00:00:00.000Z",
+    deletedAt: null,
+  };
+  const layer = ProjectSetupScriptRunner.layer.pipe(
+    Layer.provideMerge(
+      UpdateDrainAdmission.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            UpdateDrain.layer.pipe(
+              Layer.provide(UpdateDrainRepositoryPersistence.layer),
+              Layer.provide(SqlitePersistence.layerMemory),
+            ),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({ pendingCleanup: Effect.succeed([]) }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              pendingExecution: Effect.succeed([]),
+            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getShellSnapshot: () =>
+                Effect.succeed({
+                  schemaVersion: 2,
+                  snapshotSequence: 0,
+                  threads: [],
+                  archivedThreads: [],
+                }),
+            }),
+          ),
+        ),
+      ),
+    ),
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () => Effect.succeed(Option.some(project)),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadShell: () => Effect.succeed(null),
+        }),
+        Layer.mock(TerminalManager.TerminalManager)({
+          open,
+          getShell: () => Effect.succeed("/bin/zsh"),
+          write,
+          subscribe,
+          close,
+          closeIdle,
+          hasForegroundSubprocess: () => Effect.succeed(false),
+          refreshMetadata: Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+        NodeCrypto.layer,
+      ),
+    ),
+  );
+
+  const emit = (terminalEvent: TerminalEvent) =>
+    Effect.forEach([...listeners], (listener) => listener(terminalEvent), { discard: true });
+  return { layer, open, write, close, listeners, projectId, emit };
+}
+
+it.effect("rejects setup before opening a terminal while update admission is closed", () => {
+  const { layer, open, write, close, listeners, projectId } = makeAdmissionHarness();
+  return Effect.gen(function* () {
+    const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+    yield* admission.dispatch(startDrain);
+    const runner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+    const failure = yield* runner
+      .runForThread({
+        threadId: "thread-1",
+        projectId,
+        worktreePath: "/repo-worktree",
+        observeCompletion: {},
+      })
+      .pipe(Effect.flip);
+    assert.equal(failure._tag, "ProjectSetupScriptOperationError");
+    if (failure._tag !== "ProjectSetupScriptOperationError") return;
+    assert.equal(failure.operation, "admitSetupScript");
+    assert.equal(open.mock.calls.length, 0);
+    assert.equal(write.mock.calls.length, 0);
+    assert.equal(close.mock.calls.length, 0);
+    assert.equal(listeners.size, 0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("returns no-script during update drain without starting a terminal", () => {
+  const { layer, open, write, projectId } = makeAdmissionHarness({ setupScript: false });
+  return Effect.gen(function* () {
+    const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+    yield* admission.dispatch(startDrain);
+    const runner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+    assert.deepEqual(
+      yield* runner.runForThread({
+        threadId: "thread-1",
+        projectId,
+        worktreePath: "/repo-worktree",
+      }),
+      { status: "no-script" },
+    );
+    assert.equal(open.mock.calls.length, 0);
+    assert.equal(write.mock.calls.length, 0);
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect("holds admission through command write and releases it before setup completion", () =>
+  Effect.gen(function* () {
+    const writing = yield* Deferred.make<void>();
+    const releaseWrite = yield* Deferred.make<void>();
+    const closing = yield* Deferred.make<void>();
+    const timeline = yield* Ref.make<ReadonlyArray<string>>([]);
+    const append = (entry: string) => Ref.update(timeline, (entries) => [...entries, entry]);
+    const { layer, listeners, projectId, write, emit } = makeAdmissionHarness({
+      writeEffect: Deferred.succeed(writing, undefined).pipe(
+        Effect.andThen(Deferred.await(releaseWrite)),
+        Effect.andThen(append("command-written")),
+      ),
+    });
+    yield* Effect.gen(function* () {
+      const runner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
+      const admission = yield* UpdateDrainAdmission.UpdateDrainAdmission;
+      const started = yield* runner.runForThread({
+        threadId,
+        projectId,
+        worktreePath: "/repo-worktree",
+        observeCompletion: {},
+      });
+      assert.equal(started.status, "started");
+      if (started.status !== "started") return;
+      assert.ok(started.completion);
+      assert.equal(listeners.size, 1);
+      assert.equal(write.mock.calls.length, 0);
+      yield* emit({ type: "output", threadId, terminalId, data: "% \x1b[?2004h" });
+      yield* Deferred.await(writing);
+      const close = yield* Deferred.succeed(closing, undefined).pipe(
+        Effect.andThen(admission.dispatch(startDrain)),
+        Effect.tap(() => append("drain-closed")),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(closing);
+      assert.deepEqual(yield* Ref.get(timeline), []);
+      yield* Deferred.succeed(releaseWrite, undefined);
+      yield* Fiber.join(close);
+      assert.deepEqual(yield* Ref.get(timeline), ["command-written", "drain-closed"]);
+      yield* emit({ type: "closed", threadId, terminalId });
+      assert.equal((yield* started.completion).exitCode, null);
+    }).pipe(Effect.provide(layer));
+  }),
+);

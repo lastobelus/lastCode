@@ -85,7 +85,7 @@ export async function loadArchivedThreadsForEnvironment(
   return result.value.threads.map((thread) => presentThreadShell(environmentId, thread));
 }
 
-export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
+function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;

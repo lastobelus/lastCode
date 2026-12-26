@@ -132,6 +132,7 @@ import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as SessionStore from "./auth/SessionStore.ts";
+import * as TriageService from "./triage/TriageService.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
@@ -430,6 +431,7 @@ const makeLayerConfigSources = () => {
     Keybindings.layer,
     EnvironmentTheme.layer,
     ProviderInstanceRegistry.layerEmpty,
+    Layer.mock(TriageService.TriageService)({ getCliCommand: () => Effect.succeedNone }),
     ExternalLauncher.layer,
     SessionStore.layer,
     PairingGrantStore.layer,
