@@ -217,7 +217,7 @@ function launcherFixture(nativeLauncher = false) {
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
-  write(".gitignore", "node_modules/\nrecords/\n");
+  write(".gitignore", "node_modules/\nrecords.jsonl\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write(
     "package.json",
@@ -237,7 +237,8 @@ function launcherFixture(nativeLauncher = false) {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS ?? path.resolve(import.meta.dirname, '../../records'), process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(process.env.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS || args[0] === "test" ? { path: process.env.PATH, ambient: process.env.RECOVERY_AMBIENT, workerLimit: process.env.VITEST_MAX_WORKERS, globalGitConfig: process.env.GIT_CONFIG_GLOBAL } : {}) }));
+    const records = process.env.RECORDS ?? path.resolve(import.meta.dirname, '../../records.jsonl');
+    fs.appendFileSync(records, JSON.stringify({ args, cwd: process.cwd(), ...(process.env.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS || args[0] === "test" ? { path: process.env.PATH, ambient: process.env.RECOVERY_AMBIENT, workerLimit: process.env.VITEST_MAX_WORKERS, globalGitConfig: process.env.GIT_CONFIG_GLOBAL } : {}) }) + '\\n');
     if (process.env.FAIL_STEP === 'mutate' && args[0] === 'exec') fs.appendFileSync(process.env.MUTATE_SOURCE, '// concurrent edit\\n');
     if (args[0] === process.env.FAIL_STEP && process.env.NOISY_STEP !== args[0]) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
@@ -315,8 +316,8 @@ function launcherFixture(nativeLauncher = false) {
     "-m",
     "fixture",
   );
-  const records = NodePath.join(root, "records");
-  NodeFS.mkdirSync(records);
+  const records = NodePath.join(root, "records.jsonl");
+  NodeFS.writeFileSync(records, "");
   return {
     root,
     source,
@@ -358,9 +359,10 @@ function launcherFixture(nativeLauncher = false) {
       workerLimit?: string;
       globalGitConfig?: string;
     }> =>
-      NodeFS.readdirSync(records).map((file) =>
-        JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
-      ),
+      NodeFS.readFileSync(records, "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => JSON.parse(line)),
     [Symbol.dispose]() {
       NodeFS.rmSync(root, { recursive: true, force: true });
     },
@@ -643,7 +645,7 @@ it("--format rebuilds the check plan after formatting so concurrent edits are ch
 
 it("reports which input category changed when files mutate during a passing run", () => {
   using project = launcherFixture();
-  project.write(".gitignore", "node_modules/\nrecords/\ndist/\n");
+  project.write(".gitignore", "node_modules/\nrecords.jsonl\ndist/\n");
   project.write(project.source, "export const value = 2;\n");
 
   const mutated = project.run("", ["HEAD", "--compact"], {
