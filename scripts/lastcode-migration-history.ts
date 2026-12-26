@@ -136,7 +136,14 @@ function migrationPath(registry: string, implementation: string): string {
   return resolved;
 }
 
-function releasedMigrationSource(source: string): string {
+function releasedMigrationSource(source: string, path: string): string {
+  // ActionResumeState was re-exported by the contracts barrel before its removal.
+  if (path === "apps/server/src/persistence/ActionRunMigration.ts") {
+    source = source.replace(
+      /^import \{ ActionResumeState \} from "@t3tools\/contracts";(?=\r?\n)/u,
+      'import { ActionResumeState } from "@t3tools/contracts/actionResume";',
+    );
+  }
   // Effect 4 moved SqlClient without changing our SQL. Only recognize that
   // namespace import in the leading import block; keep the body byte-exact.
   return source.replace(/^(?:import [^\r\n]+;\r?\n)+/u, (imports) =>
@@ -204,8 +211,8 @@ export function assertMigrationHistory(input: {
     const oldPath = migrationPath(LASTCODE_REGISTRY, entry.implementation);
     const newPath = migrationPath(LASTCODE_REGISTRY, next[index]!.implementation);
     if (
-      releasedMigrationSource(read(previous, oldPath)) !==
-      releasedMigrationSource(read(candidate, newPath))
+      releasedMigrationSource(read(previous, oldPath), oldPath) !==
+      releasedMigrationSource(read(candidate, newPath), newPath)
     ) {
       throw new Error(
         `LastCode migration ${entry.id}_${entry.name} changed after release. Append a repair migration instead.`,
