@@ -13,6 +13,7 @@ import type { PreviewSessionSnapshot } from "@t3tools/contracts/preview";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { readPanelThreadKind } from "../../lastcode/panelThreadIdentity";
 import { readThreadShell } from "../../state/entities";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useEffect } from "react";
@@ -83,6 +84,20 @@ export function needsDeviceSetup(
     : !serverSettings?.enableDeviceSupport || !serverSettings.deviceOnboardingCompleted;
 }
 
+function focusPanelThread(ref: ScopedThreadRef) {
+  const shell = readThreadShell(ref);
+  const kind = shell === null ? readPanelThreadKind(ref) : sideThreadKindOf(shell);
+  // A thread with no composer, or one not known yet, takes focus as any other tab does.
+  requestWorkspaceFocus(
+    kind !== null && sideThreadComposer(kind) === "composer"
+      ? {
+          area: "panel",
+          selector: `[data-side-chat-pane="${CSS.escape(ref.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
+        }
+      : { area: "panel" },
+  );
+}
+
 /**
  * Opening, closing, and arranging the right panel's surfaces: browser, diff, files, pull
  * requests, device, and terminal tabs.
@@ -117,6 +132,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // The window that shows this chat, whose panel and focus these actions move.
   const view = useOwnerWindow();
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const notifyDiffPanelOpening = () => {
+    if (!diffOpen) {
+      onDiffPanelOpen?.();
+    }
+  };
   const onToggleDiff = () => {
     if (!activeThreadRef) return false;
     const { byThreadKey, open, close } = useRightPanelStore.getState();
@@ -128,7 +148,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
         "tool-call";
     if (!diffAvailable && !diffOpen && !retainsToolCallDiff) return false;
     if (diffOpen) return close(activeThreadRef);
-    onDiffPanelOpen?.();
+    notifyDiffPanelOpening();
     open(activeThreadRef, "diff");
   };
   const onToggleDiffStable = useStableCallback(onToggleDiff);
@@ -176,6 +196,11 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "files");
   };
   const addFilesSurfaceStable = useStableCallback(addFilesSurface);
+  const addHandoffsSurface = () => {
+    if (!activeThreadRef) return;
+    useRightPanelStore.getState().open(activeThreadRef, "handoffs");
+  };
+  const addHandoffsSurfaceStable = useStableCallback(addHandoffsSurface);
   const addPullRequestsSurface = () => {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
@@ -252,21 +277,10 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       focusTerminal(activeThreadRef, surface.activeTerminalId);
     }
     if (surface.kind === "thread") {
-      const kind = sideThreadKindOf(
-        readThreadShell(scopeThreadRef(activeThreadRef.environmentId, surface.threadId)),
-      );
-      // A thread with no composer, or one not known yet, takes focus as any other tab does.
-      requestWorkspaceFocus(
-        kind !== null && sideThreadComposer(kind) === "composer"
-          ? {
-              area: "panel",
-              selector: `[data-side-chat-pane="${CSS.escape(surface.threadId)}"] [data-workspace-area="composer"] [contenteditable="true"]`,
-            }
-          : { area: "panel" },
-      );
+      focusPanelThread(scopeThreadRef(activeThreadRef.environmentId, surface.threadId));
     }
-    if (surface.kind === "diff" && !diffOpen) {
-      onDiffPanelOpen?.();
+    if (surface.kind === "diff") {
+      notifyDiffPanelOpening();
     }
   };
   const activateRightPanelSurfaceStable = useStableCallback(activateRightPanelSurface);
@@ -372,6 +386,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     addDeviceSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
+    addHandoffsSurfaceStable,
     addPullRequestSurfaceStable,
     addPullRequestsSurfaceStable,
     addSubagentsSurfaceStable,

@@ -293,7 +293,8 @@ export function derivePendingBackgroundWork(input: {
   if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return pullRequestWatchTasks(input.pullRequests);
   }
-  if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status) && input.includeWhileActive !== true) {
+  const latestRunSettled = SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status);
+  if (!latestRunSettled && input.includeWhileActive !== true) {
     return [];
   }
 
@@ -335,7 +336,7 @@ export function derivePendingBackgroundWork(input: {
 
   const remoteChildKeyByTaskId = new Map<string, string>();
   const turnItems =
-    input.includeWhileActive === true && !isLatestRunSettledForBackgroundWait(input.latestRun)
+    input.includeWhileActive === true && !latestRunSettled
       ? input.turnItems.filter(
           (item) =>
             item.type === "subagent" || item.monitor === true || item.runId !== input.latestRun?.id,

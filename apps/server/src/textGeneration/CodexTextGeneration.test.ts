@@ -2,6 +2,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -42,6 +43,9 @@ interface FakeCodexInput {
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
+  requirePromptOnly?: boolean;
+  requireServiceTier?: string;
+  requireReasoningEffort?: string;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -55,6 +59,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
     output: input.output,
+    requirePromptOnly: input.requirePromptOnly ?? false,
+    requireServiceTier: input.requireServiceTier,
+    requireReasoningEffort: input.requireReasoningEffort,
   });
   return Effect.gen(function* () {
     const path = yield* Path.Path;
@@ -99,6 +106,17 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "    outputPath = args[index] ?? null;",
         "  }",
         "}",
+        "if (check.requirePromptOnly) {",
+        '  const required = ["--ignore-user-config", "--ignore-rules", "project_doc_max_bytes=0", \'web_search="disabled"\'];',
+        '  if (required.some((value) => !args.includes(value))) { process.stderr.write("preview isolation flags missing"); process.exit(10); }',
+        '  for (const feature of ["shell_tool", "apps", "plugins", "hooks", "memories", "multi_agent", "browser_use", "computer_use"]) {',
+        '    const index = args.findIndex((arg, i) => arg === "--disable" && args[i + 1] === feature);',
+        '    if (index < 0) { process.stderr.write("preview tool is enabled: " + feature); process.exit(11); }',
+        "  }",
+        '  if (!process.cwd().includes("t3code-incoming-preview-")) { process.stderr.write("preview has project access"); process.exit(12); }',
+        "}",
+        'if (check.requireServiceTier && !args.includes(`service_tier="${check.requireServiceTier}"`)) process.exit(13);',
+        'if (check.requireReasoningEffort && !args.includes(`model_reasoning_effort="${check.requireReasoningEffort}"`)) process.exit(14);',
         "for await (const _ of process.stdin) {}",
         "function fail(message, code) {",
         '  process.stderr.write(message + "\\n");',
@@ -213,6 +231,64 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     }),
   );
 
+  it.effect.each(["preview", "mining"] as const)(
+    "generates %s with isolated prompt-only flags and the requested Luna options",
+    (operation) =>
+      withFakeCodexEnv(
+        {
+          output: JSON.stringify({
+            text: "Review build; preserve release workflow",
+            snippets: [{ existingIds: [], title: "Review", text: "Review; do not merge." }],
+          }),
+          requirePromptOnly: true,
+          mcpServers: [{ name: "node_repl", enabled: true }],
+          forbidArg: '--config mcp_servers={"node_repl"={enabled=false}}',
+          requireServiceTier: "default",
+          requireReasoningEffort: "xhigh",
+          requireArg: "--model gpt-6-luna",
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const input = {
+              cwd: process.cwd(),
+              message: "Review the build. Do not publish a release.",
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna", [
+                { id: "reasoningEffort", value: "xhigh" },
+                { id: "serviceTier", value: "default" },
+              ]),
+            };
+            if (operation === "preview") {
+              expect((yield* textGeneration.generateIncomingMessageSummary(input)).text).toBe(
+                "Review build; preserve release workflow",
+              );
+            } else {
+              expect(
+                (yield* textGeneration.generatePromptSnippets({
+                  ...input,
+                  messages: [input.message],
+                  existing: [],
+                })).snippets,
+              ).toEqual([{ existingIds: [], title: "Review", text: "Review; do not merge." }]);
+            }
+          }),
+      ),
+  );
+  it.effect.each(["x".repeat(91), "Review the build.\nPublish later.", "   "])(
+    "rejects an unusable incoming preview %s",
+    (text) =>
+      withFakeCodexEnv({ output: JSON.stringify({ text }) }, (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration
+            .generateIncomingMessageSummary({
+              cwd: process.cwd(),
+              message: "Review the build and preserve the release workflow.",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.result);
+          expect(Result.isFailure(result)).toBe(true);
+        }),
+      ),
+  );
   it.effect.each([
     {
       selectedModel: "gpt-6-luna",

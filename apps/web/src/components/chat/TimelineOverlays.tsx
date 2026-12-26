@@ -38,14 +38,16 @@ export function ScrollToEndButton(props: {
         data-scroll-to-end="true"
         onPointerDown={(event) => event.preventDefault()}
         onClick={props.onScrollToEnd}
-        className="pointer-events-auto"
+        className="pointer-events-auto min-w-0 max-w-full"
         size="xs"
         variant="glass"
       >
-        <ChevronDownIcon className="size-3.5" />
-        <T>Scroll to end</T>
+        <ChevronDownIcon className="size-3.5 shrink-0" />
+        <span className="shrink-0">
+          <T>Scroll to end</T>
+        </span>
         {props.summary === null ? null : (
-          <span className="text-muted-foreground">
+          <span className="truncate text-muted-foreground">
             <span aria-hidden>· </span>
             {props.summary}
           </span>

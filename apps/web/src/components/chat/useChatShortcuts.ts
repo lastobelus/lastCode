@@ -29,6 +29,8 @@ import {
   TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR,
 } from "./composerFocusRedirect";
 import { COMPOSER_SHORTCUT_COMMANDS, composerShortcutCommands } from "./composerShortcuts";
+import { openAskPanelHandlesEscape } from "~/lastcode/openDocket/OpenDocketStrip.logic";
+import { composerFormattingDelimiterForShortcut } from "../../lastcodeComposerSourceShortcuts";
 
 /** Returning false lets the key through, except for cycling while a terminal owns focus. */
 export type ChatShortcutHandler = (context: {
@@ -57,6 +59,7 @@ const SIDE_CHAT_OWN_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
 // The narrow right panel renders as a sheet-popup, so it must not block closing itself.
 const OPEN_LAYER = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const OPEN_LAYER_EXCEPT_THREAD_DETAILS = `${OPEN_LAYER}:not([data-slot="popover-popup"][data-workspace-area="details"])`;
+const promptSnippetsOpen = (doc: Document) => doc.querySelector("[data-prompt-snippets]") !== null;
 
 // The mobile sidebar is a layer of the app, not a popup a chat opened.
 const PORTALLED_POPUP = `${OPEN_LAYER}:not([data-slot="sidebar"])`;
@@ -162,6 +165,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       owner.querySelector(ESCAPE_LAYER_SELECTOR) ||
+      openAskPanelHandlesEscape(owner, event.target) ||
       input.getShortcutContext(event.target).modelPickerOpen
     )
       return true;
@@ -221,7 +225,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.stopPropagation();
       return;
     }
-    if (!input.enabled || isCommandPaletteOpen(view)) return;
+    if (!input.enabled || isCommandPaletteOpen(view) || promptSnippetsOpen(doc)) return;
     const inSideChatPane = sideChatOwnerFor(event.target) !== null;
     if (!inSideChatPane && handleFindShortcut(event)) return;
     const terminalFocusOwner = getTerminalFocusOwner(doc);
@@ -254,6 +258,13 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
         return;
       }
     }
+
+    if (
+      composerFormattingDelimiterForShortcut(event) &&
+      event.target instanceof HTMLElement &&
+      event.target.closest('[data-composer-rich-text="true"]')
+    )
+      return;
 
     const command = resolveChatShortcutCommand(event, keybindings, input.scriptKeybindings, {
       matchCommand: (candidate) =>
@@ -303,6 +314,7 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       event.isComposing ||
       event.keyCode === 229 ||
       isCommandPaletteOpen(view) ||
+      promptSnippetsOpen(view.document) ||
       (sideChatOwnerFor(event.target) !== null) !== embedded
     )
       return;
@@ -324,7 +336,9 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
     event.stopPropagation();
   });
   const handleSideChatShortcut = useEffectEvent((event: KeyboardEvent, pane: HTMLElement) => {
-    if (event.defaultPrevented || isCommandPaletteOpen(view)) return;
+    if (event.defaultPrevented || isCommandPaletteOpen(view) || promptSnippetsOpen(view.document)) {
+      return;
+    }
     if (sideChatOwnerFor(event.target) !== pane || !isSideChatCommandTarget(event.target)) return;
     if (handleFindShortcut(event)) return;
     const command = resolveChatShortcutCommand(event, input.keybindings, input.scriptKeybindings, {

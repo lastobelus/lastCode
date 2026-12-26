@@ -29,7 +29,11 @@ import { ManagedPolicySummary } from "./managedPolicy.ts";
 import { ModelCapabilities, ModelCapabilityProfiles, ProviderOptionDescriptor } from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { HostPressure } from "./resourceTelemetry.ts";
-import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  OrchestrationV2ThreadCapabilities,
+  ProviderDriverKind,
+  ProviderInstanceId,
+} from "./providerInstance.ts";
 import {
   ServerProviderUsageLimits,
   type UsageLimitSourceSnapshot,
@@ -289,6 +293,7 @@ export type McpStartupFailure = typeof McpStartupFailure.Type;
 
 export const ServerProvider = Schema.Struct({
   mcpStartupFailures: Schema.optionalKey(Schema.Array(McpStartupFailure)),
+  threadCapabilities: Schema.optional(OrchestrationV2ThreadCapabilities),
   // Only instanceId is stable enough for provider routing.
   instanceId: ProviderInstanceId,
   driver: ProviderDriverKind,

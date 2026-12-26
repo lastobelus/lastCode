@@ -1,4 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -9,7 +11,7 @@ const fixture = vi.hoisted(() => ({
   appStateListeners: new Set<() => void>(),
   widgetInstalled: true,
   widgetListeners: new Set<() => void>(),
-  refreshed: [] as string[],
+  refreshed: [] as Array<{ environmentId: string; instanceId?: string }>,
 }));
 
 vi.mock("./subscriptionUsageWidgetPresence", () => ({
@@ -37,24 +39,24 @@ vi.mock("react-native", () => ({
 }));
 
 vi.mock("../state/atom-registry", async () => {
-  const { AtomRegistry } = await import("effect/reactivity");
+  const AtomRegistry = await import("effect/reactivity/AtomRegistry");
   return { appAtomRegistry: AtomRegistry.make() };
 });
 
 vi.mock("../connection/catalog", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return { environmentCatalog: { catalogValueAtom: Atom.make({ isReady: false }) } };
 });
 
 vi.mock("../state/presentation", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     environmentPresentations: { presentationsAtom: Atom.make(new Map<string, unknown>()) },
   };
 });
 
 vi.mock("../state/shell", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   const Option = await import("effect/Option");
   return {
     environmentShell: {
@@ -65,18 +67,27 @@ vi.mock("../state/shell", async () => {
   };
 });
 
-vi.mock("../state/server", () => ({
-  serverEnvironment: { refreshProviders: { label: "Refresh providers" } },
-}));
+vi.mock("../state/server", async () => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    serverEnvironment: {
+      providersValueAtom: Atom.family((_id: string) => Atom.make<ServerProvider[] | null>(null)),
+      refreshProviders: { label: "Refresh providers" },
+    },
+  };
+});
 
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
   runAtomCommand: (
     _registry: unknown,
     _command: unknown,
-    input: { readonly environmentId: string; readonly input?: { readonly limitsOnly?: boolean } },
+    request: { readonly environmentId: string; readonly input: { readonly instanceId?: string } },
   ) => {
-    expect(input.input).toEqual({ limitsOnly: true });
-    fixture.refreshed.push(input.environmentId);
+    expect(request.input).toEqual({ limitsOnly: true, instanceId: request.input.instanceId });
+    fixture.refreshed.push({
+      environmentId: request.environmentId,
+      instanceId: request.input.instanceId,
+    });
     return Promise.resolve();
   },
 }));
@@ -84,6 +95,7 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
 import { environmentPresentations } from "../state/presentation";
+import { serverEnvironment } from "../state/server";
 import { environmentShell } from "../state/shell";
 import { installSubscriptionUsageRefresh } from "./useSubscriptionUsage";
 
@@ -106,8 +118,30 @@ const connecting = EnvironmentId.make("env-connecting");
 const syncing = EnvironmentId.make("env-syncing");
 const failed = EnvironmentId.make("env-failed");
 
+const provider = (id: string, driver: string): ServerProvider => ({
+  instanceId: ProviderInstanceId.make(id),
+  driver: ProviderDriverKind.make(driver),
+  enabled: true,
+  installed: true,
+  auth: { status: "authenticated" },
+  status: "ready",
+  version: null,
+  checkedAt: "2026-01-01T00:00:00.000Z",
+  models: [],
+  skills: [],
+  slashCommands: [],
+});
+
+const setProviders = (environmentId: EnvironmentId, providers: ServerProvider[]) =>
+  registry.set(
+    serverEnvironment.providersValueAtom(environmentId) as Atom.Writable<
+      readonly ServerProvider[] | null
+    >,
+    providers,
+  );
+
 describe("installSubscriptionUsageRefresh", () => {
-  it("refreshes connected environments once the catalog is ready and the app is active", async () => {
+  it("refreshes displayed provider accounts once their environment is ready and the app is active", async () => {
     fixture.appState = "background";
     fixture.widgetInstalled = true;
     fixture.refreshed = [];
@@ -121,6 +155,15 @@ describe("installSubscriptionUsageRefresh", () => {
         [failed, { connection: { phase: "connected" } }],
       ]),
     );
+    const initialProviders = [
+      provider("my-codex", "codex"),
+      provider("my-claude", "claudeAgent"),
+      provider("my-antigravity", "antigravity"),
+      { ...provider("signed-out-codex", "codex"), auth: { status: "unauthenticated" as const } },
+    ];
+    setProviders(connected, initialProviders);
+    setProviders(connecting, [provider("connecting-codex", "codex")]);
+    setProviders(syncing, [provider("syncing-codex", "codex")]);
     registry.set(shellAtom(connected), { status: "live", error: Option.none() });
     // A shell that failed never goes live; its quotas still refresh.
     registry.set(shellAtom(failed), { status: "cached", error: Option.some("Shell failed") });
@@ -133,11 +176,28 @@ describe("installSubscriptionUsageRefresh", () => {
     fixture.appState = "active";
     for (const listener of fixture.appStateListeners) listener();
     await Promise.resolve();
-    expect(fixture.refreshed).toEqual([connected, failed]);
+    const initialRefresh = [
+      { environmentId: connected, instanceId: "my-codex" },
+      { environmentId: connected, instanceId: "my-claude" },
+    ];
+    expect(fixture.refreshed).toEqual(initialRefresh);
+
+    // Late configuration and a newly eligible account both refresh without waiting for the timer.
+    setProviders(failed, [provider("failed-shell-claude", "claudeAgent")]);
+    setProviders(connected, [...initialProviders, provider("another-claude", "claudeAgent")]);
+    const afterProviderChanges = [
+      ...initialRefresh,
+      { environmentId: failed, instanceId: "failed-shell-claude" },
+      { environmentId: connected, instanceId: "another-claude" },
+    ];
+    expect(fixture.refreshed).toEqual(afterProviderChanges);
 
     // The refresh waits for the thread list, so it never competes with it on a cold start.
     registry.set(shellAtom(syncing), { status: "live", error: Option.none() });
-    expect(fixture.refreshed).toEqual([connected, failed, syncing]);
+    expect(fixture.refreshed).toEqual([
+      ...afterProviderChanges,
+      { environmentId: syncing, instanceId: "syncing-codex" },
+    ]);
 
     dispose();
     expect(fixture.appStateListeners.size).toBe(0);
@@ -150,6 +210,7 @@ describe("installSubscriptionUsageRefresh", () => {
     fixture.refreshed = [];
     registry.set(catalogAtom, { isReady: true });
     registry.set(presentationsAtom, new Map([[connected, { connection: { phase: "connected" } }]]));
+    setProviders(connected, [provider("my-codex", "codex")]);
     registry.set(shellAtom(connected), { status: "live", error: Option.none() });
 
     const dispose = installSubscriptionUsageRefresh();

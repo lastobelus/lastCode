@@ -28,7 +28,7 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts/orchestrationV2";
-import { ProjectMutation } from "@t3tools/contracts/project";
+import { ProjectMutation, ProjectReadFileInput } from "@t3tools/contracts/project";
 import { ProviderInstanceMutation } from "@t3tools/contracts/providerInstance";
 import { RpcScopeAuthorization, WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import { SecretRequestAnswerInput, SecretStorePastedInput } from "@t3tools/contracts/secretRequest";
@@ -43,11 +43,21 @@ import * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";
 import type * as RpcGroup from "effect/rpc/RpcGroup";
 import { isProviderSignOutPrompt } from "../orchestration-v2/CommandPolicy.ts";
+import { OPEN_DOCKET_RPC_READ_SCOPES } from "@t3tools/contracts/lastcodeOpenDocket";
+import { THREAD_TAG_RPC_METHODS } from "@t3tools/contracts/threadTagDiscovery";
+import {
+  CLIENT_THEME_PREVIEW_METHOD,
+  CLIENT_THEME_PREVIEW_RESPONSE_METHOD,
+} from "@t3tools/contracts/clientThemePreview";
+import { SavedWorkspaceDisposition } from "@t3tools/contracts/workspaceLifecycle";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
 export const RPC_REQUIRED_SCOPES = {
+  ...OPEN_DOCKET_RPC_READ_SCOPES,
   ...CLIENT_GUARDED_RPC_SCOPES,
+  [CLIENT_THEME_PREVIEW_METHOD]: AuthOrchestrationReadScope,
+  [CLIENT_THEME_PREVIEW_RESPONSE_METHOD]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadLocal]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadConnect]: AuthOrchestrationReadScope,
   [WS_METHODS.threadReadRespond]: AuthOrchestrationReadScope,
@@ -58,6 +68,8 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnDiff]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff]: AuthOrchestrationReadScope,
+  [THREAD_TAG_RPC_METHODS.vocabulary]: AuthOrchestrationReadScope,
+  [THREAD_TAG_RPC_METHODS.query]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThreads]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThread]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.searchThreadStream]: AuthOrchestrationReadScope,
@@ -70,6 +82,8 @@ export const RPC_REQUIRED_SCOPES = {
   [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.recoverThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.repairThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]: AuthOrchestrationReadScope,
@@ -79,6 +93,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverGetConfig]: AuthOrchestrationReadScope,
   [WS_METHODS.serverGetNpmRelease]: AuthOrchestrationReadScope,
   [WS_METHODS.serverRefreshProviders]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverUsageCheck]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateProvider]: AuthProvidersManageScope,
   [WS_METHODS.providerAuthStart]: AuthProvidersManageScope,
   [WS_METHODS.providerConsumeResetCredit]: AuthProvidersManageScope,
@@ -125,6 +140,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverEnvironmentPauseStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.serverUpdateSettings]: AuthSettingsWriteScope,
   [WS_METHODS.serverSearchAcpRegistry]: AuthOrchestrationReadScope,
   [WS_METHODS.serverPrepareAcpRegistryAgent]: AuthProvidersManageScope,
@@ -151,6 +167,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.serverSignalProcess]: AuthEnvironmentMaintainScope,
   [WS_METHODS.serverReportClientActivity]: AuthOrchestrationReadScope,
   [WS_METHODS.serverReportClientError]: AuthOrchestrationReadScope,
+  [WS_METHODS.serverGetOwnerActivityCollection]: AuthOrchestrationReadScope,
+  [WS_METHODS.promptSnippetsSave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.promptSnippetsList]: AuthOrchestrationReadScope,
+  [WS_METHODS.promptSnippetsRecordUse]: AuthOrchestrationOperateScope,
+  [WS_METHODS.promptSnippetsRestore]: AuthOrchestrationOperateScope,
+  [WS_METHODS.promptSnippetsDismiss]: AuthOrchestrationOperateScope,
+  [WS_METHODS.promptSnippetsDiscover]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.homeWidgetsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
@@ -211,6 +234,7 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.projectsSearchContents]: AuthFilesystemReadScope,
   [WS_METHODS.projectsSearchEntries]: AuthFilesystemReadScope,
   [WS_METHODS.projectsWriteFile]: AuthFilesystemWriteScope,
+  [WS_METHODS.projectsAutoPullStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.projectsEnsureScratch]: AuthOrchestrationOperateScope,
   [WS_METHODS.projectsCreateNew]: AuthOrchestrationOperateScope,
   [WS_METHODS.shellOpenInEditor]: AuthOrchestrationOperateScope,
@@ -251,9 +275,13 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.terminalResize]: AuthTerminalOperateScope,
   [WS_METHODS.terminalClear]: AuthTerminalOperateScope,
   [WS_METHODS.terminalClose]: AuthTerminalOperateScope,
-  [WS_METHODS.actionResumeResume]: AuthOrchestrationOperateScope,
-  [WS_METHODS.actionResumeDiscard]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverStartUpdateDrain]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverCancelUpdateDrain]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverClaimUpdateActivation]: AuthOrchestrationOperateScope,
+  [WS_METHODS.serverGetUpdateDrainStatus]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeTerminalMetadata]: AuthTerminalReadScope,
+  [WS_METHODS.subscribeDesktopBrowserCommands]: AuthPreviewOperateScope,
+  [WS_METHODS.desktopBrowserEvent]: AuthPreviewOperateScope,
   [WS_METHODS.previewOpen]: AuthPreviewOperateScope,
   [WS_METHODS.previewResize]: AuthPreviewOperateScope,
   [WS_METHODS.previewAdjust]: AuthPreviewOperateScope,
@@ -261,8 +289,14 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.previewList]: AuthOrchestrationReadScope,
   [WS_METHODS.previewClearProfile]: AuthPreviewOperateScope,
   [WS_METHODS.previewReportProfiles]: AuthPreviewOperateScope,
+  [WS_METHODS.previewHostingList]: AuthOrchestrationReadScope,
+  [WS_METHODS.previewHostingRecover]: AuthTerminalOperateScope,
+  [WS_METHODS.previewHostingActivity]: AuthPreviewOperateScope,
+  [WS_METHODS.previewHostingStopThread]: AuthTerminalOperateScope,
+  [WS_METHODS.subscribePreviewHosting]: AuthOrchestrationReadScope,
   [WS_METHODS.previewReportStatus]: AuthPreviewOperateScope,
   [WS_METHODS.previewStopLocalServer]: AuthTerminalOperateScope,
+  [WS_METHODS.previewClaimRecovery]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribePreviewEvents]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeHtmlPreviewTheme]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeDiscoveredLocalServers]: AuthOrchestrationReadScope,
@@ -305,6 +339,8 @@ const SettingsUpdate = Schema.Struct({
 });
 // Middleware receives the payload already decoded, so it is checked against the decoded shape.
 const decodeSettingsUpdate = Schema.decodeUnknownSync(Schema.toType(SettingsUpdate));
+const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
+const decodeProjectReadFileInput = Schema.decodeUnknownSync(ProjectReadFileInput);
 
 const requiredScopesForSettingsUpdate = (payload: unknown) => {
   const input = decodeSettingsUpdate(payload);
@@ -316,9 +352,13 @@ const requiredScopesForSettingsUpdate = (payload: unknown) => {
 };
 
 const decodeProjectMutation = Schema.decodeUnknownSync(ProjectMutation);
-const decodeAssetCreateUrlInput = Schema.decodeUnknownSync(AssetCreateUrlInput);
 const decodeSecretRequestAnswer = Schema.decodeUnknownSync(SecretRequestAnswerInput);
 const decodeSecretStorePasted = Schema.decodeUnknownSync(SecretStorePastedInput);
+const decodeSavedDisposition = Schema.decodeUnknownSync(
+  Schema.Struct({
+    savedWorkspace: Schema.optionalKey(SavedWorkspaceDisposition),
+  }),
+);
 
 /**
  * A queued edit that omits `attachments` keeps the queued ones, which a payload cannot show;
@@ -350,18 +390,33 @@ const requiredScopesForRpcCall = (
   method: string,
   payload: unknown,
 ): ReadonlyArray<AuthEnvironmentScope> => {
+  if (
+    (method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand ||
+      method === WS_METHODS.projectsMutate ||
+      method === WS_METHODS.serverDeleteThreads) &&
+    decodeSavedDisposition(payload).savedWorkspace?.mode === "discard"
+  ) {
+    return clientRpcRequiredScopes(method, payload);
+  }
   if (method === WS_METHODS.serverRetryResourceTelemetry) {
     return [AuthEnvironmentMaintainScope, AuthDiagnosticsReadScope];
   }
   if (method === WS_METHODS.assetsCreateUrl) {
     const { resource } = decodeAssetCreateUrlInput(payload);
+    if (resource._tag === "managed-preview-resource") return [AuthTerminalOperateScope];
     return [
       resource._tag === "workspace-file" ||
-      resource._tag === "media-file" ||
+      (resource._tag === "media-file" && resource.linkedThreadFile !== true) ||
       resource._tag === "draft-workspace-file" ||
       (resource._tag === "native-app-icon" && resource.app._tag === "app-path")
         ? AuthFilesystemReadScope
         : AuthOrchestrationReadScope,
+    ];
+  }
+  if (method === WS_METHODS.projectsReadFile) {
+    const input = decodeProjectReadFileInput(payload);
+    return [
+      input.linkedThreadId === undefined ? AuthFilesystemReadScope : AuthOrchestrationReadScope,
     ];
   }
   if (method === WS_METHODS.serverUpdateSettings) return requiredScopesForSettingsUpdate(payload);

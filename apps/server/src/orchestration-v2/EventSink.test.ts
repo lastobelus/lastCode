@@ -1,5 +1,4 @@
 import * as NodeWorkerThreads from "node:worker_threads";
-
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -54,7 +53,6 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 import { vi } from "vite-plus/test";
-
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -2247,7 +2245,7 @@ describe("EventSinkV2 commit ordering and interruption consistency", () => {
             committed,
           );
           assert.deepEqual(notifications, committed ? [1] : []);
-          if (committed) yield* outbox.awaitAvailable;
+          if (committed) yield* outbox.awaitAvailable("housekeeping");
           const outcomes = (yield* Metric.snapshot).filter(
             (snapshot) =>
               snapshot.id === "t3_runs_total" && snapshot.attributes?.provider === metricsProvider,

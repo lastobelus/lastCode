@@ -24,6 +24,7 @@ function thread(
     runStatus: "running",
     activeRunId: null,
     snoozed: false,
+    quietOutcome: false,
     ...state,
   };
 }
@@ -98,5 +99,25 @@ describe("nextBackgroundThreadAnnouncement", () => {
         },
       ]),
     ).toEqual([]);
+  });
+
+  it("keeps a quiet thread's outcome silent but still speaks its requests", () => {
+    expect(
+      speak([
+        { threads: [login({ quietOutcome: true })] },
+        { threads: [login({ quietOutcome: true, request: "approval" })] },
+        { threads: [login({ quietOutcome: true, runStatus: "completed" })] },
+        { threads: [login({ runStatus: "completed" })] },
+      ]),
+    ).toEqual(["Needs approval: Fix login redirect"]);
+  });
+
+  it("speaks threads that change together in one announcement", () => {
+    expect(
+      speak([
+        { threads: [login(), docs()] },
+        { threads: [login({ runStatus: "completed" }), docs({ request: "approval" })] },
+      ]),
+    ).toEqual(["Done: Fix login redirect. Needs approval: Update docs"]);
   });
 });

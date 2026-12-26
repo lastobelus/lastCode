@@ -115,7 +115,10 @@ describe("indentCodeBlock", () => {
   ])("leaves %s blank lines empty when indenting imported code", (_, raw, sent) => {
     const editor = new Editor({
       extensions,
-      content: { type: "doc", content: buildTiptapContent(raw, () => null, { blocks: true }) },
+      content: {
+        type: "doc",
+        content: buildTiptapContent(raw, () => null, { blocks: true }),
+      },
     });
     const code = editor.state.doc.firstChild!.textContent;
     editor.view.dispatch(

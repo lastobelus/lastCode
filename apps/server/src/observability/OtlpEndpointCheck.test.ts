@@ -15,6 +15,8 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- A real loopback receiver verifies redirects without forwarding credentials.
+import * as NodeHttp from "node:http";
 import { describe } from "vite-plus/test";
 
 import * as ServerConfig from "../config.ts";
@@ -218,6 +220,9 @@ describe("OtlpEndpointCheck", () => {
         assert.deepStrictEqual(result, { _tag: "Rejected", status: 307 });
         assert.deepStrictEqual(requests, [{ url: "/v1/traces", apiKey: "secret" }]);
       }),
-    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+    ).pipe(
+      // Bind the same address the client uses; IPv4 and IPv6 can share a port.
+      Effect.provide(NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 })),
+    ),
   );
 });

@@ -13,17 +13,20 @@ import * as NodeURL from "node:url";
 import {
   beginInstallOutcome,
   bundleIdentity,
+  DEFAULT_APP_PATH,
+  INSTALL_LOCK_NAME,
   INSTALL_OUTCOME_MANAGED_MARKER,
   markInstallFailure,
+  processesReferenceBundle,
+  readAppVersion,
   recoverRecordedSwap,
   retainedBundlePath,
   syncDirectory,
+  unrelatedApfsMountWarnings,
 } from "./lastcode-install-outcome.mjs";
 import { LOCK_MODULE_MANAGED_MARKER, acquirePortableLock } from "./lastcode-lock.mjs";
 
 const APP_BUNDLE_ID = "codes.lastobelus.lastcode";
-const DEFAULT_APP_PATH = "/Applications/LastCode.app";
-const INSTALL_LOCK_NAME = "install.lock";
 const INSTALL_MANAGED_MARKER = "LastCode managed command: lastcode-install";
 const LAUNCH_POLL_INTERVAL_MS = 250;
 const LAUNCH_RETRY_INTERVAL_MS = 2_000;
@@ -43,7 +46,7 @@ function shellQuote(value) {
 }
 
 export function renderLauncher(modulePath) {
-  return `#!/bin/sh\n# ${INSTALL_MANAGED_MARKER}\nexec env MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.12.1 -- node ${shellQuote(modulePath)} "$@"\n`;
+  return `#!/bin/sh\n# ${INSTALL_MANAGED_MARKER}\nexec env MISE_ACTIVATE_AGGRESSIVE=1 mise exec node@26.15.1 -- node ${shellQuote(modulePath)} "$@"\n`;
 }
 
 function readOptionValue(argv, index, flag) {
@@ -167,7 +170,8 @@ function checkpointLabel(path) {
   return /nightly\.\d{8}\.(\d+)/.exec(NodePath.basename(path))?.[1] ?? "—";
 }
 
-export function renderDmgChoices(dmgs, locale = undefined) {
+/** @param {Intl.LocalesArgument} [locale] */
+export function renderDmgChoices(dmgs, locale) {
   const dateFormatter = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -632,40 +636,6 @@ export async function readHandoffCommand(
   }
 }
 
-function unrelatedApfsMountWarnings(stderr, bundlePaths, bundleDevice) {
-  const lines = stderr.split("\n");
-  for (let index = 0; index < lines.length; index += 3) {
-    const mount = /^lsof: WARNING: can't stat\(\) apfs file system (\/[^\\\r\n]*)$/u.exec(
-      lines[index],
-    )?.[1];
-    const device = /^      assuming "dev=([a-f\d]+)" from mount table$/u.exec(
-      lines[index + 2] ?? "",
-    )?.[1];
-    if (
-      !mount ||
-      lines[index + 1] !== "      Output information may be incomplete." ||
-      !device ||
-      Number.parseInt(device, 16) === bundleDevice
-    ) {
-      return false;
-    }
-    const mountPath = NodePath.resolve(mount).toLowerCase();
-    if (
-      bundlePaths.some((path) => {
-        const bundlePath = path.toLowerCase();
-        return (
-          bundlePath === mountPath ||
-          bundlePath.startsWith(mountPath.endsWith("/") ? mountPath : `${mountPath}/`) ||
-          mountPath.startsWith(`${bundlePath}/`)
-        );
-      })
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
 // Check path references as well as open bundle files: a bundled server may run
 // without a GUI, and a desktop/helper can open resources after startup.
 export function appBundleIsInUse(targetPath, options = {}) {
@@ -677,13 +647,7 @@ export function appBundleIsInUse(targetPath, options = {}) {
     rejectStderr: true,
     timeoutMs: 10_000,
   });
-  if (!processes.trim()) throw new Error("Could not inspect running processes for bundle use.");
-  for (const line of processes.split("\n")) {
-    if (!/^\s*\d+\s+\S/u.test(line)) throw new Error("Invalid process inspection output.");
-    if (paths.some((path) => line.includes(`${path}/`) || line.trimEnd().endsWith(path))) {
-      return true;
-    }
-  }
+  if (processesReferenceBundle(processes, paths)) return true;
   if (!NodeFS.existsSync(resolved)) return false;
   const bundleDevice = NodeFS.statSync(resolved).dev;
   const files = runCommand("/usr/sbin/lsof", ["-nP", "-Fpn", "+D", resolved], {
@@ -802,7 +766,16 @@ export async function prepareDmgInstall(dmgPath, options = {}) {
 
 function startTrackedSwap(prepared) {
   if (prepared.outcomeDirectory === undefined) return;
-  prepared.outcome = beginInstallOutcome(prepared.outcomeDirectory, prepared);
+  let previousVersion;
+  try {
+    previousVersion = readAppVersion(prepared.targetPath);
+  } catch (error) {
+    console.error(`Warning: could not identify the previous LastCode version: ${error.message}`);
+  }
+  prepared.outcome = beginInstallOutcome(prepared.outcomeDirectory, {
+    ...prepared,
+    previousVersion,
+  });
   prepared.backup = retainedBundlePath(prepared.targetPath, prepared.outcome.record.id);
 }
 
@@ -1100,9 +1073,9 @@ export function uninstallCommand(home) {
   for (const path of [moduleTarget, target]) assertManagedInstallerFile(path);
 
   if (exposedEntry) NodeFS.unlinkSync(exposed);
-  for (const path of [moduleTarget, outcomeModuleTarget, target])
-    NodeFS.rmSync(path, { force: true });
+  for (const path of [moduleTarget, target]) NodeFS.rmSync(path, { force: true });
   if (!NodeFS.existsSync(buildModuleTarget) && !NodeFS.existsSync(updateHelperTarget)) {
+    NodeFS.rmSync(outcomeModuleTarget, { force: true });
     NodeFS.rmSync(lockModuleTarget, { force: true });
   }
   try {

@@ -18,16 +18,19 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
       serverConfig: paginatedServerConfig,
     });
     const created = Thread.projection({ title: "Newly created thread" });
+    let threadCreated = false;
 
     return Story.make({ name: "thread-created-after-miss", hosts: [box] })(
       Thread.open(box, {
         bounded: () =>
-          Thread.httpJson(404, {
-            _tag: "EnvironmentResourceNotFoundError",
-            code: "not_found",
-            reason: "thread_not_found",
-            traceId: "trace-thread-created-after-miss",
-          }),
+          threadCreated
+            ? Thread.boundedSnapshot(7, created, 0)
+            : Thread.httpJson(404, {
+                _tag: "EnvironmentResourceNotFoundError",
+                code: "not_found",
+                reason: "thread_not_found",
+                traceId: "trace-thread-created-after-miss",
+              }),
       }),
       Thread.mount(box, THREAD_ID),
       Thread.acceptSub(box, { without: ["afterSequence"] }),
@@ -39,13 +42,16 @@ describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolutio
         subs: { opened: 1, active: 0 },
       }),
 
+      Story.do("make the new thread available over HTTP", () => {
+        threadCreated = true;
+      }),
       Thread.confirmCreation(box, THREAD_ID),
-      Thread.acceptSub(box, { without: ["afterSequence"] }),
-      Thread.push(box, Thread.snapshot(7, created), Thread.synced()),
+      Thread.acceptSub(box, { match: { afterSequence: 7 } }),
+      Thread.push(box, Thread.synced()),
       Thread.await(box, THREAD_ID, { status: "live", projection: created }),
       Thread.expectHost(box, {
-        boundedRequests: 1,
-        threadLoads: 2,
+        boundedRequests: 2,
+        threadLoads: 1,
         subs: { opened: 2, active: 1 },
       }),
 

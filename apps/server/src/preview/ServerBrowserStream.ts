@@ -4,6 +4,7 @@ import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
   PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE,
   PreviewStreamHostSetup,
+  readPreviewViewerAppearance,
 } from "@t3tools/contracts/preview";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -18,7 +19,6 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Multipart from "effect/http/Multipart";
 import * as Socket from "effect/socket/Socket";
-
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import { assetResponseHeaders } from "../http.ts";
@@ -72,6 +72,12 @@ const asFrameCap = (message: unknown) =>
       }
     : null;
 
+const isAppearanceReport = (message: unknown) =>
+  typeof message === "object" &&
+  message !== null &&
+  "type" in message &&
+  message.type === "appearance";
+
 const parseMessage = (chunk: Uint8Array | string): unknown => {
   try {
     return JSON.parse(typeof chunk === "string" ? chunk : textDecoder.decode(chunk));
@@ -101,8 +107,11 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   }
   const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
   const params = url.value.searchParams;
-  const canOperate =
-    session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
+  const hasPreviewScope = session.scopes.includes(AuthPreviewOperateScope);
+  const canOperate = hasPreviewScope && params.get("interactive") !== "false";
+  const appearance = hasPreviewScope
+    ? readPreviewViewerAppearance(params.get("appearance"))
+    : undefined;
   const paused = params.get("paused") === "true";
   const threadId = params.get("threadId") ?? "";
   const tabId = params.get("tabId") ?? "";
@@ -117,6 +126,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           threadId,
           tabId,
           canOperate,
+          ...(appearance === undefined ? {} : { appearance }),
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
@@ -236,6 +246,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "fileChooserClosed":
             case "selectMenu":
             case "selectMenuClosed":
+            case "threadLink":
+            case "threadLinkIntent":
             case "popup":
             case "pointer":
             case "probe": {
@@ -274,7 +286,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
         // Ownership serializes actions in the service. Keep reading so dialog
         // replies and takeover can unblock an action already waiting on the page.
         if (!isAck(message))
-          return yield* canOperate
+          return yield* (isAppearanceReport(message) ? hasPreviewScope : canOperate)
             ? viewer.input(message).pipe(Effect.forkScoped, Effect.asVoid)
             : Effect.void;
         const now = yield* Clock.currentTimeMillis;

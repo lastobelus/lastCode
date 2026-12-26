@@ -22,17 +22,16 @@ import * as HttpServer from "effect/http/HttpServer";
 import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpWebhookTransport from "../mcp/McpWebhookTransport.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { layerMcpEventTestAuth } from "../testUtils/mcpEventAuth.lastcode.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
 const environmentId = EnvironmentId.make("environment-milestone-events-test");
@@ -166,42 +165,11 @@ const serve = Effect.gen(function* () {
       ),
       Layer.provide(ServerSettings.layerTest({ workflowsEnabled: true })),
       Layer.provide(
-        Layer.succeed(
-          McpHttpServer.McpClientAuthenticator,
-          McpHttpServer.McpClientAuthenticator.of({
-            authenticate: (request) => {
-              const token = parseBearerToken(request);
-              return Effect.succeed(
-                token === clientToken ? clientScope : token === hostToken ? hostScope : undefined,
-              );
-            },
-          }),
-        ),
-      ),
-      Layer.provide(
-        Layer.succeed(
-          McpSessionRegistry.McpSessionRegistry,
-          McpSessionRegistry.McpSessionRegistry.of({
-            issue: ({ threadId, providerInstanceId }) =>
-              Effect.succeed({
-                config: {
-                  environmentId,
-                  threadId,
-                  providerSessionId: "provider-session",
-                  providerInstanceId,
-                  endpoint: "http://127.0.0.1/mcp",
-                  authorizationHeader: `Bearer ${threadToken}`,
-                  browserToolsAvailable: false,
-                },
-              }),
-            resolve: (presented) =>
-              Effect.succeed(presented === threadToken ? threadScope : undefined),
-            touch: () => Effect.void,
-            revokeProviderSession: () => Effect.void,
-            revokeThread: () => Effect.void,
-            revokeAll: Effect.void,
-          }),
-        ),
+        layerMcpEventTestAuth({
+          [clientToken]: clientScope,
+          [hostToken]: hostScope,
+          [threadToken]: threadScope,
+        }),
       ),
     ),
     { disableListenLog: true, disableLogger: true },

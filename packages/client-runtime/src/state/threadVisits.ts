@@ -12,7 +12,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
@@ -21,6 +20,8 @@ import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
 import { selectThreadShell } from "./threadShell.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
+import type { ThreadAnnotation } from "@t3tools/contracts/threadMetadata";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 
 // During an active turn the thread's updatedAt advances several times per
 // second, and every server-side visit is a full command dispatch plus a
@@ -39,6 +40,7 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly annotation?: ThreadAnnotation | null | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -319,6 +321,7 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     if (
       retryPending ||
       hasUnseenCompletion ||
+      isThreadAnnotationRevealUnseen(shell.annotation, shell.lastVisitedAt) ||
       hasUnseenWake ||
       elapsed >= VISIT_DISPATCH_THROTTLE_MS
     ) {

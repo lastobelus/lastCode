@@ -1,6 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- A loopback fake of Cursor's backend drives the real SDK.
 import * as NodeHttp from "node:http";
-
 import { Agent, type InteractionUpdate } from "@cursor/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -40,7 +39,6 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
-
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 import * as CursorSdk from "./CursorSdk.ts";
@@ -138,7 +136,11 @@ const seedMcpSession = Effect.fn("CursorTest.seedMcpSession")(function* (
     browserToolsAvailable: options.browserToolsAvailable ?? true,
     ...(options.capabilities === undefined
       ? {}
-      : { capabilities: new Set(options.capabilities as ReadonlyArray<"device" | "preview">) }),
+      : {
+          capabilities: new Set(
+            options.capabilities as ReadonlyArray<"device" | "preview" | "background-wait">,
+          ),
+        }),
   });
   return mcpSessions;
 });
@@ -585,7 +587,7 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.effect("sends T3 instructions to each Cursor conversation that lacks them", () =>
+  it.effect.each([false, true])("refreshes resumed Cursor guidance (%s)", (backgroundWait) =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("cursor-device-thread");
       const sentMessages: Array<string> = [];
@@ -599,7 +601,12 @@ describe("CursorAdapter", () => {
       let outage = false;
 
       const setDeviceAccess = (device: boolean) =>
-        seedMcpSession(threadId, { capabilities: device ? ["device", "preview"] : [] });
+        seedMcpSession(threadId, {
+          capabilities: [
+            ...(device ? ["device", "preview"] : []),
+            ...(backgroundWait ? ["background-wait"] : []),
+          ],
+        });
 
       const { harness, thread } = yield* openCursorHarness({
         threadId,
@@ -693,6 +700,7 @@ describe("CursorAdapter", () => {
           readonly model?: string;
           readonly status?: "finished" | "error";
           readonly summaryCompleted?: { readonly failed?: boolean };
+          readonly agentFeedback?: ProviderAdapter.ProviderAdapterTurnInput["agentFeedback"];
         },
       ) {
         runOrdinal += 1;
@@ -700,6 +708,7 @@ describe("CursorAdapter", () => {
         nextSummaryCompleted = options?.summaryCompleted;
         const turnOptions = {
           runOrdinal,
+          ...(options?.agentFeedback === undefined ? {} : { agentFeedback: options.agentFeedback }),
           ...(nativeThreadHasTurns === undefined ? {} : { nativeThreadHasTurns }),
           ...(options?.model
             ? { modelSelection: { instanceId: CURSOR_INSTANCE, model: options.model } }
@@ -724,7 +733,10 @@ describe("CursorAdapter", () => {
 
       yield* setDeviceAccess(true);
       assert.deepEqual(yield* send(), told(false, true, true));
+      const retirement = "No agent can launch Project Actions";
+      assert.include(sentMessages.at(-1)!, retirement);
       assert.deepEqual(yield* send(), told(false, false, false));
+      assert.notInclude(sentMessages.at(-1)!, retirement);
       yield* send(true);
       assert.deepEqual(yield* send(), told(true, true, true), "compaction drops instructions");
       yield* setDeviceAccess(false);
@@ -825,12 +837,15 @@ describe("CursorAdapter", () => {
       // A team MCP policy blocks T3's server; an outage retry leaves the block to be found next turn.
       teamBlocksT3 = true;
       outage = true;
-      yield* Effect.flip(send(false, false));
-      assert.deepEqual(yield* send(false, false), told(false, false, true));
+      const feedbackTurn = { agentFeedback: "on-request" } as const;
+      yield* Effect.flip(send(false, false, feedbackTurn));
+      assert.deepEqual(yield* send(false, false, feedbackTurn), told(false, false, true));
       assert.isUndefined(sentServers.at(-1));
       assert.property(sentServers.at(-2), "t3-code");
+      assert.include(sentMessages.at(-2)!, "`t3_feedback`");
+      assert.notInclude(sentMessages.at(-1)!, "`t3_feedback`");
       assert.equal(notices, 1);
-      assert.deepEqual(yield* send(), told(false, false, false));
+      assert.deepEqual(yield* send(false, undefined, feedbackTurn), told(false, false, false));
       assert.isUndefined(sentServers.at(-1));
       assert.equal(notices, 0, "later turns skip the blocked server without another notice");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
@@ -2079,6 +2094,7 @@ describe("CursorAdapter", () => {
         const t3Servers = cursorMcpServers(yield* mcpSessions.read(threadId));
         let openedWith: CursorAgentSdk.CursorAgentSdkOpenInput["options"] | undefined;
         const sentWith: Array<Record<string, unknown> | undefined> = [];
+        const sendCaptured = new Error("Captured Cursor MCP server options");
         const withHomeEnv = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
           effect.pipe(
             Effect.provideService(HostProcess.HomeDirectory, home),
@@ -2104,7 +2120,7 @@ describe("CursorAdapter", () => {
                   close: Effect.void,
                   send: (sendInput) => {
                     sentWith.push(sendInput.options?.mcpServers);
-                    return Effect.die("sent");
+                    return Effect.die(sendCaptured);
                   },
                 };
               }),
@@ -2114,9 +2130,13 @@ describe("CursorAdapter", () => {
           runtimeMode?: ProviderAdapter.ProviderAdapterRuntimePolicy["runtimeMode"],
         ) =>
           withHomeEnv(
-            Effect.exit(
-              thread.startTurn("Hello.", runtimeMode ? { runtimePolicy: { runtimeMode } } : {}),
-            ),
+            thread
+              .startTurn("Hello.", runtimeMode ? { runtimePolicy: { runtimeMode } } : {})
+              .pipe(
+                Effect.catchDefect((defect) =>
+                  defect === sendCaptured ? Effect.void : Effect.die(defect),
+                ),
+              ),
           );
 
         const expectedServers = {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - drives a scratch git repository.
+// oxlint-disable effecttsgo/node-builtin-import -- drives a scratch git repository.
 import { describe, expect, it } from "vite-plus/test";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

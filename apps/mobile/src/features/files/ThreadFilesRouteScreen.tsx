@@ -1,6 +1,4 @@
-import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import { environmentSession } from "../../state/session";
 import {
@@ -10,50 +8,29 @@ import {
   type StaticScreenProps,
 } from "@react-navigation/native";
 import { useGT, useMessages } from "gt-react-native";
-import { type ReactNode, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useId, useMemo, useState, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { useAtomValue } from "@effect/atom-react";
-import type { AssetResource } from "@t3tools/contracts/assets";
+import Svg from "react-native-svg";
+import { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
-import * as Schema from "effect/Schema";
 import { FILE_COMMENT_SECTION_TITLE } from "@t3tools/shared/reviewCommentFormat";
-import { videoMimeType } from "@t3tools/shared/video";
-import {
-  filePreviewKind,
-  isWorkspaceBrowserPreviewPath,
-  isWorkspaceImagePreviewPath,
-  mediaMimeTypeFromExtension,
-} from "@t3tools/shared/filePreview";
-import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
-
 import { ScreenContent } from "../../components/ui/ScreenContent";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { attachmentTextAtom, noAttachmentText } from "../../lib/attachmentDocument";
-import { useShownValue } from "../../lib/useShownValue";
-import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
-import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import type { MediaVideoPreviewSource } from "../../lib/videoPreviewSource";
-import { useHostFileAccess } from "../../state/assets";
-import { useMediaActions } from "../../state/mediaActions";
-import { type MediaActionsSource } from "../../lib/mediaActionsSource";
+import { useHostFileAccess } from "../../state/lastcodeHostFileAccess";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
-import { useFreshAssetUrl, useUnloadedAssetUrl } from "../../state/assets";
+import { useUnloadedAssetUrl } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { useEnvironmentConnection } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
-import type { AssetUrlFailureReason } from "../../state/asset-url-state";
 import {
   Inspector,
   useAdaptiveWorkspaceLayout,
@@ -86,14 +63,13 @@ import {
   fileRoutePathSegments,
   resolveWorkspaceFilePath,
   resolveWorkspaceRelativeFilePath,
-  isAudioPreviewFile,
-  isMarkdownPreviewFile,
   isSvgImagePreviewFile,
-  isVideoPreviewFile,
   needsWorkspaceFileContents,
 } from "./filePath";
-import { useWorkspaceFileAssetUrlState } from "./workspaceFileAssetUrl";
-import { MOBILE_FULL_FILE_MAX_BYTES, useFullFileText } from "./useFullFileText";
+import { type WorkspaceFileKinds, workspaceFileKinds } from "./workspaceFileKinds";
+import { type WorkspaceFilePreview, useWorkspaceFilePreview } from "./useWorkspaceFilePreview";
+import { type FileMenuAction, useFileMenuActions } from "./useFileMenuActions";
+import { useWorkspaceFileText } from "./useWorkspaceFileText";
 
 function FilesBrowserHeader(props: {
   readonly projectName: string;
@@ -129,13 +105,7 @@ function FileHeader(props: {
   readonly fileInspectorSupported: boolean;
   readonly onBack: () => void;
   readonly onReturnToThread: () => void;
-  readonly actions: ReadonlyArray<{
-    readonly id: string;
-    readonly title: string;
-    readonly icon: string;
-    readonly inline: boolean;
-    readonly onPress: () => unknown;
-  }>;
+  readonly actions: ReadonlyArray<FileMenuAction>;
 }) {
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const gt = useGT();
@@ -196,8 +166,6 @@ function FileHeader(props: {
   );
 }
 
-const isProjectReadFileError = Schema.is(ProjectReadFileError);
-
 type FileViewMode = "preview" | "source";
 
 function firstRouteParam(value: string | string[] | undefined): string | null {
@@ -221,28 +189,38 @@ function normalizeRouteLine(value: string | null): number | null {
   return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
 }
 
-function defaultViewMode(path: string | null): FileViewMode {
-  return path !== null &&
-    (isWorkspaceBrowserPreviewPath(path) ||
-      isWorkspaceImagePreviewPath(path) ||
-      isVideoPreviewFile(path) ||
-      isAudioPreviewFile(path) ||
-      filePreviewKind({ name: path }) === "epub" ||
-      filePreviewDelimiter({ name: path }) !== null)
-    ? "preview"
-    : "source";
+function resolveFileViewMode(input: {
+  readonly kinds: WorkspaceFileKinds;
+  readonly relativePath: string | null;
+  readonly override: { readonly path: string; readonly mode: FileViewMode } | null;
+  readonly targetLine: number | null;
+}): FileViewMode {
+  const { kinds } = input;
+  if (kinds.isPreviewOnly) return "preview";
+  if (!kinds.canPreview) return "source";
+  if (input.relativePath !== null && input.override?.path === input.relativePath) {
+    return input.override.mode;
+  }
+  // A link to a line of a table opens its source so the line is visible.
+  if (input.targetLine !== null && kinds.delimiter !== null) return "source";
+  return kinds.isAssetPreview || kinds.delimiter !== null ? "preview" : "source";
 }
 
-function FileContent(props: {
+function selectedFileSegments(cwd: string | null, directoryPath: string | null, path: string) {
+  const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
+  // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
+  return fileRoutePathSegments(
+    projectPanelPath(
+      hostPath === null ? path : (resolveWorkspaceRelativeFilePath(cwd, hostPath) ?? hostPath),
+    ),
+  );
+}
+
+interface FileContentProps {
   readonly activeMode: FileViewMode;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
-  readonly previewUri: string | null;
-  readonly previewFailure: AssetUrlFailureReason | null;
-  readonly onRetryPreview: () => void;
-  readonly videoSource: MediaVideoPreviewSource | null;
-  readonly mediaSource?: MediaActionsSource;
-  readonly resolveVideoUri: () => Promise<string | null>;
+  readonly preview: WorkspaceFilePreview;
   readonly fileContents: string | null;
   readonly fileError: string | null;
   readonly relativePath: string;
@@ -251,99 +229,93 @@ function FileContent(props: {
   readonly truncated: boolean;
   /** Renders Markdown in lazily parsed chunks; set for files past the 1 MB preview. */
   readonly selectable: boolean;
-  readonly selectedRowIds?: ReadonlyArray<string>;
-  readonly onPressLine?: (input: {
-    readonly rowId: string;
-    readonly gesture: "tap" | "longPress";
-  }) => void;
+  readonly selectedRowIds?: ReadonlyArray<string> | undefined;
+  readonly onPressLine?: ComponentProps<typeof SourceFileSurface>["onPressLine"];
   readonly onRefresh?: () => Promise<void> | void;
+}
+
+function FileContent(props: FileContentProps) {
+  const kinds = workspaceFileKinds(props.relativePath);
+  const showsAsset =
+    kinds.isPreviewOnly || (props.activeMode === "preview" && (kinds.isImage || kinds.isBrowser));
+  if (!showsAsset) return <FileTextContent {...props} kinds={kinds} />;
+  if (props.preview.failure !== null) {
+    return (
+      <WorkspaceFilePreviewError
+        environmentId={props.environmentId}
+        reason={props.preview.failure}
+        onRetry={props.preview.retry}
+      />
+    );
+  }
+  return (
+    <FileAssetPreview
+      environmentId={props.environmentId}
+      kinds={kinds}
+      relativePath={props.relativePath}
+      preview={props.preview}
+    />
+  );
+}
+
+function FileAssetPreview(props: {
+  readonly environmentId: EnvironmentId;
+  readonly kinds: WorkspaceFileKinds;
+  readonly relativePath: string;
+  readonly preview: WorkspaceFilePreview;
 }) {
   const gt = useGT();
   // The parent remounts this for another file, Refresh and Retry.
-  const file = useUnloadedAssetUrl(props.previewUri);
+  const file = useUnloadedAssetUrl(props.preview.uri);
   const loadEvents = {
     onLoad: () => file.setLoaded(true),
     onLoadError: () => file.setLoaded(false),
   };
   // Reopening a mutable host file must not reuse a poster from an earlier visit.
   const thumbnailInstanceId = useId();
-  const barOverlap = useContentTopInset();
-  const reservedHeaderInset = props.truncated ? barOverlap : 0;
-  const isMarkdown = isMarkdownPreviewFile(props.relativePath);
-  const delimiter = filePreviewDelimiter({ name: props.relativePath });
-  const isBrowserFile = isWorkspaceBrowserPreviewPath(props.relativePath);
-  const isImageFile = isWorkspaceImagePreviewPath(props.relativePath);
-  const isVideoFile = isVideoPreviewFile(props.relativePath);
-  const isAudioFile = isAudioPreviewFile(props.relativePath);
-  const isEpubFile = filePreviewKind({ name: props.relativePath }) === "epub";
-  const needsAssetUrl =
-    isVideoFile ||
-    isAudioFile ||
-    isEpubFile ||
-    (props.activeMode === "preview" && (isImageFile || isBrowserFile));
-
-  if (needsAssetUrl && props.previewFailure !== null) {
-    return (
-      <WorkspaceFilePreviewError
-        environmentId={props.environmentId}
-        reason={props.previewFailure}
-        onRetry={props.onRetryPreview}
-      />
-    );
-  }
-
-  if (isVideoFile) {
+  const { kinds, preview } = props;
+  const name = basename(props.relativePath);
+  if (kinds.isVideo) {
     return (
       <WorkspaceFileVideoPreview
-        name={basename(props.relativePath)}
+        name={name}
         thumbnailKey={`workspace-video:${thumbnailInstanceId}`}
-        uri={props.previewUri}
-        source={props.videoSource}
-        resolvePlaybackUri={props.resolveVideoUri}
+        uri={preview.uri}
+        source={preview.videoSource}
+        resolvePlaybackUri={preview.asset.refresh}
       />
     );
   }
-
-  if (isAudioFile) {
+  if (kinds.isAudio) {
     return file.url === null ? (
       <FilePreviewLoading message={gt`Loading file...`} />
     ) : (
       <AudioFilePreview
         uri={file.url}
         environmentId={props.environmentId}
-        onRetry={props.onRetryPreview}
+        onRetry={preview.retry}
         onLoaded={file.setLoaded}
       />
     );
   }
-
-  if (isEpubFile)
-    return (
-      <EpubFilePreview
-        key={file.url}
-        uri={file.url}
-        name={basename(props.relativePath)}
-        {...loadEvents}
-      />
-    );
-
-  if (props.activeMode === "preview" && isImageFile) {
-    if (isSvgImagePreviewFile(props.relativePath)) {
-      return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
-    }
+  if (kinds.isEpub) {
+    return <EpubFilePreview key={file.url} uri={file.url} name={name} {...loadEvents} />;
+  }
+  if (kinds.isImage && !isSvgImagePreviewFile(props.relativePath)) {
     return (
       <WorkspaceFileImagePreview
-        accessibilityLabel={basename(props.relativePath)}
-        uri={props.previewUri}
-        actionsSource={props.mediaSource}
+        accessibilityLabel={name}
+        uri={preview.uri}
+        actionsSource={preview.mediaSource}
       />
     );
   }
+  return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
+}
 
-  if (props.activeMode === "preview" && isBrowserFile) {
-    return <WorkspaceFileWebPreview uri={file.url} {...loadEvents} />;
-  }
-
+function FileTextContent(props: FileContentProps & { readonly kinds: WorkspaceFileKinds }) {
+  const gt = useGT();
+  const barOverlap = useContentTopInset();
   if (props.fileError && props.fileContents === null) {
     return (
       <View className="flex-1 items-center justify-center bg-sheet px-6">
@@ -351,47 +323,59 @@ function FileContent(props: {
       </View>
     );
   }
-
   if (props.fileContents === null) {
     return <FilePreviewLoading message={gt`Loading file...`} />;
   }
-
   return (
-    <View className="flex-1 bg-sheet" style={{ paddingTop: reservedHeaderInset }}>
+    <View className="flex-1 bg-sheet" style={{ paddingTop: props.truncated ? barOverlap : 0 }}>
       {props.truncated ? (
         <FilePreviewNotice title={gt`Partial file`}>
           {gt`Preview limited to the first 1 MB of a truncated file.`}
         </FilePreviewNotice>
       ) : null}
-      {props.activeMode === "preview" && delimiter ? (
-        <DelimitedFilePreview
-          table={parseDelimitedPreview(props.fileContents, delimiter, {
-            inputComplete: !props.truncated,
-          })}
-        />
-      ) : props.activeMode === "preview" && isMarkdown ? (
-        <FileMarkdownPreview
-          cwd={props.cwd}
-          environmentId={props.environmentId}
-          markdown={props.fileContents}
-          relativePath={props.relativePath}
-          threadId={props.threadId}
-          onRefresh={props.onRefresh}
-        />
-      ) : (
-        <SourceFileSurface
-          key={props.initialLine}
-          contents={props.fileContents}
-          path={props.relativePath}
-          initialLine={props.initialLine}
-          headerInsetTop={props.truncated ? 0 : undefined}
-          selectable={props.selectable}
-          selectedRowIds={props.selectedRowIds}
-          onPressLine={props.onPressLine}
-          onRefresh={props.onRefresh}
-        />
-      )}
+      <FileTextBody {...props} contents={props.fileContents} />
     </View>
+  );
+}
+
+function FileTextBody(
+  props: FileContentProps & { readonly kinds: WorkspaceFileKinds; readonly contents: string },
+) {
+  const { kinds } = props;
+  const showsPreview = props.activeMode === "preview";
+  if (showsPreview && kinds.delimiter) {
+    return (
+      <DelimitedFilePreview
+        table={parseDelimitedPreview(props.contents, kinds.delimiter, {
+          inputComplete: !props.truncated,
+        })}
+      />
+    );
+  }
+  if (showsPreview && kinds.isMarkdown) {
+    return (
+      <FileMarkdownPreview
+        cwd={props.cwd}
+        environmentId={props.environmentId}
+        markdown={props.contents}
+        relativePath={props.relativePath}
+        threadId={props.threadId}
+        onRefresh={props.onRefresh}
+      />
+    );
+  }
+  return (
+    <SourceFileSurface
+      key={props.initialLine}
+      contents={props.contents}
+      path={props.relativePath}
+      initialLine={props.initialLine}
+      headerInsetTop={props.truncated ? 0 : undefined}
+      selectable={props.selectable}
+      {...(props.selectedRowIds === undefined ? {} : { selectedRowIds: props.selectedRowIds })}
+      {...(props.onPressLine === undefined ? {} : { onPressLine: props.onPressLine })}
+      onRefresh={props.onRefresh}
+    />
   );
 }
 
@@ -502,12 +486,138 @@ function FilesToolbarBottomFade() {
   );
 }
 
+type GT = ReturnType<typeof useGT>;
+
+/** The loading or unavailable screen shown until files can be read from a workspace. */
+function fileAccessBlocker(
+  gt: GT,
+  input: {
+    readonly canRead: boolean;
+    readonly isPending: boolean;
+    readonly error: string | null;
+    readonly cwd: string | null;
+    readonly onBack: () => void;
+  },
+): ReactNode | null {
+  if (!input.canRead) {
+    if (input.isPending) {
+      return (
+        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />
+      );
+    }
+    return (
+      <FilesUnavailable
+        detail={input.error ?? gt`This connection cannot read host files.`}
+        onBack={input.onBack}
+      />
+    );
+  }
+  return input.cwd === null ? <FilesUnavailable onBack={input.onBack} /> : null;
+}
+
+type FileScreenGate =
+  | { readonly ready: false; readonly screen: ReactNode }
+  | {
+      readonly ready: true;
+      readonly environmentId: EnvironmentId;
+      readonly cwd: string;
+      readonly relativePath: string;
+    };
+
+function fileScreenGate(
+  gt: GT,
+  input: {
+    readonly environmentId: EnvironmentId | null;
+    readonly threadPending: boolean;
+    readonly canRead: boolean;
+    readonly isPending: boolean;
+    readonly error: string | null;
+    readonly cwd: string | null;
+    readonly relativePath: string | null;
+    readonly metadataPending: boolean;
+    readonly onBack: () => void;
+  },
+): FileScreenGate {
+  const opening = () => (
+    <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />
+  );
+  const { environmentId, cwd, relativePath } = input;
+  if (environmentId === null || input.threadPending) return { ready: false, screen: opening() };
+  const blocker = fileAccessBlocker(gt, input);
+  if (blocker !== null || cwd === null) return { ready: false, screen: blocker };
+  if (relativePath === null) {
+    return {
+      ready: false,
+      screen: (
+        <FilesUnavailable
+          title={gt`File unavailable`}
+          detail={gt`This file path is invalid.`}
+          onBack={input.onBack}
+        />
+      ),
+    };
+  }
+  if (input.metadataPending) return { ready: false, screen: opening() };
+  return { ready: true, environmentId, cwd, relativePath };
+}
+
+function WorkspaceTreeView(props: {
+  readonly className: string;
+  readonly title: string;
+  readonly treeKey: string;
+  readonly searchQuery: string;
+  readonly onSearchQueryChange: (query: string) => void;
+  readonly entriesQuery: ReturnType<typeof useFileTreeEntries>;
+  readonly onBack: () => void;
+  readonly onSelectFile: (path: string) => void;
+  readonly onPreviewFile?: (path: string) => void;
+}) {
+  const { entriesQuery } = props;
+  const bottomInset = useUnadjustedBottomInset();
+  return (
+    <View className={props.className}>
+      <FilesBrowserHeader
+        projectName={props.title}
+        searchQuery={props.searchQuery}
+        onSearchQueryChange={props.onSearchQueryChange}
+        onRefresh={entriesQuery.refresh}
+        onBack={props.onBack}
+      />
+      <ScreenContent avoidsKeyboard>
+        <FileTreeBrowser
+          key={props.treeKey}
+          revealSelection={entriesQuery.revealSelection}
+          expandedPaths={entriesQuery.expandedPaths}
+          setExpandedPaths={entriesQuery.setExpandedPaths}
+          entries={entriesQuery.entries}
+          loadingDirectories={entriesQuery.loadingDirectories}
+          onLoadDirectory={entriesQuery.loadDirectory}
+          error={entriesQuery.error}
+          isPending={entriesQuery.isPending}
+          isRefreshing={entriesQuery.isRefreshing}
+          searchQuery={props.searchQuery}
+          searchResultPaths={entriesQuery.searchResultPaths}
+          searchTruncated={entriesQuery.searchTruncated}
+          selectedPath={entriesQuery.selectedPath}
+          bottomPadding={bottomInset}
+          {...(props.onPreviewFile === undefined ? {} : { onPreviewFile: props.onPreviewFile })}
+          onRefresh={entriesQuery.refresh}
+          onSelectFile={(path) => {
+            entriesQuery.selectPath(path);
+            props.onSelectFile(path);
+          }}
+        />
+        <FilesToolbarBottomFade />
+      </ScreenContent>
+    </View>
+  );
+}
+
 export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const { fileInspector } = useWorkspacePaneState();
   const [searchQuery, setSearchQuery] = useState("");
-  const bottomInset = useUnadjustedBottomInset();
   const { themeAppearance: highlightTheme } = useAppearancePreferences();
   const { cwd, environmentId, projectName, selectedThread, threadId } = useThreadFilesWorkspace(
     props.route.params,
@@ -588,37 +698,17 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       theme: highlightTheme,
     });
   };
-  if (environmentId === null || (threadId !== null && selectedThread === null)) {
-    if (hasFileInspector) {
-      return (
-        <ThreadRouteScreen
-          onReturnToThread={handleReturnToThread}
-          renderInspector={renderInspector}
-          route={props.route}
-        />
-      );
-    }
-    return <LoadingScreen message={gt`Opening files...`} messagePlacement="above-spinner" />;
-  }
-
-  if (!canReadFiles) {
-    if (fileAccess.isPending) {
-      return (
-        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />
-      );
-    }
-    return (
-      <FilesUnavailable
-        detail={fileAccess.error ?? gt`This connection cannot read host files.`}
-        onBack={handleReturnToThread}
-      />
-    );
-  }
-  if (cwd === null) {
-    return <FilesUnavailable onBack={handleReturnToThread} />;
-  }
-
-  if (hasFileInspector) {
+  const opening = environmentId === null || (threadId !== null && selectedThread === null);
+  const blocker = opening
+    ? null
+    : fileAccessBlocker(gt, {
+        canRead: canReadFiles,
+        isPending: fileAccess.isPending,
+        error: fileAccess.error,
+        cwd,
+        onBack: handleReturnToThread,
+      });
+  if (hasFileInspector && blocker === null) {
     return (
       <ThreadRouteScreen
         onReturnToThread={handleReturnToThread}
@@ -627,43 +717,23 @@ export function ThreadFilesTreeScreen(props: ThreadFilesRouteScreenProps) {
       />
     );
   }
+  if (opening) {
+    return <LoadingScreen message={gt`Opening files...`} messagePlacement="above-spinner" />;
+  }
+  if (blocker !== null) return blocker;
 
   return (
-    <View className="flex-1">
-      <FilesBrowserHeader
-        projectName={projectName}
-        searchQuery={searchQuery}
-        onSearchQueryChange={setSearchQuery}
-        onRefresh={entriesQuery.refresh}
-        onBack={handleReturnToThread}
-      />
-      <ScreenContent avoidsKeyboard>
-        <FileTreeBrowser
-          key={JSON.stringify([environmentId, cwd])}
-          revealSelection={entriesQuery.revealSelection}
-          expandedPaths={entriesQuery.expandedPaths}
-          setExpandedPaths={entriesQuery.setExpandedPaths}
-          entries={entriesQuery.entries}
-          loadingDirectories={entriesQuery.loadingDirectories}
-          onLoadDirectory={entriesQuery.loadDirectory}
-          error={entriesQuery.error}
-          isPending={entriesQuery.isPending}
-          isRefreshing={entriesQuery.isRefreshing}
-          searchQuery={searchQuery}
-          searchResultPaths={entriesQuery.searchResultPaths}
-          searchTruncated={entriesQuery.searchTruncated}
-          selectedPath={entriesQuery.selectedPath}
-          onPreviewFile={handlePreviewFile}
-          onRefresh={entriesQuery.refresh}
-          onSelectFile={(path) => {
-            entriesQuery.selectPath(path);
-            handleSelectFile(path);
-          }}
-          bottomPadding={bottomInset}
-        />
-        <FilesToolbarBottomFade />
-      </ScreenContent>
-    </View>
+    <WorkspaceTreeView
+      className="flex-1"
+      title={projectName}
+      treeKey={JSON.stringify([environmentId, cwd])}
+      searchQuery={searchQuery}
+      onSearchQueryChange={setSearchQuery}
+      entriesQuery={entriesQuery}
+      onBack={handleReturnToThread}
+      onSelectFile={handleSelectFile}
+      onPreviewFile={handlePreviewFile}
+    />
   );
 }
 
@@ -671,10 +741,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const navigation = useNavigation();
   const gt = useGT();
   const insets = useSafeAreaInsets();
-  const bottomInset = useUnadjustedBottomInset();
   const { fileInspector } = useWorkspacePaneState();
   const { showInspector } = useAdaptiveWorkspaceLayout();
-  const { appearance, setCodeWordBreak } = useAppearancePreferences();
   const params = props.route.params;
   const targetLine = normalizeRouteLine(firstRouteParam(params.line));
   const { cwd, environmentId, projectName, relativePath, selectedThread, threadId } =
@@ -703,169 +771,41 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     readonly mode: FileViewMode;
   } | null>(null);
   const [textSelectionPath, setTextSelectionPath] = useState<string | null>(null);
-  const [previewRevision, setPreviewRevision] = useState(0);
-  const previewKey = JSON.stringify([environmentId, cwd, relativePath, previewRevision]);
   const [fullScreenPreview, setFullScreenPreview] = useState<FilePreviewSource | null>(null);
-  const isVideoFile = relativePath !== null && isVideoPreviewFile(relativePath);
-  const isAudioFile = relativePath !== null && !isVideoFile && isAudioPreviewFile(relativePath);
-  const isEpubFile = relativePath !== null && filePreviewKind({ name: relativePath }) === "epub";
-  const isBrowserFile =
-    relativePath !== null && !isVideoFile && isWorkspaceBrowserPreviewPath(relativePath);
-  const isImageFile =
-    relativePath !== null && !isVideoFile && isWorkspaceImagePreviewPath(relativePath);
-  const canPreview =
-    relativePath !== null &&
-    (isMarkdownPreviewFile(relativePath) ||
-      isBrowserFile ||
-      isImageFile ||
-      isVideoFile ||
-      isAudioFile ||
-      isEpubFile ||
-      filePreviewDelimiter({ name: relativePath }) !== null);
-  const activeMode =
-    relativePath !== null && modeOverride?.path === relativePath
-      ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
-        ? "source"
-        : defaultViewMode(relativePath);
-  const resolvedActiveMode =
-    isVideoFile || isAudioFile || isEpubFile ? "preview" : canPreview ? activeMode : "source";
+  const kinds = workspaceFileKinds(relativePath);
+  const resolvedActiveMode = resolveFileViewMode({
+    kinds,
+    relativePath,
+    override: modeOverride,
+    targetLine,
+  });
   // Metadata is needed only to distinguish directories; file contents can load concurrently.
   const needsFileContents = needsWorkspaceFileContents({
     relativePath,
     metadataKind: metadata.data?.kind,
     activeMode: resolvedActiveMode,
   });
-  const fileQuery = useEnvironmentQuery(
-    (canReadFiles || canReadLinkedFile) &&
-      environmentId !== null &&
-      cwd !== null &&
-      relativePath !== null &&
-      needsFileContents
-      ? projectEnvironment.readFile({
-          environmentId,
-          input: {
-            cwd,
-            relativePath,
-            ...(!canReadFiles && threadId !== null ? { linkedThreadId: threadId } : {}),
-          },
-        })
-      : null,
-  );
-  const fileData = fileQuery.data as ProjectReadFileResult | null;
-  const [fileRefreshCount, setFileRefreshCount] = useState(0);
-  const fullText = useFullFileText({
+  const fileText = useWorkspaceFileText({
     environmentId,
     threadId,
-    absolutePath:
-      fileData?.truncated === true && fileData.byteLength <= MOBILE_FULL_FILE_MAX_BYTES
-        ? targetPath
-        : null,
-    revision: `${fileData?.byteLength ?? 0}:${fileRefreshCount}`,
-  });
-  const assetPreviewPath =
-    !metadataPending &&
-    directoryPath === null &&
-    (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
-      ? relativePath
-      : null;
-  const assetPreview = useWorkspaceFileAssetUrlState({
     cwd,
-    environmentId,
-    relativePath: assetPreviewPath,
-    threadId,
-    draftCwd: threadId === null ? cwd : null,
+    relativePath,
+    targetPath,
+    canReadFiles,
+    canReadLinkedFile,
+    needsFileContents,
+    sizeBytes: metadata.data?.byteLength ?? 0,
   });
-  const assetPreviewUri = assetPreview._tag === "Success" ? assetPreview.url : null;
-  // The server reads only UTF-8. Like web, a file it rejects is decoded from its downloaded bytes,
-  // which covers GBK/GB18030; mobile never saves, so the decoded text cannot rewrite the file.
-  const needsDecodedText =
-    isProjectReadFileError(fileQuery.failure) && fileQuery.failure.failure === "binary_file";
-  const decodedTextResource = useMemo<AssetResource | null>(() => {
-    if (!needsDecodedText || targetPath === null || relativePath === null) return null;
-    if (threadId !== null) {
-      return { _tag: "media-file", threadId, path: targetPath, disposition: "attachment" };
-    }
-    return cwd === null
-      ? null
-      : { _tag: "draft-workspace-file", cwd, path: relativePath, disposition: "attachment" };
-  }, [needsDecodedText, targetPath, relativePath, threadId, cwd]);
-  const decodedTextUrlResult = useFreshAssetUrl(environmentId, decodedTextResource, 0);
-  const decodedTextUrl =
-    AsyncResult.isSuccess(decodedTextUrlResult) && !decodedTextUrlResult.waiting
-      ? decodedTextUrlResult.value
-      : null;
-  const decodedTextResult = useAtomValue(
-    decodedTextUrl !== null && decodedTextResource !== null
-      ? attachmentTextAtom({
-          uri: decodedTextUrl.url,
-          authorizedAt: decodedTextUrl.authorizedAt,
-          environmentId,
-          resource: decodedTextResource,
-          sizeBytes: metadata.data?.byteLength ?? 0,
-          revision: fileRefreshCount,
-        })
-      : noAttachmentText,
-  );
-  // Offline, `fileQuery` fails for the connection and no longer says that the file needs decoding.
-  const shownDecodedText = useShownValue(
-    JSON.stringify([environmentId, threadId, cwd, targetPath, fileRefreshCount]),
-    AsyncResult.isSuccess(decodedTextResult) ? decodedTextResult.value : null,
-  );
-  const decodedText =
-    fileData === null && (needsDecodedText || !isProjectReadFileError(fileQuery.failure))
-      ? shownDecodedText
-      : null;
-  const decodedTextPending =
-    needsDecodedText &&
-    decodedText === null &&
-    !AsyncResult.isFailure(decodedTextResult) &&
-    !AsyncResult.isFailure(decodedTextUrlResult);
-  // Until the full text arrives, the 1 MB preview shows with its partial-file notice.
-  const fileContents = fullText ?? fileData?.contents ?? decodedText?.text ?? null;
-  const fileTruncated =
-    (fileData?.truncated === true && fullText === null) || decodedText?.truncated === true;
-  const mediaSource: MediaActionsSource | undefined =
-    environmentId !== null &&
-    relativePath !== null &&
-    assetPreview.resource !== null &&
-    "path" in assetPreview.resource &&
-    typeof assetPreview.resource.path === "string" &&
-    (isImageFile || isVideoFile)
-      ? {
-          reference: mediaFileReference(assetPreview.resource.path, cwd),
-          name: basename(relativePath),
-          mimeType:
-            mediaMimeTypeFromExtension(relativePath.slice(relativePath.lastIndexOf("."))) ??
-            "application/octet-stream",
-          environmentId,
-          ...(threadId === null ? {} : { threadId }),
-          resource: assetPreview.resource,
-        }
-      : undefined;
-  const mediaActions = useMediaActions(mediaSource);
-  const videoSource: MediaVideoPreviewSource | null =
-    environmentId !== null &&
-    relativePath !== null &&
-    (assetPreview.resource?._tag === "media-file" ||
-      assetPreview.resource?._tag === "draft-workspace-file")
-      ? {
-          type: "media",
-          environmentId,
-          resource: assetPreview.resource,
-          name: basename(relativePath),
-          mimeType: videoMimeType({ name: relativePath, mimeType: "" }) ?? "video/mp4",
-          actionsSource: mediaSource,
-        }
-      : null;
-  const previewUri =
-    assetPreviewUri === null || previewRevision === 0
-      ? assetPreviewUri
-      : `${assetPreviewUri}${assetPreviewUri.includes("?") ? "&" : "?"}revision=${previewRevision}`;
-  // Remounting the preview after a re-mint is what makes a failed asset URL retryable.
-  const handleRetryPreview = () => {
-    void assetPreview.refresh().finally(() => setPreviewRevision((current) => current + 1));
-  };
+  const fileContents = fileText.contents;
+  const fileTruncated = fileText.truncated;
+  const preview = useWorkspaceFilePreview({
+    environmentId,
+    threadId,
+    cwd,
+    relativePath,
+    kinds,
+    isFile: !metadataPending && directoryPath === null,
+  });
   const canSelectText =
     resolvedActiveMode === "source" &&
     fileContents !== null &&
@@ -916,8 +856,8 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     return () => clearTimeout(timer);
   }, [quotedToastCount]);
   const commentSelection = useReviewCommentSelectionController({
-    environmentId: environmentId ?? undefined,
-    threadId: threadId ?? undefined,
+    ...(environmentId === null ? {} : { environmentId }),
+    ...(threadId === null ? {} : { threadId }),
     selectedSection: fileSelectionSection,
     nativeReviewDiffData: sourceCommentData,
     selectionMode: "file",
@@ -925,13 +865,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   });
 
   const handleSelectFile = (path: string) => {
-    const hostPath = directoryPath === null ? null : resolveWorkspaceFilePath(directoryPath, path);
-    // A tree entry is already workspace-relative; resolving `~/` here would read it as home.
-    const segments = fileRoutePathSegments(
-      projectPanelPath(
-        hostPath === null ? path : (resolveWorkspaceRelativeFilePath(cwd, hostPath) ?? hostPath),
-      ),
-    );
+    const segments = selectedFileSegments(cwd, directoryPath, path);
     // A draft has no thread. `ThreadFile` would stringify null and then wait forever for a
     // thread to resolve, so a draft stays on its own route and carries its workspace along.
     if (threadId === null) {
@@ -984,136 +918,28 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     </>
   );
 
-  const fileMenuActions = (() => {
-    if (relativePath === null) return [];
-    const canToggleMode = canPreview && !isImageFile && !isVideoFile && !isAudioFile && !isEpubFile;
-    return [
-      canToggleMode
-        ? ({
-            id: "preview",
-            title: filePreviewDelimiter({ name: relativePath })
-              ? gt({ context: "file view mode" })`Table`
-              : gt({ context: "file view mode" })`Preview`,
-            icon: filePreviewDelimiter({ name: relativePath }) ? "tablecells" : "eye",
-            inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "preview" }),
-          } as const)
-        : null,
-      canToggleMode
-        ? ({
-            id: "source",
-            title: gt({ context: "file view mode, raw source text" })`Source`,
-            icon: "doc.text",
-            inline: true,
-            onPress: () => setModeOverride({ path: relativePath, mode: "source" }),
-          } as const)
-        : null,
-      resolvedActiveMode === "source"
-        ? ({
-            id: "word-wrap",
-            title: appearance.codeWordBreak ? gt`Disable word wrap` : gt`Enable word wrap`,
-            icon: "text.alignleft",
-            inline: false,
-            onPress: () => setCodeWordBreak(!appearance.codeWordBreak),
-          } as const)
-        : null,
-      canSelectText
-        ? ({
-            id: "select-text",
-            title: selectingText ? gt`Done selecting` : gt`Select text`,
-            icon: "character.cursor.ibeam",
-            inline: false,
-            onPress: () => setTextSelectionPath(selectingText ? null : relativePath),
-          } as const)
-        : null,
-      ...(mediaSource
-        ? mediaActions.actions
-            .filter(({ id }) => id !== "open-file")
-            .map((action) => ({
-              id: action.id,
-              title: action.title,
-              icon:
-                action.id === "save"
-                  ? ("square.and.arrow.up" as const)
-                  : action.id === "save-to-library"
-                    ? ("tray.and.arrow.down" as const)
-                    : ("doc.on.doc" as const),
-              inline: false,
-              onPress: action.run,
-            }))
-        : [
-            {
-              id: "copy-path",
-              title: gt`Copy path`,
-              icon: "doc.on.doc",
-              inline: false,
-              onPress: () =>
-                copyTextWithHaptic(
-                  formatFilePathForClipboard(
-                    relativePath,
-                    resolvePathLinkTarget(relativePath, cwd ?? ""),
-                  ),
-                ),
-            } as const,
-          ]),
-      fileContents !== null
-        ? ({
-            id: "copy-contents",
-            title: fileTruncated ? gt`Copy preview` : gt`Copy contents`,
-            icon: "doc.on.doc",
-            inline: false,
-            onPress: () => copyTextWithHaptic(fileContents),
-          } as const)
-        : null,
-      // A workspace path is literal: # and ? belong to the file name, not to a URL.
-      filePreviewKind({ name: relativePath }) === "pdf" && previewUri !== null
-        ? ({
-            id: "open-pdf",
-            title: gt`Open PDF`,
-            icon: "arrow.up.left.and.arrow.down.right",
-            inline: false,
-            onPress: () =>
-              setFullScreenPreview({
-                kind: "pdf",
-                uri: previewUri,
-                name: basename(relativePath),
-                ...(environmentId !== null && assetPreview.resource !== null
-                  ? {
-                      actionsSource: {
-                        name: basename(relativePath),
-                        mimeType: "application/pdf",
-                        environmentId,
-                        resource: assetPreview.resource,
-                      },
-                    }
-                  : {}),
-              }),
-          } as const)
-        : null,
-      isBrowserFile && typeof assetPreviewUri === "string"
-        ? ({
-            id: "open-browser",
-            title: Platform.OS === "ios" ? gt`Open in Safari` : gt`Open in browser`,
-            icon: "safari",
-            inline: false,
-            onPress: () => tryOpenExternalUrl(assetPreviewUri, "file-preview"),
-          } as const)
-        : null,
-      resolvedActiveMode === "preview" &&
-      (isBrowserFile || isImageFile || isVideoFile || isAudioFile || isEpubFile)
-        ? ({
-            id: "refresh",
-            title: gt({ context: "verb, reloads the file" })`Refresh`,
-            icon: "arrow.clockwise",
-            inline: false,
-            onPress: async () => {
-              if (isVideoFile || isAudioFile || isEpubFile) await assetPreview.refresh();
-              setPreviewRevision((current) => current + 1);
-            },
-          } as const)
-        : null,
-    ].filter((action) => action !== null);
-  })();
+  const { actions: fileMenuActions, saved: mediaSaved } = useFileMenuActions({
+    relativePath,
+    cwd,
+    environmentId,
+    kinds,
+    activeMode: resolvedActiveMode,
+    onSelectMode: (mode) => {
+      if (relativePath !== null) setModeOverride({ path: relativePath, mode });
+    },
+    canSelectText,
+    selectingText,
+    onToggleTextSelection: () => setTextSelectionPath(selectingText ? null : relativePath),
+    mediaSource: preview.mediaSource,
+    fileContents,
+    fileTruncated,
+    previewUri: preview.uri,
+    assetPreviewUri: preview.assetUri,
+    assetResource: preview.asset.resource,
+    refreshAsset: preview.asset.refresh,
+    onOpenFullScreen: setFullScreenPreview,
+    onReloadPreview: preview.reload,
+  });
 
   const handleReturnToThread = () => {
     if (environmentId !== null && threadId !== null) {
@@ -1134,84 +960,34 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
     handleReturnToThread();
   };
 
-  if (environmentId === null || (threadId !== null && selectedThread === null)) {
-    return withInspector(
-      <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />,
-    );
-  }
-
-  if (!canReadFiles && !canReadLinkedFile) {
-    if (fileAccess.isPending) {
-      return withInspector(
-        <LoadingScreen message={gt`Checking file access...`} messagePlacement="above-spinner" />,
-      );
-    }
-    return withInspector(
-      <FilesUnavailable
-        detail={fileAccess.error ?? gt`This connection cannot read host files.`}
-        onBack={handleBack}
-      />,
-    );
-  }
-  if (cwd === null) {
-    return withInspector(<FilesUnavailable onBack={handleBack} />);
-  }
-
-  if (relativePath === null) {
-    return withInspector(
-      <FilesUnavailable
-        title={gt`File unavailable`}
-        detail={gt`This file path is invalid.`}
-        onBack={handleBack}
-      />,
-    );
-  }
-
-  if (metadataPending) {
-    return withInspector(
-      <LoadingScreen message={gt`Opening file...`} messagePlacement="above-spinner" />,
-    );
-  }
+  const gate = fileScreenGate(gt, {
+    environmentId,
+    threadPending: threadId !== null && selectedThread === null,
+    canRead: canReadFiles || canReadLinkedFile,
+    isPending: fileAccess.isPending,
+    error: fileAccess.error,
+    cwd,
+    relativePath,
+    metadataPending,
+    onBack: handleBack,
+  });
+  if (!gate.ready) return withInspector(gate.screen);
   if (directoryPath !== null) {
     return withInspector(
-      <View className="flex-1 bg-sheet">
-        <FilesBrowserHeader
-          projectName={directoryPath}
-          searchQuery={searchQuery}
-          onSearchQueryChange={setSearchQuery}
-          onRefresh={entriesQuery.refresh}
-          onBack={handleBack}
-        />
-        <ScreenContent avoidsKeyboard>
-          <FileTreeBrowser
-            key={JSON.stringify([environmentId, directoryPath])}
-            revealSelection={entriesQuery.revealSelection}
-            expandedPaths={entriesQuery.expandedPaths}
-            setExpandedPaths={entriesQuery.setExpandedPaths}
-            entries={entriesQuery.entries}
-            loadingDirectories={entriesQuery.loadingDirectories}
-            onLoadDirectory={entriesQuery.loadDirectory}
-            error={entriesQuery.error}
-            isPending={entriesQuery.isPending}
-            isRefreshing={entriesQuery.isRefreshing}
-            searchQuery={searchQuery}
-            searchResultPaths={entriesQuery.searchResultPaths}
-            searchTruncated={entriesQuery.searchTruncated}
-            selectedPath={entriesQuery.selectedPath}
-            onRefresh={entriesQuery.refresh}
-            onSelectFile={(path) => {
-              entriesQuery.selectPath(path);
-              handleSelectFile(path);
-            }}
-            bottomPadding={bottomInset}
-          />
-          <FilesToolbarBottomFade />
-        </ScreenContent>
-      </View>,
+      <WorkspaceTreeView
+        className="flex-1 bg-sheet"
+        title={directoryPath}
+        treeKey={JSON.stringify([environmentId, directoryPath])}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        entriesQuery={entriesQuery}
+        onBack={handleBack}
+        onSelectFile={handleSelectFile}
+      />,
     );
   }
 
-  const displayedPath = fileData?.relativePath ?? relativePath;
+  const displayedPath = fileText.resolvedPath ?? gate.relativePath;
   const headerSubtitle = fileHeaderSubtitle(projectName, projectEntryPath(displayedPath));
 
   return withInspector(
@@ -1227,18 +1003,13 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
       />
       <ScreenContent>
         <FileContent
-          key={previewKey}
+          key={JSON.stringify([environmentId, cwd, relativePath, preview.revision])}
           activeMode={resolvedActiveMode}
-          cwd={cwd}
-          environmentId={environmentId}
-          previewUri={previewUri}
-          previewFailure={assetPreview._tag === "Failure" ? assetPreview.reason : null}
-          onRetryPreview={handleRetryPreview}
-          videoSource={videoSource}
-          mediaSource={mediaSource}
-          resolveVideoUri={assetPreview.refresh}
+          cwd={gate.cwd}
+          environmentId={gate.environmentId}
+          preview={preview}
           fileContents={fileContents}
-          fileError={decodedTextPending ? null : fileQuery.error}
+          fileError={fileText.error}
           initialLine={targetLine}
           relativePath={displayedPath}
           threadId={threadId}
@@ -1250,10 +1021,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
               ? ({ rowId, gesture }) => commentSelection.pressLine(rowId, gesture)
               : undefined
           }
-          onRefresh={() => {
-            setFileRefreshCount((count) => count + 1);
-            return fileQuery.refresh();
-          }}
+          onRefresh={fileText.refresh}
         />
         {canQuoteLines ? (
           <ReviewSelectionActionBar
@@ -1275,7 +1043,7 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
         >
           <Toast message={gt`Quoted in draft`} singleLine />
         </View>
-      ) : Platform.OS === "ios" && mediaActions.saved ? (
+      ) : Platform.OS === "ios" && mediaSaved ? (
         <View
           pointerEvents="none"
           className="absolute inset-x-6 z-50"

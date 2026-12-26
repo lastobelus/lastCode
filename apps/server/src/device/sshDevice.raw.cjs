@@ -313,20 +313,22 @@ async function install(name, version, entry) {
     };
     if (mode === "stop" || mode === "stop-agent") {
       const hub = mode === "stop" ? readHub(hubFile) : null;
+      const stopRecordedAgent = () => {
+        if (!readDaemon(daemonFile)) return;
+        const entry = agentLauncher();
+        if (!fs.existsSync(entry))
+          throw Error("The installed agent-device launcher is unavailable.");
+        const stopped = run(process.execPath, [entry, "daemon", "stop", "--state-dir", state]);
+        if (stopped.status !== 0) throw Error("Could not stop the previous agent-device daemon.");
+        fs.rmSync(daemonFile, { force: true });
+      };
       try {
         if (mode === "stop" && hub && hub.owner === owner) {
           await stopHub(hub);
           fs.rmSync(hubFile, { force: true });
         }
       } finally {
-        const entry = agentLauncher();
-        if (readDaemon(daemonFile)) {
-          if (!fs.existsSync(entry))
-            throw Error("The installed agent-device launcher is unavailable.");
-          const stopped = run(process.execPath, [entry, "daemon", "stop", "--state-dir", state]);
-          if (stopped.status !== 0) throw Error("Could not stop the previous agent-device daemon.");
-          fs.rmSync(daemonFile, { force: true });
-        }
+        stopRecordedAgent();
       }
       return;
     }

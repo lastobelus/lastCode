@@ -41,7 +41,7 @@ type SubagentRowSubagent = Pick<
   | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
-};
+} & Partial<Pick<OrchestrationV2Subagent, "origin">>;
 
 export function SubagentRow(props: {
   readonly environmentId: EnvironmentId;

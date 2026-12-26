@@ -69,7 +69,8 @@ import {
   presentThreadArchive,
 } from "@t3tools/client-runtime/state/thread-archive";
 import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
+import type { SidebarProjectSnapshot } from "../sidebarProjectGrouping";
 
 export function shouldNavigateAfterThreadPark(input: {
   readonly threadKey: string;
@@ -809,6 +810,9 @@ type SidebarProject = {
   updatedAt?: string | undefined;
 };
 
+type LogicalSidebarProject = SidebarProject &
+  Pick<SidebarProjectSnapshot, "projectKey" | "memberProjectRefs">;
+
 type ScopedSidebarProject = SidebarProject & {
   environmentId: string;
 };
@@ -899,8 +903,8 @@ export function isSidebarSubagentThread(thread: Pick<SidebarThreadSummary, "line
   return thread.lineage.relationshipToParent === "subagent" && thread.lineage.independent !== true;
 }
 
-export function isSidebarHiddenThread(thread: Pick<SidebarThreadSummary, "lineage">): boolean {
-  return thread.lineage.independent !== true && !isListedThreadLineage(thread.lineage);
+function isSidebarHiddenThread(thread: Pick<SidebarThreadSummary, "lineage">): boolean {
+  return !isListedThreadLineage(thread.lineage);
 }
 
 // Subagent and side-chat threads have no sidebar row, so an open one is represented by
@@ -945,6 +949,7 @@ export function filterSidebarV2VisibleThreads<
   threads: readonly T[],
   scopedProjectKeys: ReadonlySet<string> | null,
   delegatedUnderParent: ReadonlySet<string> = new Set(),
+  annotationPendingChildThreadKeys?: ReadonlySet<string>,
 ): T[] {
   const archiveRecoveryRows = getArchiveRecoveryRows(threads);
   const listed = threads.filter(
@@ -952,7 +957,10 @@ export function filterSidebarV2VisibleThreads<
       threadShellIsVisible(thread) &&
       (threadShellIsCleanupRecovery(thread) ||
         archiveRecoveryRows.has(thread) ||
-        thread.lineage.independent === true ||
+        (thread.lineage.independent === true && thread.lineage.sideChat !== true) ||
+        annotationPendingChildThreadKeys?.has(
+          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+        ) ||
         !isShownUnderParent(
           { environmentId: thread.environmentId, threadId: thread.id },
           thread.lineage,
@@ -1164,11 +1172,11 @@ type ThreadStatusInput = Pick<
   | "runtime"
   | "connectionPhase"
   | "remoteWorking"
-  | "actionResume"
   | "worktreeCleanup"
   | "recovery"
   | "archivePending"
 > & {
+  annotation?: SidebarThreadSummary["annotation"];
   attention?: { readonly kind: "question"; readonly raisedAt: string } | null | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
@@ -1473,7 +1481,6 @@ type SidebarThreadStatusInput = Pick<
   | "blockedOnThreadWait"
   | "connectionPhase"
   | "remoteWorking"
-  | "actionResume"
   | "worktreeCleanup"
   | "recovery"
   | "archivePending"
@@ -1515,12 +1522,6 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   if (thread.runtime?.status === "failed") {
     return thread.runtime.lastErrorClass === "usage_limit" ? "limited" : "failed";
-  }
-  if (
-    thread.actionResume?.outcome === "running" &&
-    (thread.pendingBackgroundTasks?.length ?? 0) === 0
-  ) {
-    return actionRunningPresentation(thread.actionResume).state;
   }
   if (thread.runtime?.status === "idle") return "waiting";
   if (thread.remoteWorking) return "working";
@@ -1580,7 +1581,10 @@ export function resolveSidebarFolderDot(
   if (statuses.has("failed")) return "failed";
   // Rows show Done only for ready threads, so the dot follows the same rule.
   const hasUnread = threads.some(
-    (thread) => resolveSidebarRowStatus(thread) === "ready" && hasUnseenCompletion(thread),
+    (thread) =>
+      resolveSidebarRowStatus(thread) === "ready" &&
+      (hasUnseenCompletion(thread) ||
+        isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt)),
   );
   if (hasUnread) return "unread";
   if (statuses.has("working") || statuses.has("preparing")) return "working";
@@ -1637,61 +1641,6 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
-export type SidebarTopStatusKind =
-  | "archiving"
-  | "archive-failed"
-  | "approval"
-  | "done"
-  | "failed"
-  | "limited"
-  | "input"
-  | "action"
-  | "request"
-  | "waiting"
-  | "woke"
-  | "working"
-  | "cleanup-deleting"
-  | "cleanup-queued"
-  | "cleanup-failed"
-  | "not-responding"
-  | "needs-repair";
-
-export function resolveSidebarTopStatus(input: {
-  readonly status: SidebarThreadStatus;
-  readonly isUnread: boolean;
-  readonly isWoke: boolean;
-}): SidebarTopStatusKind | null {
-  if (
-    input.status === "archiving" ||
-    input.status === "archive-failed" ||
-    input.status === "not-responding" ||
-    input.status === "needs-repair" ||
-    input.status === "cleanup-deleting" ||
-    input.status === "cleanup-queued" ||
-    input.status === "cleanup-failed"
-  )
-    return input.status;
-  if (input.status === "working") {
-    return "working";
-  }
-  if (input.status === "waiting") {
-    return "waiting";
-  }
-  if (input.status === "approval") {
-    return "approval";
-  }
-  if (input.status === "input" || input.status === "action" || input.status === "request") {
-    return input.status;
-  }
-  if (input.status === "failed" || input.status === "limited") {
-    return input.status;
-  }
-  if (input.isWoke) {
-    return "woke";
-  }
-  return input.isUnread ? "done" : null;
-}
-
 export { pinOrderKeyBetween };
 export { sortPinnedThreadsByOrderKey as sortPinnedThreadsForSidebar } from "@t3tools/client-runtime/state/thread-sort";
 
@@ -1737,12 +1686,13 @@ export function resolveWorkingStartedAt(
   return resolveThreadWorkingStartedAt(thread);
 }
 
-export function resolveThreadStatusPill(input: {
-  thread: ThreadStatusInput;
-}): ThreadStatusPill | null {
+export function resolveThreadStatusPill(
+  input: { thread: ThreadStatusInput },
+  resolveArchive?: MessageResolver,
+): ThreadStatusPill | null {
   const { thread } = input;
 
-  const archive = presentThreadArchive(thread);
+  const archive = presentThreadArchive(thread, resolveArchive);
   if (archive)
     return {
       label: archive.status === "archiving" ? msg("Archiving…") : msg("Archive failed"),
@@ -1874,24 +1824,11 @@ export function resolveThreadStatusPill(input: {
     return { label: msg("Plan Ready"), ...THREAD_STATUS_PRIORITY["Plan Ready"].presentation };
   }
 
-  if (thread.actionResume?.outcome === "running") {
-    const action = actionRunningPresentation(thread.actionResume);
-    return {
-      label: action.state === "working" ? msg("Working") : msg("Waiting"),
-      colorClass:
-        action.state === "working"
-          ? "text-sky-600 dark:text-sky-300/80"
-          : "text-yellow-700 dark:text-yellow-300/90",
-      dotClass:
-        action.state === "working"
-          ? "bg-sky-500 dark:bg-sky-300/80"
-          : "bg-yellow-500 dark:bg-yellow-300/90",
-      pulse: false,
-    };
-  }
-
   if (hasUnseenCompletion(thread)) {
     return { label: msg("Completed"), ...THREAD_STATUS_PRIORITY["Completed"].presentation };
+  }
+  if (isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt)) {
+    return { label: msg("Unread"), ...THREAD_STATUS_PRIORITY["Completed"].presentation };
   }
 
   return null;
@@ -1907,8 +1844,8 @@ export function resolveProjectStatusIndicator(
 
   for (const status of statuses) {
     if (status === null) continue;
-    const priority =
-      priorities[status.label === "Needs you" ? "Awaiting Input" : status.label]?.priority ?? 0;
+    const label = status.label === "Needs you" ? "Awaiting Input" : status.label;
+    const priority = priorities[label === "Unread" ? "Completed" : label]?.priority ?? 0;
     if (priority > highestPriority) {
       highestPriorityStatus = status;
       highestPriority = priority;
@@ -2025,7 +1962,8 @@ export function sortLogicalProjectsForSidebar<
   threads: readonly TThread[],
   sortOrder: SidebarProjectSortOrder,
 ): TProject[] {
-  const groupKeyByProjectRef = new Map(
+  if (projects.length < 2 || sortOrder === "manual") return [...projects];
+  const groupKeyByProjectRef = new Map<string, string>(
     projects.flatMap((project) =>
       project.memberProjectRefs.map(
         (projectRef) =>
@@ -2147,4 +2085,29 @@ export function threadGroupDestinations(input: {
     environmentLabel:
       machines.size > 1 ? input.environmentLabel(destination.projectRef.environmentId) : null,
   }));
+}
+
+const SIDEBAR_THREAD_PREWARM_LIMIT = 3;
+
+const THREAD_SELECTION_SAFE_SELECTOR = "[data-thread-item], [data-thread-selection-safe]";
+
+export function shouldClearThreadSelectionOnMouseDown(target: HTMLElement | null): boolean {
+  if (target === null) return true;
+  return !target.closest(THREAD_SELECTION_SAFE_SELECTOR);
+}
+
+export function getSidebarThreadIdsToPrewarm<TThreadId>(
+  visibleThreadIds: readonly TThreadId[],
+  limit = SIDEBAR_THREAD_PREWARM_LIMIT,
+): TThreadId[] {
+  return visibleThreadIds.slice(0, Math.max(0, limit));
+}
+
+export function isContextMenuPointerDown(input: {
+  button: number;
+  ctrlKey: boolean;
+  isMac: boolean;
+}): boolean {
+  if (input.button === 2) return true;
+  return input.isMac && input.button === 0 && input.ctrlKey;
 }

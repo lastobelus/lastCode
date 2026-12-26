@@ -7,6 +7,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useGT, useMessages } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { useProjectPickerGroups } from "../hooks/useProjectPickerGroups";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   getProjectOrderKey,
@@ -135,14 +136,20 @@ export function useSortedProjectGroups(environmentLabelById: ReadonlyMap<Environ
       legacyProjectCwdPreferenceKey(project.workspaceRoot),
     ],
   });
-  const unsortedProjectGroups = buildSidebarProjectSnapshots(
-    {
-      projects: clientSettings.sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
-      settings: projectGroupingSettings,
-      primaryEnvironmentId,
-      resolveEnvironmentLabel: (environmentId) => environmentLabelById.get(environmentId) ?? null,
-    },
-    resolve,
+  return useProjectPickerGroups(
+    clientSettings.sidebarProjectSortOrder === "manual" ? orderedProjects : projects,
+    (candidates) =>
+      sortLogicalProjectsByRanks(
+        buildSidebarProjectSnapshots(
+          {
+            projects: candidates,
+            settings: projectGroupingSettings,
+            primaryEnvironmentId,
+            resolveEnvironmentLabel: (id) => environmentLabelById.get(id) ?? null,
+          },
+          resolve,
+        ),
+        ranks,
+      ),
   );
-  return sortLogicalProjectsByRanks(unsortedProjectGroups, ranks);
 }

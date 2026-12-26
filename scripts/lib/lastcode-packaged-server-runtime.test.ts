@@ -1,11 +1,10 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import { createPackage } from "@electron/asar";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import * as NodeStreamPromises from "node:stream/promises";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -116,8 +115,7 @@ async function createPackagedApp(root: string) {
     NodePath.join(asarSource, "apps", "server", "dist", "bin.mjs"),
     "console.log('LastCode server');\n",
   );
-  const archive = await createPackage(asarSource, NodePath.join(resourcesPath, "app.asar"));
-  await NodeStreamPromises.finished(archive);
+  await createPackage(asarSource, NodePath.join(resourcesPath, "app.asar"));
   return appPath;
 }
 

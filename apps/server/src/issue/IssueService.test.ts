@@ -1,3 +1,5 @@
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -241,7 +243,12 @@ function projectServiceLayer(projects: ReadonlyArray<OrchestrationProjectShell>)
       }
     }),
   );
-  return RuntimeLayer.layerProjectService.pipe(Layer.provide(seeded), Layer.provide(projectDeps));
+  return RuntimeLayer.layerProjectService.pipe(
+    Layer.provide(seeded),
+    Layer.provide(projectDeps),
+    Layer.provide(UpdateDrainAdmissionTestkit.layerOpen),
+    Layer.provide(SuspensionRegistryTestkit.layer),
+  );
 }
 
 function makeService(input: {

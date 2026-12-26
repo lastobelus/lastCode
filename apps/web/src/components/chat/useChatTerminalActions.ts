@@ -1,13 +1,12 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { Dispatch } from "react";
+import type { Dispatch, SetStateAction } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
-import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -16,12 +15,11 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { projectScriptTerminalInput } from "@t3tools/shared/projectScripts";
-import { type SetStateAction } from "react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { MAX_TERMINALS_PER_GROUP } from "../../types";
+import { MAX_TERMINALS_PER_GROUP, DEFAULT_THREAD_TERMINAL_ID } from "../../types";
 import {
   selectThreadRightPanelState,
   type RightPanelSurface,
@@ -37,13 +35,12 @@ import { useOwnerWindow } from "~/lib/ownerWindow";
 import { confirmTerminalClose } from "../../lib/terminalCloseConfirm";
 import { findReusableProjectScriptTerminal } from "../../lib/projectScriptTerminal";
 import { closingTerminalIds } from "../terminal/closingTerminals";
-import { type TerminalContextSelection } from "../../lib/terminalContext";
+import type { TerminalContextSelection } from "../../lib/terminalContext";
 import {
   focusActiveDrawerTerminal,
   focusActivePanelTerminal,
   focusTerminal,
 } from "../../lib/terminalFocus";
-import { useTerminalUiStateStore } from "../../terminalUiStateStore";
 import {
   LAST_INVOKED_SCRIPT_BY_PROJECT_KEY,
   LastInvokedScriptByProjectSchema,
@@ -54,6 +51,9 @@ import { previewEnvironment } from "../../state/preview";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ChatShortcutCommands } from "./useChatShortcuts";
+import { selectProjectScriptTerminal } from "../../projectScripts";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import type { useKnownTerminalSessions } from "../../state/terminalSessions";
 const SCRIPT_TERMINAL_COLS = 120;
 const SCRIPT_TERMINAL_ROWS = 30;
 
@@ -74,6 +74,7 @@ interface ChatTerminalActionsInput {
   readonly activeRightPanelSurface: RightPanelSurface | null;
   readonly runningTerminalIds: ReadonlyArray<string>;
   readonly activeServerOrderedTerminalIds: ReadonlyArray<string>;
+  readonly activeThreadKnownSessions: NonNullable<ReturnType<typeof useKnownTerminalSessions>>;
   readonly activeTerminalLabelsById: ReadonlyMap<string, string>;
   readonly panelTerminalIds: ReadonlySet<string>;
   readonly canReuseTerminal: boolean;
@@ -100,6 +101,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     activeRightPanelSurface,
     runningTerminalIds,
     activeServerOrderedTerminalIds,
+    activeThreadKnownSessions,
     activeTerminalLabelsById,
     panelTerminalIds,
     canReuseTerminal,
@@ -216,7 +218,14 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       shellHistory?: "preserve" | "suppress";
     },
   ) => {
-    if (!hasTerminalWriteAccess() || !activeThreadId || !activeProject || !activeThread) return;
+    if (
+      !hasTerminalWriteAccess() ||
+      !activeThreadId ||
+      !activeProject ||
+      !activeThread ||
+      !activeThreadRef
+    )
+      return;
     if (options?.rememberAsLastInvoked !== false) {
       setLastInvokedScriptByProjectId((current) => {
         if (current[activeProject.id] === script.id) return current;
@@ -224,23 +233,50 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       });
     }
     const targetCwd = options?.cwd ?? gitCwd ?? activeProject.workspaceRoot;
+    const terminalStore = useTerminalUiStateStore.getState();
+    const currentTerminalUiState = selectThreadTerminalUiState(
+      terminalStore.terminalUiStateByThreadKey,
+      activeThreadRef,
+    );
+    const existingTerminalIds = [
+      ...new Set([...activeServerOrderedTerminalIds, ...currentTerminalUiState.terminalIds]),
+    ];
+    const canReadTerminal = readEnvironmentScope(environmentId, AuthTerminalReadScope);
+    const preferNewTerminal = Boolean(script.stopOnSettle || options?.preferNewTerminal);
     const reusableTerminalId =
-      script.stopOnSettle ||
-      options?.preferNewTerminal ||
-      !canReuseTerminal ||
-      !readEnvironmentScope(environmentId, AuthTerminalReadScope)
+      preferNewTerminal || !canReuseTerminal || !canReadTerminal
         ? null
         : findReusableProjectScriptTerminal({
-            // Server sessions cover drawer terminals this client has not opened yet, such as one
-            // another window started; the helper drops panel-owned and setup-script shells.
+            // Server sessions include shells started from another window; the helper
+            // excludes panel-owned and setup-script shells.
             drawerTerminalIds: [
-              ...new Set([...terminalUiState.terminalIds, ...activeServerOrderedTerminalIds]),
+              ...new Set([
+                ...currentTerminalUiState.terminalIds,
+                ...activeServerOrderedTerminalIds,
+              ]),
             ],
-            activeTerminalId: terminalUiState.activeTerminalId,
+            activeTerminalId: currentTerminalUiState.activeTerminalId,
             panelTerminalIds,
             runningTerminalIds,
-            closingTerminalIds: activeThreadRef ? closingTerminalIds(activeThreadRef) : [],
+            closingTerminalIds: closingTerminalIds(activeThreadRef),
           });
+    const baseTerminalId = reusableTerminalId ?? DEFAULT_THREAD_TERMINAL_ID;
+    const terminalLaunch = selectProjectScriptTerminal({
+      script,
+      baseTerminalId,
+      existingTerminalIds,
+      pendingTerminalLinkProfiles:
+        terminalStore.pendingTerminalLinkProfilesByThreadKey[scopedThreadKey(activeThreadRef)],
+      baseTerminalLinkProfileName: activeThreadKnownSessions.find(
+        (session) => session.target.terminalId === baseTerminalId,
+      )?.state.terminalLinkProfileName,
+      isBaseTerminalBusy: runningTerminalIds.includes(baseTerminalId),
+      preferNewTerminal,
+      canReuseTerminal: canReuseTerminal && reusableTerminalId !== null,
+      canReadTerminal,
+      allocateTerminalId: terminalActions.allocateTerminalId,
+    });
+    const shouldCreateNewTerminal = terminalLaunch.createNewTerminal;
     const targetWorktreePath = options?.worktreePath ?? activeThread.worktreePath ?? null;
 
     setTerminalUiLaunchContext({
@@ -257,12 +293,16 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       // The drawer opens with the target already placed: opening it empty would claim
       // DEFAULT_THREAD_TERMINAL_ID, which a right-panel terminal may already own.
       place: (terminalId) =>
-        reusableTerminalId === null
-          ? storeNewTerminal(activeThreadRef, terminalId)
+        shouldCreateNewTerminal
+          ? storeNewTerminal(activeThreadRef, terminalId, terminalLaunch.terminalLinkProfileName)
           : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
-      ...(reusableTerminalId === null
+      terminalId: terminalLaunch.terminalId,
+      terminalLinkProfileName: shouldCreateNewTerminal
+        ? (terminalLaunch.terminalLinkProfileName ?? null)
+        : null,
+      ...(shouldCreateNewTerminal
         ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
-        : { terminalId: reusableTerminalId }),
+        : {}),
       location: { cwd: targetCwd, worktreePath: targetWorktreePath },
       stopOnSettle: script.stopOnSettle ?? false,
       ...(options?.env ? { extraEnv: options.env } : {}),
@@ -277,6 +317,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       );
     const openResult = await launched.result;
     if (openResult._tag === "Failure") {
+      terminalStore.releasePendingTerminalLinkProfile(activeThreadRef, targetTerminalId);
       if (!isAtomCommandInterrupted(openResult))
         reportFailure(squashAtomCommandFailure(openResult));
       return;
@@ -305,6 +346,8 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         url: resolveDiscoveredServerUrl(activeThreadRef.environmentId, script.previewUrl),
         openPreview,
         openPanel,
+        // The Action may have just started or restarted the service an open tab shows.
+        reuse: "none",
       });
       if (previewResult._tag === "Failure" && !isAtomCommandInterrupted(previewResult)) {
         const error = squashAtomCommandFailure(previewResult);

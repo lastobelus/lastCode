@@ -1,6 +1,5 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
-import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   type ComposerEnvironmentCandidate,
   matchComposerEnvironmentItems,
@@ -28,7 +27,7 @@ import {
   resolveProviderSkillsForCwd,
   resolveProviderSlashCommandsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
-import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { AuthFilesystemReadScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
@@ -52,13 +51,13 @@ import {
 import {
   formatComposerContextReference,
   threadContextRecord,
+  sanitizeComposerContextLabel,
 } from "@t3tools/shared/composerContextReferences";
 import {
   type ComposerTrigger,
   type ComposerTriggerKind,
   serializeComposerFileLink,
 } from "@t3tools/shared/composerTrigger";
-import { sanitizeComposerContextLabel } from "@t3tools/shared/composerContextReferences";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { foldSearchText } from "@t3tools/shared/path";
 import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
@@ -75,7 +74,6 @@ import { memo, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { LiquidGlassView } from "nitro-ui-glass";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
-
 import { openModelPicker, useThreadPicks } from "../modelPicker/ModelPicker.tsx";
 import type { ModelOption } from "../modelPicker/modelOptions.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -96,7 +94,7 @@ import { peerLinkEnvironment } from "../../state/peerLinks.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
+import { useEnvironmentScope, environmentSession, sessionHasScope } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -197,6 +195,24 @@ const NO_PULL_REQUESTS = Atom.make(AsyncResult.initial<PullRequestListResult, ne
 const NO_SHELLS = Atom.make([]);
 const NO_PROJECTS = Atom.make([]);
 const NO_PRESENTATIONS = Atom.make(new Map());
+type ThreadMentionSource = { label: string; supportsReferences: boolean };
+const EMPTY_THREAD_SOURCES = Atom.make(new Map<EnvironmentId, ThreadMentionSource>());
+const threadMentionSourcesAtom = Atom.make((get) => {
+  const sources = new Map<EnvironmentId, ThreadMentionSource>();
+  for (const [id, presentation] of get(environmentPresentations.presentationsAtom)) {
+    if (
+      presentation.connection.phase === "connected" &&
+      sessionHasScope(get(environmentSession.sessionStateAtom(id)), AuthOrchestrationReadScope)
+    ) {
+      sources.set(id, {
+        label: presentation.entry.target.label,
+        supportsReferences:
+          presentation.serverConfig?.environment.capabilities.universalThreadReferences === true,
+      });
+    }
+  }
+  return sources;
+}).pipe(Atom.withLabel("nitro:composer-thread-mention-sources"));
 const NO_PEER_LINK_NAMES = Atom.make(
   AsyncResult.initial<{
     readonly links: ReadonlyArray<{
@@ -794,8 +810,6 @@ function MenuPopover(props: {
     query: trigger.kind === "pull-request" ? trigger.query : null,
     resolve: m,
   });
-  // Thread mentions rank by recency as of when the menu opened.
-  const [now] = useState(() => Date.now());
   const shells = useAtomValue(
     trigger.kind === "path" && trigger.query.trim() !== ""
       ? environmentThreadShells.threadShellsAtom
@@ -805,6 +819,24 @@ function MenuPopover(props: {
     trigger.kind === "path" && trigger.query.trim() !== ""
       ? environmentProjects.projectsAtom
       : NO_PROJECTS,
+  );
+  const threadSources = useAtomValue(
+    trigger.kind === "path" && trigger.query.trim() !== ""
+      ? threadMentionSourcesAtom
+      : EMPTY_THREAD_SOURCES,
+  );
+  const destinationSupportsReferences =
+    threadSources.get(environmentId)?.supportsReferences === true;
+  const allowedEnvironmentIds = new Set(
+    [...threadSources]
+      .filter(
+        ([id, source]) =>
+          id === environmentId || (destinationSupportsReferences && source.supportsReferences),
+      )
+      .map(([id]) => id),
+  );
+  const environmentLabels = new Map(
+    [...threadSources].map(([id, source]) => [id, source.label] as const),
   );
   const presentations = useAtomValue(
     trigger.kind === "path" && props.mentionsEnvironments
@@ -868,11 +900,10 @@ function MenuPopover(props: {
                 {
                   shells,
                   environmentId,
-                  linkedEnvironments,
-                  excludeThreadId: props.hasThread ? props.threadRef.threadId : null,
-                  threadOpens: appThreadOpens,
+                  allowedEnvironmentIds,
+                  environmentLabels,
+                  excludeThread: props.hasThread ? props.threadRef : null,
                   query: trigger.query,
-                  now,
                 },
                 m,
               ),

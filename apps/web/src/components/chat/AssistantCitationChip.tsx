@@ -38,6 +38,7 @@ import { resolveAssistantCitationCommentDismissal } from "./assistantCitationCom
 import { observeAssistantCitationCommentSource } from "./AssistantCitationSource";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { textDirection } from "~/textDirection";
+import { OpenDocketReplyCard } from "~/lastcode/openDocket/OpenDocketReply";
 
 function useCitationSourceLinkProps(citation: AssistantCitation) {
   const navigate = useNavigate();
@@ -206,6 +207,9 @@ export function ResponseReplyCard({
   trailing: boolean;
 }) {
   const gt = useGT();
+  if ("ask" in record) {
+    return <OpenDocketReplyCard record={record} copyMarkdown={copyMarkdown} />;
+  }
   return (
     <ResponseCard
       citation={record.citation}

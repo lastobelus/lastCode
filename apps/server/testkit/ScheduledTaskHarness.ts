@@ -75,6 +75,7 @@ export interface ScheduledTaskDepsOptions {
   readonly policy?: Parameters<typeof ManagedPolicy.layerTest>[0];
   readonly adapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
   readonly scheduler?: Scheduler.Scheduler["Service"];
+  readonly admissionLayer?: ProviderReplayHarness.ProviderReplayLayerOptions["admissionLayer"];
   readonly processRunner?: ProcessRunner.ProcessRunner["Service"];
   readonly decorateLaunch?: (
     real: ThreadLaunchService.ThreadLaunchService["Service"],
@@ -231,6 +232,7 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      ...(options.admissionLayer === undefined ? {} : { admissionLayer: options.admissionLayer }),
       ...(options.policy === undefined ? {} : { managedPolicy: options.policy }),
     },
   );
@@ -443,5 +445,10 @@ export function makeStubLaunchResult(
 }
 
 export function makeScheduledTaskServiceLayer(options: ScheduledTaskDepsOptions = {}) {
-  return ScheduledTaskService.layer.pipe(Layer.provideMerge(makeScheduledTaskDepsLayer(options)));
+  const deps = makeScheduledTaskDepsLayer(options);
+  return ScheduledTaskService.layer.pipe(
+    Layer.provideMerge(
+      options.admissionLayer === undefined ? deps : Layer.merge(deps, options.admissionLayer),
+    ),
+  );
 }

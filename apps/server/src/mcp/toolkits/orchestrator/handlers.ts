@@ -1,18 +1,22 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
-
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import * as ThreadHandoff from "../../../peer/handoff/ThreadHandoff.ts";
-import { readCaller } from "../../threadAccess.ts";
+import { readCaller, assertLiveCaller } from "../../threadAccess.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ToolFailures from "../../ToolFailures.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
+import { capacityForTarget } from "../../capacityRead.ts";
+import * as Option from "effect/Option";
+import * as OwnerActivity from "../../../background/OwnerActivity.ts";
+import * as ProviderUsageChecks from "../../../usage/ProviderUsageChecks.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 
 // A linked machine with Thread groups on answers with groups; this machine's setting still decides.
 const groupsHidden = Effect.map(
@@ -28,6 +32,47 @@ const UNMATCHED_WAIT_CODES = {
 } as const;
 
 const handlers = {
+  t3_owner_activity: McpToolAccess.readsAsCaller(() =>
+    Effect.gen(function* () {
+      const context = yield* readCaller();
+      const { scope, caller, limits } = context;
+      if (
+        caller?.linkOrigin !== undefined ||
+        scope.client !== undefined ||
+        limits.runtimeMode !== "full-access" ||
+        (scope.runtimeModeCeiling !== undefined && scope.runtimeModeCeiling !== "full-access")
+      ) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message: "Owner activity is available to local full-access threads.",
+        });
+      }
+      yield* assertLiveCaller(context);
+      const activity = yield* Effect.serviceOption(OwnerActivity.OwnerActivity);
+      const snapshot = Option.isSome(activity)
+        ? yield* activity.value.status().pipe(Effect.option)
+        : Option.none();
+      if (Option.isNone(snapshot)) {
+        return {
+          environmentId: scope.environmentId,
+          lastActivityMs: null,
+          coverage: "unknown" as const,
+        };
+      }
+      const state = snapshot.value;
+      return {
+        environmentId: scope.environmentId,
+        lastActivityMs: state.enabled ? state.lastActivityMs : null,
+        coverage: !state.enabled
+          ? ("disabled" as const)
+          : state.coverageUnknown ||
+              state.instances.length === 0 ||
+              state.instances.some((source) => !source.covered)
+            ? ("unknown" as const)
+            : ("reporting" as const),
+      };
+    }),
+  ),
   orchestrator_capabilities: McpToolAccess.reads((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
@@ -35,11 +80,36 @@ const handlers = {
       return yield* service.capabilities(scope, input);
     }),
   ),
+  usage_check: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const quota = yield* Effect.serviceOption(ProviderUsageChecks.ProviderUsageChecks);
+      const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      if (Option.isNone(quota) || Option.isNone(settings)) {
+        return ProviderUsageChecks.emptyAnswer("unavailable");
+      }
+      const { usageLimitPaceMultiplier } = yield* settings.value.getSettings.pipe(
+        Effect.tapError((error) =>
+          Effect.logWarning("Unable to read settings for the usage check.", {
+            errorType: error._tag,
+          }),
+        ),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message: "Unable to read server settings.",
+            }),
+        ),
+      );
+      return yield* quota.value.check(input, usageLimitPaceMultiplier);
+    }),
+  ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.delegateTask(scope, input);
+      const result = yield* service.delegateTask(scope, input);
+      return { ...result, capacity: yield* capacityForTarget(scope, input.target?.environmentId) };
     }),
   ),
   task_status: McpToolAccess.actsAsCaller(({ taskId }) =>
@@ -130,32 +200,16 @@ const handlers = {
       // A scheduled run starts long after its caller, with nothing to carry the link.
       { refused: "schedule tasks in this environment" },
     ),
-    McpToolAccess.writes(
-      ({
-        scheduledTaskId,
-        prompt,
-        title,
-        schedule,
-        enabled,
-        freshSession,
-        bindToCurrentThread,
-        sendMode,
-      }) =>
-        Effect.gen(function* () {
-          if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
-          const scope = yield* McpInvocationContext.McpInvocationContext;
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          return yield* service.updateScheduledTask(scope, {
-            scheduledTaskId,
-            prompt,
-            title,
-            schedule,
-            enabled,
-            freshSession,
-            bindToCurrentThread,
-            sendMode,
-          });
-        }),
+    McpToolAccess.writes(({ scheduledTaskId, ...input }) =>
+      Effect.gen(function* () {
+        if (scheduledTaskId === undefined) return yield* Effect.die("unreachable");
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.updateScheduledTask(scope, {
+          scheduledTaskId,
+          ...input,
+        });
+      }),
     ),
   ),
   list_scheduled_tasks: McpToolAccess.reads((input) =>
@@ -181,9 +235,14 @@ const handlers = {
   ),
   create_threads: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const caller = yield* readCaller();
+      yield* McpToolAccess.assertWritableThreads(
+        caller,
+        input.threads.map((thread) => thread.groupedUnderThreadId),
+      );
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.createThreads(scope, input);
+      const result = yield* service.createThreads(caller.scope, input);
+      return { ...result, capacity: yield* capacityForTarget(caller.scope, undefined) };
     }),
   ),
   t3_thread_list: McpToolAccess.afterForwarding(

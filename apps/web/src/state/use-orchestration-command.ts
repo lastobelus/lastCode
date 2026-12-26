@@ -15,7 +15,7 @@ import { useMessages, msg } from "gt-react";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "./session";
 import { useAtomCommand } from "./use-atom-command";
 
-const ORCHESTRATION_OPERATE_DENIED_MESSAGE = msg(
+export const ORCHESTRATION_OPERATE_DENIED_MESSAGE = msg(
   "This connection cannot change threads or projects.",
 );
 

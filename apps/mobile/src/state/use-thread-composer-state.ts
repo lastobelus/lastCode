@@ -2,7 +2,7 @@ import { useComposerAttachmentActions } from "./use-composer-attachment-actions"
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Effect from "effect/Effect";
 import * as Dialog from "../components/ui/Dialog";
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
   CommandId,
   MessageId,
@@ -44,7 +44,6 @@ import {
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { useEffect, useMemo, useRef, useState } from "react";
-
 import {
   parseCodexFeedbackCommand,
   submitCodexFeedback,
@@ -57,8 +56,11 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
-import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { trimMessageText } from "@t3tools/shared/model";
+import {
+  restoreAttachmentOnlyBootstrapPrompt,
+  threadContextsUnavailableForDestination,
+} from "@t3tools/shared/composerContextReferences";
+import { trimMessageText, modelSelectionsEqual } from "@t3tools/shared/model";
 import {
   composerContextSendBlockReason,
   reidentifyComposerContext,
@@ -67,14 +69,12 @@ import {
 } from "../lib/composerContext";
 import { uuidv4 } from "../lib/uuid";
 import { useNowMinuteMs } from "../lib/clock";
-
 import { makeQueuedMessageMetadata } from "../lib/commandMetadata";
 import {
   describeUnavailableModelSelection,
   isModelSelectionUnavailable,
   resolveThreadModelSelection,
 } from "../lib/modelOptions";
-
 import {
   type DraftComposerImageAttachment,
   isFileBackedComposerAttachment,
@@ -123,7 +123,7 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
-import { environmentThreadDetails } from "./threads";
+import { environmentThreadDetails, threadEnvironment } from "./threads";
 import {
   endQueuedRunEdit,
   getQueuedRunEdit,
@@ -149,8 +149,11 @@ import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
-import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
+import { recoveryQueuesFollowUps } from "@t3tools/client-runtime/state/thread-recovery";
+import type { ComposerContextRecord } from "@t3tools/contracts/composerContext";
+import { environmentServerConfigsAtom } from "./server";
+import { workspaceConnections } from "./workspace";
 
 const EMPTY_QUEUE_WORKFLOW_ATOM = Atom.make<null>(null).pipe(
   Atom.withLabel("mobile-thread-queue-workflow:empty"),
@@ -257,6 +260,59 @@ function activeComposerDraftKey(thread: {
   const threadKey = scopedThreadKey(thread.environmentId, thread.id);
   const edit = getQueuedRunEdit(threadKey);
   return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
+}
+
+function unavailableComposerThreadReference(
+  input: {
+    readonly text: string;
+    readonly records: ReadonlyArray<ComposerContextRecord>;
+    readonly destinationEnvironmentId: EnvironmentId;
+  },
+  m: M,
+): string | null {
+  const connectedEnvironments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
+  const serverConfigs = appAtomRegistry.get(environmentServerConfigsAtom);
+  const environments = new Map(
+    connectedEnvironments.map(
+      (environment) =>
+        [
+          environment.environmentId,
+          {
+            connected: environment.connectionState === "connected",
+            canRead: readEnvironmentScope(environment.environmentId, AuthOrchestrationReadScope),
+            supportsUniversalThreadReferences:
+              serverConfigs.get(environment.environmentId)?.environment.capabilities
+                .universalThreadReferences === true,
+          },
+        ] as const,
+    ),
+  );
+  const unavailable = threadContextsUnavailableForDestination({
+    text: input.text,
+    records: input.records,
+    destinationEnvironmentId: input.destinationEnvironmentId,
+    environments,
+  })[0];
+  if (!unavailable) return null;
+  const owner =
+    connectedEnvironments.find(
+      (environment) => environment.environmentId === unavailable.record.environmentId,
+    )?.environmentLabel ??
+    m(msg({ context: "machine that owns the attached thread" })`its machine`);
+  switch (unavailable.reason) {
+    case "permission-denied":
+      return m(
+        msg`Check that you have read access to ${{ owner }} and to the machine you're sending to. The reference is still in your draft.`,
+      );
+    case "unsupported":
+      return m(
+        msg`Check for server updates on ${{ owner }} and the machine you're sending to. The reference is still in your draft.`,
+      );
+    case "disconnected":
+      return m(
+        msg`Check the connections to ${{ owner }} and the machine you're sending to before sending. The reference is still in your draft.`,
+      );
+  }
 }
 
 export function useThreadDraftForThread(input: {
@@ -418,6 +474,10 @@ export function useThreadComposerState(input: {
     [providers],
   );
   const detailActivityRun = useThreadStructureValue(selectedThreadDetailRef, selectActivityRun);
+  const forceQueue = recoveryQueuesFollowUps(
+    selectedThreadShell?.recovery,
+    selectedThreadRuntime?.activeRunId,
+  );
   const selectedThreadActivityRun = selectedThreadProjection
     ? detailActivityRun
     : (selectedThreadShell?.latestRun ?? null);
@@ -456,7 +516,8 @@ export function useThreadComposerState(input: {
     run: selectedThreadProjection?.projection.runs.find((run) => run.id === activeRunId),
     messages: selectedThreadMessages,
   });
-  const steerAwaitsStop = queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
+  const steerAwaitsStop =
+    !forceQueue && queueWorkflow?.canPromoteToSteer === true && !compactionBlocksSteer;
   const selectStopRequested = useMemo(
     () => (structure: ThreadStructure | null) => runStopRequested(structure, activeRunId),
     [activeRunId],
@@ -780,6 +841,19 @@ export function useThreadComposerState(input: {
       return null;
     }
 
+    const unavailableThread = unavailableComposerThreadReference(
+      {
+        text,
+        records: draft.context?.records ?? [],
+        destinationEnvironmentId: selectedThreadShell.environmentId,
+      },
+      resolve,
+    );
+    if (unavailableThread) {
+      Dialog.alert(resolve(msg("Attached thread unavailable")), unavailableThread);
+      return null;
+    }
+
     // A redirect's text answers its approval, so `/side` there is that text, not the command.
     const sideChatCommand = beforeDispatch === undefined ? parseSideChatCommand(text) : null;
     if (sideChatCommand) {
@@ -965,6 +1039,7 @@ export function useThreadComposerState(input: {
       running: activeThreadBusy && canSteerActiveTurn,
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
+      forceQueue,
     });
     const setupRunning = [selectedThreadActivityRun?.status, selectedThreadRuntime?.status].some(
       (status) => status === "preparing" || status === "starting",
@@ -998,7 +1073,10 @@ export function useThreadComposerState(input: {
       text,
       attachments,
       context: draft.context,
-      modelSelection,
+      ...(followUpDispatchMode === "queue" &&
+      modelSelectionsEqual(modelSelection, thread.modelSelection)
+        ? {}
+        : { modelSelection }),
       runtimeMode: draft.runtimeMode ?? thread.runtimeMode,
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
@@ -1173,6 +1251,7 @@ export function useThreadComposerState(input: {
     queueHeld,
     resumableRunId,
     canResume,
+    forceQueue,
     queuedRunEdit,
     isSavingQueuedEdit,
     cancelQueuedRunEdit,

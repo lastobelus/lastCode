@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Uses a recorded fixture as the preservation oracle.
+// oxlint-disable effecttsgo/node-builtin-import -- Uses a recorded fixture as the preservation oracle.
 import * as NodeFS from "node:fs";
 import { expect, it } from "@effect/vitest";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -6,10 +6,7 @@ import { regenerateMuseInstructions } from "./lastcode-muse-replay-instructions.
 
 it.each(["all", "echoes"])("regenerates stale %s without changing recorded behavior", (scope) => {
   const recorded = NodeFS.readFileSync(
-    new URL(
-      "../src/orchestration-v2/testkit/fixtures/multi_turn/muse_transcript.ndjson",
-      import.meta.url,
-    ),
+    new URL("../testkit/fixtures/multi_turn/muse_transcript.ndjson", import.meta.url),
     "utf8",
   );
   const stale = recorded

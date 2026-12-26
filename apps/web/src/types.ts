@@ -14,6 +14,7 @@ import type {
 import type {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
   OrchestrationV2LinkedSender,
@@ -91,6 +92,7 @@ export interface ChatMessage {
   readonly createdBy?: OrchestrationV2Actor;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
+  readonly incomingSummary?: OrchestrationV2ConversationMessage["incomingSummary"];
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly idleCompaction?: import("@t3tools/contracts/orchestrationV2").OrchestrationV2IdleCompaction;

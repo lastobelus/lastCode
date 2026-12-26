@@ -48,6 +48,7 @@ import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as BackgroundPolicy from "../src/background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../src/background/HostPowerMonitor.ts";
+import * as OwnerActivity from "../src/background/OwnerActivity.ts";
 import * as CheckpointStore from "../src/checkpointing/CheckpointStore.ts";
 import * as ServerConfigModule from "../src/config.ts";
 import * as DirectEndpoints from "../src/environment/DirectEndpoints.ts";
@@ -108,9 +109,12 @@ import * as SourceControlRepositoryService from "../src/sourceControl/SourceCont
 import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TerminalManager from "../src/terminal/Manager.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
+import * as ThreadWait from "../src/threadTools/ThreadWait.ts";
 import * as TriageService from "../src/triage/TriageService.ts";
+import * as UpdateDrainAdmissionTestkit from "../src/updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as UsageLimitSources from "../src/usage/UsageLimitSources.ts";
 import * as GitVcsDriver from "../src/vcs/GitVcsDriver.ts";
+import * as ProjectRootGuard from "../src/vcs/ProjectRootGuard.ts";
 import * as VcsAutomaticFetchInterval from "../src/vcs/VcsAutomaticFetchInterval.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
@@ -123,11 +127,21 @@ import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
 import * as WorkspaceEntries from "../src/workspace/WorkspaceEntries.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import * as WorkspaceAcquisitionTestkit from "../src/workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../src/workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { FLEET_PROJECT_IDENTITY } from "./TransferBudgetV2Fixture.integration.ts";
 import type { WireTransportMode } from "./WireTransferBenchmarkReport.integration.ts";
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
+
+export const layerBenchmarkReadyServer = Layer.succeed(ServerRuntimeStartup.ServerRuntimeStartup, {
+  awaitCommandReady: Effect.void,
+  markHttpListening: Effect.void,
+  enqueueCommand: Effect.fn("wireBench.ServerRuntimeStartup.enqueueCommand")(
+    <A, E>(effect: Effect.Effect<A, E>) => effect,
+  ),
+});
 const CLAUDE_PROVIDER = ProviderDriverKind.make("claudeAgent");
 
 function makeBenchmarkProviderInstance(provider: ServerProvider): ProviderInstance {
@@ -230,6 +244,9 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
 
   const stagePlatform = Layer.mergeAll(
     DesktopTelemetryReceiver.layerTest(),
+    UpdateDrainAdmissionTestkit.layerOpen,
+    WorkspaceAcquisitionTestkit.layer,
+    WorktreeSuspensionRegistryTestkit.layer,
     ProcessRunner.layer,
     WorkspacePaths.layer,
     T3ProjectFileLoader.layer,
@@ -270,6 +287,10 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
     ProjectStore.layer,
     IdAllocator.layer,
     HostPowerMonitor.layer,
+    Layer.mock(OwnerActivity.OwnerActivity)({
+      report: () => Effect.void,
+      disconnect: () => Effect.void,
+    }),
     GitVcsDriver.layer,
     PullRequestFilesViewed.layer,
     NativeTelemetryClient.layerTest({
@@ -339,16 +360,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
         readPressure: Effect.succeed(CALM_HOST_PRESSURE),
       }),
     ),
-    Layer.succeed(
-      ServerRuntimeStartup.ServerRuntimeStartup,
-      ServerRuntimeStartup.ServerRuntimeStartup.of({
-        awaitCommandReady: Effect.void,
-        markHttpListening: Effect.void,
-        enqueueCommand: Effect.fn("wireBench.ServerRuntimeStartup.enqueueCommand")(
-          (effect) => effect,
-        ),
-      }),
-    ),
+    layerBenchmarkReadyServer,
     Layer.succeed(
       UsageLimitSources.UsageLimitSources,
       UsageLimitSources.UsageLimitSources.of({
@@ -605,7 +617,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   ).pipe(Layer.provideMerge(stageAuthAndDrivers));
 
   const stageProjectsAndWorkspaces = Layer.mergeAll(
-    ProjectService.layer,
+    ProjectService.layer.pipe(Layer.provide(ProjectRootGuard.layer)),
     SourceControlRepositoryService.layer,
     TaskFolders.layer,
     KnownWorkspaces.layer,
@@ -772,6 +784,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
   return Layer.mergeAll(
     ThreadLaunchService.layer,
     ThreadReadBroker.layer,
+    ThreadWait.layer,
     Layer.mock(TriageService.TriageService)({ getCliCommand: () => Effect.succeedNone }),
     layerThreadWorktreeRestore,
     VcsStatusBroadcaster.layer.pipe(

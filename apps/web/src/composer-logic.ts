@@ -27,8 +27,19 @@ export {
   type ComposerTrigger,
   type ComposerTriggerKind,
 } from "@t3tools/shared/composerTrigger";
-export type ComposerSlashCommand = "model" | "secret" | "side" | "btw" | "clear" | "fork";
+export type ComposerSlashCommand =
+  | "model"
+  | "secret"
+  | "side"
+  | "btw"
+  | "clear"
+  | "annotate"
+  | "fork";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+
+export type ThreadAnnotationSlashCommand =
+  | { readonly kind: "open-editor" }
+  | { readonly kind: "save"; readonly body: string };
 
 export function isPathSuggestionCurrent(
   searchTarget: ComposerPathSearchTarget,
@@ -288,6 +299,15 @@ export function extendReplacementRangeForTrailingSpace(
     return rangeEnd;
   }
   return text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
+}
+
+export function parseThreadAnnotationSlashCommand(
+  text: string,
+): ThreadAnnotationSlashCommand | null {
+  const match = /^\/annotate(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const body = match[1]?.trim() ?? "";
+  return body ? { kind: "save", body } : { kind: "open-editor" };
 }
 
 export { replaceTextRange } from "@t3tools/shared/composerTrigger";

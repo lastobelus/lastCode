@@ -1,4 +1,5 @@
-import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   CommandId,
   EnvironmentId,
@@ -38,8 +39,8 @@ const state = vi.hoisted(() => ({
       Effect.promise(
         async () =>
           (await settle(input)) as
-            | import("effect/reactivity").AsyncResult.Success<unknown>
-            | import("effect/reactivity").AsyncResult.Failure<unknown, Error>,
+            | import("effect/reactivity/AsyncResult").Success<unknown>
+            | import("effect/reactivity/AsyncResult").Failure<unknown, Error>,
       ).pipe(
         Effect.flatMap((result) =>
           result._tag === "Failure" ? Effect.failCause(result.cause) : Effect.succeed(result.value),
@@ -63,19 +64,19 @@ const state = vi.hoisted(() => ({
   config: {
     shellThreadFamilies: false,
     providers: [{ instanceId: "codex", driver: "codex", models: [] }],
-    environment: { capabilities: {} },
+    environment: { capabilities: { universalThreadReferences: true } },
   },
 }));
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../components/ui/Dialog", () => ({ alert: vi.fn(), confirm: state.pendingTaskConfirm }));
 vi.mock("./shell", () => ({ environmentShell: {} }));
 vi.mock("./session", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   const { appAtomRegistry } = await import("./atom-registry");
-  // A session's state is reduced to whether it grants the operate scope.
+  // A session's state is reduced to whether it grants read and operate scopes.
   const sessionStateAtom = Atom.family((_id: string) => Atom.make(false).pipe(Atom.keepAlive));
   const sessionHasScope = (granted: boolean, scope: string) =>
-    granted && scope === AuthOrchestrationOperateScope;
+    granted && (scope === AuthOrchestrationOperateScope || scope === AuthOrchestrationReadScope);
   return {
     environmentSession: { sessionStateAtom },
     sessionHasScope,
@@ -84,26 +85,35 @@ vi.mock("./session", async () => {
   };
 });
 vi.mock("./projects", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return { environmentProjects: { projectsAtom: Atom.make([]) } };
 });
 vi.mock("./workspace", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     workspaceConnections: {
-      environmentsAtom: Atom.make([{ environmentId: "secondary", connectionState: "connected" }]),
+      environmentsAtom: Atom.make([
+        { environmentId: "secondary", connectionState: "connected" },
+        { environmentId: "source", connectionState: "connected" },
+      ]),
     },
   };
 });
 vi.mock("./server", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     serverEnvironment: { configValueAtom: Atom.family((_id: string) => Atom.make(state.config)) },
-    environmentServerConfigsAtom: Atom.make(new Map([["secondary", state.config]])),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        ["secondary", state.config],
+        ["source", state.config],
+      ]),
+    ),
   };
 });
 vi.mock("./threads", async () => {
-  const { Atom, AsyncResult } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
+  const AsyncResult = await import("effect/reactivity/AsyncResult");
   const Effect = await import("effect/Effect");
   state.threadShells = Atom.make<ReadonlyArray<unknown>>([state.thread]).pipe(Atom.keepAlive);
   return {
@@ -153,14 +163,14 @@ vi.mock("./thread-outbox", async () => {
   };
 });
 vi.mock("./use-thread-outbox", async (importOriginal) => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     ...(await importOriginal<typeof import("./use-thread-outbox")>()),
     threadOutboxShellStatusesAtom: Atom.make(new Map([["secondary", "live"]])),
   };
 });
 vi.mock("./use-composer-drafts", async () => {
-  const { Atom } = await import("effect/reactivity");
+  const Atom = await import("effect/reactivity/Atom");
   return {
     composerDraftsAtom: Atom.make({}),
     removeDeliveredCloudQueuedMessage: async () => {},
@@ -177,7 +187,7 @@ vi.mock("./use-composer-drafts", async () => {
     setFreshSessionPending: vi.fn(),
     undoComposerDraftMerge: vi.fn(),
     updateComposerDraftSettings: vi.fn(),
-    waitForComposerDraftsLoaded: vi.fn(),
+    waitForComposerDraftsLoaded: vi.fn(async () => {}),
   };
 });
 
@@ -356,7 +366,7 @@ describe("queued PR checkout", () => {
 
   it("does not deliver a pending PR task deleted while checkout is running", async () => {
     const queued = queuedPullRequest();
-    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    const connected = appAtomRegistry.get(environments);
     appAtomRegistry.set(environments, [
       { environmentId: "secondary", connectionState: "disconnected" },
     ]);
@@ -395,6 +405,110 @@ describe("queued PR checkout", () => {
     expect(
       Object.values(outcomes).find(({ message }) => message.messageId === queued.messageId)?.kind,
     ).toBeUndefined();
+  });
+});
+
+describe("queued thread-reference delivery", () => {
+  it.each([false, true])(
+    "restores the reference when read access is lost during preparation (new task: %s)",
+    async (isCreation) => {
+      setOperateGrant("secondary", true);
+      setOperateGrant("source", true);
+      const queued = message({
+        text: "Compare with [Remote discussion](t3-context://v1/thread/thread_remote)",
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              kind: "thread",
+              contextId: ComposerContextId.make("thread_remote"),
+              label: "Remote discussion",
+              environmentId: EnvironmentId.make("source"),
+              threadId: ThreadId.make("remote-thread"),
+              title: "Remote discussion",
+            },
+          ],
+        },
+        ...(isCreation
+          ? {
+              threadId: ThreadId.make("new-pr-thread"),
+              modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+              creation: {
+                projectId: ProjectId.make("project"),
+                projectCwd: "/repo",
+                workspaceMode: "worktree" as const,
+                branch: "feature",
+                worktreePath: null,
+                pullRequestReference: "https://github.com/acme/repo/pull/123",
+              },
+            }
+          : {}),
+      });
+      await state.manager.enqueue(queued);
+      const started = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      if (isCreation) {
+        state.checkout.mockImplementationOnce(async () => {
+          started.resolve();
+          await resume.promise;
+          return AsyncResult.success({
+            branch: "pr-123",
+            worktreePath: "/repo/worktree",
+            isOnPullRequestHead: true,
+          });
+        });
+      } else {
+        state.prepare.mockImplementationOnce(({ attachments }) =>
+          Effect.promise(async () => {
+            started.resolve();
+            await resume.promise;
+            return {
+              status: "ready",
+              attachments: [],
+              draftAttachments: attachments,
+              pendingAttachmentIds: [],
+            };
+          }),
+        );
+      }
+      const drained = runDrain();
+      await started.promise;
+      setOperateGrant("source", false);
+      resume.resolve();
+      await drained;
+      expect(state.start).not.toHaveBeenCalled();
+      expect(remaining()).toEqual([]);
+      expect(state.draftText).toContain(queued.text);
+    },
+  );
+  it("restores a queued message when its foreign source no longer grants read access", async () => {
+    setOperateGrant("secondary", true);
+    setOperateGrant("source", false);
+    const queued = message({
+      text: "Compare with [Remote discussion](t3-context://v1/thread/thread_remote)",
+      context: {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            kind: "thread",
+            contextId: ComposerContextId.make("thread_remote"),
+            label: "Remote discussion",
+            environmentId: EnvironmentId.make("source"),
+            threadId: ThreadId.make("remote-thread"),
+            title: "Remote discussion",
+          },
+        ],
+      },
+    });
+    await state.manager.enqueue(queued);
+
+    await runDrain();
+
+    expect(state.start).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([]);
+    expect(state.draftText).toContain(queued.text);
   });
 });
 afterEach(() => {
@@ -673,7 +787,7 @@ describe("queued delivery timing", () => {
     setOperateGrant("secondary", true);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     state.cleanups.push(() => vi.useRealTimers());
-    const connected = [{ environmentId: "secondary", connectionState: "connected" }];
+    const connected = appAtomRegistry.get(environments);
     state.cleanups.push(() => appAtomRegistry.set(environments, connected));
     await state.manager.enqueue(message());
     state.start.mockResolvedValueOnce(

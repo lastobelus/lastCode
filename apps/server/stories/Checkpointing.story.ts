@@ -1,11 +1,45 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId } from "@t3tools/contracts/baseSchemas";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
 describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
   const story = Story.make({ name: "checkpoint-rollback" });
+
+  it.effect("rewinds the retained provider without replacing the saved next-turn pick", () => {
+    const previous = { instanceId: ProviderInstanceId.make("codex"), model: "old-model" };
+    const picked = { instanceId: ProviderInstanceId.make("claude"), model: "new-model" };
+    const rewindStory = Story.make({
+      name: "checkpoint-rollback-pending-provider-switch",
+      defaultModel: previous,
+      providers: {
+        codex: { driver: "codex" },
+        claude: { driver: "claudeAgent", capabilities: { threads: { canRollbackThread: false } } },
+      },
+    });
+    const thread = Thread.ref("rollback-pending-provider-switch");
+    return rewindStory(
+      Story.runningTurn(thread, "turn 1"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "turn 2")),
+      Story.turnStarts(thread, "turn 2"),
+      Story.emit(Provider.turnCompleted(thread)),
+
+      Story.when(Thread.setModel(thread, picked)),
+      Story.when(Thread.rollback(thread, 1, { restoreFiles: false })),
+      Story.call(rewindStory.providers.codex.rollbackThread, { threadId: thread }),
+      Story.succeed(rewindStory.providers.codex.rollbackThread),
+
+      Story.runs(thread, ["completed", "rolled_back"]),
+      Story.projection(thread, (p) => {
+        assert.deepEqual(p.thread.modelSelection, picked);
+        const active = p.providerThreads.find((row) => row.id === p.thread.activeProviderThreadId);
+        assert.equal(active?.providerInstanceId, previous.instanceId);
+      }),
+    );
+  });
 
   it.effect(
     "rolls back later completed runs, retires their plans and task lists, and keeps earlier plans active",

@@ -1,5 +1,4 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -16,7 +15,6 @@ import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Stream from "effect/Stream";
 import { useMessages, useGT } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-
 import { openFileInPreview, openUrlInPreview } from "../../browser/openFileInPreview";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
@@ -38,6 +36,8 @@ import { allReachableShellsLiveAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
+import { AuthFilesystemReadScope } from "@t3tools/contracts/auth";
+import { readEnvironmentScope } from "../../state/session";
 
 /** A link handed over by the OS is a plain click: nothing about it asks for the browser. */
 const externalClick = {
@@ -202,6 +202,7 @@ export function DesktopWebLinkCoordinator() {
             threadRef,
             filePath: decodeURIComponent(new URL(url).pathname),
             workspaceRoot: undefined,
+            canReadFiles: readEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope),
             httpBaseUrl,
             createAssetUrl,
             openPreview,

@@ -20,13 +20,25 @@ import {
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
+import { isThreadAnnotationRevealUnseen } from "@t3tools/shared/threadAnnotation";
 import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
 
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
-import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
-import { createInboxReturnTracker } from "./threadInbox.ts";
+import {
+  resolveThreadProviderStack,
+  threadShellIsCleanupRecovery,
+  threadShellIsVisible,
+  type EnvironmentThreadShell,
+} from "./models.ts";
+import { getArchiveRecoveryRows } from "./threadArchive.ts";
+import {
+  createInboxReturnTracker,
+  sortInboxThreadsByReturn,
+  sortWorkingThreadsBySend,
+} from "./threadInbox.ts";
+import { recoverySuppressesWorking } from "./threadRecovery.ts";
 import { canMarkThreadUnread } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
@@ -60,7 +72,11 @@ import {
   threadWokeAt,
   type SnoozePreset,
 } from "./threadSettled.ts";
-import { resolveSettledThreadTimestamp, resolveThreadActivityTimestamp } from "./threadSort.ts";
+import {
+  resolveSettledThreadTimestamp,
+  resolveThreadActivityTimestamp,
+  sortActiveThreadsByOrderKey,
+} from "./threadSort.ts";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
@@ -433,6 +449,22 @@ let sortSectionsReusingLast:
   | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>
   | undefined;
 
+function threadListRecoveryRows(
+  threads: readonly EnvironmentThreadShell[],
+  delegatedUnderParent: ReadonlySet<string> | undefined,
+) {
+  const rows = getArchiveRecoveryRows(threads);
+  for (const thread of threads) {
+    if (threadShellIsCleanupRecovery(thread)) rows.add(thread);
+  }
+  if (threads.some((thread) => thread.worktreeCleanup != null && !rows.has(thread))) {
+    for (const thread of filterVisibleThreadListThreads(threads, { delegatedUnderParent })) {
+      if (thread.worktreeCleanup != null && threadShellIsVisible(thread)) rows.add(thread);
+    }
+  }
+  return rows;
+}
+
 export function getThreadListOrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly section: "pinned" | "active";
@@ -442,10 +474,12 @@ export function getThreadListOrderedSection(input: {
   readonly queuedThreadKeys?: ReadonlySet<string>;
 }): EnvironmentThreadShell[] {
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
+  const recoveryRows = threadListRecoveryRows(input.threads, input.delegatedUnderParent);
   const visible = filterVisibleThreadListThreads(input.threads, {
     delegatedUnderParent: input.delegatedUnderParent,
   });
   const threads = visible.filter((thread) => {
+    if (!threadShellIsVisible(thread) || recoveryRows.has(thread)) return false;
     const snoozed = effectiveSnoozed(thread, { now: input.now });
     const settled =
       thread.settledOverride === "settled" &&
@@ -459,7 +493,10 @@ export function getThreadListOrderedSection(input: {
   const ordered =
     input.section === "pinned"
       ? sortSectionsReusingLast.pinned(threads)
-      : sortSectionsReusingLast.active(threads, visible);
+      : sortSectionsReusingLast.active(
+          recoveryRows.size > 0 ? [...threads, ...recoveryRows] : threads,
+          visible,
+        );
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
@@ -498,7 +535,7 @@ export interface ThreadListProjectFolder {
   readonly canShowLess: boolean;
 }
 
-export function resolveProjectFolderDot(
+function resolveProjectFolderDot(
   threads: ReadonlyArray<ThreadListRowStatusInput>,
 ): ProjectFolderDot | null {
   let hasFailed = false;
@@ -1071,7 +1108,12 @@ function threadTimeLabelTimestamp(
   if (cached?.variant === variant && cached.snoozed === snoozed) return cached.timestamp;
   const timestamp =
     variant !== "slim" &&
-    (resolveThreadListRowStatus(thread) !== "ready" || hasUnseenCompletion(thread))
+    (thread.archivePending != null ||
+      thread.recovery?.status === "failed" ||
+      recoverySuppressesWorking(thread.recovery) ||
+      isThreadAnnotationRevealUnseen(thread.annotation, thread.lastVisitedAt) ||
+      resolveThreadListRowStatus(thread) !== "ready" ||
+      hasUnseenCompletion(thread))
       ? null
       : Date.parse(
           (variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null) ??
@@ -1309,8 +1351,17 @@ export function buildThreadListItems(input: {
   const workingShelfEnabled = input.workingShelfEnabled === true && projectFolders === null;
   sortSettledThreadsReusingLast ??= createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
   sortSectionsReusingLast ??= createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
+  const recoveryRows = threadListRecoveryRows(input.threads, input.delegatedUnderParent);
+  const recoveries = [...recoveryRows].filter(
+    (thread) =>
+      (input.environmentId === null || thread.environmentId === input.environmentId) &&
+      (scopedProjectKeys === null ||
+        scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
+  );
   const partition = partitionThreadList({
-    threads: input.threads,
+    threads: input.threads.filter(
+      (thread) => threadShellIsVisible(thread) && !recoveryRows.has(thread),
+    ),
     now,
     environmentId: input.environmentId,
     scopedProjectKeys,
@@ -1329,7 +1380,7 @@ export function buildThreadListItems(input: {
     // the web sidebar use. Each row keeps its shelf's look.
     const { projectTitleByKey, environmentLabelById } = input;
     const { results, contentMatches } = searchThreadList(
-      filterSearchableThreads(partition.searchableThreads),
+      [...filterSearchableThreads(partition.searchableThreads), ...recoveries],
       input.searchQuery,
       input.messageMatches,
       Date.parse(now),
@@ -1382,13 +1433,21 @@ export function buildThreadListItems(input: {
   const orderedPinned = adjacentGroupMembers(
     applyPendingThreadOrder(partition.pinnedThreads, "pinned", pending),
   );
+  const activeThreads =
+    recoveries.length === 0
+      ? partition.activeThreads
+      : projectFolders !== null
+        ? sortWorkingThreadsBySend([...partition.activeThreads, ...recoveries])
+        : workingShelfEnabled
+          ? sortInboxThreadsByReturn(
+              [...partition.activeThreads, ...recoveries],
+              input.inboxReturnAt,
+            )
+          : sortActiveThreadsByOrderKey([...partition.activeThreads, ...recoveries]);
   const orderedActive =
     projectFolders !== null || workingShelfEnabled
-      ? partition.activeThreads
-      : adjacentGroupMembers(
-          applyPendingThreadOrder(partition.activeThreads, "active", pending),
-          true,
-        );
+      ? activeThreads
+      : adjacentGroupMembers(applyPendingThreadOrder(activeThreads, "active", pending), true);
   const selectedThreadKey = input.selectedThreadKey ?? null;
   const shelves = deriveThreadListShelves({
     workingThreads: partition.workingThreads,

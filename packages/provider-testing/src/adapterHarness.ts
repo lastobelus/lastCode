@@ -35,7 +35,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-
 import * as TestProviderHost from "./TestProviderHost.ts";
 
 export class AdapterHarnessWaitError extends Schema.TaggedError<AdapterHarnessWaitError>()(
@@ -213,6 +212,7 @@ export interface StartTurnOptions {
   readonly appContext?: ProviderAdapter.ProviderAdapterTurnInput["appContext"];
   readonly inlineContextLength?: number;
   readonly onPromptOffer?: ProviderAdapter.ProviderAdapterTurnInput["onPromptOffer"];
+  readonly agentFeedback?: ProviderAdapter.ProviderAdapterTurnInput["agentFeedback"];
   readonly nativeThreadHasTurns?: boolean;
   readonly restartContinuationOfRunId?: RunId;
   readonly carriedSteerMessageIds?: ReadonlyArray<MessageId>;
@@ -762,6 +762,9 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
           modelSelection: turnModel,
           runtimePolicy: turnPolicy,
           ...(turnOptions.appContext === undefined ? {} : { appContext: turnOptions.appContext }),
+          ...(turnOptions.agentFeedback === undefined
+            ? {}
+            : { agentFeedback: turnOptions.agentFeedback }),
           ...(turnOptions.inlineContextLength === undefined
             ? {}
             : { inlineContextLength: turnOptions.inlineContextLength }),

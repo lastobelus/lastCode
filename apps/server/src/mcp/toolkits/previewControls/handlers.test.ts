@@ -36,11 +36,9 @@ it.effect("list and close require the preview capability before closing a tab", 
     const manager = yield* Preview.make.pipe(
       Effect.provide(
         Layer.merge(
-          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-controls-" }).pipe(
-            Layer.provide(NodeServices.layer),
-          ),
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-preview-controls-" }),
           NodeCrypto.layer,
-        ),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     );
     const tab = yield* manager.open({ threadId, url: "http://localhost:3000" });

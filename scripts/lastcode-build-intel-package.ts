@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalDate:off globalTimers:off -- Host-side GitHub workflow orchestration.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-date, effecttsgo/global-timers -- Host-side GitHub workflow orchestration.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
@@ -597,7 +597,7 @@ async function main(): Promise<void> {
     const request = selectIntelBuild(options.tag);
     console.log(
       `[build-intel] Selected ${request.installableTag} at ${request.installableCommit}.\n` +
-        `[build-intel] Request token: ${request.requestToken}. Run the Build Intel package Project Action.`,
+        `[build-intel] Request token: ${request.requestToken}. Run pnpm lastcode:intel-build run on macOS.`,
     );
     return;
   }

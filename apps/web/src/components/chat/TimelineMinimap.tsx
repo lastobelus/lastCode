@@ -1,4 +1,18 @@
-import { resolveTimelineMinimapPreview, type TimelineMinimapItem } from "./timelineMinimapItems";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ThreadAnnotation } from "@t3tools/contracts/threadMetadata";
+import { threadAnnotationEntries, threadAnnotationId } from "@t3tools/shared/threadAnnotation";
+import {
+  ThreadAnnotationBody,
+  ThreadAnnotationActions,
+  useThreadAnnotationBodyPending,
+} from "../thread-annotation/ThreadAnnotation";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Spinner } from "../ui/spinner";
+import {
+  resolveTimelineMinimapPreview,
+  timelineMinimapPreviewUsesFullText,
+  type TimelineMinimapItem,
+} from "./timelineMinimapItems";
 import {
   useImperativeHandle,
   useRef,
@@ -45,16 +59,121 @@ function onMouseButtonsReleased(target: HTMLElement, onRelease: () => void): () 
 
 type MinimapControl = "rail" | "previous" | "next";
 
+function TimelineAnnotationPopover({
+  annotation,
+  ariaLabel,
+  earlier,
+  markdownCwd,
+  open,
+  reopenBlocked,
+  threadRef,
+  triggerClassName,
+  onActivate,
+  onAnnotationBodyChange,
+  onAnnotationEdit,
+  onAnnotationResolve,
+  onAnnotationReopen,
+  onOpenChange,
+}: {
+  annotation: ThreadAnnotation;
+  ariaLabel: string;
+  earlier: boolean;
+  markdownCwd: string | undefined;
+  open: boolean;
+  reopenBlocked: boolean;
+  threadRef: ScopedThreadRef;
+  triggerClassName: string;
+  onActivate?: () => void;
+  onAnnotationBodyChange: ((body: string) => Promise<boolean>) | undefined;
+  onAnnotationEdit: (() => void) | undefined;
+  onAnnotationResolve: (() => void) | undefined;
+  onAnnotationReopen: (() => void) | undefined;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const annotationBodyPending = useThreadAnnotationBodyPending(threadRef);
+
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger
+        closeDelay={120}
+        delay={0}
+        openOnHover
+        render={
+          <button
+            aria-label={ariaLabel}
+            className={triggerClassName}
+            data-thread-annotation-marker={earlier ? undefined : ""}
+            data-annotation-id={threadAnnotationId(annotation)}
+            type="button"
+          />
+        }
+        onClick={(event) => {
+          event.stopPropagation();
+          onActivate?.();
+        }}
+        onFocus={onActivate}
+      />
+      <PopoverPopup
+        align="center"
+        width="md"
+        data-minimap-preview
+        elevated
+        finalFocus={false}
+        initialFocus={false}
+        side="right"
+        tooltipStyle
+        padding="none"
+      >
+        <div className="w-80 max-w-80 bg-warning/10 p-3 text-left text-warning-foreground">
+          {earlier ? (
+            <div className="mb-2 text-2xs font-medium">
+              <T>Attached to an earlier message</T>
+            </div>
+          ) : null}
+          <ThreadAnnotationBody
+            annotation={annotation}
+            className="max-h-52 overflow-y-auto"
+            compact
+            cwd={markdownCwd}
+            onBodyChange={onAnnotationBodyChange}
+            threadRef={threadRef}
+          />
+          {onAnnotationEdit && onAnnotationResolve && onAnnotationReopen ? (
+            <div className="mt-2">
+              <ThreadAnnotationActions
+                annotation={annotation}
+                onEdit={onAnnotationEdit}
+                onReopen={onAnnotationReopen}
+                onResolve={onAnnotationResolve}
+                pending={annotationBodyPending}
+                reopenBlocked={reopenBlocked}
+              />
+            </div>
+          ) : null}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 export function TimelineMinimap({
   ref,
   scrollNode,
+  annotation,
   hasPersistentGutter,
   hitStrip: { left: hitStripLeft, width: hitStripWidth },
   items,
+  markdownCwd,
   stripMap,
+  threadRef,
+  onAnnotationEdit,
+  onAnnotationBodyChange,
+  onAnnotationResolve,
+  onAnnotationReopen,
   onSelect,
 }: {
   scrollNode: HTMLElement;
+  annotation: ThreadAnnotation | null;
   hasPersistentGutter: boolean;
   hitStrip: { left: number; width: number };
   ref: Ref<{
@@ -63,7 +182,13 @@ export function TimelineMinimap({
     step(direction: "previous" | "next"): boolean;
   }>;
   items: ReadonlyArray<TimelineMinimapItem>;
+  markdownCwd: string | undefined;
   stripMap: Map<string, HTMLSpanElement>;
+  threadRef: ScopedThreadRef | null;
+  onAnnotationEdit: ((annotationId?: string) => void) | undefined;
+  onAnnotationBodyChange: ((body: string, annotationId?: string) => Promise<boolean>) | undefined;
+  onAnnotationResolve: ((annotationId?: string) => void) | undefined;
+  onAnnotationReopen: ((annotationId?: string) => void) | undefined;
   onSelect: (item: TimelineMinimapItem) => void;
 }) {
   const gt = useGT();
@@ -102,6 +227,8 @@ export function TimelineMinimap({
     };
   };
 
+  const [openAnnotationId, setOpenAnnotationId] = useState<string | null>(null);
+
   const resolvedActiveIndex =
     activeIndex !== null && activeIndex < items.length ? activeIndex : null;
   const activeItem = resolveTimelineMinimapPreview(
@@ -109,6 +236,65 @@ export function TimelineMinimap({
   );
   const navigationInteractive =
     resolveTimelineMinimapNavigationInteractive(hitStripWidth) && !passThrough;
+  const itemIndices = new Map(items.map((item, index) => [item.messageId, index]));
+  const annotationMarkers = threadAnnotationEntries(annotation).map((entry, index) => ({
+    annotation: entry,
+    id: threadAnnotationId(entry),
+    itemIndex: itemIndices.get(entry.anchorMessageId) ?? -1,
+    index,
+  }));
+  const markerRows = new Map<number, typeof annotationMarkers>();
+  for (const marker of annotationMarkers) {
+    // Share nearby six-pixel dots in a bounded, scrollable row so crowded
+    // history stays within the map. Earlier notes get their own row above it.
+    const position =
+      marker.itemIndex < 0
+        ? -24
+        : Math.round(
+            (resolveTimelineMinimapTopPercent(marker.itemIndex, items.length) * railHeight) /
+              100 /
+              12,
+          ) * 12;
+    const row = markerRows.get(position) ?? [];
+    row.push(marker);
+    markerRows.set(position, row);
+  }
+  const annotationPopoverOpen = annotationMarkers.some((marker) => marker.id === openAnnotationId);
+  const hasActiveAnnotation = annotationMarkers.some((marker) => !marker.annotation.resolvedAt);
+  const renderAnnotationPopover = (marker: (typeof annotationMarkers)[number]) => {
+    if (!threadRef) return null;
+    const earlier = marker.itemIndex === -1;
+    return (
+      <TimelineAnnotationPopover
+        annotation={marker.annotation}
+        ariaLabel={`${earlier ? "Earlier annotation" : "Thread annotation"} ${marker.index + 1}`}
+        earlier={earlier}
+        markdownCwd={markdownCwd}
+        open={openAnnotationId === marker.id}
+        reopenBlocked={hasActiveAnnotation}
+        threadRef={threadRef}
+        triggerClassName={cn(
+          "pointer-events-auto size-1.5 rounded-full ring-1 ring-background/70",
+          "shrink-0",
+          marker.annotation.resolvedAt ? "bg-warning/40" : "bg-warning",
+        )}
+        onActivate={() => {
+          if (!earlier) setActiveIndex(marker.itemIndex);
+        }}
+        onAnnotationBodyChange={
+          onAnnotationBodyChange ? (body) => onAnnotationBodyChange(body, marker.id) : undefined
+        }
+        onAnnotationEdit={onAnnotationEdit ? () => onAnnotationEdit(marker.id) : undefined}
+        onAnnotationReopen={onAnnotationReopen ? () => onAnnotationReopen(marker.id) : undefined}
+        onAnnotationResolve={onAnnotationResolve ? () => onAnnotationResolve(marker.id) : undefined}
+        onOpenChange={(open) => {
+          setOpenAnnotationId((current) =>
+            open ? marker.id : current === marker.id ? null : current,
+          );
+        }}
+      />
+    );
+  };
   const activeTopPercent =
     resolvedActiveIndex === null
       ? 0
@@ -170,7 +356,7 @@ export function TimelineMinimap({
     });
   };
 
-  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS) {
+  if (items.length < TIMELINE_MINIMAP_MIN_ITEMS && annotation === null) {
     return null;
   }
 
@@ -182,6 +368,7 @@ export function TimelineMinimap({
         // Align to the viewport edge even when the scroller's lane insets differ.
         "left-[calc(50%-50cqw+(var(--chat-lane-inset-end,0px)-var(--chat-lane-inset-start,0px))/2)]",
         !hasPersistentGutter && "hidden [@media(pointer:fine)]:block",
+        annotation !== null && "[@media(pointer:coarse)]:block",
       )}
       data-testid="timeline-minimap"
       data-persistent-gutter={hasPersistentGutter ? "true" : "false"}
@@ -190,7 +377,9 @@ export function TimelineMinimap({
         <div
           className={cn(
             "absolute top-1/2 -translate-y-1/2",
-            hitStripWidth > 0 && !passThrough ? "pointer-events-auto" : "pointer-events-none",
+            (hitStripWidth > 0 || annotation !== null) && !passThrough
+              ? "pointer-events-auto"
+              : "pointer-events-none",
           )}
           ref={railRef}
           onMouseDown={(event) => {
@@ -208,7 +397,7 @@ export function TimelineMinimap({
           style={{
             height: resolveTimelineMinimapHeightStyle(items.length),
             left: hitStripLeft,
-            width: hitStripWidth,
+            width: hitStripWidth || (annotation === null ? 0 : 8),
           }}
         >
           <TimelineMinimapNavigationButton
@@ -277,6 +466,29 @@ export function TimelineMinimap({
             onMouseDown={(event) => event.preventDefault()}
             type="button"
           />
+          {[...markerRows].map(([position, markers]) => (
+            <div
+              className={cn(
+                "pointer-events-auto absolute left-3 flex h-3 max-w-12 gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:thin] [&::-webkit-scrollbar]:h-1",
+                // Keep two six-pixel markers and their gap reachable on the narrowest rail.
+                resolveTimelineMinimapNavigationInteractive(hitStripWidth) && "right-0 min-w-4",
+              )}
+              key={position}
+              data-thread-annotation-overflow={position < 0 ? "" : undefined}
+              data-thread-annotation-row
+              style={{ top: position - 3 }}
+              role="group"
+              aria-label={
+                markers.length > 5 ? gt`Scroll for more annotations` : gt`Annotation markers`
+              }
+            >
+              {markers.map((marker) => (
+                <span className="contents" key={marker.id}>
+                  {renderAnnotationPopover(marker)}
+                </span>
+              ))}
+            </div>
+          ))}
           <TimelineMinimapNavigationButton
             direction="next"
             disabled={nextItem === null}
@@ -330,6 +542,7 @@ export function TimelineMinimap({
           ))}
           {marks.map((markItems, index) => {
             const top = `${resolveTimelineMinimapTopPercent(index, markCount)}%`;
+            const isIncoming = markItems.length > 0 && markItems.every((item) => item.isIncoming);
             const activeDistance =
               activeMarkIndex === null ? null : Math.abs(index - activeMarkIndex);
             return (
@@ -340,8 +553,15 @@ export function TimelineMinimap({
               <span
                 aria-hidden="true"
                 className={cn(
-                  "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150 data-[in-view=true]:after:opacity-100",
-                  activeDistance === 0 ? "bg-muted-foreground/60" : "bg-muted-foreground/25",
+                  "pointer-events-none absolute left-0 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-transform duration-150 after:absolute after:inset-0 after:rounded-full after:bg-foreground/55 after:opacity-0 after:transition-opacity after:duration-150",
+                  activeDistance === 0
+                    ? "bg-muted-foreground/60"
+                    : isIncoming
+                      ? "bg-muted-foreground/14"
+                      : "bg-muted-foreground/25",
+                  isIncoming && activeDistance !== 0
+                    ? "data-[in-view=true]:after:opacity-28"
+                    : "data-[in-view=true]:after:opacity-100",
                   activeDistance === 0
                     ? "scale-x-100"
                     : activeDistance === 1
@@ -351,6 +571,7 @@ export function TimelineMinimap({
                         : "scale-x-[0.333]",
                 )}
                 data-in-view="false"
+                data-minimap-incoming={isIncoming ? "true" : "false"}
                 data-minimap-strip
                 key={markItems[0]?.id ?? index}
                 ref={(node) => {
@@ -366,18 +587,34 @@ export function TimelineMinimap({
               />
             );
           })}
-          {activeItem ? (
+          {activeItem && !annotationPopoverOpen ? (
             // Display-only: it overlaps the message column, and the strip keeps tracking beneath it.
             <span
-              className="absolute left-8 w-80 -translate-y-1/2"
+              className="pointer-events-none absolute left-8 w-80 -translate-y-1/2"
               style={{ top: `${activeTopPercent}%` }}
             >
               <span className="dropdown-glass block rounded-xl p-3 text-left text-popover-foreground shadow-xl shadow-black/25">
                 <span
-                  dir="auto"
-                  className="block max-w-full truncate text-sm font-medium leading-5"
+                  className={cn(
+                    "block max-w-full text-sm font-medium leading-5",
+                    activeItem.summaryPending && "flex items-center gap-1.5",
+                    timelineMinimapPreviewUsesFullText(activeItem)
+                      ? "whitespace-normal wrap-anywhere"
+                      : "overflow-hidden text-ellipsis whitespace-nowrap",
+                  )}
                 >
-                  {activeItem.userText ?? <T>User message</T>}
+                  {activeItem.summaryPending ? (
+                    <Spinner size="xs" tone="muted" aria-label={gt`Preparing summary`} />
+                  ) : null}
+                  <span
+                    dir="auto"
+                    className={cn(
+                      "min-w-0",
+                      !timelineMinimapPreviewUsesFullText(activeItem) && "block truncate",
+                    )}
+                  >
+                    {activeItem.userText ?? <T>User message</T>}
+                  </span>
                 </span>
                 {activeItem.assistantText ? (
                   <span

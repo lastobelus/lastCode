@@ -14,6 +14,7 @@ import * as Record from "effect/Record";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import * as Stream from "effect/Stream";
+import * as Semaphore from "effect/Semaphore";
 import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -124,6 +125,7 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     >;
   } = {},
 ) {
+  const mentionSearches = Semaphore.makeUnsafe(4);
   const onCheckpointDiffAnswer =
     options.onCheckpointDiffAnswer === undefined
       ? {}
@@ -293,6 +295,14 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
       staleTimeMs: 0,
       idleTtlMs: 0,
+    }),
+    threadMentionSearch: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:thread-mention-search",
+      tag: ORCHESTRATION_V2_WS_METHODS.searchThreads,
+      staleTimeMs: 30_000,
+      idleTtlMs: 0,
+      execute: (input) =>
+        request(ORCHESTRATION_V2_WS_METHODS.searchThreads, input).pipe(mentionSearches.withPermit),
     }),
     archivedShellSnapshot: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:archived-shell-snapshot",

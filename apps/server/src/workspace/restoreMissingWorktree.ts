@@ -12,7 +12,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
@@ -21,9 +20,10 @@ import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import { isWithinRoot } from "./KnownWorkspaces.ts";
-import { withWorkspaceLease } from "./workspaceLease.ts";
 import * as TaskFolders from "./TaskFolders.ts";
 import { TerminalCwdRecovery } from "../terminal/Manager.ts";
+import type { WorktreeSuspensionSummary } from "@t3tools/contracts/worktreeSuspension";
+import { makeDeferSavedWorktreeRestore } from "./deferSavedWorktreeRestore.ts";
 
 export class WorktreeRecreateError extends Schema.TaggedError<WorktreeRecreateError>()(
   "WorktreeRecreateError",
@@ -65,6 +65,7 @@ interface WorktreeThread {
   readonly worktreePath: string | null;
   readonly branch: string | null;
   readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+  readonly worktreeSuspension?: WorktreeSuspensionSummary | undefined;
 }
 
 // Only folders holding nothing but leftovers are cleared, never user files.
@@ -264,7 +265,6 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     createWorktreeOptions: GitVcsDriver.CreateWorktreeOptions,
   ) {
     const { cwd, worktreePath, branch } = input;
-    yield* gitWorkflow.pruneWorktrees({ cwd, path: worktreePath, branch });
     const localBranchNames = yield* gitWorkflow.listLocalBranchNames(cwd);
     if (localBranchNames.includes(branch)) {
       yield* gitWorkflow.createWorktree(
@@ -325,7 +325,24 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
   });
 
-  return Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
+  const requiresExclusive = Effect.fn("restoreMissingWorktree.requiresExclusive")(function* (
+    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+  ) {
+    const { worktreePath, branch } = thread;
+    if (worktreePath === null) return false;
+    if (!(yield* fileSystem.exists(worktreePath).pipe(Effect.orElseSucceed(() => true))))
+      return true;
+    if (branch === null) return false;
+    // Task-folder restore checks every sibling checkout and can repair the layout.
+    const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+    return (
+      taskFolder !== null ||
+      (yield* isLeftoverFolder(worktreePath)) ||
+      (yield* findPendingSubmodules(worktreePath)) !== null
+    );
+  });
+
+  const restore = Effect.fn("restoreMissingWorktree")(function* (thread: WorktreeThread) {
     const { worktreePath, branch } = thread;
     if (worktreePath === null) return;
     if (branch === null) return yield* recreateScratchFolder(thread, worktreePath);
@@ -439,6 +456,7 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
     }
     return { project, worktreePath };
   });
+  return Object.assign(restore, { requiresExclusive });
 });
 
 type RestoreError =
@@ -517,6 +535,7 @@ export const layerThreadWorktreeRestore = Layer.effect(
       );
     });
     const restore = yield* makeRestoreMissingWorktree(markSetupPending);
+    const deferSavedWorktreeRestore = yield* makeDeferSavedWorktreeRestore();
     const restoreLeased = Effect.fn("ThreadWorktreeRestore.restoreLeased")(
       function* (thread: WorktreeThread) {
         const result = yield* restore(thread);
@@ -529,7 +548,12 @@ export const layerThreadWorktreeRestore = Layer.effect(
       restore: Effect.fn("ThreadWorktreeRestore.restore")((thread: WorktreeThread) =>
         thread.worktreePath === null
           ? restoreLeased(thread)
-          : withWorkspaceLease(path.resolve(thread.worktreePath), restoreLeased(thread)),
+          : deferSavedWorktreeRestore(
+              path.resolve(thread.worktreePath),
+              thread.worktreeSuspension,
+              restore.requiresExclusive(thread),
+              restoreLeased(thread),
+            ),
       ),
       restoreLeased,
       markSetupPending,

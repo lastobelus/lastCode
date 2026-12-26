@@ -1,6 +1,6 @@
 import * as Dialog from "../../components/ui/Dialog";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useRememberThreadProject } from "./useRememberThreadProject";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
@@ -44,7 +44,10 @@ import {
   AuthTerminalReadScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, MessageId, ThreadId, type RunId } from "@t3tools/contracts/baseSchemas";
-import { isProviderNativeSubagentThread } from "@t3tools/contracts/orchestrationV2";
+import {
+  isProviderNativeSubagentThread,
+  type OrchestrationV2LastUserMessageTarget,
+} from "@t3tools/contracts/orchestrationV2";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import {
@@ -73,7 +76,7 @@ import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
 import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { useQuietThreadShell } from "../../state/entities";
+import { useQuietThreadShell, useProjects, useSideChats } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { connectionTone } from "../connection/connectionTone";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -136,7 +139,6 @@ import { resolveLatestMergeBackRun } from "@t3tools/client-runtime/state/thread-
 import { threadEnvironment, unconfirmedEnvironmentAtom } from "../../state/threads";
 import { threadErrorText, type ThreadSyncError } from "@t3tools/client-runtime/state/threads";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
-import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   projectThreadContentPresentation,
@@ -176,6 +178,7 @@ import {
   forgetWorkspaceThread,
   workspaceThreadReopening,
 } from "../layout/workspace/workspace-selection-store";
+import { lastUserMessageHistoryRange } from "@t3tools/client-runtime/state/last-user-message";
 
 const selectHasDeferredTurnWork = (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) =>
   rows.some((row) => row.item.deferredWork?.deferredTurn === true);
@@ -840,12 +843,28 @@ function ThreadRouteContent(
     ) {
       return undefined;
     }
+    const loadThrough = (
+      throughEntryId: string,
+      range: ReturnType<typeof lastUserMessageHistoryRange> = { detach: true },
+    ) =>
+      loadEarlierHistory({
+        environmentId: selectedThread.environmentId,
+        input: { threadId: selectedThread.id, throughEntryId, ...range },
+      });
     return {
       hasMoreHistory: history.hasMoreHistory,
       loading: history.loading,
       error: history.error === null ? null : threadErrorText(history.error, m),
       gaps,
       hasDeferredTurnWork,
+      lastUserMessageHistory: history,
+      onLoadLastUserMessage: async (target: OrchestrationV2LastUserMessageTarget) => {
+        const result = await loadThrough(
+          target.messageId,
+          lastUserMessageHistoryRange(target, history),
+        );
+        return result._tag === "Success" && result.value._tag === "loaded";
+      },
       onLoadGap: (gapSeamItemId: string) =>
         loadEarlierHistory({
           environmentId: selectedThread.environmentId,
@@ -858,11 +877,7 @@ function ThreadRouteContent(
         });
       },
       onLoadThrough: (throughEntryId: string) => {
-        void loadEarlierHistory({
-          environmentId: selectedThread.environmentId,
-          // The feed draws gaps, so a message far back loads as the page around it.
-          input: { threadId: selectedThread.id, throughEntryId, detach: true },
-        });
+        void loadThrough(throughEntryId);
       },
     };
   })();
@@ -1232,7 +1247,8 @@ function ThreadRouteContent(
 
     const targetTerminalId = resolveProjectScriptTerminalId({
       existingTerminalIds: terminalMenuSessions.map((session) => session.terminalId),
-      ...(knownTerminalSessions === null ||
+      ...(script.terminalLinkProfileName !== undefined ||
+      knownTerminalSessions === null ||
       !readEnvironmentScope(selectedThread.environmentId, AuthTerminalReadScope)
         ? { uniqueSuffix: uuidv4() }
         : {}),
@@ -1264,6 +1280,9 @@ function ThreadRouteContent(
         env,
         initialInput: projectScriptTerminalInput(script.command),
         stopOnSettle: script.stopOnSettle ?? false,
+        ...(script.terminalLinkProfileName === undefined
+          ? {}
+          : { terminalLinkProfileName: script.terminalLinkProfileName }),
       },
     });
 
@@ -1474,7 +1493,9 @@ function ThreadRouteContent(
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
-        reason: selectedThreadCreation.outcome.reason,
+        reason:
+          selectedThreadCreation.outcome.resolveReason?.(m) ??
+          selectedThreadCreation.outcome.reason,
         onEditTask: handleEditFailedCreation,
       };
     }
@@ -1735,6 +1756,7 @@ function ThreadRouteContent(
         composerDraftKey={composer.composerDraftKey}
         followUpBehavior={composer.followUpBehavior}
         canSteerActiveTurn={composer.canSteerActiveTurn}
+        forceQueue={composer.forceQueue}
         isSavingQueuedEdit={composer.isSavingQueuedEdit}
         onCancelQueuedRunEdit={composer.cancelQueuedRunEdit}
         onRemoveQueuedEditAttachment={composer.onRemoveQueuedEditAttachment}

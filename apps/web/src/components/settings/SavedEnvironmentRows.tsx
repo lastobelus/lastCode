@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { ConnectedEnvironmentIcon } from "../../environmentIcons";
+import { EnvironmentPauseControl } from "../EnvironmentPauseControl";
 import { SessionPermissions } from "./SessionPermissions";
 import {
   ChevronRightIcon,
@@ -478,6 +479,7 @@ export function SavedBackendListRow({
           )}
         </SharedTooltipTrigger>
       </span>
+      <EnvironmentPauseControl key={environmentId} environment={environment} />
       <SharedTooltipTrigger
         render={
           <Switch

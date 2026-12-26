@@ -2,6 +2,7 @@ import { copyFile, removeStaleCopies } from "./methods/copyFile.ts";
 import { startFileDrag } from "./methods/fileDrag.ts";
 import {
   browserCommand,
+  browserEnvironment,
   browserSurfaceResponse,
   browserPresentation,
   installBrowserEventForwarding,
@@ -75,7 +76,6 @@ import {
   revealWindow,
   allowThreadPopout,
   revealThreadPopout,
-  reportRunningActionCount,
   pickFolder,
   toLocalBackendPath,
   pickProjectFavicon,
@@ -101,6 +101,7 @@ import {
 import * as PreviewIpc from "./methods/preview.ts";
 import * as AppActivationIpc from "./methods/appActivation.ts";
 import * as WebLinksIpc from "./methods/webLinks.ts";
+import { installDesktopOwnerActivity } from "./methods/ownerActivity.ts";
 import {
   completeLegacyLocalStorage,
   takeLegacyLocalStorage,
@@ -116,9 +117,11 @@ import {
 export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers")(function* () {
   const ipc = yield* DesktopIpc.DesktopIpc;
   yield* installNotificationBadge();
+  yield* installDesktopOwnerActivity();
   yield* PreviewIpc.installPreviewEventForwarding();
   yield* installBrowserEventForwarding;
   yield* ipc.handle(browserCommand);
+  yield* ipc.handle(browserEnvironment);
   yield* ipc.handle(browserSurfaceResponse);
   yield* ipc.handle(browserPresentation);
 
@@ -143,7 +146,6 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
   yield* ipc.handle(setLocalEnvironmentEnabled);
   yield* ipc.handle(getHostEnvironmentId);
   yield* ipc.handle(getLocalEnvironmentBearerToken);
-  yield* ipc.handle(reportRunningActionCount);
 
   yield* ipc.handle(startFileDrag);
   yield* ipc.handle(copyFile);
@@ -229,6 +231,9 @@ export const installDesktopIpcHandlers = Effect.fn("desktop.ipc.installHandlers"
       Effect.Services<ReturnType<(typeof PreviewIpc.methods)[number]["handler"]>>
     >(previewMethod);
   }
+  yield* ipc.handle(PreviewIpc.clearCookies);
+  yield* ipc.handle(PreviewIpc.clearCache);
+  yield* ipc.handle(PreviewIpc.getPreviewConfig);
   yield* ipc.handle(PreviewIpc.listBrowserImportSources);
   yield* ipc.handle(PreviewIpc.importBrowserCookies);
 });

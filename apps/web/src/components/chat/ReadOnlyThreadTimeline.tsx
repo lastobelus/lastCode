@@ -11,7 +11,6 @@ import type {
   OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import { useRef, useState, type ReactNode } from "react";
-
 import { useIncrementalTimelineEntries } from "~/hooks/useIncrementalTimelineEntries";
 import { SideThreadsOpenContext } from "~/hooks/useSideThreadTrigger";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -24,12 +23,12 @@ import {
 } from "~/lib/timelineSelectionDragLock";
 import { deriveActiveWorkStartedAt, derivePhase } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
-
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./MessagesTimeline";
 import { ScrollToEndButton } from "./TimelineOverlays";
 import type { TimelineRow, TurnItemSource } from "./timelineRowContext";
 import { useTimelineFollow } from "./useTimelineFollow";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 // The timeline needs an environment id to key its rows. No environment answers to this one, so a
 // row that would ask the thread's environment for something gets nothing.
@@ -49,6 +48,7 @@ export function ReadOnlyThreadTimeline(props: {
   readonly threadKey: string;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
+  readonly deferredWorkThreadRef?: ScopedThreadRef;
   /** Where expanded rows read an item's detail. */
   readonly turnItemSource: TurnItemSource;
   /** Preview URLs for the messages' attachments, keyed by attachment id. */
@@ -57,6 +57,7 @@ export function ReadOnlyThreadTimeline(props: {
   ) => ReadonlyMap<string, string>;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
   readonly onFileOpen: (file: ChatFileAttachment) => void;
+  readonly onFileDownload?: (file: ChatFileAttachment) => void;
   readonly renderHtmlRender: (row: Extract<TimelineRow, { kind: "html-render" }>) => ReactNode;
   readonly renderFooter?: (items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) => ReactNode;
   /** What stands below the timeline, where the composer would. */
@@ -129,10 +130,11 @@ export function ReadOnlyThreadTimeline(props: {
             isRevertingCheckpoint={false}
             onImageExpand={props.onImageExpand}
             onFileOpen={props.onFileOpen}
-            onFileDownload={props.onFileOpen}
+            onFileDownload={props.onFileDownload ?? props.onFileOpen}
             renderHtmlRender={props.renderHtmlRender}
             turnItemSource={props.turnItemSource}
             historyControls={props.historyControls}
+            deferredWorkThreadRef={props.deferredWorkThreadRef}
             activeThreadEnvironmentId={NO_ENVIRONMENT_ID}
             markdownCwd={undefined}
             resolvedTheme={resolvedTheme}

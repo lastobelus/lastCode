@@ -9,11 +9,14 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import packageJson from "../../package.json" with { type: "json" };
-import { recordedMigrations } from "../persistence/databaseMigrationHead.ts";
+import { recordedMigrationLedgers } from "../persistence/databaseMigrationHead.ts";
+import { lastcodeMigrationManifest } from "../persistence/LastCodeMigrations.ts";
+import { isLegacyLastCodeMigrationHistory } from "../persistence/LegacyMigrationHistories.ts";
 import {
   BUILD_MIGRATION_HEAD,
   checkMigrationHistory,
   LATEST_DEADLINE_BREAKING_MIGRATION_ID,
+  migrationManifest,
 } from "../persistence/Migrations.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { bootServiceUnitPath } from "./bootService.ts";
@@ -146,7 +149,7 @@ export function runServicePreflight(input: {
     };
   }
 
-  const recorded = recordedMigrations(input.databasePath);
+  const recorded = recordedMigrationLedgers(input.databasePath);
   if (recorded === null) {
     return {
       status: "blocked",
@@ -155,8 +158,35 @@ export function runServicePreflight(input: {
     };
   }
   if ("message" in recorded) return { status: "blocked", version, reason: recorded.message };
-  const { reason, latest = 0 } = checkMigrationHistory(recorded);
-  if (reason) return { status: "blocked", version, reason };
+  // A mixed legacy ledger still needs the upstream migrations after its shared prefix.
+  let latest = 0;
+  if (recorded.lastcode !== null || !isLegacyLastCodeMigrationHistory(recorded.upstream)) {
+    const upstream = checkMigrationHistory(recorded.upstream);
+    if (upstream.reason !== undefined) {
+      return { status: "blocked", version, reason: upstream.reason };
+    }
+    latest = upstream.latest;
+    if (recorded.lastcode !== null) {
+      if (upstream.history.length === 0) {
+        return { status: "blocked", version, reason: "The upstream migration ledger is missing." };
+      }
+      for (const [ledger, rows, manifest] of [
+        ["effect_sql_migrations", upstream.history, migrationManifest],
+        ["lastcode_sql_migrations", recorded.lastcode, lastcodeMigrationManifest],
+      ] as const) {
+        const unknown = rows.find(
+          ({ id, name }, index) => manifest[index]?.[0] !== id || manifest[index]?.[1] !== name,
+        );
+        if (unknown !== undefined) {
+          return {
+            status: "blocked",
+            version,
+            reason: `${ledger} contains an unknown or non-contiguous identity ${unknown.id}_${unknown.name}.`,
+          };
+        }
+      }
+    }
+  }
 
   if (trial === undefined || latest >= BUILD_MIGRATION_HEAD) {
     return { status: "ready", version, launcherProtocol };

@@ -1,5 +1,9 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  defaultInstanceIdForDriver,
+} from "@t3tools/contracts/providerInstance";
 import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -13,11 +17,10 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { describe, expect, it } from "vite-plus/test";
 import { ServerSettingsService } from "../serverSettings.ts";
-import {
-  deriveProviderInstanceConfigMap,
-  layerSettingsWatcher,
-} from "./ProviderInstanceRegistryHydration.ts";
+import { deriveProviderInstanceConfigMap } from "./providerInstanceConfig.ts";
+import { layerSettingsWatcher } from "./ProviderInstanceRegistryHydration.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
+import { BUILT_IN_DRIVERS } from "./builtInDrivers.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");
@@ -27,6 +30,25 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("seeds the built-in defaults in driver order and preserves configured instances", () => {
+    const codexId = defaultInstanceIdForDriver(ProviderDriverKind.make("codex"));
+    const configured = { driver: ProviderDriverKind.make("codex"), enabled: false };
+    const settings = settingsWith({ providerInstances: { [codexId]: configured } });
+    const merged = deriveProviderInstanceConfigMap(settings);
+    const expected = Object.fromEntries(
+      BUILT_IN_DRIVERS.filter((driver) => driver.metadata.hasDefaultInstance !== false).map(
+        (driver) => [
+          defaultInstanceIdForDriver(driver.driverKind),
+          driver.driverKind === configured.driver ? configured : { driver: driver.driverKind },
+        ],
+      ),
+    );
+
+    expect(merged).toEqual(expected);
+    expect(Object.keys(merged)).toEqual(Object.keys(expected));
+    expect(merged[codexId]).toBe(configured);
+    expect(settings.providerInstances).toEqual({ [codexId]: configured });
+  });
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {

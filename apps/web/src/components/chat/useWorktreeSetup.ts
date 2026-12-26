@@ -1,5 +1,5 @@
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, RunId, ThreadId, CommandId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   pendingWorktreeSetupStage,
@@ -24,9 +24,17 @@ import {
   type HeldWorktreeSetup,
 } from "../ChatView.logic";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
+import { emptyWorkspacePreparationRetryFailureId } from "@t3tools/client-runtime/state/turn-item-presentation";
 
 // Share in-flight preparation retries across ChatView instances.
-const retryingWorkspacePreparationRunIds = new Set<RunId>();
+const retryingWorkspacePreparationRunIds = new Set<string>();
+
+const selectPreparationClaim = (structure: ThreadStructure | null) =>
+  structure?.thread.emptyWorkspacePreparationClaim !== undefined ||
+  structure?.thread.emptyWorkspacePreparation?.state === "claimed";
+
+const selectEmptyPreparationFailure = (structure: ThreadStructure | null) =>
+  structure ? emptyWorkspacePreparationRetryFailureId(structure.thread) : null;
 
 export function useWorktreeSetup(input: {
   readonly routeThreadRef: ScopedThreadRef;
@@ -71,7 +79,12 @@ export function useWorktreeSetup(input: {
   const heldSnapshot = held?.snapshot ?? null;
   const started = startedSetup !== null && startedSetup.ownerKey === ownerKey;
   const target = started ? startedSetup : routeThreadRef;
-  const runPreparing = activityRun?.status === "preparing";
+  const hasPreparationClaim = useThreadStructureValue(threadDetailRef, selectPreparationClaim);
+  const retryableEmptyFailureId = useThreadStructureValue(
+    threadDetailRef,
+    selectEmptyPreparationFailure,
+  );
+  const runPreparing = activityRun?.status === "preparing" || hasPreparationClaim;
   const retryableRunIdsKey = useThreadStructureValue(
     threadDetailRef,
     selectRetryableWorkspacePreparationRunIds,
@@ -105,14 +118,17 @@ export function useWorktreeSetup(input: {
     // A cached subscription can answer for the new thread on the switch render itself.
     if (routeChanged || latestSnapshot !== undefined) {
       setHeld((current) =>
-        holdWorktreeSetupSnapshot(routeChanged ? null : current, latestSnapshot?.threadId === target.threadId ? latestSnapshot : null),
+        holdWorktreeSetupSnapshot(
+          routeChanged ? null : current,
+          latestSnapshot?.threadId === target.threadId ? latestSnapshot : null,
+        ),
       );
     }
   }
   const { snapshot: liveSnapshot, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: target.threadId,
     localPreparing,
-    runStatus: activityRun?.status,
+    runStatus: runPreparing ? "preparing" : activityRun?.status,
     latest: latestSnapshot,
     held: heldSnapshot,
   });
@@ -190,14 +206,21 @@ export function useWorktreeSetup(input: {
     });
     return result._tag === "Success" && result.value.cancelled;
   });
-  const retryPreparation = useStableCallback((runId: RunId) => {
-    if (!threadRef || retryingWorkspacePreparationRunIds.has(runId)) return;
-    retryingWorkspacePreparationRunIds.add(runId);
-    void retryWorkspacePreparation({
-      environmentId: threadRef.environmentId,
-      input: { threadId: threadRef.threadId, runId },
-    }).finally(() => retryingWorkspacePreparationRunIds.delete(runId));
-  });
+  const retryPreparation = useStableCallback(
+    (runId: RunId | null, failureCommandId?: CommandId) => {
+      const key = runId ?? failureCommandId;
+      if (!threadRef || key === undefined || retryingWorkspacePreparationRunIds.has(key)) return;
+      if (runId === null && failureCommandId === undefined) return;
+      retryingWorkspacePreparationRunIds.add(key);
+      void retryWorkspacePreparation({
+        environmentId: threadRef.environmentId,
+        input:
+          runId === null
+            ? { threadId: threadRef.threadId, runId: null, failureCommandId: failureCommandId! }
+            : { threadId: threadRef.threadId, runId },
+      }).finally(() => retryingWorkspacePreparationRunIds.delete(key));
+    },
+  );
   // Failed bootstrap deletes threads and terminals; expose terminals only for active threads.
   const setupThreadRef =
     worktreeSetup && threadRef && worktreeSetup.threadId === threadRef.threadId ? threadRef : null;
@@ -213,6 +236,7 @@ export function useWorktreeSetup(input: {
     isPreparingWorktree,
     blocksSend,
     retryableRunIds: retryableRunIds.ids,
+    retryableEmptyFailureId,
     begin,
     cancel,
     retryPreparation,

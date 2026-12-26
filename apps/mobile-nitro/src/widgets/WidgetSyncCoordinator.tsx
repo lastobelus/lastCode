@@ -1,11 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import { useEffect, useRef } from "react";
 import { Platform } from "nitro-ui-core";
-
 import { useLocale, useMessages, type MessageResolver } from "../i18n/messages.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -35,6 +33,7 @@ import {
   syncHomeWidgetEdits,
 } from "./homeWidgetsRuntime.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
+import { makeSubscriptionWidgetQuotaRefresh } from "@t3tools/client-runtime/state/lastcode-subscription-widget-quota";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
 const INITIAL_WIDGET_PUBLISH_DELAY_MS = 750;
@@ -74,13 +73,11 @@ const shellSettledAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-const refreshableEnvironmentsAtom = Atom.make((get) =>
-  [...get(environmentPresentations.presentationsAtom)]
-    .filter(
-      ([environmentId, presentation]) =>
-        presentation.connection.phase === "connected" && get(shellSettledAtom(environmentId)),
-    )
-    .map(([environmentId]) => environmentId),
+const quotaRefresh = makeSubscriptionWidgetQuotaRefresh(
+  appAtomRegistry,
+  serverEnvironment,
+  environmentPresentations.presentationsAtom,
+  shellSettledAtom,
 );
 
 const subscriptionUsageWidgetPresence = createWidgetPresenceTracker(() =>
@@ -94,18 +91,11 @@ function installSubscriptionUsageRefresh(): () => void {
     stop = installGatedSubscriptionUsageRefresh({
       isAppActive: () => currentAppState() === "active",
       isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
-      getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
-      refreshEnvironment: (environmentId: EnvironmentId) =>
-        runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.refreshProviders,
-          { environmentId, input: { limitsOnly: true } },
-          { label: serverEnvironment.refreshProviders.label, reportFailure: false },
-        ),
+      getRefreshableEnvironments: quotaRefresh.getTargets,
+      refreshEnvironment: quotaRefresh.refreshTarget,
       subscribeCatalog: (onChange) =>
         appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onChange),
-      subscribeEnvironments: (onChange) =>
-        appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange),
+      subscribeEnvironments: quotaRefresh.subscribeTargets,
       subscribeAppState: (onChange) => onAppStateChange(onChange),
       startInterval: (run) => {
         const timer = setInterval(run, WIDGET_REFRESH_INTERVAL);

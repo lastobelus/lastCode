@@ -56,3 +56,9 @@ The server owns delivery and tier enforcement for usage events. The web and desk
 
 - **Ingest first.** Ingest serves `/v2/events` with the field lists and owner keying before any sender uses them. It drops unknown events and fields, and a missing endpoint makes senders retry and then drop batches.
 - **Legacy builds ignore saved consent.** Server and desktop builds before the three tiers do not read `telemetryTier`, and fleet sync treats them as unsupported. Before downgrading a host to such a build, set an opt-out that version supports (`T3CODE_TELEMETRY_ENABLED=false` is the oldest; `DO_NOT_TRACK` is newer), confirm the process starts with it, then restart.
+
+A server can also send a copy to a compatible `/batch/` endpoint by setting both
+`LASTCODE_TELEMETRY_COPY_HOST` and `LASTCODE_TELEMETRY_COPY_KEY`. The copy is off
+when either is unset or empty. It uses the same events and telemetry opt-out, with
+its own bounded buffer and retries so its delivery cannot block upstream. Both
+queues are in memory and may lose events on shutdown or extended failure.

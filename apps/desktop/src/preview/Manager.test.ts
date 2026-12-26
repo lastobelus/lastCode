@@ -1,5 +1,4 @@
 import * as NodeEvents from "node:events";
-
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -26,7 +25,6 @@ import * as Path from "effect/Path";
 import type * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
-
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -36,6 +34,7 @@ import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as PreviewPasskeys from "./Passkeys.ts";
 import { ELEMENT_PICKED_CHANNEL, START_PICK_CHANNEL } from "./GuestProtocol.ts";
+import * as Duration from "effect/Duration";
 
 describe("previewWindowOpenAction", () => {
   const details = (overrides: {
@@ -52,6 +51,24 @@ describe("previewWindowOpenAction", () => {
     expect(
       PreviewManager.previewWindowOpenAction(details({ url: "http://localhost:5173/auth" })),
     ).toBe("popup");
+    for (const disposition of ["new-window", "foreground-tab", "background-tab"] as const) {
+      expect(
+        PreviewManager.previewWindowOpenAction(
+          details({
+            url: "https://app.t3.codes/threads/linked/thread",
+            disposition,
+          }),
+        ),
+      ).toBe("popup");
+      expect(
+        PreviewManager.previewWindowOpenAction(
+          details({
+            url: "t3-thread://v2/linked/thread",
+            disposition,
+          }),
+        ),
+      ).toBe("deny");
+    }
   });
 
   it("does not hand a window to schemes that cannot be hardened", () => {
@@ -301,6 +318,7 @@ const makeTestPreviewWebContents = (
     setZoomFactor: vi.fn(),
     setAudioMuted: vi.fn(),
     setBackgroundThrottling,
+    getBackgroundThrottling: () => true,
     isCurrentlyAudible: () => false,
     on: vi.fn(),
     off: vi.fn(),
@@ -1275,8 +1293,10 @@ describe("PreviewManager", () => {
       devToolsOpened = false;
       listeners.get("devtools-closed")?.();
     });
+    let hostDestroyed = false;
     const wc = {
       id,
+      hostWebContents: { isDestroyed: () => hostDestroyed },
       isDestroyed: () => destroyed,
       isDevToolsOpened: () => {
         if (destroyed) throw new TypeError("Object has been destroyed");
@@ -1331,6 +1351,9 @@ describe("PreviewManager", () => {
       closeDevTools,
       chromiumDetach,
       detachListenerCount: () => detachListeners.size,
+      closeHost: () => {
+        hostDestroyed = true;
+      },
       destroy: () => {
         destroyed = true;
         listeners.get("destroyed")?.();
@@ -1358,31 +1381,53 @@ describe("PreviewManager", () => {
     ),
   );
 
-  effectIt.effect(
-    "releases a Chromium-detached debugger session without reattaching before destroy",
-    () =>
-      withManager((manager) =>
-        Effect.gen(function* () {
-          const guest = makeAttachingGuest(48);
-          fromId.mockReturnValue(guest.wc);
-          yield* manager.createTab("tab_detached");
-          yield* manager.registerWebview("tab_detached", 48);
-          yield* Effect.yieldNow;
-          expect(guest.attach).toHaveBeenCalledTimes(1);
-          expect(guest.detachListenerCount()).toBe(1);
+  effectIt.effect.each([
+    { name: "while its window is open", hostClosed: false },
+    { name: "after its window closes", hostClosed: true },
+  ])("releases a Chromium-detached debugger without reattaching $name", ({ hostClosed }) =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(48);
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_detached");
+        yield* manager.registerWebview("tab_detached", 48);
+        yield* Effect.yieldNow;
+        expect(guest.attach).toHaveBeenCalledTimes(1);
+        expect(guest.detachListenerCount()).toBe(1);
 
-          guest.chromiumDetach("target closed");
-          yield* Effect.yieldNow;
-          yield* Effect.yieldNow;
-          expect(guest.attach).toHaveBeenCalledTimes(1);
-          expect(guest.detach).not.toHaveBeenCalled();
-          expect(guest.detachListenerCount()).toBe(0);
+        if (hostClosed) guest.closeHost();
+        guest.chromiumDetach("target closed");
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        expect(guest.attach).toHaveBeenCalledTimes(1);
+        expect(guest.detach).not.toHaveBeenCalled();
+        expect(guest.detachListenerCount()).toBe(0);
 
-          guest.destroy();
-          yield* Effect.yieldNow;
-          expect(guest.attach).toHaveBeenCalledTimes(1);
-        }),
-      ),
+        guest.destroy();
+        yield* Effect.yieldNow;
+        expect(guest.attach).toHaveBeenCalledTimes(1);
+      }),
+    ),
+  );
+
+  effectIt.effect("abandons a debugger session that never finishes opening", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(49);
+        guest.sendCommand.mockImplementation(() => new Promise<unknown>(() => {}));
+        fromId.mockReturnValue(guest.wc);
+        yield* manager.createTab("tab_stalled");
+        yield* manager.registerWebview("tab_stalled", 49);
+        yield* Effect.yieldNow;
+        expect(guest.attach).toHaveBeenCalledTimes(1);
+
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* Effect.yieldNow;
+        expect(guest.detach).toHaveBeenCalledTimes(1);
+        // The session map's lock is free again, so closing the tab completes.
+        yield* manager.closeTab("tab_stalled");
+      }),
+    ),
   );
 
   effectIt.effect("captures final pixels after warmup fails and paint readiness settles", () =>
@@ -1469,7 +1514,11 @@ describe("PreviewManager", () => {
             isMinimized: () => false,
             isDestroyed: () => false,
             once: vi.fn(),
-            webContents: { setBackgroundThrottling: hostThrottling },
+            webContents: {
+              setBackgroundThrottling: hostThrottling,
+              getBackgroundThrottling: () => true,
+              isDestroyed: () => false,
+            },
           } as never);
           const one = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
           const two = yield* capture.pipe(Effect.forkChild({ startImmediately: true }));
@@ -1542,7 +1591,11 @@ describe("PreviewManager", () => {
           isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
-          webContents: { setBackgroundThrottling },
+          webContents: {
+            setBackgroundThrottling,
+            getBackgroundThrottling: () => true,
+            isDestroyed: () => false,
+          },
         } as never);
 
         yield* manager.startRecording("tab_capture_throttling_1");
@@ -1610,6 +1663,8 @@ describe("PreviewManager", () => {
         const windowThrottling = vi.fn<(enabled: boolean) => void>();
         const mainWebContents = Object.assign(makeTestHostWebContents(), {
           setBackgroundThrottling: windowThrottling,
+          getBackgroundThrottling: () => true,
+          isDestroyed: () => false,
         });
         const contents = Object.assign(
           makeTestPreviewWebContents(
@@ -1634,7 +1689,7 @@ describe("PreviewManager", () => {
         yield* manager.setMainWindow({
           on: vi.fn(),
           off: vi.fn(),
-          isVisible: () => true,
+          isVisible: () => false,
           isMinimized: () => false,
           isDestroyed: () => false,
           once: vi.fn(),
@@ -1826,13 +1881,21 @@ describe("PreviewManager", () => {
 
       fromId.mockReturnValue(initial.wc);
       yield* manager.registerWebview("tab_1", 42);
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({
+        type: "attached",
+        ...serverTab,
+        supportsNativeSurface: true,
+      });
       expect(JSON.parse(yield* Queue.take(lines))).toEqual(failure("https://first.local/"));
 
       fromId.mockReturnValue(replacement.wc);
       yield* manager.registerWebview("tab_1", 43);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "detached", ...serverTab });
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({
+        type: "attached",
+        ...serverTab,
+        supportsNativeSurface: true,
+      });
       expect(JSON.parse(yield* Queue.take(lines))).toEqual(failure("https://second.local/"));
 
       // A callback queued by the old guest must not report a failure for its replacement.
@@ -1848,9 +1911,62 @@ describe("PreviewManager", () => {
       fromId.mockReturnValue(retried.wc);
       yield* manager.registerWebview("tab_1", 44);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "detached", ...serverTab });
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual({
+        type: "attached",
+        ...serverTab,
+        supportsNativeSurface: true,
+      });
       expect(statuses.at(-1)?.kind).toBe("Success");
     }).pipe(Effect.provide(managerLayer())),
+  );
+
+  effectIt.effect.each(["https://example.com/", "https://example.com/next"])(
+    "detaches the server binding when a native tab closes after navigating to %s",
+    (url) =>
+      Effect.gen(function* () {
+        const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+        using detach = vi.spyOn(host, "detach");
+        const serverTab = { threadId: "thread-1", tabId: "server-tab-1" };
+        const lines = yield* Queue.unbounded<string>();
+        yield* host.events.pipe(
+          Stream.runForEach((line) => Queue.offer(lines, new TextDecoder().decode(line))),
+          Effect.forkScoped,
+        );
+        const nextType = Queue.take(lines).pipe(
+          Effect.map((line) => /"type":"(\w+)"/.exec(line)?.[1]),
+        );
+        const capturePage = vi.fn(async () => ({
+          toPNG: () => Buffer.from("png"),
+          toJPEG: () => Buffer.from("jpeg"),
+          getSize: () => ({ width: 100, height: 80 }),
+        }));
+        const loadURL = vi.fn(async () => undefined);
+        const reload = vi.fn();
+        fromId.mockReturnValue(
+          Object.assign(makeTestPreviewWebContents(capturePage, 42), {
+            isDevToolsOpened: () => false,
+            getUserAgent: () => "Electron",
+            getURL: () => "https://example.com/",
+            loadURL,
+            reload,
+          }),
+        );
+        const manager = yield* PreviewManager.PreviewManager;
+        yield* manager.createTab("tab_1", { serverTab });
+        yield* manager.registerWebview("tab_1", 42);
+        expect(yield* nextType).toBe("attached");
+
+        yield* manager.navigate("tab_1", url);
+        if (url === "https://example.com/") {
+          expect(reload).toHaveBeenCalledOnce();
+        } else {
+          expect(loadURL).toHaveBeenCalledWith(url);
+        }
+        yield* manager.closeTab("tab_1");
+
+        expect(detach).toHaveBeenCalledWith(serverTab);
+        expect(yield* nextType).toBe("detached");
+      }).pipe(Effect.provide(managerLayer()), Effect.scoped),
   );
 
   effectIt.effect("grants each concurrent preview recording its own tab frame", () =>
@@ -1890,6 +2006,7 @@ describe("PreviewManager", () => {
             setZoomFactor: vi.fn(),
             setAudioMuted: vi.fn(),
             setBackgroundThrottling: vi.fn(),
+            getBackgroundThrottling: () => true,
             isCurrentlyAudible: () => false,
             on: vi.fn(),
             off: vi.fn(),
@@ -2296,7 +2413,7 @@ describe("PreviewManager", () => {
         const started = yield* Deferred.make<void>();
         const capturePage = async () => ({
           ...makeStillImage(),
-          getSize: () => ({ width: 0, height: 0 }),
+          isEmpty: () => true,
         });
         fromId.mockReturnValue(
           Object.assign(makeTestPreviewWebContents(capturePage), {
@@ -2352,6 +2469,7 @@ describe("PreviewManager", () => {
           toBitmap: () => Buffer.alloc(0),
           isEmpty: () => false,
           crop: (rect: Electron.Rectangle) => ({
+            toBitmap: () => Buffer.alloc(0),
             isEmpty: () => false,
             getSize: () => ({ width: rect.width, height: rect.height }),
             toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
@@ -2440,6 +2558,7 @@ describe("PreviewManager", () => {
         Effect.gen(function* () {
           let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
           const crop = vi.fn((rect: Electron.Rectangle) => ({
+            toBitmap: () => Buffer.alloc(0),
             isEmpty: () => emptyImage === "crop",
             getSize: () =>
               emptyImage === "crop"
@@ -2823,6 +2942,7 @@ describe("PreviewManager", () => {
         let pickedReady = Promise.withResolvers<void>();
         let onPicked: ((event: unknown, ...args: unknown[]) => void) | undefined;
         const crop = vi.fn(() => ({
+          toBitmap: () => Buffer.alloc(0),
           isEmpty: () => false,
           getSize: () => ({ width: 200, height: 60 }),
           toDataURL: () => "data:image/png;base64,crop",

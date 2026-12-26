@@ -1,6 +1,5 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-
 import {
   GitRefName,
   IsoDateTime,
@@ -8,6 +7,12 @@ import {
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  RunId,
+  RunAttemptId,
+  ThreadId,
 } from "./baseSchemas.ts";
 import {
   PullRequestActor,
@@ -16,6 +21,15 @@ import {
   PullRequestReviewDecision,
   PullRequestState,
 } from "./pullRequest.ts";
+
+export const PullRequestWatchOwner = Schema.Struct({
+  parentEnvironmentId: EnvironmentId,
+  parentThreadId: ThreadId,
+  taskId: NodeId,
+  sourceRunId: RunId,
+  delegationId: Schema.optional(TrimmedNonEmptyString),
+});
+export type PullRequestWatchOwner = typeof PullRequestWatchOwner.Type;
 
 export const ThreadLinkedPullRequest = Schema.Struct({
   projectId: ProjectId,
@@ -84,10 +98,54 @@ export const ThreadPullRequestKey = Schema.Struct({
 });
 export type ThreadPullRequestKey = typeof ThreadPullRequestKey.Type;
 
+export const PullRequestWatchQuietTimeoutMinutes = PositiveInt.check(
+  Schema.isLessThanOrEqualTo(10080),
+);
+
+export const ThreadPullRequestWatchQuietDeadline = Schema.Struct({
+  timeoutMinutes: PullRequestWatchQuietTimeoutMinutes,
+  dueAt: Schema.NullOr(IsoDateTime),
+});
+
+export const PullRequestWatchContinuation = Schema.Struct({
+  generation: TrimmedNonEmptyString,
+  owner: PullRequestWatchOwner,
+  messageId: MessageId,
+});
+export type PullRequestWatchContinuation = typeof PullRequestWatchContinuation.Type;
+
+const PullRequestWatchEvent = Schema.Struct({
+  messageId: MessageId,
+  text: Schema.String.check(Schema.isMaxLength(64_000)),
+  notification: Schema.Struct({
+    source: Schema.Struct({ kind: Schema.Literal("monitor") }),
+    outcome: Schema.Literals(["completed", "failed", "cancelled", "updated", "unknown"]),
+    summary: TrimmedNonEmptyString,
+    detail: Schema.optional(Schema.String),
+  }),
+});
+
+export const PullRequestWatchObligation = Schema.Struct({
+  generation: TrimmedNonEmptyString,
+  key: ThreadPullRequestKey,
+  owner: PullRequestWatchOwner,
+  sourceAttemptId: RunAttemptId,
+  state: Schema.Literals(["active", "terminal-pending", "ended", "disposed"]),
+  disposalReason: Schema.optional(
+    Schema.Literals(["owner_unwatch", "lifecycle", "ownership_released"]),
+  ),
+  pending: Schema.optional(PullRequestWatchEvent),
+  terminalEvent: Schema.optional(PullRequestWatchEvent),
+});
+export type PullRequestWatchObligation = typeof PullRequestWatchObligation.Type;
+
 export const ThreadPullRequestWatch = Schema.Struct({
   startedAt: IsoDateTime,
   /** When the agent last asked for this watch again while it was already on. */
   requestedAt: Schema.optional(IsoDateTime),
+  generation: Schema.optional(TrimmedNonEmptyString),
+  /** Null dueAt records a delivered quiet wake until progress or an explicit rearm. */
+  quietDeadline: Schema.optional(ThreadPullRequestWatchQuietDeadline),
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,
@@ -151,6 +209,8 @@ export const ThreadPullRequestWatch = Schema.Struct({
   until: Schema.optional(Schema.Literal("merged")),
   /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
   stoppedAt: Schema.optional(IsoDateTime),
+  /** Set on an ended watch that T3 stopped because it could not read the PR. */
+  unreadable: Schema.optional(Schema.Literal(true)),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 

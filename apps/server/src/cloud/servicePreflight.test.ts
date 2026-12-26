@@ -15,6 +15,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { hostShellWord } from "../cli/invocation.ts";
 import { servicePreflightCommand, trialUnderLauncher } from "../cli/servicePreflight.ts";
 import { databaseMigrationHead } from "../persistence/databaseMigrationHead.ts";
+import { legacyMigrationHistories } from "../persistence/LegacyMigrationHistories.ts";
 import {
   BUILD_MIGRATION_HEAD,
   LATEST_DEADLINE_BREAKING_MIGRATION_ID,
@@ -283,6 +284,42 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         ...(protocol === undefined ? {} : { launcherProtocol: protocol }),
       });
       expect(environments).toEqual([expected]);
+    }),
+  );
+
+  it.effect("admits known mixed history only before the LastCode ledger is split", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const databasePath = path.join(
+        yield* fs.makeTempDirectoryScoped({ prefix: "t3-preflight-" }),
+        "state.sqlite",
+      );
+      const db = new NodeSqlite.DatabaseSync(databasePath);
+      try {
+        db.exec("CREATE TABLE effect_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)");
+        const insert = db.prepare("INSERT INTO effect_sql_migrations VALUES (?, ?)");
+        for (const [id, name] of migrationManifest.filter(([id]) => id < 42)) insert.run(id, name);
+        for (const [id, name] of legacyMigrationHistories.at(-1)!.entries) insert.run(id, name);
+        const preflight = () =>
+          runServicePreflight({ databasePath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL });
+        expect(preflight().status).toBe("ready");
+
+        db.exec(
+          "CREATE TABLE lastcode_sql_migrations (migration_id INTEGER PRIMARY KEY, name TEXT)",
+        );
+        expect(preflight().status).toBe("blocked");
+
+        db.exec("DELETE FROM effect_sql_migrations");
+        for (const [id, name] of migrationManifest) insert.run(id, name);
+        db.exec("INSERT INTO lastcode_sql_migrations VALUES (1, 'UnknownLastCodeMigration')");
+        expect(preflight()).toMatchObject({
+          status: "blocked",
+          reason: expect.stringContaining("UnknownLastCodeMigration"),
+        });
+      } finally {
+        db.close();
+      }
     }),
   );
 

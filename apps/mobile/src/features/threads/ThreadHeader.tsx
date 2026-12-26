@@ -27,6 +27,7 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
+import { useThreadTagHeader } from "../lastcode/thread-tags/useThreadTagHeader";
 import { AppBar } from "../../components/ui/AppBar";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
@@ -57,6 +58,7 @@ export function ThreadHeader(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
+  const tags = useThreadTagHeader(props.gitControls);
   const goBack = useWorkspaceBackNavigation();
   const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
@@ -164,7 +166,7 @@ export function ThreadHeader(props: {
       : (gitMenu ?? props.activityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
 
-  const bar = (
+  const bar = tags.render(
     <AppBar
       title={props.title}
       titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
@@ -180,10 +182,10 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
+      actions={tags.action ? [tags.action, ...actions] : actions}
       menus={menus}
       hideBottomBorder
-    />
+    />,
   );
   if (!thread || !customFor || customFor !== snoozeKey) return bar;
   return (

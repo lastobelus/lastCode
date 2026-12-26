@@ -367,7 +367,6 @@ function RecentThreadRow(props: {
     thread,
     resolveThreadLastVisitedAt(thread.lastVisitedAt, localLastVisitedAt),
     threadWokeAt(thread, { now: view.now }),
-    gt,
     messages,
   );
   const spoken = [

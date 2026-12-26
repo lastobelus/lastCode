@@ -81,6 +81,7 @@ import {
   type OrchestrationV2UserMessageInputIntent,
   idleCompactionOf,
   isCompactionCommandMessage,
+  type OrchestrationV2IncomingMessageSummary,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   classifyToolActivity,
@@ -108,6 +109,8 @@ import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part, type M, type Msg } from "gt-i18n";
 import { runStopReasonLabel } from "../contractLabels.ts";
 import { IDLE_COMPACTION_TITLES, IDLE_COMPACTING_LABELS } from "../userMessage.ts";
+import { codexRetryCopy } from "./codexRetryCopy.ts";
+import { isCodexRetryNotice } from "@t3tools/contracts/lastcodeCodexRetryNotice";
 
 export type PendingApproval = ThreadPendingApproval;
 export type PendingUserInput = ThreadPendingUserInput;
@@ -170,6 +173,7 @@ export interface ThreadFeedMessage {
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
   readonly createdBy?: OrchestrationV2Actor;
+  readonly incomingSummary?: OrchestrationV2IncomingMessageSummary;
   readonly creationSource?: OrchestrationV2CreationSource;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
@@ -585,6 +589,7 @@ function itemIsToolLike(item: OrchestrationV2TurnItem): boolean {
 
 function itemIsProminent(item: OrchestrationV2TurnItem): boolean {
   return (
+    isCodexRetryNotice(item) ||
     item.type === "fork" ||
     item.type === "thread_created" ||
     item.type === "system_notice" ||
@@ -1177,8 +1182,11 @@ function toFeedActivity(
 ): ThreadFeedActivity {
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
-  const summary = itemSummary(item, toolPresentation, resolve, locale);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
+  const diagnostic = item.type === "error" ? codexRetryCopy(item, resolve) : undefined;
+  const summary = diagnostic?.label ?? itemSummary(item, toolPresentation, resolve, locale);
+  const detail =
+    diagnostic?.detail ??
+    (item.type === "notification" ? null : itemPreview(item, resolve, locale));
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
   const readPaths =
@@ -2123,6 +2131,7 @@ function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
     item.type === "compaction" ||
     item.type === "handoff" ||
     item.type === "notification" ||
+    isCodexRetryNotice(item) ||
     (item.type === "error" && item.status !== "completed")
   );
 }
@@ -3676,6 +3685,7 @@ export function buildThreadFeed(
                 inputIntent: item.inputIntent,
                 createdBy: item.createdBy,
                 creationSource: item.creationSource,
+                ...(item.incomingSummary ? { incomingSummary: item.incomingSummary } : {}),
                 ...(item.scheduledTaskId ? { scheduledTaskId: item.scheduledTaskId } : {}),
                 ...(item.senderThreadId ? { senderThreadId: item.senderThreadId } : {}),
                 ...(item.linkedSender ? { linkedSender: item.linkedSender } : {}),

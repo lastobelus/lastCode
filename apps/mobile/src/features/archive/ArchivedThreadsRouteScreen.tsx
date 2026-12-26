@@ -4,7 +4,6 @@ import * as Arr from "effect/Array";
 import * as Order from "effect/Order";
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useMemo, useState } from "react";
-
 import { useEnvironments } from "../../state/environments";
 import { useArchivedThreadListActions } from "../home/useThreadListActions";
 import {
@@ -16,6 +15,7 @@ import {
   refreshArchivedThreadsForEnvironment,
   useArchivedThreadSnapshots,
 } from "./useArchivedThreadSnapshots";
+import { scopeThreadShell } from "@t3tools/client-runtime/state/shell";
 
 export function ArchivedThreadsRouteScreen() {
   const { environments: allEnvironments } = useEnvironments();
@@ -61,6 +61,13 @@ export function ArchivedThreadsRouteScreen() {
     [environments],
   );
   const { error, isLoading, refresh, snapshots } = useArchivedThreadSnapshots(environmentIds);
+  const archivedThreads = useMemo(
+    () =>
+      snapshots.flatMap((entry) =>
+        entry.snapshot.threads.map((thread) => scopeThreadShell(entry.environmentId, thread)),
+      ),
+    [snapshots],
+  );
   const groups = useMemo(
     () =>
       buildArchivedThreadGroups({
@@ -75,8 +82,10 @@ export function ArchivedThreadsRouteScreen() {
   const refreshChangedEnvironment = (thread: { readonly environmentId: EnvironmentId }) => {
     refreshArchivedThreadsForEnvironment(thread.environmentId);
   };
-  const { unarchiveThread, confirmDeleteThread } =
-    useArchivedThreadListActions(refreshChangedEnvironment);
+  const { unarchiveThread, confirmDeleteThread } = useArchivedThreadListActions(
+    refreshChangedEnvironment,
+    archivedThreads,
+  );
 
   useFocusEffect(
     useCallback(() => {
@@ -86,6 +95,7 @@ export function ArchivedThreadsRouteScreen() {
 
   return (
     <ArchivedThreadsScreen
+      archivedThreads={archivedThreads}
       environments={environments}
       error={error}
       groups={groups}

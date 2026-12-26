@@ -12,12 +12,18 @@ import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as FileSystem from "effect/FileSystem";
 
+import {
+  agentDeviceStateDir,
+  DEVICE_HUB_VERSION,
+  AGENT_DEVICE_VERSION,
+} from "./DeviceToolchain.ts";
 import * as LocalDeviceHost from "./LocalDeviceHost.ts";
 import {
   agentDeviceConfigPath,
   retireLegacyAgentDeviceConfig,
   writeAgentDeviceConfig,
 } from "./AgentDeviceTarget.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HttpClient from "effect/http/HttpClient";
@@ -26,11 +32,6 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
-import {
-  AGENT_DEVICE_VERSION,
-  DEVICE_HUB_VERSION,
-  agentDeviceStateDir,
-} from "./DeviceToolchain.ts";
 
 const processOutput = (code: number, stdout = "", stderr = "", timedOut = false) => ({
   code: ChildProcessSpawner.ExitCode(code),
@@ -621,6 +622,7 @@ it.effect.each([true, false, "activation"] as const)(
             stderr: Stream.empty,
             all: Stream.encodeText(Stream.make("  Local:   http://localhost:1/?token=hub-token\n")),
             exitCode: Effect.never,
+            exitStatus: Effect.never,
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -661,7 +663,8 @@ it.effect.each([true, false, "activation"] as const)(
       const first = yield* host.ensureAgentReady(() => Effect.void);
       const reused = yield* host.ensureAgentReady(() => Effect.void);
       expect(rawCredentialAccepted).toBe(false);
-      expect(first.agentDevice.token).toBe("current-raw-token");
+      expect(first.agentDevice).not.toBeNull();
+      expect(first.agentDevice?.token).toBe("current-raw-token");
       expect(reused.agentDevice).toEqual(first.agentDevice);
       expect(commands).toEqual(["stop", "devices"]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -789,7 +792,6 @@ it.effect.each([
       yield* writeAgentDeviceConfig(config.stateDir, legacyFile, {
         baseUrl: "http://127.0.0.1:1234",
         token: "recovered-raw-token",
-        entryPath: "unused",
       });
       const result = yield* retireLegacyAgentDeviceConfig(config.stateDir, host).pipe(
         Effect.result,
@@ -807,5 +809,5 @@ it.effect.each([
       ).toBe(false);
       if (!launcher) expect(yield* fs.exists(path.join(config.baseDir, "tools"))).toBe(false);
       expect(yield* host.current).toBeNull();
-    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

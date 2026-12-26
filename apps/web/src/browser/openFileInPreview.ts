@@ -10,9 +10,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
-
 import { resolveAssetUrl } from "~/assets/assetUrls";
-import { isPreviewAvailableFor, previewRuntimeFor } from "~/browser/previewRuntime";
+import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import {
   applyPreviewServerSnapshot,
   capturePreviewOpenFocus,
@@ -28,10 +27,18 @@ import {
   startPanelOpen,
   useRightPanelStore,
 } from "~/rightPanelStore";
-
 import { resolveBrowserDefaults } from "./browserDefaults";
 import { getMessages, msg } from "gt-react";
 import { markedTextEnglish, type MarkedText } from "@t3tools/client-runtime/errors";
+import type { PreparedHostedPreview } from "@t3tools/client-runtime/preview-hosting";
+import { fileAssetResourceForAccess } from "@t3tools/client-runtime/state/assets";
+import { prepareHostedPreview } from "~/components/preview/previewHostingRecovery";
+import {
+  preparedPreviewOpenProfileId,
+  preparedPreviewOpenTarget,
+} from "./preparedPreviewOpenTarget";
+import { rememberHandoffBrowser } from "~/handoffs/handoffsStore";
+import { type PreviewTabReuse, reuseOpenPreviewTab } from "./lastcodePreviewTabReuse";
 
 export const isBrowserPreviewFile = (path: string): boolean => /\.(?:html?|pdf)$/i.test(path);
 
@@ -60,17 +67,35 @@ export type OpenPreviewMutation<E = unknown> = (input: {
   readonly input: PreviewOpenInput;
 }) => Promise<AtomCommandResult<PreviewSessionSnapshot, E>>;
 
+interface OpenUrlInPreviewInput<E> {
+  readonly threadRef: ScopedThreadRef;
+  readonly url: string;
+  readonly openPreview: OpenPreviewMutation<E>;
+  readonly onOpened?: (tabId: string) => void;
+  /** Preserve the source tab's profile when opening a link from a page. */
+  readonly profileId?: PreviewOpenInput["profileId"];
+  readonly sourceTabId?: string;
+  readonly background?: boolean;
+  readonly reuse?: PreviewTabReuse;
+  /** From startPanelOpen when preparing the destination started before this call. */
+  readonly openPanel?: ReturnType<typeof startPanelOpen> | undefined;
+}
+
 export async function openUrlInPreview<E>(
-  input: {
-    readonly threadRef: ScopedThreadRef;
-    readonly url: string;
-    readonly openPreview: OpenPreviewMutation<E>;
-    /** Preserve the source tab's profile when opening a link from a page. */
-    readonly profileId?: PreviewOpenInput["profileId"];
-    readonly background?: boolean;
-    /** From `startPanelOpen`, when the open began before this call. */
-    readonly openPanel?: ReturnType<typeof startPanelOpen>;
-  },
+  input: OpenUrlInPreviewInput<E>,
+  capturedFocus?: NonNullable<PreviewOpenInput["focus"]>,
+): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
+  const threadRef = rightPanelHostRef(input.threadRef);
+  const openPanel = input.openPanel ?? startPanelOpen();
+  const focus = capturedFocus ?? capturePreviewOpenFocus(threadRef, input.background);
+  const prepared = await prepareHostedPreview(threadRef, input.url);
+  return openPreparedUrlInPreview({ ...input, threadRef, openPanel }, prepared, focus);
+}
+
+/** Open an already recovered destination while retaining the authored URL. */
+export async function openPreparedUrlInPreview<E>(
+  input: OpenUrlInPreviewInput<E>,
+  prepared: PreparedHostedPreview,
   capturedFocus?: NonNullable<PreviewOpenInput["focus"]>,
 ): Promise<AtomCommandResult<void, E | BrowserSettingsReadError>> {
   // Capture the panel host before an await can unmount the side chat.
@@ -85,17 +110,37 @@ export async function openUrlInPreview<E>(
   if (isBrowserSettingsReadError(defaults)) {
     return AsyncResult.failure(Cause.fail(defaults));
   }
-  const runtime = previewRuntimeFor(threadRef.environmentId);
+  const profileId = preparedPreviewOpenProfileId(prepared, defaults.profileId, input.profileId);
+  const target = preparedPreviewOpenTarget(threadRef.environmentId, prepared, input.url, profileId);
+  let reused = false;
+  openPanel(() => {
+    const reusedTabId = reuseOpenPreviewTab({
+      threadRef,
+      authoredUrl: input.url,
+      target,
+      profileId,
+      sourceTabId: input.sourceTabId,
+      background: input.background,
+      restarted: prepared.restarted,
+      reuse: input.reuse,
+      panelRevision,
+    });
+    if (reusedTabId !== null) {
+      input.onOpened?.(reusedTabId);
+      reused = true;
+    }
+  });
+  if (reused) return AsyncResult.success(undefined);
   const result = await input.openPreview({
     environmentId: threadRef.environmentId,
     input: {
       threadId: threadRef.threadId,
-      url: input.url,
+      ...target,
       viewport: defaults.viewport,
-      profileId: input.profileId ?? defaults.profileId,
-      ...(runtime === undefined
+      profileId,
+      ...(target.runtime === undefined
         ? {}
-        : { runtime, zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
+        : { zoomFactor: defaults.zoomFactor, colorScheme: defaults.appearance }),
       // Carry background intent through independently delivered/replayed events.
       ...(input.background ? { background: true } : {}),
       focus,
@@ -137,6 +182,7 @@ export async function openUrlInPreview<E>(
     ) {
       openPanel(() => revealPanelOnPage(threadRef));
     }
+    input.onOpened?.(snapshot.tabId);
   });
 }
 
@@ -144,6 +190,7 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   readonly threadRef: ScopedThreadRef;
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly canReadFiles: boolean;
   readonly httpBaseUrl: string;
   readonly createAssetUrl: (input: {
     readonly environmentId: EnvironmentId;
@@ -175,11 +222,14 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
   const assetResult = await input.createAssetUrl({
     environmentId: input.threadRef.environmentId,
     input: {
-      resource: {
-        _tag: insideWorkspace ? "workspace-file" : "media-file",
-        threadId: input.threadRef.threadId,
-        path: input.filePath,
-      },
+      resource: fileAssetResourceForAccess(
+        {
+          _tag: insideWorkspace ? "workspace-file" : "media-file",
+          threadId: input.threadRef.threadId,
+          path: input.filePath,
+        },
+        input.canReadFiles,
+      ),
     },
   });
   if (assetResult._tag === "Failure") {
@@ -191,13 +241,22 @@ export async function openFileInPreview<AssetError, PreviewError>(input: {
       Cause.die(new Error("The environment returned an invalid asset URL.")),
     );
   }
-  return openUrlInPreview(
+  const result = await openUrlInPreview(
     {
       threadRef: hostRef,
       url: assetUrl,
       openPreview: input.openPreview,
       openPanel,
+      onOpened: (tabId) => {
+        rememberHandoffBrowser(
+          input.threadRef,
+          tabId,
+          { kind: "file", path: input.filePath },
+          assetUrl,
+        );
+      },
     },
     focus,
   );
+  return result;
 }

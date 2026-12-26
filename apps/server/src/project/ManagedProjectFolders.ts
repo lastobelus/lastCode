@@ -18,11 +18,11 @@ import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
-
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectService from "./ProjectService.ts";
+import type { ProjectRegistration } from "@t3tools/contracts/projectRegistration.lastcode";
 
 export class ScratchUnavailableError extends Schema.TaggedError<ScratchUnavailableError>()(
   "ScratchUnavailableError",
@@ -120,10 +120,10 @@ export class ManagedProjectFolders extends Context.Service<
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
-    readonly createNamedProject: (input: {
-      readonly name: string;
-      readonly scripts?: readonly ProjectScript[];
-    }) => Effect.Effect<
+    readonly createNamedProject: (
+      input: { readonly name: string; readonly scripts?: readonly ProjectScript[] },
+      registration?: ProjectRegistration,
+    ) => Effect.Effect<
       {
         readonly projectId: ProjectId;
         readonly workspaceRoot: string;
@@ -497,7 +497,7 @@ const make = Effect.gen(function* () {
 
   const createNamedProject: ManagedProjectFolders["Service"]["createNamedProject"] = Effect.fn(
     "ManagedProjectFolders.createNamedProject",
-  )(function* (input) {
+  )(function* (input, registration) {
     const workspaceRoot = yield* claimNamedFolder(input.name);
     const removeFolder = fileSystem
       .remove(workspaceRoot, { recursive: true })
@@ -512,13 +512,16 @@ const make = Effect.gen(function* () {
     ]).pipe(Effect.onError(() => removeFolder));
     const [commitError, id] = prepared;
     const project = yield* projects
-      .create({
-        commandId: CommandId.make(`named-project:${id}`),
-        projectId: ProjectId.make(id),
-        title: input.name,
-        workspaceRoot,
-        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
-      })
+      .create(
+        {
+          commandId: CommandId.make(`named-project:${id}`),
+          projectId: ProjectId.make(id),
+          title: input.name,
+          workspaceRoot,
+          ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        },
+        registration,
+      )
       .pipe(
         // Re-check ownership (deleted projects included) before removing the folder; interruption after commit can leave an owner.
         Effect.onExit((exit) =>

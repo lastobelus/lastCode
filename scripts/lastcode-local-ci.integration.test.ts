@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -8,11 +8,8 @@ import { ACTION_EVENT_TOKEN_ENV, ACTION_RUN_ID_ENV } from "@t3tools/shared/actio
 import { expect, it } from "vite-plus/test";
 import { getCurrentProcessStartIdentity } from "./lib/lastcode-ci-process-identity.ts";
 import { runCiProcess } from "./lib/lastcode-ci-process.ts";
-import {
-  assertSupportedNodeVersion,
-  resolveLocalCiSteps,
-  resolveQuickCiReceiptPath,
-} from "./lastcode-local-ci.ts";
+import { resolveLocalCiSteps, resolveQuickCiReceiptPath } from "./lastcode-local-ci.ts";
+import { fixtureNodeExecutable } from "./lastcode-node.fixture.ts";
 
 it.each([0, 1])(
   "checks Homebrew prerequisites without background work and preserves exit code %i",
@@ -171,31 +168,6 @@ function runInstalledTask(directory: string, ambientBin: string, args: ReadonlyA
   ).toBe(0);
 }
 
-function fixtureNodeExecutable(): string {
-  // Vite+ can execute tests with its own newer Node. The actual CI CLI must
-  // still run with the repository's supported runtime from the caller's PATH.
-  const candidates = [
-    process.execPath,
-    ...(process.env.PATH?.split(NodePath.delimiter).map((path) => NodePath.join(path, "node")) ??
-      []),
-  ];
-  for (const candidate of new Set(candidates)) {
-    if (!NodeFS.existsSync(candidate)) continue;
-    const version = NodeChildProcess.spawnSync(candidate, ["-p", "process.versions.node"], {
-      encoding: "utf8",
-      timeout: 2_000,
-    });
-    if (version.status !== 0) continue;
-    try {
-      assertSupportedNodeVersion(version.stdout.trim());
-      return candidate;
-    } catch {
-      // An unrelated runtime on PATH is not the project runtime.
-    }
-  }
-  throw new Error("The CI integration fixture requires the supported project Node on PATH.");
-}
-
 it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
   "checks docs once and reuses the exact receipt from both entrypoints under %s",
   (context) => {
@@ -321,7 +293,7 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
             },
             timeout: 60_000,
             input: prePush
-              ? `refs/heads/lastcode/fixture-docs ${git("rev-parse", "HEAD")} refs/heads/lastcode/fixture-docs ${"0".repeat(40)}\n`
+              ? `${git("symbolic-ref", "HEAD")} ${git("rev-parse", "HEAD")} ${git("symbolic-ref", "HEAD")} ${"0".repeat(40)}\n`
               : undefined,
           },
         );
@@ -350,7 +322,14 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
         .map((line) => JSON.parse(line));
       expect(calls).toEqual([
         {
-          args: ["check", "--no-error-on-unmatched-pattern", "./README.md"],
+          args: [
+            "exec",
+            "effect-tsgo",
+            "vp",
+            "check",
+            "--no-error-on-unmatched-pattern",
+            "./README.md",
+          ],
           cpu: "2",
           ...(context === "V8 coverage"
             ? {}
@@ -438,6 +417,22 @@ it.each(["standalone", "enclosing Action", "V8 coverage"] as const)(
       expect(changedDuringFetch.status).toBe(1);
       expect(changedDuringFetch.stderr).toContain("Working tree must be clean");
       expect(changedDuringFetch.stdout).not.toContain("Reusing Quick CI receipt");
+
+      if (context === "standalone") {
+        git("restore", "README.md");
+        git("switch", "-c", "lastcode/fixture-carry", "lastcode/main");
+        write("scripts/lastcode-carry-set.json", '{"replay":{"mode":"carry"}}\n');
+        git("add", "scripts/lastcode-carry-set.json");
+        git("commit", "-m", "enable carry replay");
+        const missing = git("rev-parse", "HEAD");
+        git("commit", "--allow-empty", "-m", "later change", "-m", "Carry-Group: tooling");
+        const invalidCarry = command(true);
+        expect(invalidCarry.status, invalidCarry.stdout).toBe(1);
+        expect(invalidCarry.stderr).toContain(
+          `Commit ${missing} must have exactly one Carry-Group trailer`,
+        );
+        expect(invalidCarry.stderr).toContain("git rebase -i");
+      }
     } finally {
       NodeFS.rmSync(directory, { recursive: true, force: true });
     }

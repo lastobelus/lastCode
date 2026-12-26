@@ -19,17 +19,17 @@ import {
   remainingPercent,
   usageLimitDisplayPercent,
   resetCountdown,
+  externalQuotaRefreshEnvironmentIds,
+  nativeQuotaRefreshTargets,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
-import * as Atom from "effect/reactivity/Atom";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
-
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
-import { type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -335,8 +335,6 @@ export function ResetCredits(props: {
   );
 }
 
-const IDLE_ATOM = Atom.make(undefined);
-
 export function useRefreshLimits(
   selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
   active = false,
@@ -348,6 +346,17 @@ export function useRefreshLimits(
     environmentPresentations.presentationsAtom,
     tabActive,
   );
+  const providers = useAtomValueWhileVisible(
+    environmentPresentations.presentationsWithProvidersAtom,
+    tabActive,
+  );
+  const quotaTargets = nativeQuotaRefreshTargets(providers, selectedEnvironmentIds);
+  const externalEnvironmentIds = externalQuotaRefreshEnvironmentIds(
+    providers,
+    selectedEnvironmentIds,
+  );
+  const hasExternalSources = externalEnvironmentIds.length > 0;
+  const pullTarget = !hasExternalSources && quotaTargets.length === 1 ? quotaTargets[0] : undefined;
   const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -355,13 +364,7 @@ export function useRefreshLimits(
     ([environmentId]) =>
       selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId),
   );
-  const connectedIds = selected
-    .filter(([, presentation]) => presentation.connection.phase === "connected")
-    .map(([environmentId]) => environmentId);
-  const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(
-    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
-  );
+  useAtomMount(limitsAutoRefreshSetAtom(active && tabActive ? quotaTargets : []));
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
@@ -369,16 +372,21 @@ export function useRefreshLimits(
     .filter(([environmentId]) => failedIds.has(environmentId))
     .map(([, presentation]) => presentation.entry.target.label);
 
-  const refresh = () =>
-    Promise.all(
-      connectedIds.map((environmentId) => refreshEnvironmentLimits(registry, environmentId)),
-    );
-  // Android RefreshControl needs a true-to-false cycle to stop, even with nothing to probe.
-  const refreshManually = async () => {
+  const refresh = async (target?: (typeof quotaTargets)[number]) => {
     if (refreshingRef.current) return;
     refreshingRef.current = true;
     setRefreshing(true);
-    await refresh().finally(() => {
+    await (
+      target
+        ? refreshEnvironmentLimits(registry, target.environmentId, {
+            instanceId: target.instanceId,
+          })
+        : Promise.all(
+            externalEnvironmentIds.map((environmentId) =>
+              refreshEnvironmentLimits(registry, environmentId),
+            ),
+          )
+    ).finally(() => {
       refreshingRef.current = false;
       setRefreshing(false);
     });
@@ -387,7 +395,11 @@ export function useRefreshLimits(
     now,
     refreshing,
     failedLabels,
-    refresh: refreshManually,
+    quotaTargets,
+    hasExternalSources,
+    refresh,
+    canPullToRefresh: hasExternalSources || pullTarget !== undefined,
+    refreshOnPull: () => void refresh(pullTarget),
   };
 }
 

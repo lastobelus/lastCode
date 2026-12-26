@@ -1,6 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useComposerMenuState } from "../chat/useComposerMenuState";
-
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
@@ -11,7 +10,6 @@ import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
 import { InfoIcon, Trash2Icon } from "lucide-react";
 import { lazy, Suspense, useRef, useState, type ReactNode } from "react";
 import { T, useGT, useMessages, plural, part } from "gt-react";
-
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
 import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
@@ -54,6 +52,9 @@ import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { TooltipPath } from "../ui/tooltip";
+import { useThreadShellsForProjectRefs } from "../../state/entities";
+import { KeepTemporaryProjectRows } from "./KeepTemporaryProjectRows";
+import { projectsContainPersistentThread } from "../projectPersistence.logic";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("./ProjectIconPickerDialog").then((module) => ({
@@ -275,6 +276,11 @@ function ProjectDetail({
   const removeProjectMembers = useRemoveProjectMembers();
   const projectNameEditedRef = useRef(false);
 
+  const threads = useThreadShellsForProjectRefs(group.memberProjectRefs);
+  const projectRemovalBlocked = projectsContainPersistentThread({
+    members: group.memberProjects,
+    threads,
+  });
   const faviconPath = group.faviconPath ?? null;
   const projectIcon = group.projectIcon ?? null;
   const pickProjectFavicon =
@@ -467,6 +473,7 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
+          <KeepTemporaryProjectRows members={group.memberProjects} />
           {!canEditGroup ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
@@ -630,30 +637,34 @@ function ProjectDetail({
                   : gt`Remove project`
             }
             description={
-              hasOtherMembers
-                ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
-                : group.memberProjects.length > 1
-                  ? gt`${plural(
-                      { count: group.memberProjects.length },
-                      {
-                        other: part`Deletes all ${{ count: group.memberProjects.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
-                      },
-                    )}`
-                  : gt`Deletes the project entry and its threads. Files on disk are not touched.`
+              projectRemovalBlocked
+                ? gt`Disable persistence or move it to another thread before removing this project.`
+                : hasOtherMembers
+                  ? gt`Deletes the selected machine's checkout entries and their threads. Other machines and files on disk are not touched.`
+                  : group.memberProjects.length > 1
+                    ? gt`${plural(
+                        { count: group.memberProjects.length },
+                        {
+                          other: part`Deletes all ${{ count: group.memberProjects.length }} checkout entries and their threads on every machine. Files on disk are not touched.`,
+                        },
+                      )}`
+                    : gt`Deletes the project entry and its threads. Files on disk are not touched.`
             }
             control={
               <Button
                 size="sm"
                 variant="destructive-outline"
-                disabled={!canEditGroup}
+                disabled={!canEditGroup || projectRemovalBlocked}
                 onClick={() => void removeMembers(group.memberProjects)}
               >
                 <Trash2Icon />
-                {hasOtherMembers
-                  ? gt`Remove checkout`
-                  : group.memberProjects.length > 1
-                    ? gt`Remove all entries`
-                    : gt`Remove project`}
+                {projectRemovalBlocked
+                  ? gt`Disable persistence first`
+                  : hasOtherMembers
+                    ? gt`Remove checkout`
+                    : group.memberProjects.length > 1
+                      ? gt`Remove all entries`
+                      : gt`Remove project`}
               </Button>
             }
           />

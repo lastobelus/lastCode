@@ -4,6 +4,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { PartialOutputSink } from "./check-changed-output.ts";
+import { probeCheckpointCiEnvironment } from "./lib/lastcode-checkpoint-ci-runtime.ts";
+import { fullCiWorkspaceTestArgs, isolatedCiGitConfig } from "./lib/lastcode-ci-workspace-test.ts";
 import { runCiProcess } from "./lib/lastcode-ci-process.ts";
 
 const webBrowserTest = /^apps\/web\/src\/.+\.browser\.test\.tsx?$/u;
@@ -110,17 +112,78 @@ export const checkpointServerImporterTests = Effect.fn(
   return { tests, eligible: candidates.length };
 });
 
+export const checkpointRecoveryTestBatches = Effect.fn(
+  "checkChanged.checkpointRecoveryTestBatches",
+)(function* (checkout: string, files: ReadonlyArray<string>) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const workspaces = [
+    {
+      root: "scripts/",
+      name: "@t3tools/scripts",
+      canary: "lastcode-main-write-lock.test.ts",
+      testName: "reports primary and retained-lock failures after",
+    },
+    {
+      root: "packages/shared/",
+      name: "@t3tools/shared",
+      canary: "src/worktreeSuspension.test.ts",
+      testName: "round-trips a complete native scratch folder",
+    },
+  ];
+  const tasks: Array<{ name: string; args: ReadonlyArray<string> }> = [];
+  for (const { root, name, canary, testName } of workspaces) {
+    const matches = files
+      .filter((file) => file.startsWith(root))
+      .map((file) => file.slice(root.length));
+    const args = fullCiWorkspaceTestArgs(name);
+    if (matches.length > 0) {
+      tasks.push({ name: `test ${name} (${matches.length} files)`, args: [...args, ...matches] });
+    }
+    if (!matches.includes(canary) && (yield* fs.exists(path.join(checkout, root, canary)))) {
+      tasks.push({ name: `test ${name} runtime`, args: [...args, canary, "-t", testName] });
+    }
+  }
+  const remaining = files.filter((file) => !workspaces.some(({ root }) => file.startsWith(root)));
+  return { tasks, remaining };
+});
+
+export const checkpointRecoveryTestEnvironment = Effect.fn(
+  "checkChanged.checkpointRecoveryTestEnvironment",
+)(function* (cwd: string, serviceNode: string, toolingManifest: string) {
+  const source = yield* HostProcess.Environment;
+  return yield* Effect.try({
+    try: () => probeCheckpointCiEnvironment(cwd, serviceNode, toolingManifest, source),
+    catch: (error) => (error instanceof Error ? error.message : String(error)),
+  });
+});
+
+export const runCheckpointServiceTests = Effect.fn("checkChanged.runCheckpointServiceTests")(
+  function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "lastcode-preflight-" });
+    const gitConfig = path.join(directory, "gitconfig");
+    yield* fs.writeFileString(gitConfig, isolatedCiGitConfig);
+    return yield* runCheckpointRecoveryTests(cwd, command, args, {
+      ...env,
+      GIT_CONFIG_GLOBAL: gitConfig,
+      GIT_CONFIG_NOSYSTEM: "1",
+      NODE_COMPILE_CACHE: path.join(directory, "node-compile-cache"),
+    });
+  },
+);
+
 export const runCheckpointRecoveryTests = Effect.fn("checkChanged.runCheckpointRecoveryTests")(
   function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {
     const append = yield* PartialOutputSink;
-    const inheritedEnv = yield* HostProcess.Environment;
     return yield* Effect.callback<{ ok: boolean; output: string }>((resume, signal) => {
       const chunks: Array<string> = [];
       const run = runCiProcess({
         cwd,
         command,
         args,
-        env: { ...inheritedEnv, ...env },
+        env,
         signal,
         onOutput: (chunk) => {
           chunks.push(chunk);

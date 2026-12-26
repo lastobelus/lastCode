@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This host-side test reads emitter source files directly to catch marker drift.
+// oxlint-disable effecttsgo/node-builtin-import -- This host-side test reads emitter source files directly to catch marker drift.
 import * as NodeFS from "node:fs";
 
 import { describe, expect, it } from "vite-plus/test";

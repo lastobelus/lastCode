@@ -1,7 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { useMessages, msg } from "gt-react";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   type ProjectListEntriesResult,
   type ProjectReadFileResult,
@@ -13,7 +13,6 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-
 import type { MessageResolver } from "~/i18n/messages";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -79,6 +78,7 @@ export function getProjectFileQueryAtom(
   environmentId: EnvironmentId,
   cwd: string,
   relativePath: string | null,
+  linkedThreadId?: ThreadId,
 ) {
   return projectEnvironment.readFile({
     environmentId,
@@ -86,6 +86,7 @@ export function getProjectFileQueryAtom(
       cwd,
       relativePath: relativePath ?? EMPTY_PROJECT_FILE_PATH,
       ...(relativePath === T3_PROJECT_FILE_NAME ? { allowMissing: true } : {}),
+      ...(linkedThreadId === undefined ? {} : { linkedThreadId }),
     },
   });
 }
@@ -299,6 +300,7 @@ export function useProjectFileQuery(
   cwd: string,
   relativePath: string | null,
   enabled = true,
+  linkedThreadId?: ThreadId,
   providedResolve?: MessageResolver,
 ): ProjectFileQueryState {
   const currentMessages = useMessages();
@@ -307,9 +309,15 @@ export function useProjectFileQuery(
   const fileAccess = useFilesystemReadAccess(environmentId, resolve);
   const { canReadFiles } = fileAccess;
   const isQueryEnabled = enabled;
+  const canReadLinkedFile = linkedThreadId !== undefined && fileAccess.canReadThreadFiles;
   const atom =
-    enabled && canReadFiles
-      ? getProjectFileQueryAtom(environmentId, cwd, relativePath)
+    enabled && (canReadFiles || canReadLinkedFile)
+      ? getProjectFileQueryAtom(
+          environmentId,
+          cwd,
+          relativePath,
+          canReadFiles ? undefined : linkedThreadId,
+        )
       : EMPTY_PROJECT_FILE_QUERY_ATOM;
   const result = useAtomValue(atom);
   const refreshAtom = useAtomRefresh(atom);
@@ -326,7 +334,11 @@ export function useProjectFileQuery(
     !enabled || relativePath === null || (readError !== null && optimisticResult?.saved)
       ? null
       : optimisticResult;
-  const data = canReadFiles ? (optimisticFile?.data ?? (isMissing ? null : readData)) : null;
+  const data = canReadFiles
+    ? (optimisticFile?.data ?? (isMissing ? null : readData))
+    : canReadLinkedFile && !isMissing
+      ? readData
+      : null;
   const isNotFile = readError?.failure === "path_not_file";
 
   return {
@@ -334,8 +346,8 @@ export function useProjectFileQuery(
     error:
       !isQueryEnabled || fileAccess.isPending
         ? null
-        : canReadFiles
-          ? isMissing && !optimisticFile
+        : canReadFiles || canReadLinkedFile
+          ? isMissing && !(canReadFiles && optimisticFile)
             ? resolve(msg`'${{ path: relativePath }}' does not exist.`)
             : errorMessage(cause, resolve)
           : (fileAccess.error ?? resolve(msg("This connection cannot read host files."))),

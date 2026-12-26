@@ -24,6 +24,7 @@ import {
 } from "@t3tools/contracts/auth";
 import {
   type AuthSessionId,
+  type ThreadId,
   type DpopFailureReason as DpopFailureReasonType,
   DpopFailureReason,
 } from "@t3tools/contracts/baseSchemas";
@@ -125,6 +126,7 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  readonly cliSenderThreadId?: ThreadId | null;
 }
 
 const serverAuthInternalErrorContext = {
@@ -637,6 +639,7 @@ export class EnvironmentAuth extends Context.Service<
       readonly subject?: string;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly label?: string;
+      readonly cliSenderThreadId?: ThreadId | null;
     }) => Effect.Effect<IssuedBearerSession, ServerAuthInternalError>;
     readonly listSessions: () => Effect.Effect<
       ReadonlyArray<AuthClientSession>,
@@ -910,6 +913,9 @@ export const make = Effect.gen(function* () {
         scopes: session.scopes,
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
+        ...(session.cliSenderThreadId === undefined
+          ? {}
+          : { cliSenderThreadId: session.cliSenderThreadId }),
       })),
     );
 
@@ -1456,6 +1462,9 @@ export const make = Effect.gen(function* () {
           deviceType: "bot",
         },
         ...(input?.ttl ? { ttl: input.ttl } : {}),
+        ...(input?.cliSenderThreadId === undefined
+          ? {}
+          : { cliSenderThreadId: input.cliSenderThreadId }),
       })
       .pipe(
         Effect.map(

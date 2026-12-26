@@ -38,6 +38,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     baseDir?: string;
     local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
+    platform?: NodeJS.Platform;
     spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     environment?: NodeJS.ProcessEnv;
     /** Served by URL instead of the pinned package. */
@@ -48,7 +49,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
   const baseDir =
     input.baseDir ?? (yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-install-test-" }));
   const localDirectory = `${baseDir}/local`;
-  const localBinaryPath = `${localDirectory}/codex`;
+  const localBinaryPath = `${localDirectory}/codex${input.platform === "win32" ? ".exe" : ""}`;
   const probeLog = `${baseDir}/local-probes.txt`;
   // A restarted harness on the same baseDir keeps the existing binary, and with it its fingerprint.
   if (input.local && !(yield* fs.exists(localBinaryPath))) {
@@ -76,7 +77,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
       refreshOnDemand: Effect.succeed(ModelManifest.BUNDLED_MODEL_MANIFEST),
       refreshInBackground: Effect.void,
     }),
-    Effect.provideService(HostProcess.Platform, "darwin"),
+    Effect.provideService(HostProcess.Platform, input.platform ?? "darwin"),
     Effect.provideService(HostProcess.Architecture, "arm64"),
     Effect.provideService(HostProcess.Environment, {
       PATH: input.local ? localDirectory : "",
@@ -252,6 +253,21 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
     expect((yield* upgraded.installation.state).installedVersion).toBeNull();
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+const compileNative = Effect.fn("test.compileNative")(function* (
+  executablePath: string,
+  source: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const compiler = yield* spawner.spawn(
+    ChildProcess.make("cc", ["-x", "c", "-", "-o", executablePath], {
+      stdin: Stream.make(new TextEncoder().encode(source)),
+      stdout: "inherit",
+      stderr: "inherit",
+    }),
+  );
+  expect(yield* compiler.exitCode).toBe(0);
+}, Effect.scoped);
 
 for (const { withHost, marker } of [
   { withHost: false, marker: null },

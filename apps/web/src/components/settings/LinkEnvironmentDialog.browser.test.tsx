@@ -12,16 +12,23 @@ import { AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 
 const mocks = vi.hoisted(() => ({
   link: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
+  preflight: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   pairThrough: vi.fn(async (_request: unknown): Promise<unknown> => undefined),
   through: { allowed: false },
 }));
 
 vi.mock(import("~/state/use-atom-command"), async (original) => ({
   ...(await original()),
-  useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) =>
-    options?.label === "pair link through a linked environment"
-      ? mocks.pairThrough
-      : mocks.link) as never,
+  useAtomCommand: ((_command: unknown, options?: { readonly label?: string }) => {
+    switch (options?.label) {
+      case "check link address":
+        return mocks.preflight;
+      case "pair link through a linked environment":
+        return mocks.pairThrough;
+      default:
+        return mocks.link;
+    }
+  }) as never,
 }));
 vi.mock(import("~/state/peerLinks"), async (original) => {
   const actual = await original();
@@ -68,6 +75,14 @@ function renderDialog(prefill: Partial<LinkEnvironmentPrefill> = {}) {
   mocks.link.mockReset();
   // Settles as a cancelled link, so the dialog stays quiet once the request is seen.
   mocks.link.mockResolvedValue(AsyncResult.failure(Cause.interrupt()));
+  mocks.preflight.mockReset();
+  mocks.preflight.mockResolvedValue(
+    AsyncResult.success({
+      environmentId: vmId,
+      label: "vm",
+      urls: ["https://vm.example.ts.net"],
+    }),
+  );
   mocks.pairThrough.mockReset();
   mocks.pairThrough.mockResolvedValue(
     AsyncResult.success({
@@ -142,11 +157,21 @@ describe("LinkEnvironmentDialog", () => {
       );
       await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
       await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+      expect(mocks.preflight).toHaveBeenCalledExactlyOnceWith({
+        environmentId: sourceId,
+        input: {
+          url: "https://vm.lan",
+          alternateUrls: ["https://vm.example.ts.net"],
+          expectedEnvironmentId: vmId,
+          expectedLabel: "vm",
+        },
+      });
       expect(linkInput()).toMatchObject({
         url: "https://vm.lan",
         alternateUrls: ["https://vm.example.ts.net"],
         expectedEnvironmentId: vmId,
         pairingCode: "CODE",
+        access: "full-access",
       });
     }
     {
@@ -164,6 +189,8 @@ describe("LinkEnvironmentDialog", () => {
 
   it("links a new link through another machine at that machine's addresses for it", async () => {
     await using _screen = await renderDialog({ through });
+    await page.getByRole("combobox", { name: "What agents here may do there" }).click();
+    await page.getByRole("option", { name: /^Supervised/ }).click();
     await userEvent.click(page.getByRole("button", { name: "Link", exact: true }));
     await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
     expect(mocks.pairThrough).toHaveBeenCalledWith({
@@ -174,6 +201,7 @@ describe("LinkEnvironmentDialog", () => {
       url: "https://vm.other.example",
       expectedEnvironmentId: vmId,
       pairingCode: "MINTED",
+      access: "approval-required",
     });
     expect(linkInput()).not.toHaveProperty("alternateUrls");
   });

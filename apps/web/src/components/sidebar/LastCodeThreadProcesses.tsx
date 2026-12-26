@@ -1,3 +1,4 @@
+import { getMessages, msg, useGT } from "gt-react";
 import { Globe2Icon, TerminalIcon } from "lucide-react";
 import { AuthPreviewOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -25,7 +26,9 @@ export function LastCodeThreadProcesses({
   cleanupBlocked: boolean;
   navigateToThread: (ref: ScopedThreadRef) => Promise<void>;
 }) {
+  const gt = useGT();
   const { discoveredPorts, terminalStatus } = processes;
+  const address = `localhost:${discoveredPorts[0]?.port ?? ""}`;
   const canOperatePreview = useEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope);
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const handleOpenDiscoveredPort = (event: React.MouseEvent<HTMLButtonElement>) => {
@@ -44,7 +47,7 @@ export function LastCodeThreadProcesses({
             render={
               <button
                 type="button"
-                aria-label={`Open localhost:${discoveredPorts[0]?.port ?? ""}`}
+                aria-label={gt`Open ${{ address }}`}
                 className="inline-flex cursor-pointer items-center justify-center text-success-foreground outline-hidden focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                 onClick={handleOpenDiscoveredPort}
               />
@@ -53,8 +56,9 @@ export function LastCodeThreadProcesses({
             <Globe2Icon className="size-3" />
           </TooltipTrigger>
           <TooltipPopup side="top">
-            Open localhost:{discoveredPorts[0]?.port}
-            {discoveredPorts.length > 1 ? ` (+${discoveredPorts.length - 1})` : ""}
+            {discoveredPorts.length > 1
+              ? gt`Open ${{ address }} (+${{ count: discoveredPorts.length - 1 }})`
+              : gt`Open ${{ address }}`}
           </TooltipPopup>
         </Tooltip>
       ) : null}
@@ -86,11 +90,13 @@ async function openThreadDiscoveredPort(input: Parameters<typeof openDiscoveredP
   const result = await openDiscoveredPort(input);
   if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
   const error = squashAtomCommandFailure(result);
+  const m = await getMessages();
   toastManager.add(
     stackedThreadToast({
       type: "error",
-      title: "Unable to open preview",
-      description: error instanceof Error ? error.message : "The preview could not be opened.",
+      title: m(msg("Unable to open preview")),
+      description:
+        error instanceof Error ? error.message : m(msg("The preview could not be opened.")),
     }),
   );
 }

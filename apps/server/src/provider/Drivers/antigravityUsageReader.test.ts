@@ -676,7 +676,9 @@ describe("readAntigravityUsage", () => {
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const dir = yield* tempDir;
+      const canonicalDir = yield* fs.realPath(yield* tempDir);
+      const dir = path.join(yield* tempDir, "alias-root");
+      yield* fs.symlink(canonicalDir, dir);
       const file = path.join(dir, "deleted-session.db");
       const stamp = protoNumber(1, 1780000000);
       const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
@@ -700,6 +702,7 @@ describe("readAntigravityUsage", () => {
       const after = yield* readAntigravityUsage(dir, 0, cache);
       assert.deepStrictEqual(after.errors, []);
       assert.deepStrictEqual(records(after), before);
+      assert.strictEqual(after.files[0]?.path, file);
       const reloaded = makeAntigravityUsageCache();
       for (const [canonical, entry] of decodeAntigravityUsageCache(
         JSON.parse(encodeAntigravityUsageCache(cache)),
@@ -707,7 +710,7 @@ describe("readAntigravityUsage", () => {
         reloaded.databases.set(canonical, entry);
       }
       assert.deepStrictEqual(
-        records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
+        records(yield* readAntigravityUsageFromCache([canonicalDir], 0, reloaded)),
         before,
       );
     }).pipe(Effect.provide(NodeServices.layer)),

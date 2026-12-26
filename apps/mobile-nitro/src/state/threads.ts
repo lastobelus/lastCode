@@ -22,7 +22,11 @@ import {
   unloadedOlderSettledCount,
 } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import {
+  runAtomCommand,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -38,7 +42,6 @@ import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shar
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
@@ -46,9 +49,13 @@ import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { serverEnvironment } from "./server.ts";
+import { serverEnvironment, readEnvironmentScope } from "./server.ts";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { msg } from "gt-i18n";
+import { m } from "../i18n/messages.ts";
+import { showAlert } from "../ui/uikit.ts";
 
-export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const olderSettledThreads = createOlderSettledThreadAtoms(
   connectionAtomRuntime,
   environmentShell.stateAtom,
@@ -75,33 +82,6 @@ export function readUnloadedThreadCount(
     ),
   });
 }
-
-/**
- * New threads still in the outbox, by scoped key. The server has not created them, and a thread
- * subscription retries "not found" every 250 ms, so their detail waits until delivery.
- */
-const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
-export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("nitro:undelivered-thread-keys"),
-);
-
-type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
-const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
-const deliveredThreadStateAtom = Atom.family((key: string) => {
-  const ref = parseScopedThreadKey(key)!;
-  return Atom.make((get): ThreadStateResult =>
-    get(undeliveredThreadKeysAtom).has(key)
-      ? UNDELIVERED_THREAD_STATE
-      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
-  );
-});
-
-/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
-export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
-  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
-
-export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
 
 export const threadFamilies = createThreadFamilyAtoms(
   connectionAtomRuntime,
@@ -243,6 +223,37 @@ export const steadyNavigationThreadShellsAtom = createEnvironmentThreadShellAtom
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
 }).navigationThreadShellsAtom;
 
+export const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime, (ref) =>
+  Atom.map(environmentThreadShells.threadShellAtom(ref), (thread) => thread !== null),
+);
+
+/**
+ * New threads still in the outbox, by scoped key. The server has not created them, and a thread
+ * subscription retries "not found" every 250 ms, so their detail waits until delivery.
+ */
+const NO_UNDELIVERED_THREADS: ReadonlySet<string> = new Set<string>();
+export const undeliveredThreadKeysAtom = Atom.make(NO_UNDELIVERED_THREADS).pipe(
+  Atom.keepAlive,
+  Atom.withLabel("nitro:undelivered-thread-keys"),
+);
+
+type ThreadStateResult = Atom.Type<ReturnType<typeof environmentThreads.stateAtom>>;
+const UNDELIVERED_THREAD_STATE: ThreadStateResult = AsyncResult.initial(true);
+const deliveredThreadStateAtom = Atom.family((key: string) => {
+  const ref = parseScopedThreadKey(key)!;
+  return Atom.make((get): ThreadStateResult =>
+    get(undeliveredThreadKeysAtom).has(key)
+      ? UNDELIVERED_THREAD_STATE
+      : get(environmentThreads.stateAtom(ref.environmentId, ref.threadId)),
+  );
+});
+
+/** `environmentThreads.stateAtom`, held back while the outbox has not delivered the thread. */
+export const threadStateAtom = (environmentId: EnvironmentId, threadId: ThreadId) =>
+  deliveredThreadStateAtom(scopedThreadKey({ environmentId, threadId }));
+
+export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(threadStateAtom);
+
 export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
@@ -289,22 +300,29 @@ function updateComposerSettings(
   appAtomRegistry.set(atom, patch(appAtomRegistry.get(atom)));
 }
 
-/**
- * Sets the thread's model, as apps/mobile's selectThreadModel does: a pick on the thread's own
- * provider instance is saved on the thread at once; one on another instance replaces the live
- * session, so it waits in the composer for the next message.
- */
+/** Saves the thread's model for its next turn. */
 export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection) {
+  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
+  if (!thread || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) return;
   const pick = { ...modelSelection };
   updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
-  const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
+    if (result._tag !== "Success") {
+      if (!isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        void showAlert(
+          m(msg("Could not apply model selection")),
+          m(
+            msg`This model pick was not saved. ${{ detail: errorDisplayMessage(error, m) ?? m(msg("Try again.")) }}`,
+          ),
+        );
+      }
+      return;
+    }
     updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
       current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
     );

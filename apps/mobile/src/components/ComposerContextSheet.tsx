@@ -1,5 +1,4 @@
 import { T, useGT, useMessages, Var, select } from "gt-react-native";
-
 import { Button } from "./ui/Button";
 import * as Dialog from "./ui/Dialog";
 import { useOpenPullRequest } from "../native/useOpenPullRequest";
@@ -9,6 +8,7 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   ComposerContextRecord,
   ElementContextSource,
+  ThreadContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -34,6 +34,11 @@ import { AppText as Text } from "./ui/AppText";
 import { Sheet } from "./ui/Sheet";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { getMobileTerminalTheme } from "../features/terminal/terminalTheme";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { threadReferenceUnavailableReason } from "@t3tools/shared/composerContextReferences";
+import { useEnvironments } from "../state/environments";
+import { useEnvironmentsWithScope } from "../state/session";
+import { useThreadSearch } from "../state/queries";
 
 function ContextField(props: {
   label: string;
@@ -91,6 +96,72 @@ function ContextSource(props: { source: ElementContextSource | null }) {
       value={[source.functionName, location].filter(Boolean).join("\n")}
       code
     />
+  );
+}
+
+function ThreadReferenceDetails(props: {
+  record: ThreadContextRecord;
+  destinationEnvironmentId: EnvironmentId | undefined;
+}) {
+  const gt = useGT();
+  const { environments } = useEnvironments();
+  const readable = useEnvironmentsWithScope(environments, AuthOrchestrationReadScope);
+  const availability = new Map(
+    environments.map((item) => [
+      item.environmentId,
+      {
+        connected: item.connection.phase === "connected",
+        canRead: readable.has(item.environmentId),
+        supportsUniversalThreadReferences:
+          item.serverConfig?.environment.capabilities.universalThreadReferences === true,
+      },
+    ]),
+  );
+  const source = environments.find((item) => item.environmentId === props.record.environmentId);
+  const sourceState = availability.get(props.record.environmentId);
+  const canResolve =
+    sourceState?.connected && sourceState.canRead && sourceState.supportsUniversalThreadReferences;
+  const metadata = useThreadSearch(canResolve ? [props.record.environmentId] : [], "", {
+    mode: "thread-mention",
+    threadIds: [props.record.threadId],
+    titlesOnly: true,
+  });
+  const candidate = metadata.mentionCandidates?.find((item) => item.id === props.record.threadId);
+  const resolved =
+    metadata.mentionResolvedEnvironments?.includes(props.record.environmentId) === true &&
+    !metadata.mentionsTruncated;
+  const reason =
+    props.destinationEnvironmentId === undefined
+      ? null
+      : threadReferenceUnavailableReason({
+          record: props.record,
+          destinationEnvironmentId: props.destinationEnvironmentId,
+          environments: availability,
+        });
+  const status =
+    reason === "permission-denied"
+      ? gt`Check read permission for the source and selected machines, or remove this reference.`
+      : reason === "disconnected"
+        ? gt`Check the connections to the source and selected machines to read this reference.`
+        : reason === "unsupported"
+          ? gt`Check for server updates on the source and selected machines to read this reference.`
+          : resolved && candidate === undefined
+            ? gt`This thread was not found in its source environment. Its saved title is shown.`
+            : candidate === undefined
+              ? gt`Thread details are unavailable. Its saved title is shown; this does not mean the thread was deleted.`
+              : null;
+  return (
+    <>
+      <ContextField
+        label={gt({ context: "noun" })`Thread`}
+        value={candidate?.title || props.record.title}
+      />
+      <ContextField
+        label={gt({ context: "where the referenced thread comes from" })`Source`}
+        value={[candidate?.projectTitle, source?.label].filter(Boolean).join(" · ")}
+      />
+      <ContextField label={gt`Availability`} value={status} />
+    </>
   );
 }
 
@@ -385,7 +456,10 @@ export function ComposerContextSheet(props: {
             ) : null}
             {record.kind === "thread" ? (
               <View className="gap-3">
-                <ContextField label={gt({ context: "noun" })`Thread`} value={record.title} />
+                <ThreadReferenceDetails
+                  record={record}
+                  destinationEnvironmentId={props.environmentId}
+                />
                 {props.onOpenThread ? (
                   <Button
                     label={gt`Open thread`}

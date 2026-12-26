@@ -267,51 +267,6 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
-  it("ignores a parent's Action in cached shells and later updates", () => {
-    const { registry, threads, snapshotAtom } = makeHarness();
-    const action = {
-      runId: "parent-ci",
-      threadId: ThreadId.make("parent-action-owner"),
-      projectId: v2ThreadShell.projectId,
-      actionId: "quick-ci",
-      actionName: "Run Quick CI",
-      terminalId: "parent-ci-terminal",
-      outcome: "running" as const,
-      delivery: "armed" as const,
-      startedAt: DateTime.formatIso(v2ThreadShell.createdAt),
-      finishedAt: null,
-      exitCode: null,
-      exitSignal: null,
-    };
-    const ref = { environmentId, threadId: v2ThreadShell.id };
-    const cached = { ...v2ThreadShell, actionResume: action };
-    let snapshot: OrchestrationV2ShellSnapshot = { ...v2ShellSnapshot, threads: [cached] };
-    registry.set(snapshotAtom(environmentId), snapshot);
-    const selected = threads.threadShellAtom(ref);
-    const dispose = registry.mount(selected);
-    try {
-      expect(registry.get(selected)?.actionResume).toBeNull();
-      snapshot = applyShellStreamEvent(snapshot, {
-        kind: "thread.updated",
-        location: "active",
-        sequence: 1,
-        thread: { ...cached },
-      });
-      registry.set(snapshotAtom(environmentId), snapshot);
-      expect(registry.get(selected)?.actionResume).toBeNull();
-
-      const owned = { ...action, threadId: v2ThreadShell.id };
-      registry.set(snapshotAtom(environmentId), {
-        ...v2ShellSnapshot,
-        threads: [{ ...v2ThreadShell, actionResume: owned }],
-      });
-      expect(registry.get(selected)?.actionResume).toEqual(owned);
-    } finally {
-      dispose();
-      registry.dispose();
-    }
-  });
-
   it("exposes native activity without an app run or provider thread", () => {
     const { registry, threads, snapshotAtom } = makeHarness();
     const native = {
@@ -431,37 +386,6 @@ describe("v2 thread shell lists", () => {
       dispose();
       registry.dispose();
     }
-  });
-
-  it("retains promotion progress and cancellation through live shell updates", () => {
-    const { registry, threads, snapshotAtom } = makeHarness();
-    const dispose = registry.mount(threads.threadShellsAtom);
-    let snapshot = v2ShellSnapshot;
-    const promotion = {
-      createdBy: "user" as const,
-      creationSource: "web" as const,
-      requestId: CommandId.make("promote-subagent"),
-      targetThreadId: ThreadId.make("interactive-subagent"),
-      status: "waiting" as const,
-      error: null,
-      requestedAt: v2ThreadShell.updatedAt,
-      updatedAt: v2ThreadShell.updatedAt,
-    };
-    const updates = [promotion, { ...promotion, status: "promoted" as const }, null];
-    for (const [index, subagentPromotion] of updates.entries()) {
-      snapshot = applyShellStreamEvent(snapshot, {
-        kind: "thread.updated",
-        location: "active",
-        sequence: index + 1,
-        thread: { ...v2ThreadShell, subagentPromotion },
-      });
-      registry.set(snapshotAtom(environmentId), snapshot);
-      expect(registry.get(threads.threadShellsAtom)[0]?.subagentPromotion).toEqual(
-        subagentPromotion,
-      );
-    }
-    dispose();
-    registry.dispose();
   });
 
   it("updates creator placement from the shell stream while retaining environment and ordinary ownership", () => {
@@ -1128,6 +1052,21 @@ describe("v2 thread shell lists", () => {
 
     registry.set(snapshotAtom(environmentId), {
       ...v2ShellSnapshot,
+      threads: [
+        root,
+        { ...child, lineage: { ...child.lineage, independent: true } },
+        { ...grandchild, pendingRuntimeRequest: approval },
+      ],
+    });
+    expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(inputs)).toEqual([]);
+    const promotedRef = { environmentId, threadId: child.id };
+    expect(registry.get(threads.threadShellAtom(promotedRef))?.pendingSubagentRequest).toBe(
+      "approval",
+    );
+
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
       threads: [root, child, grandchild],
     });
     expect(registry.get(parent)?.pendingSubagentRequest).toBeNull();
@@ -1241,6 +1180,26 @@ describe("v2 thread shell lists", () => {
     expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBe(
       "user_input",
     );
+
+    // Promotion leaves the requester reference, but the task and its nested approvals belong here.
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [
+        { ...task, lineage: { ...task.lineage, independent: true } },
+        { ...helper, pendingRuntimeRequest: approval },
+      ],
+    });
+    expect(listed()).toEqual([
+      `${environmentId}/${parent.id}`,
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    expect(registry.get(threads.threadShellAtom(parentRef))?.pendingSubagentRequest).toBeNull();
+    expect(registry.get(inputs)).toEqual([]);
+
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [task, helper],
+    });
 
     // A task whose parent is gone there is listed on its own, as is one whose
     // parent's environment is switched off.

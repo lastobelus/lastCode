@@ -13,6 +13,8 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2WorkflowOrigin,
   OrchestrationV2RunStatus,
+  RemoteDelegationSelector,
+  RemoteWorktreeBaseCommit,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   clampedPositiveInt,
@@ -57,6 +59,8 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import { OptionalCapacitySnapshot } from "@t3tools/contracts/capacity";
+import { ThreadOwner } from "@t3tools/contracts/projectRegistration.lastcode";
 
 const shared = {
   success: Project,
@@ -93,9 +97,11 @@ const ProjectListRow = Schema.Struct({
 export type ProjectListRow = typeof ProjectListRow.Type;
 const ProjectListTool = Tool.make("t3_project_list", {
   ...shared,
-  description: "List projects. Pages can shift.",
+  description:
+    "List projects. temporaryOwner filters to temporary projects owned by that thread. Pages can shift.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    temporaryOwner: Schema.optional(ThreadOwner),
     cursor: Schema.optional(NonNegativeInt),
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
@@ -119,19 +125,21 @@ const ProjectReadTool = Tool.make("t3_project_read", {
 const ProjectCreateTool = Tool.make("t3_project_create", {
   ...shared,
   description:
-    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed.",
+    "Register a project folder. `createWorkspaceRootIfMissing` creates it; a registered folder is rejected. No `workspaceRoot`: makes a git repo from `title` with README, icon, first commit (`commitError` on failure; project still exists). Clone first with `t3_project_clone` if needed. Use temporary:true for throwaway workspaces.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...ProjectCreatePayload.fields,
     workspaceRoot: Schema.optional(ProjectCreatePayload.fields.workspaceRoot),
     defaultModelSelection: Schema.optional(Schema.NullOr(OrchestratorMcpModelSelection)),
+    temporary: Schema.optional(Schema.Boolean),
   }),
   success: Schema.Struct({ ...Project.fields, commitError: Schema.optional(Schema.String) }),
   dependencies: [...shared.dependencies, ManagedProjectFolders.ManagedProjectFolders],
 }).annotate(Tool.Destructive, true);
 const ProjectUpdateTool = Tool.make("t3_project_update", {
   ...shared,
-  description: "Update one project's settings. Omitted fields are unchanged.",
+  description:
+    "Update one project's settings. keepTemporary:true keeps a temporary project. Omitted fields are unchanged.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
@@ -196,10 +204,12 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
-    "Top-level thread. Task in `message`. Inherits project, model, modes (cannot exceed yours). Outside a thread: `projectId` or `scratch`. Reuse `clientRequestId` to retry or check via `t3_thread_list`. Follow: `t3_thread_read`/`t3_thread_wait`. To mention it, paste the `link` from `t3_thread_read` verbatim; it includes the owning environment.",
+    "Launch one child thread, bound to its workspace before the agent starts. Put the brief in `message`; omit message and attachments for an empty group thread. Your thread owns the launch across projects and environments by default. Set `topLevel:true` only for a user-requested independent sidebar root. groupedUnderThreadId defaults to your thread in the same project unless it is a side chat; JSON `null` (unquoted) clears the placement parent without changing ownership. Omit `projectId`, model and modes to inherit yours (outside a thread, pass `projectId` or `scratch`); modes cannot exceed yours. After a lost reply or an unclear outcome, check the `clientRequestId` with `t3_thread_list` or retry with the same ID. If the launch is rejected, fix the input and retry with the same `clientRequestId`. Use a new one only when the error says it belongs to an earlier request that was rejected. Follow it with `t3_thread_read` or `t3_thread_wait`. To mention it, paste the `link` that `t3_thread_read` returns, exactly; it includes the owning environment.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: Schema.optional(ProjectId),
+    groupedUnderThreadId: Schema.optional(Schema.NullOr(ThreadId)),
+    topLevel: Schema.optional(Schema.Boolean),
     scratch: Schema.optional(
       Schema.Boolean.annotate({
         description:
@@ -244,12 +254,24 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    remotePreparation: Schema.optional(
+      Schema.Struct({
+        parentEnvironmentId: RemoteDelegationSelector.fields.parentEnvironmentId,
+        parentThreadId: ThreadId,
+        sourceTaskId: RemoteDelegationSelector.fields.sourceTaskId,
+        existingThreadId: Schema.optional(ThreadId),
+        worktreeBaseCommit: Schema.optional(RemoteWorktreeBaseCommit),
+      }),
+    ),
   }),
   success: Schema.Struct({
+    capacity: OptionalCapacitySnapshot,
     threadId: ThreadId,
     link: Schema.optional(Schema.String),
     projectId: ProjectId,
     modelSelection: ModelSelection,
+    delegation: Schema.optional(RemoteDelegationSelector),
+    worktreeBaseCommit: Schema.optional(RemoteWorktreeBaseCommit),
     runId: Schema.NullOr(RunId),
     status: Schema.NullOr(OrchestrationV2RunStatus),
   }),

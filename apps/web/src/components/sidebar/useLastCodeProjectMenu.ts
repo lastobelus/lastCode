@@ -1,15 +1,13 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
-import type {
-  SidebarProjectGroupMember,
-  SidebarProjectSnapshot,
-} from "../../sidebarProjectGrouping";
 import {
+  type SidebarProjectGroupMember,
+  type SidebarProjectSnapshot,
   NO_PROJECT_GROUP_KEY,
   resolveSidebarProjectSettingsKey,
 } from "../../sidebarProjectGrouping";
 import type { SidebarThreadSummary } from "../../types";
 import { useClientSettings } from "~/hooks/useSettings";
-import { selectProjectGroupingSettings } from "../../logicalProject";
+import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
 import { useRouter } from "@tanstack/react-router";
 import { readLocalApi } from "../../localApi";
 import { readEnvironmentScope } from "../../state/session";
@@ -25,6 +23,8 @@ import {
   deleteLastCodeSidebarProject,
   requestLastCodeProjectRemoval,
 } from "./lastcodeProjectRemoval";
+import { useMessages, msg } from "gt-react";
+import { useWorkspaceLifecycleConfirmation } from "../../hooks/useWorkspaceLifecycleConfirmation";
 
 type OpenMember = (member: SidebarProjectGroupMember) => void;
 export function useLastCodeProjectMenu(
@@ -33,7 +33,9 @@ export function useLastCodeProjectMenu(
   openProjectGroupingDialog: OpenMember,
   getThreads: () => readonly SidebarThreadSummary[],
 ) {
+  const m = useMessages();
   const { isMobile, setOpenMobile } = useSidebar();
+  const lifecycle = useWorkspaceLifecycleConfirmation();
   const router = useRouter();
   const settings = useClientSettings(selectProjectGroupingSettings);
   const projectSettingsKey = resolveSidebarProjectSettingsKey({
@@ -51,7 +53,7 @@ export function useLastCodeProjectMenu(
     onCopy: (ctx) => {
       toastManager.add({
         type: "success",
-        title: "Path copied",
+        title: m(msg("Path copied")),
         description: ctx.path,
       });
     },
@@ -59,8 +61,8 @@ export function useLastCodeProjectMenu(
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Failed to copy path",
-          description: error instanceof Error ? error.message : "An error occurred.",
+          title: m(msg("Failed to copy path")),
+          description: error instanceof Error ? error.message : m(msg("An error occurred.")),
         }),
       );
     },
@@ -76,36 +78,45 @@ export function useLastCodeProjectMenu(
           (thread) =>
             thread.environmentId === member.environmentId && thread.projectId === member.id,
         ).length,
-        removeProject: (member) => deleteLastCodeSidebarProject(member, deleteProject, threads),
+        removeProject: (member, savedWorkspace) =>
+          deleteLastCodeSidebarProject(member, deleteProject, threads, savedWorkspace),
+        confirmSavedData: async (member, description) => {
+          const result = await lifecycle.confirm(
+            [
+              {
+                environmentId: member.environmentId,
+                input: { operation: "delete", target: { kind: "project", projectId: member.id } },
+              },
+            ],
+            {
+              title: m(msg`Remove project "${{ title: member.title }}"?`),
+              description,
+            },
+          );
+          return result === null ? null : (result.dispositions[0] ?? { mode: "retain" });
+        },
         waitForWarning: () => new Promise<void>((resolve) => window.setTimeout(resolve, 180)),
       });
     const api = readLocalApi();
     if (!api) return;
 
-    const { items, actions } = buildLastCodeProjectMenu({
-      members: project.memberProjects.map((member) => ({
-        member,
-        canOperate: readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
-        removalBlocked: projectsContainPersistentThread({
-          members: [member],
-          threads: threads,
-        }),
-      })),
-      groupedProjectCount: project.groupedProjectCount,
-      isNoProjectGroup,
-    });
+    const { items, actions } = buildLastCodeProjectMenu(
+      {
+        members: project.memberProjects.map((member) => ({
+          member,
+          canOperate: readEnvironmentScope(member.environmentId, AuthOrchestrationOperateScope),
+          removalBlocked: projectsContainPersistentThread({
+            members: [member],
+            threads: threads,
+          }),
+        })),
+        groupedProjectCount: project.groupedProjectCount,
+        isNoProjectGroup,
+      },
+      m,
+    );
     const clicked = await api.contextMenu.show(items, position);
     const actionHandlers = new Map<string, () => Promise<void> | void>([
-      [
-        "open-dashboard",
-        () => {
-          if (isMobile) setOpenMobile(false);
-          void router.navigate({
-            to: "/dashboard",
-            search: { environmentId: project.environmentId, projectId: project.id },
-          });
-        },
-      ],
       [
         "project-settings",
         () => {

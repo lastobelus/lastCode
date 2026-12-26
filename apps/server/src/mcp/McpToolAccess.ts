@@ -17,7 +17,6 @@ import type * as Scope from "effect/Scope";
 import * as McpSchema from "effect/ai/McpSchema";
 import type * as Tool from "effect/ai/Tool";
 import type * as Toolkit from "effect/ai/Toolkit";
-
 import {
   DispatchModeLimit,
   type DispatchModeRefusal,
@@ -255,24 +254,38 @@ export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.E
     () => writingCaller,
   );
 
+export const assertWritableThreads = Effect.fn("McpToolAccess.assertWritableThreads")(function* (
+  caller: Caller,
+  threadIds: ReadonlyArray<ThreadId | null | undefined>,
+) {
+  for (const threadId of threadIds) {
+    if (threadId == null || threadId === caller.scope.thread?.threadId) continue;
+    const target = yield* caller.threads
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(unavailable));
+    if (target !== null && target.deletedAt === null) {
+      yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
+      yield* assertSameLink(caller, target);
+    }
+  }
+});
+
 export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
-) =>
-  declare(
+  beforeWrite?: (
+    params: P,
+  ) => Effect.Effect<void, OrchestratorMcpFailure, McpInvocationContext.McpInvocationContext>,
+) => {
+  const checkCaller =
+    beforeWrite === undefined
+      ? () => writingCaller
+      : (params: P) => writingCaller.pipe(Effect.tap(() => beforeWrite(params)));
+  return declare(
     (params: P) =>
       Effect.gen(function* () {
-        const caller = yield* writingCaller;
-        for (const threadId of threads(params)) {
-          if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-          const target = yield* caller.threads
-            .getThreadShell(threadId)
-            .pipe(Effect.mapError(unavailable));
-          if (target !== null && target.deletedAt === null) {
-            yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
-            yield* assertSameLink(caller, target);
-          }
-        }
+        const caller = yield* checkCaller(params);
+        yield* assertWritableThreads(caller, threads(params));
         // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         return yield* handle(params).pipe(
@@ -286,8 +299,9 @@ export const writesThreads = <P, A, E, R>(
           ),
         );
       }),
-    () => writingCaller,
+    checkCaller,
   );
+};
 
 const escalationDenied = (refusal: DispatchModeRefusal) =>
   new OrchestratorMcpFailure({
@@ -381,7 +395,18 @@ const fullAccessRequired =
   "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.";
 const changesEnvironment = "change projects or environment settings";
 
+const allowEnvironmentWrite = (caller: Caller, options?: { readonly linkedCallers?: "allowed" }) =>
+  (options?.linkedCallers === "allowed"
+    ? Effect.void
+    : assertNotLinked(caller, changesEnvironment)
+  ).pipe(
+    Effect.andThen(assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment)),
+  );
+
 /** Recheck after waits before writing; caller modes may have changed. */
+export const checkEnvironmentWrite = (options?: { readonly linkedCallers?: "allowed" }) =>
+  orchestratingCaller.pipe(Effect.tap((caller) => allowEnvironmentWrite(caller, options)));
+
 export const writesEnvironment = <P, A, E, R>(
   handle: (
     params: P,
@@ -395,13 +420,7 @@ export const writesEnvironment = <P, A, E, R>(
     readonly linkedCallers?: "allowed";
   },
 ) => {
-  const allow = (caller: Caller) =>
-    (options?.linkedCallers === "allowed"
-      ? Effect.void
-      : assertNotLinked(caller, changesEnvironment)
-    ).pipe(
-      Effect.andThen(assertFullAccessNamingLink(caller, fullAccessRequired, changesEnvironment)),
-    );
+  const allow = (caller: Caller) => allowEnvironmentWrite(caller, options);
   // Handlers check again under a thread lock, where nothing may wait for a wake's run.
   const recheck = readCaller().pipe(Effect.tap(assertLiveCaller), Effect.tap(allow));
   return declare(
@@ -474,14 +493,9 @@ const linksUnavailable = new OrchestratorMcpFailure({
 const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenFromOutsideClients,
   McpInvocationContext.hiddenWithoutBackgroundWait,
+  McpInvocationContext.hiddenUnlessOwnerActivityEnabled,
 ]);
 
-/**
- * Every tool that takes a linked environment runs there the same way: its
- * declaration checks the caller here, and the same call goes to the other
- * environment, which checks the rest. The handler here never sees
- * `environmentId`, so it cannot leak into what it writes.
- */
 const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record<string, Tool.Any>>(
   toolkit: Toolkit.Toolkit<Tools>,
   declarations: Handlers<Tools>,
@@ -515,6 +529,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        // The read service selects client authority or an existing peer link.
+        if (name === "t3_thread_read") {
+          return yield* here({ ...params, environmentId });
+        }
         const target = PeerForwarding.remoteTarget(scope, environmentId);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;

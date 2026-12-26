@@ -35,6 +35,48 @@ describe("check:changed", () => {
     assert.deepStrictEqual(crossFileTests(["packages/shared/src/String.ts"]), []);
   });
 
+  it("checks checkpoint behavior when only an extracted module changes", () => {
+    assert.deepStrictEqual(crossFileTests(["scripts/lastcode-checkpoint/nightly.ts"]), [
+      "scripts/lastcode-checkpoint.test.ts",
+    ]);
+  });
+
+  it("checks checkpoint subprocesses when their launcher, runtime or fixture changes", () => {
+    for (const file of [
+      "scripts/lastcode-checkpoint-lifecycle.fixture.ts",
+      "scripts/lastcode-checkpoint-supervisor.mjs",
+      "scripts/lastcode-checkpoint/validation.ts",
+      "scripts/lastcode-local-ci.ts",
+      "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+      "scripts/lib/lastcode-ci-workspace-test.ts",
+    ]) {
+      assert.include(crossFileTests([file]), "scripts/lastcode-checkpoint-lifecycle.test.ts");
+    }
+  });
+
+  it("checks the pre-preview migration ledger when the registry changes", () => {
+    assert.deepStrictEqual(crossFileTests(["apps/server/src/persistence/Migrations.ts"]), [
+      "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
+    ]);
+  });
+
+  it("checks real orchestration intake when reference authority or projection changes", () => {
+    const expected = [
+      "apps/server/src/orchestration-v2/runtimeLayer.test.ts",
+      "apps/server/src/mcp/ThreadCommunication.delegate-completion.lastcode.test.ts",
+    ];
+    for (const file of [
+      "apps/server/src/threadReadAuthority/Admission.ts",
+      "apps/server/src/threadReadAuthority/Store.ts",
+      "apps/server/src/orchestration-v2/EventSink.ts",
+      "apps/server/src/orchestration-v2/ThreadMessageIntake.ts",
+      "packages/shared/src/composerContextReferences.ts",
+    ]) {
+      assert.deepStrictEqual(crossFileTests([file]), expected);
+    }
+    assert.deepStrictEqual(crossFileTests(["apps/server/src/project/ProjectService.ts"]), []);
+  });
+
   it.effect(
     "keeps weighted steps within the budget, in order, and serial steps one at a time",
     () =>
@@ -165,6 +207,9 @@ function launcherFixture(nativeLauncher = false) {
     "scripts/check-changed-checkpoint-recovery.ts",
     "scripts/check-changed-command.ts",
     "scripts/check-changed-output.ts",
+    "scripts/lastcode-checkpoint-supervisor.mjs",
+    "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+    "scripts/lib/lastcode-ci-workspace-test.ts",
     "scripts/lib/lastcode-ci-process.ts",
     "scripts/lib/lastcode-ci-worker.mjs",
     "scripts/lastcode-i18n-order.ts",
@@ -174,7 +219,10 @@ function launcherFixture(nativeLauncher = false) {
   }
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
-  write("package.json", JSON.stringify({ type: "module" }));
+  write(
+    "package.json",
+    JSON.stringify({ type: "module", engines: { node: process.versions.node } }),
+  );
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   write("packages/web/package.json", JSON.stringify({ name: "@t3tools/web" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
@@ -189,9 +237,9 @@ function launcherFixture(nativeLauncher = false) {
     import fs from 'node:fs';
     import path from 'node:path';
     const args = process.argv.slice(2);
-    fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    fs.writeFileSync(path.join(process.env.RECORDS ?? path.resolve(import.meta.dirname, '../../records'), process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd(), ...(process.env.VITE_LASTCODE_CHECKPOINT_MIN_TEST_TIMEOUT_MS || args[0] === "test" ? { path: process.env.PATH, ambient: process.env.RECOVERY_AMBIENT, workerLimit: process.env.VITEST_MAX_WORKERS, globalGitConfig: process.env.GIT_CONFIG_GLOBAL } : {}) }));
     if (process.env.FAIL_STEP === 'mutate' && args[0] === 'exec') fs.appendFileSync(process.env.MUTATE_SOURCE, '// concurrent edit\\n');
-    if (args[0] === process.env.FAIL_STEP) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
+    if (args[0] === process.env.FAIL_STEP && process.env.NOISY_STEP !== args[0]) console.log('schema suggestion\\n'.repeat(4000) + 'error TS2322: fixture type mismatch');
     if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
       const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -282,20 +330,34 @@ function launcherFixture(nativeLauncher = false) {
       args: ReadonlyArray<string> = ["HEAD"],
       extraEnv: Record<string, string> = {},
     ) {
-      return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", ...args], {
-        cwd: root,
-        encoding: "utf8",
-        env: {
-          ...env,
-          PATH: `${root}/node_modules/.bin:${process.env.PATH ?? ""}`,
-          TEMP: NodeOS.tmpdir(),
-          RECORDS: records,
-          FAIL_STEP: failStep,
-          ...extraEnv,
+      const runtime = args.includes("--checkpoint-recovery-files")
+        ? ["--checkpoint-service-node", process.execPath, "--checkpoint-ci-source", "HEAD"]
+        : [];
+      return NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-changed.ts", ...args, ...runtime],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: {
+            ...env,
+            PATH: `${root}/node_modules/.bin:${process.env.PATH ?? ""}`,
+            TEMP: NodeOS.tmpdir(),
+            RECORDS: records,
+            FAIL_STEP: failStep,
+            ...extraEnv,
+          },
         },
-      });
+      );
     },
-    calls: (): Array<{ args: Array<string>; cwd: string }> =>
+    calls: (): Array<{
+      args: Array<string>;
+      cwd: string;
+      path?: string;
+      ambient?: string;
+      workerLimit?: string;
+      globalGitConfig?: string;
+    }> =>
       NodeFS.readdirSync(records).map((file) =>
         JSON.parse(NodeFS.readFileSync(NodePath.join(records, file), "utf8")),
       ),
@@ -308,7 +370,7 @@ function launcherFixture(nativeLauncher = false) {
 it("invalidates cached checks for same-size tracked binary edits", () => {
   using project = launcherFixture();
   const run = () => {
-    const result = project.run("", ["--compact"]);
+    const result = project.run("", ["HEAD", "--compact"]);
     expect(result.status, result.stdout + result.stderr).toBe(0);
     return result.stdout;
   };
@@ -326,6 +388,8 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   const unrelated = "packages/example/unrelated.ts";
   project.write(test, "export {};\n");
   project.write(unrelated, "export const unrelated=true;\n");
+  project.write("scripts/lastcode-main-write-lock.test.ts", "export {};\n");
+  project.write("packages/shared/src/worktreeSuspension.test.ts", "export {};\n");
   project.git("add", ".");
   project.git("commit", "-m", "completed replay");
   const files = "node_modules/recovery-files.txt";
@@ -337,11 +401,53 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   expect(
     NodeFS.existsSync(NodePath.join(project.root, "node_modules/.cache/check-changed.json")),
   ).toBe(false);
-  const result = project.run("", args);
+  const result = project.run("", args, {
+    PATH: `${project.root}/node_modules/.bin:${process.env.PATH ?? ""}:/ambient-test-path`,
+    RECOVERY_AMBIENT: "interactive shell only",
+    VITEST_MAX_WORKERS: "3",
+  });
   expect(result.status, result.stdout + result.stderr).toBe(0);
-  const commands = project.calls().map(({ args }) => args);
+  const calls = project.calls();
+  const commands = calls.map(({ args }) => args);
+  for (const [workspace, canary, testName] of [
+    [
+      "@t3tools/scripts",
+      "lastcode-main-write-lock.test.ts",
+      "reports primary and retained-lock failures after",
+    ],
+    [
+      "@t3tools/shared",
+      "src/worktreeSuspension.test.ts",
+      "round-trips a complete native scratch folder",
+    ],
+  ] as const) {
+    const call = calls.findLast(({ args, path }) => path && args.includes(workspace));
+    expect(call?.args).toEqual([
+      "run",
+      "--filter",
+      workspace,
+      "--fail-if-no-match",
+      "--no-cache",
+      "--concurrency-limit",
+      "1",
+      "test",
+      "--maxWorkers=2",
+      "--maxConcurrency=1",
+      canary,
+      "-t",
+      testName,
+    ]);
+    expect(call?.path?.startsWith(`${project.root}/node_modules/.bin:`)).toBe(true);
+    expect(call?.path).not.toContain("/ambient-test-path");
+    expect(call?.ambient).toBeUndefined();
+    expect(call?.globalGitConfig).toContain("lastcode-preflight-");
+  }
+  expect(result.stdout).not.toContain("cache:");
   expect(commands).toContainEqual(["exec", "effect-tsgo", "vp", "check"]);
-  expect(commands).toContainEqual(["test", "run", "--passWithNoTests", test]);
+  const focused = calls.findLast(({ args }) => args[0] === "test");
+  expect(focused?.args).toEqual(["test", "run", "--passWithNoTests", test]);
+  expect(focused?.ambient).toBe("interactive shell only");
+  expect(focused?.workerLimit).toBe("3");
   expect(
     commands.some(
       ([command = "", ...args]) =>
@@ -372,7 +478,7 @@ it("checks changed source paths through the Windows launcher", () => {
   const result = project.run();
   expect(result.status, result.stdout + result.stderr).toBe(0);
   const calls = project.calls();
-  expect(calls.find(({ args }) => args[0] === "exec")).toEqual({
+  expect(calls.find(({ args }) => args[0] === "exec")).toMatchObject({
     args: [
       "exec",
       "effect-tsgo",

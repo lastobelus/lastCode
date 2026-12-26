@@ -42,12 +42,7 @@ export function selectThreadModel(
   updateComposerDraftSettings(draftKey, { modelSelection });
   if (draftKey !== threadKey) return;
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  // Another instance replaces the live session, which may hold an open question; that pick
-  // still waits for a sent message.
-  if (
-    thread?.modelSelection.instanceId !== modelSelection.instanceId ||
-    !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)
-  ) {
+  if (!thread || !readEnvironmentScope(ref.environmentId, AuthOrchestrationOperateScope)) {
     return;
   }
   void runAtomCommand(

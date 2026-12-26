@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Shared offline checkpoint diagnostics.
+// oxlint-disable effecttsgo/node-builtin-import -- Shared offline checkpoint diagnostics.
 import * as NodeChildProcess from "node:child_process";
 
 import { cleanGitEnvironment } from "./lastcode-git.ts";

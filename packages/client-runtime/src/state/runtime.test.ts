@@ -28,7 +28,6 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-
 import {
   AVAILABLE_CONNECTION_STATE,
   ConnectionTransientError,
@@ -54,6 +53,9 @@ import {
   squashAtomCommandFailure,
   type QueryAnswerHandler,
 } from "./runtime.ts";
+import type { PromptSnippetsState } from "@t3tools/contracts/promptSnippets";
+import { createEnvironmentCatalogAtoms } from "./connections.ts";
+import { createPromptSnippetsEnvironmentAtoms } from "./promptSnippets.ts";
 
 const QUERY_ENVIRONMENT = new PrimaryConnectionTarget({
   environmentId: EnvironmentId.make("query-environment"),
@@ -2462,6 +2464,78 @@ describe("environment query lifecycle", () => {
       expect(yield* readEnvironmentQuery(registry, sidebar)).toBe("after edit");
       expect(fetches).toBe(2);
     }),
+  );
+
+  it.effect("keeps an open prompt library current after discovery stops", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })),
+          () => Effect.sync(() => vi.useRealTimers()),
+        );
+        let state: PromptSnippetsState = {
+          snippets: [],
+          discovering: true,
+          lastDiscoveryAt: null,
+          lastError: null,
+        };
+        let requests = 0;
+        const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+          rpcSession: {
+            client: {
+              [WS_METHODS.promptSnippetsList]: () =>
+                Effect.sync(() => {
+                  requests += 1;
+                  return state;
+                }),
+            },
+          } as unknown as RpcSession.RpcSession,
+        });
+        const catalog = createEnvironmentCatalogAtoms(harness.runtime);
+        const atom = createPromptSnippetsEnvironmentAtoms(
+          harness.runtime,
+          catalog.catalogValueAtom,
+        ).list(QUERY_ENVIRONMENT.environmentId);
+        const registry = AtomRegistry.make();
+        const unmount = registry.mount(atom);
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            unmount();
+            registry.dispose();
+          }),
+        );
+        expect(yield* readEnvironmentQuery(registry, atom)).toEqual(state);
+
+        state = { ...state, discovering: false };
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        expect(yield* readEnvironmentQuery(registry, atom)).toEqual(state);
+
+        state = {
+          ...state,
+          snippets: [
+            {
+              id: "remote-prompt",
+              title: "Review",
+              text: "pr/review/babysit/merge",
+              useCount: 3,
+              lastUsedAt: null,
+              queryUses: [],
+            },
+          ],
+        };
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        expect(yield* readEnvironmentQuery(registry, atom)).toEqual(state);
+
+        state = { ...state, snippets: [] };
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+        expect(yield* readEnvironmentQuery(registry, atom)).toEqual(state);
+
+        unmount();
+        const requestsWhenClosed = requests;
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(10_000));
+        expect(requests).toBe(requestsWhenClosed);
+      }),
+    ),
   );
 });
 

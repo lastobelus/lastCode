@@ -1,10 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Disposable Git fixtures drive checkpoint subprocesses.
+// oxlint-disable effecttsgo/node-builtin-import -- Disposable Git fixtures drive checkpoint subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { assertSupportedNodeVersion, FULL_CI_ANCHOR_WORKSPACES } from "./lastcode-local-ci.ts";
+import { FULL_CI_ANCHOR_WORKSPACES } from "./lastcode-local-ci.ts";
+import { fixtureNodeExecutable } from "./lastcode-node.fixture.ts";
 
 const NIGHTLY_A = "v9.9.9-nightly.20990101.1";
 const NIGHTLY_B = "v9.9.9-nightly.20990102.2";
@@ -32,6 +33,7 @@ const FIXTURE_RUNTIME_PATHS = [
   "packages/shared/src/nativeFileSystem.ts",
   "scripts/lastcode-local-ci.ts",
   "scripts/lib/lastcode-action-kit.ts",
+  "scripts/lib/lastcode-build-progress.ts",
   "scripts/lib/lastcode-ci-admission-lock.ts",
   "scripts/lib/lastcode-ci-budget.ts",
   "scripts/lib/lastcode-ci-collection.ts",
@@ -40,12 +42,20 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lib/lastcode-ci-process-identity.ts",
   "scripts/lib/lastcode-ci-scope.ts",
   "scripts/lib/lastcode-ci-worker.mjs",
+  "scripts/lib/lastcode-ci-workspace-test.ts",
+  "scripts/lib/lastcode-checkpoint-ci-runtime.ts",
+  "scripts/lib/lastcode-publication-checks.ts",
   "scripts/lastcode-carry-checkpoint.ts",
   "scripts/lastcode-carry-replay.ts",
+  "scripts/lastcode-carry-dossier.ts",
   "scripts/lastcode-carry-set.json",
   "scripts/lastcode-carry-set.ts",
   "scripts/lastcode-checkpoint-history.ts",
+  "scripts/lastcode-checkpoint-merge-hold.ts",
+  "scripts/lastcode-checkpoint-post-publish.ts",
+  "scripts/lastcode-checkpoint-supervisor.mjs",
   "scripts/lastcode-checkpoint.ts",
+  "scripts/lastcode-upstream-import-drift.ts",
   "scripts/lastcode-quiet-references.ts",
   "scripts/lastcode-migration-history.ts",
   "scripts/lastcode-migration-validation.ts",
@@ -53,8 +63,24 @@ const FIXTURE_RUNTIME_PATHS = [
   "scripts/lastcode-main-write-lock.ts",
   "scripts/lastcode-build-mac.ts",
   "scripts/lastcode-nightly.ts",
+  "scripts/lib/lastcode-git.ts",
+  "scripts/lib/lastcode-checkpoint-service-run-now.mjs",
+  "scripts/lib/lastcode-upstream-conflicts.ts",
   "scripts/lib/lastcode-installable-tag.ts",
 ] as const;
+
+function copyFixtureRuntime(taskRoot: string, repo: string): void {
+  for (const path of FIXTURE_RUNTIME_PATHS) {
+    const target = NodePath.join(repo, path);
+    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
+    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
+  }
+  NodeFS.cpSync(
+    NodePath.join(taskRoot, "scripts/lastcode-checkpoint"),
+    NodePath.join(repo, "scripts/lastcode-checkpoint"),
+    { recursive: true },
+  );
+}
 
 function git(repo: string, args: ReadonlyArray<string>, input?: string): string {
   return NodeChildProcess.execFileSync("git", args, {
@@ -99,6 +125,10 @@ if [ "$1" = install ]; then
 fi
 if [ "$1" = test ] && [ "$3" = apps/server/src/persistence/DatabaseMigrations.test.ts ] && [ "$FIXTURE_FAIL_MIGRATIONS" = 1 ]; then exit 79; fi
 if [ "$1" = install ] && [ -n "$FIXTURE_VALIDATED_HEAD" ]; then git rev-parse HEAD > "$FIXTURE_VALIDATED_HEAD"; fi
+if [ "$1" = install ] && [ -n "$FIXTURE_HOLD_DURING_VALIDATION" ]; then
+  git --git-dir="$FIXTURE_ORIGIN" show-ref --verify refs/lastcode/checkpoint-merge-hold > "$FIXTURE_HOLD_DURING_VALIDATION" || exit 76
+  if git --git-dir="$FIXTURE_ORIGIN" show-ref --verify --quiet refs/lastcode/main-write-lock; then exit 77; fi
+fi
 if [ "$1" = install ] && [ "$FIXTURE_MERGE_PHASE" = smoke ] && [ -n "$FIXTURE_MERGE_COMMIT" ] && [ ! -f "$FIXTURE_MERGE_MARKER" ]; then
   git --git-dir="$FIXTURE_ORIGIN" update-ref refs/heads/lastcode/main "$FIXTURE_MERGE_COMMIT" "$FIXTURE_SOURCE" || exit 1
   touch "$FIXTURE_MERGE_MARKER"
@@ -121,9 +151,12 @@ TASKS
   exit 0
 fi
 if [ "$1" = check ] && [ -f "$FIXTURE_CI_FAILURES/lint" ]; then echo 'fixture lint failure'; exit 71; fi
+if [ "$*" = 'run knip:check' ] && [ -f "$FIXTURE_CI_FAILURES/knip" ]; then echo 'fixture unused-code failure'; exit 71; fi
+if [ "$*" = 'run --filter @t3tools/source-control-github generate --check' ] && [ -f "$FIXTURE_CI_FAILURES/github-generate" ]; then echo 'fixture GitHub generation failure'; exit 71; fi
+if [ "$*" = 'run --filter t3 generate --check' ] && [ -f "$FIXTURE_CI_FAILURES/expo-generate" ]; then echo 'fixture Expo generation failure'; exit 71; fi
 if [ "$1" = run ] && [ "$2" = -r ] && [ "$5" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture smoke typecheck failure'; exit 72; fi
 if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/early ] && [ "$7" = typecheck ] && [ -f "$FIXTURE_CI_FAILURES/typecheck" ]; then echo 'fixture early typecheck failure'; exit 72; fi
-if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/later ] && [ "$7" = test ] && [ -f "$FIXTURE_CI_FAILURES/test" ]; then echo 'fixture later test failure'; exit 73; fi
+if [ "$1" = run ] && [ "$2" = --filter ] && [ "$3" = @fixture/later ] && [ "$5" = --no-cache ] && [ "$8" = test ] && [ -f "$FIXTURE_CI_FAILURES/test" ]; then echo 'fixture later test failure'; exit 73; fi
 if [ "$1" = run ] && [ "$2" = build:desktop ]; then
   mkdir -p apps/desktop/dist-electron
   echo 'desktopBridge getLocalEnvironmentBootstraps PICK_FOLDER_CHANNEL __clerk_internal_electron_passkeys' > apps/desktop/dist-electron/preload.cjs
@@ -177,11 +210,7 @@ function initFixture(): Fixture {
   );
   NodeFS.mkdirSync(repo);
   git(repo, ["init", "--quiet", "--initial-branch=fixture"]);
-  for (const path of FIXTURE_RUNTIME_PATHS) {
-    const target = NodePath.join(repo, path);
-    NodeFS.mkdirSync(NodePath.dirname(target), { recursive: true });
-    NodeFS.copyFileSync(NodePath.join(taskRoot, path), target);
-  }
+  copyFixtureRuntime(taskRoot, repo);
   write(repo, "pnpm-workspace.yaml", "packages:\n  - fixtures/*\n");
   for (const [index, name] of FULL_CI_ANCHOR_WORKSPACES.entries()) {
     write(
@@ -234,6 +263,8 @@ function initFixture(): Fixture {
     "\n[user]\n\tname = Carry lifecycle test\n\temail = carry-lifecycle@localhost\n[core]\n\thooksPath = /dev/null\n",
   );
   git(root, ["init", "--quiet", "--bare", origin]);
+  // Keep receive hooks active under CI's global Git config and in copied fixtures.
+  git(origin, ["config", "--local", "core.hooksPath", "hooks"]);
   git(root, ["init", "--quiet", "--bare", upstream]);
   git(repo, ["remote", "add", "origin", origin]);
   git(repo, ["remote", "add", "upstream", upstream]);
@@ -258,30 +289,11 @@ function checkpoint(
   // Fixture reports must not satisfy the enclosing Project Action.
   delete env.T3CODE_ACTION_RUN_ID;
   delete env.T3CODE_ACTION_EVENT_TOKEN;
-  const candidates = [
-    process.execPath,
-    ...(process.env.PATH?.split(NodePath.delimiter).map((directory) =>
-      NodePath.join(directory, "node"),
-    ) ?? []),
-  ];
-  const node = [...new Set(candidates)].find((candidate) => {
-    if (!NodeFS.existsSync(candidate)) return false;
-    try {
-      if (candidate === process.execPath) {
-        assertSupportedNodeVersion();
-        return true;
-      }
-      const version = NodeChildProcess.spawnSync(candidate, ["-p", "process.versions.node"], {
-        encoding: "utf8",
-      });
-      if (version.status !== 0) return false;
-      assertSupportedNodeVersion(version.stdout.trim());
-      return true;
-    } catch {
-      return false;
-    }
-  });
-  if (!node) throw new Error("Checkpoint fixture requires the supported project Node on PATH.");
+  if (environment.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID === undefined)
+    delete env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID;
+  if (environment.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID === undefined)
+    delete env.LASTCODE_CHECKPOINT_SUPERVISOR_LAUNCHD_PID;
+  const node = fixtureNodeExecutable();
   return NodeChildProcess.spawnSync(node, ["scripts/lastcode-checkpoint.ts", ...args], {
     cwd: fixture.repo,
     encoding: "utf8",

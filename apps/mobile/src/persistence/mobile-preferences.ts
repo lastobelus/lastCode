@@ -140,6 +140,8 @@ export interface Preferences {
   readonly pullRequestActivityVisibility?: PullRequestActivityVisibility;
   readonly pullRequestNewestFirst?: boolean;
   readonly pullRequestMergeMethod?: PullRequestMergeMethod;
+  readonly lastcodeThreadTagsHeaderEnabled?: boolean;
+  readonly lastcodeThreadTagsSidebarEnabled?: boolean;
   readonly liveActivitiesEnabled?: boolean;
   /** Push only approvals, questions and failures; finished turns stay quiet. */
   readonly notificationsOnlyWhenNeeded?: boolean;
@@ -275,6 +277,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     pullRequestActivityVisibility?: PullRequestActivityVisibility;
     pullRequestNewestFirst?: boolean;
     pullRequestMergeMethod?: PullRequestMergeMethod;
+    lastcodeThreadTagsHeaderEnabled?: boolean;
+    lastcodeThreadTagsSidebarEnabled?: boolean;
     liveActivitiesEnabled?: boolean;
     notificationsOnlyWhenNeeded?: boolean;
     themeId?: MobileThemeId;
@@ -374,6 +378,10 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.pullRequestMergeMethod = parsed.pullRequestMergeMethod;
   }
 
+  if (typeof parsed.lastcodeThreadTagsHeaderEnabled === "boolean")
+    preferences.lastcodeThreadTagsHeaderEnabled = parsed.lastcodeThreadTagsHeaderEnabled;
+  if (typeof parsed.lastcodeThreadTagsSidebarEnabled === "boolean")
+    preferences.lastcodeThreadTagsSidebarEnabled = parsed.lastcodeThreadTagsSidebarEnabled;
   if (typeof parsed.liveActivitiesEnabled === "boolean") {
     preferences.liveActivitiesEnabled = parsed.liveActivitiesEnabled;
   }

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Exercises a scoped shell launcher fixture.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises a scoped shell launcher fixture.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -208,7 +208,7 @@ it.effect("opens triage without waiting to check or remove clones of earlier bui
         ? Deferred.await(staleCheckDone).pipe(Effect.as(""))
         : Effect.succeed(
             command === "ls-remote"
-              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              ? `${RELEASE_COMMIT}\trefs/tags/lastcode/checkpoint/v${packageJson.version}\n`
               : command === "rev-parse"
                 ? `${RELEASE_COMMIT}\n`
                 : "",
@@ -235,7 +235,7 @@ it.effect("keeps a clone a later session reused while the prune was checking it"
     const reused = yield* Deferred.make<void>();
     const { triage } = yield* makeTriage((command, input) =>
       command === "ls-remote"
-        ? Effect.succeed(`${mains.shift()}\trefs/heads/main\n`)
+        ? Effect.succeed(`${mains.shift()}\trefs/heads/lastcode/main\n`)
         : command === "status"
           ? Deferred.succeed(checking, undefined).pipe(
               Effect.andThen(Deferred.await(reused)),
@@ -319,7 +319,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
         ? git.execute(input).pipe(Effect.map((result) => result.stdout))
         : Effect.succeed(
             command === "ls-remote"
-              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              ? `${RELEASE_COMMIT}\trefs/tags/lastcode/checkpoint/v${packageJson.version}\n`
               : `${RELEASE_COMMIT}\n`,
           ),
     );

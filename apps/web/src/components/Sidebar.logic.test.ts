@@ -71,7 +71,6 @@ import {
 } from "../types";
 import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures";
 import { resolveSidebarRouteReveal } from "./sidebar/routeReveal";
-import type { ActionResumeState } from "@t3tools/contracts/actionResume";
 import type { ThreadWorktreeCleanup } from "@t3tools/contracts/threadMetadata";
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
@@ -419,57 +418,6 @@ describe("resolveSidebarThreadStatus", () => {
       }),
     ).toMatchObject({ label: "Question", marker: "?", pulse: false });
   });
-
-  it("uses Action progress while idle and keeps an active provider ahead of it", () => {
-    const action = {
-      runId: "action-1",
-      threadId: ThreadId.make("thread-1"),
-      projectId: ProjectId.make("project-1"),
-      actionId: "wait",
-      actionName: "Wait",
-      command: "wait",
-      terminalId: "terminal-1",
-      outcome: "running",
-      delivery: "armed",
-      startedAt: "2026-03-09T10:00:00.000Z",
-      finishedAt: null,
-      exitCode: null,
-      exitSignal: null,
-      progress: {
-        version: 1,
-        state: "working",
-        summary: "Checking",
-        updatedAt: "2026-03-09T10:00:00.000Z",
-      },
-    } satisfies ActionResumeState;
-    expect(resolveSidebarThreadStatus({ ...idle, actionResume: action })).toBe("working");
-    expect(
-      resolveSidebarThreadStatus({
-        ...idle,
-        actionResume: {
-          ...action,
-          progress: { ...action.progress, state: "waiting", summary: "Waiting" },
-        },
-      }),
-    ).toBe("waiting");
-    expect(
-      resolveSidebarThreadStatus({
-        ...idle,
-        actionResume: action,
-        runtime: { ...runtime, status: "idle" },
-      }),
-    ).toBe("working");
-    expect(
-      resolveSidebarThreadStatus({
-        ...idle,
-        actionResume: {
-          ...action,
-          progress: { ...action.progress, state: "waiting", summary: "Waiting" },
-        },
-        runtime,
-      }),
-    ).toBe("working");
-  });
 });
 
 describe("resolveThreadStatusPill", () => {
@@ -771,6 +719,8 @@ describe("getFallbackThreadIdAfterDelete", () => {
           threads: [deleted, activeSibling, archivedSibling],
           deletedThreadId: deleted.id,
           sortOrder,
+          now: "2026-09-09T12:00:00.000Z",
+          delegatedUnderParent: new Set(),
         }),
       ).toBe(activeSibling.id);
       expect(
@@ -778,6 +728,8 @@ describe("getFallbackThreadIdAfterDelete", () => {
           threads: [deleted, archivedSibling],
           deletedThreadId: deleted.id,
           sortOrder,
+          now: "2026-09-09T12:00:00.000Z",
+          delegatedUnderParent: new Set(),
         }),
       ).toBeNull();
     },

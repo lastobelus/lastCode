@@ -1,3 +1,4 @@
+import { queuedRunSendAction } from "@t3tools/client-runtime/state/lastcode-queue-presentation";
 import { getMessages, useMessages, msg } from "gt-react";
 import { trimMessageText } from "@t3tools/shared/model";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -585,9 +586,7 @@ export function useQueuedRunEdit(input: {
     if (
       queued === undefined ||
       workflow.activeRun === null ||
-      !workflow.canPromoteToSteer ||
-      queued.stopBlocksPromotion ||
-      (queued.startsOwnTurn && !workflow.promoteSkipsCompaction)
+      queuedRunSendAction(queued) === null
     ) {
       return;
     }
@@ -710,6 +709,9 @@ export function useQueuedRunEdit(input: {
   return {
     editingRunId: editing?.runId ?? null,
     isEditing: editing !== null,
+    originalReply: editing?.context?.records.find(
+      (record) => record.contextId === editing.originalReplyContextId,
+    ),
     isSaving,
     draftTarget,
     editingAttachments,

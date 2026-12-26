@@ -1,6 +1,5 @@
 import { useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -67,10 +66,11 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { toastManager } from "../ui/toast";
-
 import type { ChatComposerHandle } from "./ChatComposer";
 import { returnPreparingComposerImagesFromThread } from "./preparingComposerImages";
 import { notifyIfDraftWorkPending } from "./pendingDraftWork";
+import { readUnavailableThreadReference } from "../../lib/composerThreadReferences";
+import type { OrchestrationMessageContext } from "@t3tools/contracts/composerContext";
 
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 const NO_PENDING_REQUESTS = { approvals: [], userInputs: [] } as const;
@@ -422,6 +422,7 @@ export function usePendingThreadRequests(input: {
     );
     const prepareAndRespond = async () => {
       const attachmentsByQuestionId = new Map<string, UserInputAttachments[string]>();
+      const contextsByQuestionId = new Map<string, OrchestrationMessageContext>();
       const providerAnswers = { ...answers };
       const threadDraft = useComposerDraftStore.getState().getComposerDraft(composerDraftTarget);
       const pick =
@@ -444,9 +445,33 @@ export function usePendingThreadRequests(input: {
         if ((useQuestionAttachmentPreparation.getState().counts[target] ?? 0) > 0) return;
         // A skipped optional question has no entry and must not gain an undefined one.
         if (Object.hasOwn(answers, question.id)) {
+          const answer = answers[question.id];
+          const answerRecords = answerContextRecords(draft, threadDraft);
+          const unavailable =
+            typeof answer === "string"
+              ? readUnavailableThreadReference(answer, answerRecords, environmentId)
+              : undefined;
+          if (unavailable) {
+            setThreadError(
+              activeThreadId,
+              m(
+                msg(
+                  "An attached thread can't be read. Check connections, read permissions and server updates for the source and selected machines, or remove the reference before submitting. Your answer is saved.",
+                ),
+              ),
+            );
+            return;
+          }
+          const records =
+            typeof answer === "string"
+              ? threadContextsReferencedByAnswer(answer, draft?.threadContexts ?? [])
+              : [];
+          if (records.length > 0) {
+            contextsByQuestionId.set(question.id, { version: 1, records });
+          }
           providerAnswers[question.id] = projectPendingUserInputAnswer(
-            answers[question.id],
-            answerContextRecords(draft, threadDraft),
+            answer,
+            answerRecords.filter((record) => record.kind !== "thread"),
           );
         }
         const attachments = draft ? [...draft.images, ...draft.files] : [];
@@ -503,6 +528,9 @@ export function usePendingThreadRequests(input: {
           requestId,
           answers: providerAnswers,
           ...questionAnswerModel(pendingInput, serverProjection?.thread.modelSelection, pick),
+          ...(contextsByQuestionId.size > 0
+            ? { contextsByQuestionId: Object.fromEntries(contextsByQuestionId) }
+            : {}),
           ...(attachmentsByQuestionId.size > 0
             ? { attachmentsByQuestionId: Object.fromEntries(attachmentsByQuestionId) }
             : {}),

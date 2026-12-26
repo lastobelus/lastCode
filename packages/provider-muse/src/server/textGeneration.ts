@@ -13,7 +13,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-
 import {
   createMuseSdkHost,
   createMuseSdkHostEffect,
@@ -23,12 +22,6 @@ import {
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
-import {
-  generatedThreadTitle,
-  investigationUnsupported,
-  timeoutResponse,
-  TranscriptionPostProcessingOutput,
-} from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
@@ -40,6 +33,7 @@ import {
   sanitizePrTitle,
   toJsonSchemaObject,
 } from "@t3tools/provider-core/server/textGenerationUtils";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 const SessionStarted = Schema.Struct({ session: Schema.Struct({ sessionId: Schema.String }) });
 const ItemNotification = Schema.Struct({
@@ -372,7 +366,10 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       ...buildBranchNamePrompt(input),
       modelSelection: input.modelSelection,
     }).pipe(
-      timeoutResponse({ operation: "generateBranchName", responseTimeout: input.responseTimeout }),
+      TextGenerationOperations.timeoutResponse({
+        operation: "generateBranchName",
+        responseTimeout: input.responseTimeout,
+      }),
     );
     return { branch: sanitizeBranchFragment(generated.branch) };
   });
@@ -385,7 +382,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       modelSelection: input.modelSelection,
     });
     return {
-      title: yield* generatedThreadTitle(generated.title),
+      title: yield* TextGenerationOperations.generatedThreadTitle(generated.title),
       ...("declined" in generated && generated.declined ? { declined: true } : {}),
     };
   });
@@ -394,13 +391,29 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       return yield* runMuseJson({
         operation: "generateTranscriptionPostProcessing",
         prompt: input.prompt,
-        outputSchema: TranscriptionPostProcessingOutput,
+        outputSchema: TextGenerationOperations.TranscriptionPostProcessingOutput,
         modelSelection: input.modelSelection,
       });
     });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
-    Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
+    Effect.fail(
+      TextGenerationOperations.investigationUnsupported("generateReviewGuide", "Muse Code"),
+    );
+  const { generateIncomingMessageSummary } = TextGenerationOperations.fromRunner(
+    "MuseTextGeneration",
+    runMuseJson,
+  );
   return {
+    generatePromptSnippets: () =>
+      Effect.fail(
+        new TextGenerationError({
+          operation: "generatePromptSnippets",
+          reason: "prompt-mining-unsupported",
+          detail:
+            "The configured text-generation model used for thread titles cannot discover prompts without tools. Choose a supported text-generation model in Settings.",
+        }),
+      ),
+    generateIncomingMessageSummary,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

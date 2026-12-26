@@ -162,6 +162,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     const t1 = Thread.ref("settle-held");
     const sender = Thread.ref("settle-sender");
     return story(
+      Story.when(Thread.create(sender)),
       Story.runningTurn(t1, "active"),
       Story.when(
         Thread.queue(t1, "bg-wake", {
@@ -242,8 +243,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.emit(Provider.turnRunning(child)),
       Story.emit(Provider.turnCompleted(parent)),
 
-      Story.when(Thread.archive(parent)),
-      Story.rejected("OrchestratorDispatchError", /has running delegated tasks/),
+      Story.when(Thread.archive(parent, "archive_after_review")),
+      Story.rejected("OrchestratorDispatchError", /now has work that needs attention/),
       Story.projection(parent, (p) => {
         assert.isNull(p.thread.archivedAt);
       }),
@@ -254,7 +255,9 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.succeed(Provider.startTurn),
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
-      Story.when(Thread.archive(parent)),
+      Story.when(Thread.archive(parent, "archive_after_review")),
+      Story.call(Provider.unloadThread, { threadId: child }),
+      Story.succeed(Provider.unloadThread),
       Story.call(Provider.unloadThread, { threadId: parent }),
       Story.succeed(Provider.unloadThread),
       Story.projection(parent, (p) => {

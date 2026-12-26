@@ -57,7 +57,9 @@ export function readArchivedThreadShells(
   environmentId: EnvironmentId,
 ): ReadonlyArray<EnvironmentThreadShell> {
   const snapshot = readArchivedSnapshot(environmentId);
-  return snapshot ? snapshot.threads.map((thread) => presentThreadShell(environmentId, thread)) : [];
+  return snapshot
+    ? snapshot.threads.map((thread) => presentThreadShell(environmentId, thread))
+    : [];
 }
 
 export function readArchivedProject(ref: ScopedProjectRef): EnvironmentProject | null {
@@ -85,7 +87,7 @@ export async function loadArchivedThreadsForEnvironment(
   return result.value.threads.map((thread) => presentThreadShell(environmentId, thread));
 }
 
-function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
+export function useArchivedThreadSnapshots(environmentIds: ReadonlyArray<EnvironmentId>): {
   readonly snapshots: ReadonlyArray<ArchivedSnapshotEntry>;
   readonly error: string | null;
   readonly isLoading: boolean;

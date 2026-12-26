@@ -40,6 +40,7 @@ function selectionMenu(entries: ReturnType<typeof readSelectedThreadEntries>, me
   const items = protectLegacyThreadActions(
     buildMultiSelectThreadContextMenuItems({ count: entries.length }, messages),
     persistent,
+    messages,
   ).map((item) =>
     isSelectionMutation(item.id) ? { ...item, disabled: item.disabled || !canOperate } : item,
   );
@@ -54,8 +55,14 @@ function selectionMenu(entries: ReturnType<typeof readSelectedThreadEntries>, me
 
 export function useLastCodeBulkThreadMenu() {
   const messages = useMessages();
-  const { archiveThreads, deleteThread, markThreadUnread, markThreadRead } =
-    useLastCodeThreadActions();
+  const {
+    archiveThreads,
+    deleteThread,
+    deleteThreads,
+    confirmThreadDeletion,
+    markThreadUnread,
+    markThreadRead,
+  } = useLastCodeThreadActions();
   const appSettingsConfirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const removeFromSelection = useThreadSelectionStore((s) => s.removeFromSelection);
   return async (position: { x: number; y: number }) => {
@@ -68,7 +75,7 @@ export function useLastCodeBulkThreadMenu() {
     const { items, persistent } = selectionMenu(selectedThreadEntries, messages);
     const clicked = await api.contextMenu.show(items, position);
 
-    if (!selectionActionPermitted(clicked, selectedThreadEntries, persistent)) return;
+    if (!selectionActionPermitted(clicked, selectedThreadEntries, persistent, messages)) return;
 
     if (clicked === "mark-unread" || clicked === "mark-read") {
       await markThreadsReadState(
@@ -94,6 +101,8 @@ export function useLastCodeBulkThreadMenu() {
       removeFromSelection,
       confirm: (message, options) => api.dialogs.confirm(message, options),
       confirmDeletion: appSettingsConfirmThreadDelete,
+      confirmSavedData: confirmThreadDeletion,
+      deleteThreads,
       deleteThread,
       threadExists: (ref) => readThreadShell(ref) !== null,
     });
@@ -105,10 +114,11 @@ function selectionActionPermitted(
   action: string | null,
   entries: ReturnType<typeof readSelectedThreadEntries>,
   persistent: boolean,
+  messages: M,
 ) {
   if (!isSelectionMutation(action)) return true;
   if (persistent) {
-    warnPersistentBulkThread();
+    warnPersistentBulkThread(messages);
     return false;
   }
   return entries.every(({ threadRef }) => checkTaskPermission(threadRef.environmentId));

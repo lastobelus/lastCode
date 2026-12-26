@@ -11,9 +11,10 @@ import {
   findReplyFileBeyondWorkspacePath,
   pickCaseInsensitiveLinkMatch,
   pickProjectLinkMatch,
-  pickWorkspaceBasenameMatch,
   pickWorkspaceLinkMatch,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
+
+import { pickWorkspaceBasenameMatch } from "@t3tools/shared/workspaceBasenameLookup";
 
 describe("pickWorkspaceBasenameMatch", () => {
   const entries = [

@@ -25,6 +25,7 @@ import {
   type ReviewCommentContextRecord,
   type TerminalContextRecord,
   type ThreadContextRecord,
+  type AssistantResponseContextRecord,
 } from "@t3tools/contracts/composerContext";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
 import { mSource, msg, plural as gtPlural, part, select } from "gt-react";
@@ -42,7 +43,6 @@ import {
   clampReviewCommentShortString,
   clampReviewCommentText,
 } from "@t3tools/shared/reviewCommentFormat";
-
 import {
   type ComposerContextReference,
   producerIdFromComposerContextId,
@@ -382,7 +382,7 @@ export function threadContextReference(record: ThreadContextRecord): ComposerCon
 export function isResponseContextRecord(
   record: ComposerContextRecord,
 ): record is ResponseContextRecord {
-  return record.kind === "response" && "citation" in record;
+  return record.kind === "response" && ("citation" in record || "ask" in record);
 }
 
 export function responseContextReference(record: ResponseContextRecord): ComposerContextReference {
@@ -398,14 +398,14 @@ function responseContextLabel(text: string): string {
 
 /** One record per response, so replying to it again reuses the same reference. */
 export function responseContextRecord(
-  input: Pick<ResponseContextRecord, "citation" | "itemId"> & {
+  input: Pick<AssistantResponseContextRecord, "citation" | "itemId"> & {
     readonly subagents: ReadonlyArray<{
       readonly threadId: ThreadId;
       readonly title: string;
       readonly environmentId?: EnvironmentId;
     }>;
   },
-): ResponseContextRecord {
+): AssistantResponseContextRecord {
   return {
     version: 1,
     kind: "response",

@@ -712,6 +712,7 @@ effectIt.effect(
             type: "closed",
             threadId,
             terminalId: "term-1",
+            deleteHistory: false,
           });
           return yield* waitForVersion(secondRegistry, 4);
         }),

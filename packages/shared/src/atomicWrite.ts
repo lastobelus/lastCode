@@ -36,6 +36,7 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
   readonly contents: string | Iterable<string>;
   /** Runs once the new contents are on disk; a failure leaves the target untouched. */
   readonly beforeRename?: Effect.Effect<void, E, R>;
+  readonly mode?: number;
 }) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -61,7 +62,7 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
       // Closed before the rename, which Windows refuses for open files.
       yield* Effect.scoped(
         Effect.gen(function* () {
-          const file = yield* fs.open(tempPath, { flag: "w" });
+          const file = yield* fs.open(tempPath, { flag: "w", mode: input.mode });
           const encoder = new TextEncoder();
           const contents = input.contents;
           if (typeof contents === "string") {
@@ -79,7 +80,9 @@ export const writeFileStringAtomically = <E = never, R = never>(input: {
             }
             if (batchLength > 0) yield* file.writeAll(encoder.encode(batch.join("")));
           }
-          if (platform !== "win32") {
+          if (input.mode !== undefined) {
+            yield* fs.chmod(tempPath, input.mode);
+          } else if (platform !== "win32") {
             yield* fs.chmod(tempPath, yield* replacedMode(fs, targetPath));
           }
           yield* file.sync;

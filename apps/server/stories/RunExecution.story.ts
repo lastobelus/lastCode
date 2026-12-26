@@ -218,14 +218,18 @@ describe("Spec: Run Execution", () => {
       Story.emit(
         Provider.backgroundTasks(child, [{ taskId: "build", kind: "command", awaited: true }]),
       ),
+      Story.emit(Provider.assistantMessage(child, "DONE")),
       Story.emit(Provider.turnCompleted(child)),
+      Story.projection(parent, ({ subagents }) => {
+        assert.isNull(subagents[0]?.result);
+      }),
 
       Story.whenBeforeEffects(
         Thread.send(child, "also check the migration"),
         Provider.noWait(Provider.backgroundTasks(child, [])),
       ),
       Story.turnStarts(child, "also check the migration"),
-      Story.emit(Provider.assistantMessage(child, "DONE")),
+      Story.emit(Provider.assistantMessage(child, "MIGRATION_CHECKED")),
       Story.emit(Provider.turnCompleted(child)),
       Story.call(Provider.steerTurn, { threadId: parent, text: /DONE/, delegatedCompletion: true }),
       Story.succeed(Provider.steerTurn),
@@ -234,6 +238,7 @@ describe("Spec: Run Execution", () => {
           p.subagents.map((task) => task.status),
           ["completed"],
         );
+        assert.equal(p.subagents[0]?.result, "DONE");
       }),
     );
   });

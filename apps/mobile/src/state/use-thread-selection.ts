@@ -1,21 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useRoute, type RouteProp } from "@react-navigation/native";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMessages } from "gt-react-native";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import type {
   EnvironmentThreadOutline,
   ThreadStructure,
 } from "@t3tools/client-runtime/state/models";
-import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
-import {
-  deriveLatestThreadRun,
-  deriveThreadStructureRuntime,
-} from "@t3tools/client-runtime/state/thread-execution";
 import * as Atom from "effect/reactivity/Atom";
-
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { useProject, useQuietThreadShell } from "./entities";
 import { environmentThreadDetails } from "./threads";
@@ -31,6 +24,8 @@ import {
   useSavedRemoteConnection,
 } from "./use-remote-environment-registry";
 import { useThreadOutboxMessages } from "./use-thread-outbox";
+import { threadDetailToShell } from "./thread-detail-to-shell";
+
 type ThreadSelectionRouteParams = {
   readonly environmentId?: string | string[];
   readonly threadId?: string | string[];
@@ -44,81 +39,24 @@ function firstRouteParam(value: string | string[] | undefined): string | null {
 const EMPTY_THREAD_OUTLINE_ATOM = Atom.make<EnvironmentThreadOutline | null>(null).pipe(
   Atom.withLabel("mobile-thread-selection-outline:empty"),
 );
-const EMPTY_DETAIL_SHELL_ATOM = Atom.make<ReturnType<typeof threadDetailToShell>>(null).pipe(
+const EMPTY_DETAIL_SHELL_ATOM = Atom.make<ReturnType<typeof threadDetailToShell> | null>(null).pipe(
   Atom.withLabel("mobile-thread-selection-detail-shell:empty"),
 );
 
-function latestUserMessageAt(
-  projection: ThreadStructure,
-): OrchestrationV2ThreadShell["latestUserMessageAt"] {
-  for (let index = projection.messages.length - 1; index >= 0; index -= 1) {
-    const message = projection.messages[index];
-    if (message?.role === "user") {
-      return message.createdAt;
-    }
-  }
-
-  return null;
-}
-
-function threadDetailToShell(projection: ThreadStructure | null) {
-  if (projection === null) return null;
-  const thread = projection.thread;
-  const latestRun = deriveLatestThreadRun(projection);
-  const runtime = deriveThreadStructureRuntime(projection);
-  const pendingRequest =
-    projection.runtimeRequests.find((request) => request.status === "pending") ?? null;
-  const latestRunRecord = projection.runs.at(-1);
-  return {
-    id: thread.id,
-    projectId: thread.projectId,
-    title: thread.title,
-    providerInstanceId: thread.providerInstanceId,
-    modelSelection: thread.modelSelection,
-    runtimeMode: thread.runtimeMode,
-    interactionMode: thread.interactionMode,
-    branch: thread.branch,
-    worktreePath: thread.worktreePath,
-    linkedPullRequest: thread.linkedPullRequest ?? null,
-    pullRequests: thread.pullRequests,
-    branchPullRequest: thread.branchPullRequest ?? null,
-    activeProviderThreadId: thread.activeProviderThreadId,
-    lineage: thread.lineage,
-    forkedFrom: thread.forkedFrom,
-    createdBy: thread.createdBy,
-    creationSource: thread.creationSource,
-    ...(thread.creatorThreadId === undefined ? {} : { creatorThreadId: thread.creatorThreadId }),
-    ...(thread.creatorGrouping === undefined ? {} : { creatorGrouping: thread.creatorGrouping }),
-    latestRunId: latestRun?.runId ?? null,
-    activeRunId: runtime?.activeRunId ?? null,
-    status: runtime?.status ?? "idle",
-    pendingRuntimeRequest:
-      pendingRequest === null
-        ? null
-        : { id: pendingRequest.id, kind: pendingRequest.kind, createdAt: pendingRequest.createdAt },
-    latestVisibleMessage: null,
-    latestUserMessageAt: latestUserMessageAt(projection),
-    hasActionableProposedPlan: false,
-    itemCount: projection.turnItems.length,
-    visibleItemCount: projection.visibleTurnItems.length,
-    createdAt: thread.createdAt,
-    updatedAt:
-      latestRunRecord?.completedAt ??
-      latestRunRecord?.startedAt ??
-      latestRunRecord?.requestedAt ??
-      thread.createdAt,
-    archivedAt: thread.archivedAt,
-    settledOverride: thread.settledOverride,
-    settledAt: thread.settledAt,
-    unsettledAt: thread.unsettledAt,
-    activeOrderKey: thread.activeOrderKey,
-    autoSettleDisabledAt: thread.autoSettleDisabledAt,
-    pinnedAt: thread.pinnedAt,
-    pinOrderKey: thread.pinOrderKey,
-    snoozedUntil: thread.snoozedUntil ?? null,
-    snoozedAt: thread.snoozedAt ?? null,
-    deletedAt: thread.deletedAt,
-  } satisfies Parameters<typeof presentThreadShell>[1];
+function useThreadDetailShell(ref: ScopedThreadRef | null) {
+  const environmentId = ref?.environmentId;
+  const selectDetailShell = useMemo(
+    () => (structure: ThreadStructure | null) =>
+      environmentId !== undefined && structure !== null
+        ? threadDetailToShell(environmentId, structure)
+        : null,
+    [environmentId],
+  );
+  return useAtomValue(
+    ref === null
+      ? EMPTY_DETAIL_SHELL_ATOM
+      : environmentThreadDetails.structureValueAtom(ref, selectDetailShell),
+  );
 }
 
 function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefined) {
@@ -172,18 +110,15 @@ function useResolvedThreadSelection(params: ThreadSelectionRouteParams | undefin
         : EMPTY_THREAD_OUTLINE_ATOM,
     )?.projection ?? null;
   // Run status and row counts come from the rows; held while equal so tool updates skip this screen.
-  const selectedThreadDetailShell = useAtomValue(
-    needsDetail && selectedThreadDetailRef !== null
-      ? environmentThreadDetails.structureValueAtom(selectedThreadDetailRef, threadDetailToShell)
-      : EMPTY_DETAIL_SHELL_ATOM,
+  const selectedThreadDetailShell = useThreadDetailShell(
+    needsDetail ? selectedThreadDetailRef : null,
   );
   const selectedThread =
     selectedThreadShell ??
-    (selectedThreadRef !== null && selectedThreadDetailShell !== null
-      ? presentThreadShell(selectedThreadRef.environmentId, selectedThreadDetailShell)
-      : pendingCreation !== null
-        ? pendingThreadCreationShell(pendingCreation.message, resolve)
-        : null);
+    selectedThreadDetailShell ??
+    (pendingCreation !== null
+      ? pendingThreadCreationShell(pendingCreation.message, resolve)
+      : null);
   const resolvedCreation = resolvePendingThreadCreation({
     threadKey: selectedThreadKey,
     pending: pendingCreation,

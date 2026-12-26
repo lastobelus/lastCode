@@ -10,7 +10,7 @@ import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
 import { getLocale, type M, mSource, msg, plural, part } from "gt-react";
 
@@ -625,6 +625,18 @@ export function resolveUpdateRunMachineStatus(
 /** "current": the server already runs the target, so retrying it only settles the row. */
 export type RestoredRetry = ServerUpdateTarget | "current";
 
+export function serverReachedVersion(
+  serverVersion: string | null | undefined,
+  targetVersion: string,
+): boolean {
+  return (
+    serverVersion != null &&
+    parseSemver(serverVersion) !== null &&
+    parseSemver(targetVersion) !== null &&
+    compareSemverVersions(serverVersion, targetVersion) >= 0
+  );
+}
+
 /** A row restored after this app relaunched keeps only its target version, so its retry is
  * rebuilt from the server as it is now, as the dialog would. Null when there is nothing to retry. */
 export function resolveRestoredRetry(
@@ -640,7 +652,7 @@ export function resolveRestoredRetry(
   if (
     current.connected &&
     config !== null &&
-    resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
+    serverReachedVersion(config.environment.serverVersion, targetVersion)
   ) {
     return "current";
   }
@@ -783,10 +795,12 @@ export interface UpdateEverythingResult {
   readonly localVersion: string | null;
   readonly updatedServers: number;
   readonly updatedProviders: number;
+  readonly providerNotes?: ReadonlyArray<string>;
   readonly failures: ReadonlyArray<string>;
   readonly restarting: ReadonlyArray<string>;
 }
 
+/** A skipped server was not updated: it was already updating, was interrupted, or lost permission. */
 export const SKIPPED_SERVER_UPDATE = msg(
   "Not updated: it was already updating, the update was interrupted, or this session can no longer update it.",
 );
@@ -807,16 +821,21 @@ export function collectUpdateEverythingResult(
     localVersion: input.localVersion,
     updatedServers: input.servers.filter(({ outcome }) => outcome.status === "updated").length,
     updatedProviders: countUpdatedProviders(input.providers),
+    providerNotes: input.providers.flatMap((outcome) =>
+      outcome.status === "unverified"
+        ? [outcome.line]
+        : outcome.status === "interrupted"
+          ? [outcome.line ?? m(msg("Interrupted"))]
+          : [],
+    ),
     restarting: [],
     failures: [
       ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
-      ...input.servers.flatMap(({ label, outcome }) =>
-        outcome.status === "failed"
-          ? [`${label}: ${outcome.message}`]
-          : outcome.status === "skipped"
-            ? [`${label}: ${m(SKIPPED_SERVER_UPDATE)}`]
-            : [],
-      ),
+      ...input.servers.flatMap(({ label, outcome }) => {
+        if (outcome.status === "updated") return [];
+        const failure = outcome.status === "failed" ? outcome.message : m(SKIPPED_SERVER_UPDATE);
+        return [m(msg`${{ machine: label }}: ${{ failure }}`)];
+      }),
       ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
     ],
   };
@@ -827,7 +846,7 @@ export function getUpdateEverythingToastView(
   appVersion: string,
   m: MessageResolver,
 ): {
-  readonly type: "success" | "error";
+  readonly type: "success" | "error" | "info";
   readonly title: string;
   readonly description?: string;
 } | null {
@@ -855,18 +874,20 @@ export function getUpdateEverythingToastView(
             )}`,
           ),
         ];
+  const providerNotes = result.providerNotes ?? [];
+  const notes = [...providerNotes, ...restarting];
   if (result.failures.length === 0) {
-    if (updated === null) return null;
+    if (updated === null && providerNotes.length === 0) return null;
     return {
-      type: "success",
-      title: updated,
-      ...(restarting.length === 0 ? {} : { description: restarting.join("\n") }),
+      type: updated === null ? "info" : "success",
+      title: updated ?? m(msg("Provider update did not finish.")),
+      ...(notes.length === 0 ? {} : { description: notes.join("\n") }),
     };
   }
   return {
     type: "error",
-    title: updated === null ? m(msg("Update failed")) : updated,
-    description: [...result.failures, ...restarting].join("\n"),
+    title: updated ?? m(msg("Update failed")),
+    description: [...result.failures, ...notes].join("\n"),
   };
 }
 
@@ -1087,6 +1108,8 @@ export function describeUpdateEverything(
   resolve: MessageResolver = mSource,
 ): {
   readonly summary: string;
+  /** What the run updates besides this app, e.g. "1 server update and 3 provider updates". */
+  readonly alsoUpdates: string | null;
   readonly version: string | null;
   readonly providerCount: number;
   readonly rows: ReadonlyArray<UpdateEverythingRow>;
@@ -1132,12 +1155,41 @@ export function describeUpdateEverything(
   }
 
   const providerCount = drivers.size;
+  const serverCount = plan.servers.length;
+  const providerUpdateCount = plan.providerMachines.reduce(
+    (count, machine) => count + machine.candidates.length,
+    0,
+  );
+  const otherUpdates = [
+    serverCount > 0
+      ? resolve(
+          msg`${plural(
+            { count: serverCount },
+            {
+              one: part`${{ count: serverCount }} server update`,
+              other: part`${{ count: serverCount }} server updates`,
+            },
+          )}`,
+        )
+      : null,
+    providerUpdateCount > 0
+      ? resolve(
+          msg`${plural(
+            { count: providerUpdateCount },
+            {
+              one: part`${{ count: providerUpdateCount }} provider update`,
+              other: part`${{ count: providerUpdateCount }} provider updates`,
+            },
+          )}`,
+        )
+      : null,
+  ].filter((part) => part !== null);
   const summary =
     updateTargetsSentence(
       "update",
       {
         app: Boolean(plan.localVersion),
-        servers: plan.servers.length,
+        servers: serverCount,
         providers: providerCount,
         providerMachines: plan.providerMachines.length,
       },
@@ -1146,6 +1198,8 @@ export function describeUpdateEverything(
 
   return {
     summary,
+    alsoUpdates:
+      otherUpdates.length > 0 ? formatConjunctionList(otherUpdates, getLocale(), resolve) : null,
     version:
       plan.localVersion ??
       plan.servers.find((server) => server.selfUpdate !== "desktop-managed")?.targetVersion ??

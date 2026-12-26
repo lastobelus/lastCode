@@ -173,27 +173,31 @@ const run = Effect.fn("Story.run")(function* (
     nextMessageId: (prefix) => MessageId.make(`${storyName}:${prefix}:${++messageSeq}`),
   };
 
+  // Stories drive primary effects; incoming summaries have a separate worker lane.
+  const claimOptions = { excludeIncomingSummaries: true } as const;
   const workers = yield* FiberSet.make<void, never>();
   let workerFailure: string | undefined;
   const startWorker = Effect.suspend(() => {
     const handoff = quiescence.tracker.enqueue();
     return FiberSet.run(
       workers,
-      quiescence.tracker.busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce()))).pipe(
-        Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
-        Effect.asVoid,
-        Effect.catchCause((cause) =>
-          Effect.sync(() => {
-            if (!Cause.hasInterruptsOnly(cause)) workerFailure ??= String(Cause.squash(cause));
-          }),
+      quiescence.tracker
+        .busy(Effect.sync(handoff).pipe(Effect.andThen(worker.runOnce(claimOptions))))
+        .pipe(
+          Effect.provideService(Quiescence.Quiescence, quiescence.tracker),
+          Effect.asVoid,
+          Effect.catchCause((cause) =>
+            Effect.sync(() => {
+              if (!Cause.hasInterruptsOnly(cause)) workerFailure ??= String(Cause.squash(cause));
+            }),
+          ),
+          Effect.ensuring(Effect.sync(handoff)),
         ),
-        Effect.ensuring(Effect.sync(handoff)),
-      ),
     );
   });
 
   const claimable = Effect.gen(function* () {
-    const next = yield* worker.nextClaimableAt().pipe(Effect.orDie);
+    const next = yield* worker.nextClaimableAt(claimOptions).pipe(Effect.orDie);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     return Option.isSome(next) && DateTime.toEpochMillis(next.value) <= now;
   });
@@ -261,7 +265,13 @@ const run = Effect.fn("Story.run")(function* (
             builder.peerId === undefined
               ? yield* builder.build(commandContext, threadId)
               : yield* builder.build(commandContext, threadId, resolve(builder.peerId));
-          const result = yield* orchestrator.dispatch(command).pipe(Effect.result);
+          const result = yield* orchestrator
+            .dispatch(
+              command.type === "message.dispatch" && command.senderThreadId !== undefined
+                ? { ...command, senderThreadId: resolve(command.senderThreadId) }
+                : command,
+            )
+            .pipe(Effect.result);
           if (result._tag === "Success") {
             lastOutcome = { _tag: "Accepted" };
             const bound = builder.bindAlias?.(result.success.storedEvents);

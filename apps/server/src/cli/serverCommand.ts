@@ -1,5 +1,6 @@
 import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { LASTCODE_AGENT_STATE_DIR_ENV } from "@t3tools/shared/lastcodeAgentEnvironment";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -46,6 +47,8 @@ const runServerCommand = Effect.fnUntraced(function* (
 ) {
   // First: a supervisor can also stop the server while it is still starting.
   yield* markServerRunning;
+  // A server launched from an agent shell starts a new set of provider processes.
+  delete (yield* HostProcess.Environment)[LASTCODE_AGENT_STATE_DIR_ENV];
   const platform = yield* HostProcess.Platform;
   // Before config resolution, which claims a port and creates directories. serverStartup.ts loads
   // the application later, while the login shell runs. Windows has no login shell to wait for, and

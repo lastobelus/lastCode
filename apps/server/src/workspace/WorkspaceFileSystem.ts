@@ -1,7 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
-
 import type {
   FilesystemEntryMetadata,
   FilesystemGetMetadataInput,
@@ -28,13 +27,13 @@ import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
-
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
+import * as WorkspaceAcquisition from "./WorkspaceAcquisition.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
 // A file that was opened below the read limit can grow past it while somebody types.
@@ -215,6 +214,7 @@ export const make = Effect.gen(function* () {
     toHostDrivePath(requestedPath).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+  const workspaceAcquisition = yield* WorkspaceAcquisition.WorkspaceAcquisition;
 
   const readLanes = yield* Semaphore.make(FILE_READ_LANES);
 
@@ -772,14 +772,36 @@ export const make = Effect.gen(function* () {
     if (Option.isNone(ino) || Option.getOrElse(nlink, () => 1n) <= 1n) return yield* write;
     return yield* inodeLocks.withLock(`${dev}:${ino.value}`, write);
   });
-  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
-    "WorkspaceFileSystem.writeFile",
-  )(function* (input) {
+  const writeFileInWorkspace = Effect.fn("WorkspaceFileSystem.writeFile")(function* (
+    input: ProjectWriteFileInput,
+  ) {
     yield* knownWorkspaces.assertContains(input.cwd);
     const target = yield* resolveWriteTarget(input);
-    const save = writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
-    // Runs detached, so a client that disconnects does not wait for a disk that hangs. Until the
-    // write starts, its interrupt still stops the save.
+    return yield* writeLocks.withLock(target.realTargetPath, saveTarget(input, target));
+  });
+
+  const writeFile: WorkspaceFileSystem["Service"]["writeFile"] = Effect.fn(
+    "WorkspaceFileSystem.acquireAndWriteFile",
+  )(function* (input) {
+    const save = workspaceAcquisition
+      .withAcquiredWorkspace({ path: input.cwd, purpose: "file-write" }, (acquired) =>
+        writeFileInWorkspace({ ...input, cwd: acquired.path }),
+      )
+      .pipe(
+        Effect.catchTags({
+          WorkspaceUnavailableError: (cause) =>
+            new WorkspaceFileSystemOperationError({
+              workspaceRoot: input.cwd,
+              relativePath: input.relativePath,
+              resolvedPath: path.resolve(input.cwd, input.relativePath),
+              operationPath: input.cwd,
+              operation: "write-file",
+              cause,
+            }),
+        }),
+      );
+    // The detached save holds its leases until the write finishes, even if the client
+    // disconnects. Before the write starts, interruption still stops the save.
     return yield* Effect.uninterruptibleMask((restore) =>
       Effect.forkDetach(save).pipe(
         Effect.flatMap((fiber) =>

@@ -4,6 +4,8 @@ import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/sta
 import { shellSnapshotSequence } from "@t3tools/client-runtime/state/shell";
 import { useGT, useMessages } from "gt-react";
 
+import { projectsContainPersistentThread } from "../components/projectPersistence.logic";
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { releaseProjectDraftUploads } from "../lib/composerDraftUploads";
 import { readLocalApi } from "../localApi";
@@ -19,6 +21,7 @@ import {
   checkProjectConnection,
   reportProjectFailure,
 } from "./useProjectGroupUpdate";
+import { useWorkspaceLifecycleConfirmation } from "./useWorkspaceLifecycleConfirmation";
 
 /**
  * Confirms, then removes `members` of `group`, which may be one machine's part of `allMembers`.
@@ -27,6 +30,7 @@ import {
 export function useRemoveProjectMembers() {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const lifecycle = useWorkspaceLifecycleConfirmation();
   const deleteProject = useOrchestrationCommand(projectEnvironment.delete, {
     reportFailure: false,
   });
@@ -37,33 +41,56 @@ export function useRemoveProjectMembers() {
     allMembers: ReadonlyArray<SidebarProjectGroupMember>,
   ): Promise<boolean> => {
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return false;
-    const api = readLocalApi();
-    if (!api) return false;
+    if (!readLocalApi()) return false;
 
+    const hasPersistentThreads = (threads: ReturnType<typeof readThreadShells>) => {
+      if (!projectsContainPersistentThread({ members, threads })) return false;
+      toastManager.add(
+        stackedThreadToast({
+          type: "warning",
+          title: gt`Persistent thread protected`,
+          description: gt`Disable persistence or move it to another thread before removing this project.`,
+        }),
+      );
+      return true;
+    };
     const hasOtherMembers = group.memberProjects.length < allMembers.length;
     const threads = readThreadShells();
-    const { projectThreads, isWholeGroup, confirmationMessage, confirmedThreads } =
-      planProjectRemoval(
-        {
-          members,
-          groupMemberCount: group.memberProjects.length,
-          hasOtherMembers,
-          displayName: group.displayName,
-          threads,
-          unloadedThreadCount: readUnloadedThreadCount(members, threads),
-          snapshotSequence: (environmentId) =>
-            shellSnapshotSequence(
-              appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
-            ),
-        },
-        resolveMessage,
-      );
+    if (hasPersistentThreads(threads)) return false;
+
+    const { isWholeGroup, confirmationMessage, confirmedThreads } = planProjectRemoval(
+      {
+        members,
+        groupMemberCount: group.memberProjects.length,
+        hasOtherMembers,
+        displayName: group.displayName,
+        threads,
+        unloadedThreadCount: readUnloadedThreadCount(members, threads),
+        snapshotSequence: (environmentId) =>
+          shellSnapshotSequence(
+            appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)),
+          ),
+      },
+      resolveMessage,
+    );
     const confirmed = await settlePromise(() =>
-      api.dialogs.confirm(confirmationMessage, { variant: "destructive" }),
+      lifecycle.confirm(
+        members.map((member) => ({
+          environmentId: member.environmentId,
+          input: {
+            operation: "delete",
+            target: { kind: "project", projectId: member.id },
+          },
+        })),
+        { title: gt`Remove project?`, description: confirmationMessage },
+      ),
     );
     if (confirmed._tag === "Failure" || !confirmed.value) return false;
     if (checkProjectAccess(members, gt`Failed to remove project`, resolveMessage)) return false;
     if (checkProjectConnection(members, gt`Failed to remove project`, resolveMessage)) return false;
+
+    const currentThreads = readThreadShells();
+    if (hasPersistentThreads(currentThreads)) return false;
 
     const draftStore = useComposerDraftStore.getState();
     const remainingMember = allMembers.find(
@@ -73,11 +100,12 @@ export function useRemoveProjectMembers() {
             member.environmentId === candidate.environmentId && member.id === candidate.id,
         ),
     );
-    for (const member of members) {
+    for (const [memberIndex, member] of members.entries()) {
       if (checkProjectAccess([member], gt`Failed to remove project`, resolveMessage)) return false;
-      const memberThreads = projectThreads.filter(
+      const memberThreads = currentThreads.filter(
         (thread) => thread.environmentId === member.environmentId && thread.projectId === member.id,
       );
+      const savedWorkspace = confirmed.value.dispositions[memberIndex];
       const result = mapAtomCommandResult(
         await deleteProject({
           environmentId: member.environmentId,
@@ -85,6 +113,7 @@ export function useRemoveProjectMembers() {
             projectId: member.id,
             force: true,
             ...confirmedThreads(member),
+            ...(savedWorkspace === undefined ? {} : { savedWorkspace }),
           },
         }),
         () => undefined,

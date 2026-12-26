@@ -8,7 +8,6 @@ import { expect, it, vi } from "vite-plus/test";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 vi.mock("../../state/orchestration", () => ({ orchestrationEnvironment: {} }));
-vi.mock("../../state/projects", () => ({ environmentProjects: {} }));
 vi.mock("../../state/threads", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {
@@ -20,10 +19,33 @@ vi.mock("../../state/threads", async () => {
     },
   };
 });
+vi.mock("@effect/atom-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@effect/atom-react")>()),
+  useAtomRefresh: () => () => {},
+}));
+vi.mock("../../state/environments", async () => {
+  const { EnvironmentId } = await import("@t3tools/contracts/baseSchemas");
+  return {
+    useEnvironments: () => ({
+      environments: [
+        {
+          environmentId: EnvironmentId.make("env-1"),
+          label: "Test environment",
+          connection: { phase: "connected" },
+          entry: { enabled: true },
+        },
+      ],
+    }),
+  };
+});
+vi.mock("../../state/session", () => ({
+  useEnvironmentsWithScope: (environments: ReadonlyArray<{ environmentId: EnvironmentId }>) =>
+    new Set(environments.map(({ environmentId }) => environmentId)),
+}));
 vi.mock("../../state/queries", () => ({
   useComposerPathSearch: () => ({ entries: [], isPending: false }),
   useComposerPullRequestSearch: () => ({ entries: [], isPending: false, error: null }),
-  useThreadSearch: () => undefined,
+  useThreadSearch: () => ({ mentionCandidates: [], isPending: false }),
 }));
 vi.mock("../../state/use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
@@ -36,7 +58,10 @@ vi.mock("../../state/use-composer-drafts", async () => {
   };
 });
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
-vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
+vi.mock("../../state/projects", () => ({
+  environmentProjects: {},
+  projectEnvironment: { readFile: vi.fn() },
+}));
 vi.mock("../../state/server", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
   return {
@@ -154,12 +179,7 @@ const visibleThreadShellsAtom =
     ReadonlyArray<EnvironmentThreadShell>
   >;
 
-function threadShell(
-  id: string,
-  title: string,
-  opensScore: number,
-  openedAt: number,
-): EnvironmentThreadShell {
+function threadShell(id: string, title: string): EnvironmentThreadShell {
   return {
     id: ThreadId.make(id),
     environmentId: EnvironmentId.make("env-1"),
@@ -173,7 +193,7 @@ function threadShell(
     latestUserMessageAt: "2026-12-01T00:00:00.000Z",
     latestUserAuthoredMessageAt: "2026-12-01T00:00:00.000Z",
     lineage: { kind: "root", parentThreadId: null, sideChat: false },
-    opens: { score: opensScore, openedAt, picks: [] },
+    opens: null,
   } as unknown as EnvironmentThreadShell;
 }
 
@@ -227,17 +247,16 @@ it("follows the selected command across edits only while it remains eligible", a
   act(() => root.unmount());
 });
 
-it("gates visible thread shell subscriptions until @ is typed and reflects live opens.score ranking", async () => {
+it("gates visible thread shell subscriptions until @ is typed and reflects live text ranking", async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const environmentId = EnvironmentId.make("env-1");
-  const now = Date.parse("2026-12-01T00:00:00.000Z");
   const initialShells = [
-    threadShell("t1", "Alpha one", 50, now),
-    threadShell("t2", "Alpha two", 40, now),
-    threadShell("t3", "Alpha three", 30, now),
-    threadShell("t4", "Alpha four", 20, now),
-    threadShell("t5", "Alpha five", 10, now),
-    threadShell("t6", "Alpha six", 1, now),
+    threadShell("t1", "Alpha 1"),
+    threadShell("t2", "Alpha 2"),
+    threadShell("t3", "Alpha 3"),
+    threadShell("t4", "Alpha 4"),
+    threadShell("t5", "Alpha 5"),
+    threadShell("t6", "Alpha 6"),
   ];
   appAtomRegistry.set(visibleThreadShellsAtom, initialShells);
 
@@ -280,7 +299,7 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     });
     expect(renders).toBe(rendersBeforeChurn);
 
-    // With '@', the 5-result cutoff initially omits t6 (lowest opens.score).
+    // With '@', five results are shown and equal matches keep their input order.
     await renderDraft("see @alpha");
     const idsBefore = menu?.items
       .filter((item) => item.type === "thread")
@@ -288,12 +307,12 @@ it("gates visible thread shell subscriptions until @ is typed and reflects live 
     expect(idsBefore).toHaveLength(5);
     expect(idsBefore).not.toContain(ThreadId.make("t6"));
 
-    // When t6's opens.score rises while '@' is open, live shells promote it into the top 5.
+    // Renaming t6 to an exact match moves it to the top while '@' is open.
     await act(async () => {
       appAtomRegistry.set(
         visibleThreadShellsAtom,
         initialShells.map((shell) =>
-          shell.id === ThreadId.make("t6") ? threadShell("t6", "Alpha six", 500, now) : shell,
+          shell.id === ThreadId.make("t6") ? threadShell("t6", "Alpha") : shell,
         ),
       );
     });

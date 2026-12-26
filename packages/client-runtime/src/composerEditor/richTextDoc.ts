@@ -28,7 +28,7 @@ import {
   mergeAttributes,
 } from "@tiptap/core";
 import { isHistoryTransaction } from "@tiptap/pm/history";
-import { canJoin, findWrapping } from "@tiptap/pm/transform";
+import { canJoin, findWrapping, ReplaceStep } from "@tiptap/pm/transform";
 import { BulletList, ListItem, OrderedList } from "@tiptap/extension-list";
 import { Strike, inputRegex as strikeInputRegex } from "@tiptap/extension-strike";
 import { TaskItem } from "@tiptap/extension-task-item";
@@ -41,8 +41,6 @@ import {
   TextSelection,
   type Transaction,
 } from "@tiptap/pm/state";
-import { ReplaceStep } from "@tiptap/pm/transform";
-
 import { splitPromptIntoComposerSegments } from "./mentions.ts";
 import { contentColumn, indentWidth, nextOrderedMarkerText } from "./listContinuation.ts";
 import {
@@ -836,7 +834,7 @@ interface DocLine {
 }
 
 /** Null for a `$name` or `model:` reference the resolver does not know: it stays editable text. */
-function atomJsonForSegment(
+export function atomJsonForSegment(
   segment: Exclude<ReturnType<typeof splitPromptIntoComposerSegments>[number], { type: "text" }>,
   chips: ChipResolver,
 ): AtomJson | null {
@@ -1257,7 +1255,7 @@ export interface RichDocMap {
   readonly contextReferences: ReadonlyArray<ComposerContextReferenceOccurrence>;
 }
 
-function readAtomSource(node: ProseMirrorNode): string {
+export function readAtomSource(node: ProseMirrorNode): string {
   const attrs = node.attrs as Record<string, unknown>;
   switch (node.type.name) {
     case "composer-secret":
@@ -1982,6 +1980,21 @@ function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
   return false;
 }
 
+interface SkillChipSource {
+  serialize: (doc: ProseMirrorNode) => {
+    readonly value: string;
+    readonly contextReferences: ReadonlyArray<ComposerContextReferenceOccurrence>;
+    readonly runs: ReadonlyArray<
+      Pick<RichRun, "kind" | "nodeName" | "mdStart" | "mdLen" | "docLen" | "pmPos"> &
+        Partial<Pick<RichRun, "openLen">>
+    >;
+  };
+  literalRanges: (
+    value: string,
+    contextReferences: ReadonlyArray<ComposerContextReferenceOccurrence>,
+  ) => ReadonlyArray<{ start: number; end: number }>;
+}
+
 /**
  * Use the same Markdown token boundaries as draft restoration. Apply edits
  * last-first so positions stay valid and unrelated citation nodes keep their keys.
@@ -1990,6 +2003,7 @@ export function skillChipReplacements(
   doc: ProseMirrorNode,
   skillLabelFor: (name: string) => SkillMeta | null,
   isKnownModel: IsKnownModel = NO_MODELS,
+  source?: SkillChipSource,
 ): SkillChipReplacement[] {
   const chips = { skill: skillLabelFor, model: isKnownModel };
   const schema = doc.type.schema;
@@ -2002,13 +2016,18 @@ export function skillChipReplacements(
       node: schema.text(readAtomSource(node), node.marks),
     });
   });
-  const map = serializeEditorDoc(doc);
+  const map = (source?.serialize ?? serializeEditorDoc)(doc);
+  const literalRanges = source?.literalRanges(map.value, map.contextReferences) ?? [];
   let end = 0;
   let runIndex = 0;
   for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
-    if (segment.type !== "skill" && segment.type !== "model") continue;
+    if (
+      (segment.type !== "skill" && segment.type !== "model") ||
+      literalRanges.some((range) => start < range.end && end > range.start)
+    )
+      continue;
     const atom = atomJsonForSegment(segment, chips);
     const type = atom && schema.nodes[atom.type];
     if (!atom || !type) continue;
@@ -2020,16 +2039,17 @@ export function skillChipReplacements(
     }
     const run = map.runs[runIndex];
     // Only text needs converting; an existing chip is a token run.
+    const openLen = run?.openLen ?? 0;
     if (
       !run ||
       run.kind !== "text" ||
       run.nodeName === "codeBlock" ||
-      start < run.mdStart + run.openLen ||
-      end > run.mdStart + run.openLen + run.docLen
+      start < run.mdStart + openLen ||
+      end > run.mdStart + openLen + run.docLen
     ) {
       continue;
     }
-    const from = run.pmPos + (start - run.mdStart - run.openLen);
+    const from = run.pmPos + (start - run.mdStart - openLen);
     replacements.push({
       from,
       to: from + segment.source.length,

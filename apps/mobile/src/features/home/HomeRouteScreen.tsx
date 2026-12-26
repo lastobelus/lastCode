@@ -22,6 +22,7 @@ import { readNewThreadProject } from "../../state/new-thread-project";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
 import {
   searchThreadShellsAtom,
+  steadyAnnotationHiddenThreadKeysAtom,
   steadyNavigationThreadShellsAtom,
   useThreadListOnScreen,
 } from "../../state/threads";
@@ -45,6 +46,7 @@ import {
   sortHomeProjectScopes,
 } from "./homeThreadList";
 import { usePendingTaskListActions } from "./usePendingTaskListActions";
+import { filterLastCodeAnnotationThreadRows } from "../threads/lastCodeAnnotationThreadLists";
 import { useThreadListActions } from "./useThreadListActions";
 import {
   useWorkspaceTabControls,
@@ -84,11 +86,16 @@ export function HomeRouteScreen() {
   useThreadListOnScreen(
     visible && !searching && (!layout.usesSplitView || Boolean(nativePrimaryColumn)),
   );
-  const threads = useLaunchingThreads(
+  const orderCandidates = useLaunchingThreads(
     useAtomValueWhileVisible(
       searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
       visible,
     ),
+  );
+  const annotationHidden = useAtomValueWhileVisible(steadyAnnotationHiddenThreadKeysAtom, visible);
+  const threads = useMemo(
+    () => filterLastCodeAnnotationThreadRows(orderCandidates, annotationHidden),
+    [orderCandidates, annotationHidden],
   );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const navigation = useNavigation();
@@ -290,6 +297,7 @@ export function HomeRouteScreen() {
         selectedProjectKey={selectedProjectKey}
         selection={effectiveSelection}
         threads={threads}
+        orderCandidates={orderCandidates}
         visible={visible}
       />
     </>
