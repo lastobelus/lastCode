@@ -658,8 +658,8 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       # Depth 2 brings the base commit the change is diffed against.
-      # Server tests read no source from the apps excluded here. Their manifests and vendored
-      # deps stay: ci-changes and the lockfile check need every workspace package.
+      # Keep manifests and vendored deps for workspace and lockfile checks.
+      # Server preview settings tests also import the desktop Chromium storage reader.
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -680,6 +680,7 @@ jobs:
             /apps/mobile-nitro/Modules/*/package.json
             !/apps/desktop/*
             /apps/desktop/package.json
+            /apps/desktop/src/app/chromiumLocalStorage.ts
             !/apps/marketing/*
             /apps/marketing/package.json
             !/apps/docs/*
@@ -714,12 +715,11 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           task-cache-read-token: ${{ secrets.T3_TASK_CACHE_READ_TOKEN }}
-          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=!@t3tools/web
+          install-args: --filter=t3... --filter=@t3tools/monorepo --filter=@t3tools/scripts --filter=@t3tools/desktop --filter=!@t3tools/web
           save-pnpm-store: ${{ matrix.shard == 1 }}
 
-      # No Electron setup here: `t3` (apps/server) has no Electron dependency
-      # and none of its tests touch the runtime. Only the non-server `test`
-      # job, which covers @t3tools/desktop, needs the download.
+      # The desktop install provides dependencies for the storage reader.
+      # Only the non-server test job needs the Electron runtime download.
       # Cache the pinned browser and skip apt unless shared libraries are missing.
       - name: Resolve Playwright version
         id: playwright_version
