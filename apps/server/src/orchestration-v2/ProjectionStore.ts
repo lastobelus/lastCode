@@ -81,7 +81,10 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
-import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import {
+  applyThreadPullRequestLinkUpdate,
+  threadPullRequestsOf,
+} from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -99,7 +102,6 @@ import {
   threadErrorSummary,
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
   anchorsModelSwitch,
   isModelSwitchCandidate,
@@ -123,7 +125,6 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
-
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
   homeWidgetIdFromToolItem,
@@ -1590,6 +1591,15 @@ function withStoredHandoffBody(
   };
 }
 
+// Children created during an Action once copied its parent's running state.
+// That Action belongs to its stamped thread, even when reading retained rows
+// or replaying the creation event after the parent has finished.
+function withOwnedActionResume(thread: OrchestrationV2AppThread): OrchestrationV2AppThread {
+  return thread.actionResume != null && thread.actionResume.threadId !== thread.id
+    ? { ...thread, actionResume: null }
+    : thread;
+}
+
 export function emptyProjection<
   Init extends Pick<
     Extract<OrchestrationV2DomainEvent, { readonly type: "thread.created" }>,
@@ -1597,7 +1607,7 @@ export function emptyProjection<
   >,
 >(event: Init): OrchestrationV2ThreadProjection {
   return {
-    thread: event.payload,
+    thread: withOwnedActionResume(event.payload),
     runs: [],
     attempts: [],
     nodes: [],
@@ -1660,7 +1670,7 @@ export function applyToProjection(
     case "thread.guest-share-updated":
       return {
         ...base,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
       };
     // Reordering and PR refreshes preserve the orchestrator's activity timestamp.
     case "thread.active-reordered":
@@ -1670,14 +1680,14 @@ export function applyToProjection(
     case "thread.issue-synced":
       return {
         ...base,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
         updatedAt: event.payload.updatedAt,
       };
     case "thread.visited":
     case "thread.marked-unread":
       return {
         ...projection,
-        thread: event.payload,
+        thread: withOwnedActionResume(event.payload),
       };
     case "thread.visit-recorded":
       return {
@@ -2108,9 +2118,11 @@ const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
 const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
 const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
 
-const decodeThreadPayload = Schema.decodeUnknownEffect(
+const decodeStoredThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
+const decodeThreadPayload = (payload: string) =>
+  decodeStoredThreadPayload(payload).pipe(Effect.map(withOwnedActionResume));
 
 const overlayThreadUpdatedAt = <T extends { readonly updatedAt: DateTime.Utc }>(
   thread: T,

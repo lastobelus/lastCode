@@ -952,6 +952,7 @@ export function shellPendingBackgroundTasks(
 export function deriveThreadPendingBackgroundTasks(
   projection: ThreadStructure | null,
   shell: Pick<EnvironmentThreadShell, "pendingBackgroundTasks" | "runtime"> | null = null,
+  includeWhileActive = false,
 ) {
   const tracked = shellPendingBackgroundTasks(shell);
   if (tracked !== null) return tracked;
@@ -972,6 +973,7 @@ export function deriveThreadPendingBackgroundTasks(
     usageLimitRunPresentedAsLatest(projection.runs, projection.turnItems, sessionError) ??
     latestUnheldRun(projection.runs.filter((run) => !liveRunIds.has(run.id)));
   return derivePendingBackgroundWork({
+    includeWhileActive,
     latestRun,
     providerThreads: projection.providerThreads.map((thread) => ({
       ...thread,
