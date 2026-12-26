@@ -55,6 +55,7 @@ import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMoc
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 
 /** A task delegated here always has a local child thread. */
 const localChild = (childThreadId: ThreadId | null): ThreadId => {
@@ -235,6 +236,7 @@ describe("orchestrator MCP toolkit", () => {
         McpHttpServer.layerThreadToolkit,
       ).pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(ThreadReadBroker.layer),
         Layer.provide(layerAdapterRegistry),
         Layer.provide(layerProviderRegistry),
         Layer.provideMerge(layerSupport),

@@ -40,7 +40,8 @@ vi.mock(import("./server"), async (original) => ({
     ]),
   ),
 }));
-vi.mock(import("../hooks/useSettings"), () => ({
+vi.mock(import("../hooks/useSettings"), async (original) => ({
+  ...(await original()),
   getClientSettings: (() => ({ browserAutoShowFloatingPreview: true })) as never,
   useClientSettings: ((
     select: (settings: { browserAutoShowFloatingPreview: boolean }) => unknown,

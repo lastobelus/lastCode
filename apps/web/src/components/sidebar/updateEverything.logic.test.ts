@@ -1,12 +1,14 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSelfUpdateCapability } from "@t3tools/contracts/environment";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { mSource } from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   collectChannelSwitchTargets,
   localSwitchBlockReason,
   collectServerUpdateTargets,
+  collectUpdateEverythingResult,
   describeUpdateCapsule,
   finishMachineProviders,
   machineProviderFailure,
@@ -14,6 +16,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  SKIPPED_SERVER_UPDATE,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -404,6 +407,31 @@ describe("runUpdateEverything", () => {
   });
 });
 
+describe("collectUpdateEverythingResult", () => {
+  it("reports skipped servers as not updated", () => {
+    const result = collectUpdateEverythingResult(
+      {
+        localVersion: null,
+        localFailures: [],
+        servers: [
+          { label: "build-host", outcome: { status: "updated" } },
+          { label: "managed-server", outcome: { status: "skipped" } },
+        ],
+        providers: [
+          { status: "updated", driver: ProviderDriverKind.make("codex"), message: null },
+          { status: "interrupted" },
+        ],
+      },
+      mSource,
+    );
+
+    expect(result.updatedServers).toBe(1);
+    expect(result.updatedProviders).toBe(1);
+    // An interrupted provider command proves nothing about the update, so it is neither counted nor failed.
+    expect(result.failures).toEqual([`managed-server: ${mSource(SKIPPED_SERVER_UPDATE)}`]);
+  });
+});
+
 describe("resolveRestoredRetry", () => {
   // A row the relaunched app rebuilt from its saved handoff: no target, only the version.
   const restored = (id: string): UpdateRunMachine => ({
@@ -462,7 +490,8 @@ it("settles provider-only rows independently and keeps pending server work visib
     { status: "updated", driver: ProviderDriverKind.make("codex"), message: null },
     { status: "interrupted" },
   ]);
-  expect(machineProviderFailure([{ status: "interrupted" }])).toBe("Provider update interrupted");
+  // Interruptions appear in the result summary without marking the machine failed.
+  expect(machineProviderFailure([{ status: "interrupted" }])).toBeNull();
   expect(finishMachineProviders(row, failure)).toMatchObject({
     result: "failed",
     failure: "offline",

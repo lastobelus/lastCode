@@ -1,5 +1,6 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 
+import { ThreadReadAuthorization } from "../orchestration-v2/ThreadReadAuthorization.ts";
 import {
   CommandId,
   MessageId,
@@ -104,6 +105,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import * as ThreadReadBroker from "./ThreadReadBroker.ts";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -279,6 +281,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadListInput,
   ) => Effect.Effect<OrchestratorMcpThreadListResult, OrchestratorMcpFailure>;
+  readonly readThreadLocal: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadReadInput,
+  ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
   readonly readThread: (
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadReadInput,
@@ -1164,6 +1170,7 @@ function listItemFromShell(
   return {
     threadId: shell.id,
     projectId: shell.projectId,
+    environmentId: scope.environmentId,
     title: shell.title,
     link: threadLinkFor(scope, shell.id, shell.title),
     createdBy: shell.createdBy,
@@ -1291,6 +1298,7 @@ function threadDetail(
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
     threadId: projection.thread.id,
+    environmentId: scope.environmentId,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
     link: threadLinkFor(scope, projection.thread.id, projection.thread.title),
@@ -1699,6 +1707,7 @@ const make = Effect.gen(function* () {
   const observe = yield* HistoryReads.HistoryReads;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
+  const threadReadBroker = yield* ThreadReadBroker.ThreadReadBroker;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -1801,6 +1810,23 @@ const make = Effect.gen(function* () {
       },
     } as const;
   });
+
+  const resolveReadAuthority = (
+    source: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+    activeRun = ThreadManagementService.latestActiveRun(source),
+  ) =>
+    Effect.gen(function* () {
+      const run =
+        activeRun ??
+        (yield* loadThreadRecords(source.thread.id, ["runs"], { latestRunLimit: 1 })).runs.at(-1);
+      const { contextTransfers } = yield* loadThreadRecords(source.thread.id, ["contextTransfers"]);
+      return yield* ThreadReadBroker.resolveAuthority(
+        threadReadBroker,
+        { ...source, contextTransfers },
+        run,
+        (threadId) => loadThreadRecords(threadId, ["runs", "contextTransfers"]),
+      );
+    });
 
   const loadThreadCaller = Effect.fn("OrchestratorMcpService.loadThreadCaller")(function* (
     scope: McpInvocationScope,
@@ -2901,6 +2927,206 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  const readThreadLocal: OrchestratorMcpService["Service"]["readThreadLocal"] = Effect.fn(
+    "OrchestratorMcpService.readThreadLocal",
+  )(function* (scope, input) {
+    if (input.environmentId !== undefined && input.environmentId !== scope.environmentId) {
+      return yield* failure(
+        "thread_not_found",
+        "The requested thread belongs to another environment.",
+      );
+    }
+    const requestedRunLimit =
+      input.runLimit ??
+      (input.itemId !== undefined || input.afterPosition !== undefined
+        ? 0
+        : DEFAULT_THREAD_RUN_LIMIT);
+    const { parent, target, shell, runCount } = yield* loadReadableThread(
+      scope,
+      input.threadId,
+      requestedRunLimit,
+    );
+    const view = input.view ?? "messages";
+    const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
+    const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
+    const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
+    const visible = yield* threadManagement
+      .getTimelinePage(shell.id, {
+        ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
+        ...(newestFirst
+          ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
+          : {}),
+        limit,
+        view,
+        ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
+      })
+      .pipe(Effect.mapError(threadManagementFailure));
+    const { itemId } = input;
+    const exactActivity = view === "activity" && itemId !== undefined;
+    let timeline = visible;
+    if (
+      exactActivity &&
+      visible.items.length === 0 &&
+      sideChatContextThreadId(target.thread.lineage) !== null &&
+      target.thread.forkedFrom?.type === "run"
+    ) {
+      const { contextHandoffs } = yield* threadManagement
+        .getThreadRecords(shell.id, ["contextHandoffs"], { fullHandoffOmittingItemId: itemId })
+        .pipe(Effect.mapError(threadManagementFailure));
+      // The handoff records fork-time visibility. Live timelines hide side chat prefixes
+      // and runs the source later rewound, even when a descendant inherited them.
+      if (contextHandoffs.length > 0) {
+        const seen = new Set([shell.id]);
+        let current = target.thread;
+        while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
+          const { threadId } = current.forkedFrom;
+          seen.add(threadId);
+          const source: Pick<OrchestrationV2ThreadProjection, "thread" | "turnItems"> | null =
+            yield* loadTargetThread(scope, threadId, itemId).pipe(
+              Effect.catchIf(
+                (error) => error.code === "thread_not_found",
+                () => Effect.succeed(null),
+              ),
+            );
+          if (source === null) break;
+          const item: OrchestrationV2TurnItem | undefined = source.turnItems[0];
+          if (item?.id === itemId) {
+            const row = {
+              sourceThreadId: threadId,
+              sourceItemId: itemId,
+              position: item.ordinal,
+              item,
+            };
+            timeline = { ...visible, items: [{ ...row, visibility: "inherited" }] };
+            break;
+          }
+          current = source.thread;
+        }
+      }
+    }
+    const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
+    for (const row of timeline.items) {
+      if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
+      const ids = messageIdsByThread.get(row.sourceThreadId) ?? [];
+      ids.push(row.item.messageId);
+      messageIdsByThread.set(row.sourceThreadId, ids);
+    }
+    const sourceMessages = yield* Effect.forEach(
+      [...messageIdsByThread],
+      ([threadId, messageIds]) =>
+        threadManagement.getThreadRecords(threadId, ["messages"], { messageIds }).pipe(
+          Effect.map((records) => [threadId, records.messages] as const),
+          Effect.mapError(threadManagementFailure),
+        ),
+      { concurrency: 1 },
+    );
+    const messagesByThreadId = new Map(sourceMessages);
+    const firstPage =
+      input.afterPosition === undefined &&
+      input.itemId === undefined &&
+      (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
+    const thread = threadDetail(
+      scope,
+      target,
+      runCount,
+      timeline.totalItems,
+      shell,
+      yield* Clock.currentTimeMillis,
+      firstPage,
+    );
+    const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
+    const recentRuns =
+      effectiveRunLimit === 0
+        ? []
+        : target.runs
+            .toSorted((left, right) => right.ordinal - left.ordinal)
+            .slice(0, effectiveRunLimit)
+            .map((run) => threadRun(target, run));
+    const { items, start } = timelineItemsWithinBudget(
+      {
+        thread,
+        recentRuns,
+        nextPosition: null,
+        hasMore: false,
+        ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
+        note: THREAD_READ_TRUNCATED_NOTE,
+      },
+      timeline.items.map((row) => ({
+        row,
+        maxChars,
+        messagesByThreadId,
+        pastedTextSources:
+          exactActivity && row.item.type === "user_message"
+            ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)
+            : "",
+        ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+      })),
+      newestFirst,
+    );
+    const page = timeline.items.slice(start, start + items.length);
+    const returnedRunIds = new Set(
+      page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
+    );
+    const tasks =
+      parent === undefined
+        ? []
+        : directAppOwnedChildTasks(
+            {
+              thread: parent.thread,
+              subagents: yield* loadTasks(
+                parent.thread.id,
+                directChildTaskIds(target, returnedRunIds),
+              ),
+            },
+            target,
+            returnedRunIds,
+          );
+    // A read past the end of an item's text shows the agent nothing to acknowledge.
+    const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
+    if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
+      for (const task of tasks) {
+        const transfer = taskResultTransfer(parent.thread.id, target, task);
+        const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
+        const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
+        const resultRecords = yield* threadManagement
+          .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
+            messageRoles: ["assistant"],
+            messageRunIds: resultRunIds,
+            turnItemRunIds: resultRunIds,
+            turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (
+          pageIncludesTerminalTaskResult({
+            parentThreadId: parent.thread.id,
+            items,
+            task,
+            target: { ...target, ...resultRecords },
+          })
+        ) {
+          yield* readTask(
+            scope as McpThreadInvocationScope,
+            task.id,
+            false,
+            true,
+            "thread-read-acknowledge",
+          );
+        }
+      }
+    }
+    const earlierPosition = timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
+    if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
+    return {
+      thread,
+      recentRuns,
+      items,
+      nextPosition: visible.items.length > 0 ? (items.at(-1)?.position ?? null) : null,
+      hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
+      ...(earlierPosition === null ? {} : { earlierPosition }),
+      ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
+    } satisfies OrchestratorMcpThreadReadResult;
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -3995,72 +4221,85 @@ const make = Effect.gen(function* () {
                   ? undefined
                   : {
                       senderThreadId: scope.thread.threadId,
-                      messageId: stableMessageId({
-                        scope,
-                        requestKey: key,
-                        index,
-                      }),
+                      messageId: stableMessageId({ scope, requestKey: key, index }),
                       text: request.prompt,
                       attachments: [],
                     };
-              const created = yield* threadManagement
-                .dispatch({
-                  type: "thread.create",
-                  createdBy: "agent",
-                  creationSource: "mcp",
-                  commandId,
-                  threadId,
-                  projectId: parent.thread.projectId,
-                  title,
-                  ...(request.title?.trim() ? { titleRenamed: true } : {}),
-                  modelSelection: target.modelSelection,
-                  runtimeMode,
-                  interactionMode,
-                  branch: parent.thread.branch,
-                  worktreePath: parent.thread.worktreePath,
-                  ...(parent.thread.toolOverrides === undefined
-                    ? {}
-                    : { toolOverrides: parent.thread.toolOverrides }),
-                  ...(parent.thread.linkOrigin === undefined
-                    ? {}
-                    : { linkOrigin: parent.thread.linkOrigin }),
-                  launchedFrom: { threadId: scope.thread.threadId },
-                  ...(initialMessage === undefined ? {} : { initialMessage }),
-                })
-                .pipe(
-                  Effect.mapError((error) =>
-                    failure(
-                      "orchestration_error",
-                      `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              const claim = {
+                type: "thread.create",
+                createdBy: "agent",
+                creationSource: "mcp",
+                commandId,
+                threadId,
+                projectId: parent.thread.projectId,
+                title,
+                ...(request.title?.trim() ? { titleRenamed: true } : {}),
+                modelSelection: target.modelSelection,
+                runtimeMode,
+                interactionMode,
+                branch: parent.thread.branch,
+                worktreePath: parent.thread.worktreePath,
+                ...(parent.thread.toolOverrides === undefined
+                  ? {}
+                  : { toolOverrides: parent.thread.toolOverrides }),
+                ...(parent.thread.linkOrigin === undefined
+                  ? {}
+                  : { linkOrigin: parent.thread.linkOrigin }),
+                launchedFrom: { threadId: scope.thread.threadId },
+                ...(initialMessage === undefined ? {} : { initialMessage }),
+              } as const;
+              let creationReplayed: boolean;
+              if (initialMessage === undefined) {
+                const created = yield* threadManagement
+                  .dispatch(claim)
+                  .pipe(
+                    Effect.mapError((error) =>
+                      failure(
+                        "orchestration_error",
+                        `Unable to create thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                      ),
                     ),
-                  ),
-                );
-              // A receipt can appear after target resolution; use the committed thread's selection.
-              const resolvedModelSelection = (yield* threadManagement
-                .getThreadRecords(threadId, [])
-                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
-              // A replayed creation that carried no prompt has no run yet.
-              if (
-                initialMessage !== undefined &&
-                !created.storedEvents.some(({ event }) => event.type === "run.created")
-              ) {
+                  );
+                creationReplayed = created.replayed === true;
+              } else {
                 const currentParent = (yield* loadThreadRecords(scope.thread.threadId, [])).thread;
                 const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-                yield* threadManagement
-                  .dispatch({
-                    ...initialMessage,
-                    type: "message.dispatch",
-                    createdBy: "agent",
-                    creationSource: "mcp",
-                    commandId: stableCommandId({
-                      scope,
-                      requestKey: key,
-                      operation: "dispatch-thread",
-                      index,
-                    }),
-                    threadId,
-                    modelSelection: resolvedModelSelection,
-                    dispatchMode: { type: "start_immediately" },
+                const { claimed } = yield* threadManagement
+                  .dispatchLaunch({
+                    claim,
+                    beforeInitialMessage: Effect.gen(function* () {
+                      const authority = yield* resolveReadAuthority(parent, parentRun);
+                      if (authority === undefined) return;
+                      // Atomic creation binds the requester before the target exists.
+                      const shell = yield* threadManagement
+                        .getThreadShell(threadId)
+                        .pipe(Effect.mapError(threadManagementFailure));
+                      const alreadyStored =
+                        shell !== null &&
+                        (yield* loadThreadRecords(threadId, ["runs"])).runs.some(
+                          (run) => run.userMessageId === initialMessage.messageId,
+                        );
+                      yield* threadReadBroker.authorize({
+                        threadId,
+                        messageId: initialMessage.messageId,
+                        sessionId: authority.sessionId,
+                        alreadyStored,
+                      });
+                    }).pipe(Effect.orDie),
+                    initialMessage: {
+                      ...initialMessage,
+                      type: "message.dispatch",
+                      createdBy: "agent",
+                      creationSource: "mcp",
+                      commandId: stableCommandId({
+                        scope,
+                        requestKey: key,
+                        operation: "dispatch-thread",
+                        index,
+                      }),
+                      threadId,
+                      dispatchMode: { type: "start_immediately" },
+                    },
                   })
                   .pipe(
                     Effect.provideService(DispatchModeLimit, {
@@ -4073,7 +4312,7 @@ const make = Effect.gen(function* () {
                         ? threadManagementFailure(error)
                         : failure(
                             "orchestration_error",
-                            `Unable to start thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                            `Unable to ${"commandId" in error && error.commandId === claim.commandId ? "create" : "start"} thread ${index + 1}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                           ),
                     ),
                     Effect.catch((error) =>
@@ -4091,7 +4330,12 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
+                creationReplayed = claimed.replayed === true;
               }
+              // A receipt can appear after target resolution; use the committed thread's selection.
+              const resolvedModelSelection = (yield* threadManagement
+                .getThreadRecords(threadId, [])
+                .pipe(Effect.mapError(threadManagementFailure))).thread.modelSelection;
               const projection = yield* loadThreadRecords(threadId, ["runs"]);
               const run = projection.runs.at(-1);
               yield* threadManagement
@@ -4119,7 +4363,7 @@ const make = Effect.gen(function* () {
                 );
               // A retry leaves the thread's group to the user. One that raced the first call
               // only shows as a replay.
-              if (!isRetryOfAcceptedCreation && !created.replayed)
+              if (!isRetryOfAcceptedCreation && !creationReplayed)
                 yield* SpawnGroup.groupSpawnedThread(
                   scope,
                   threadManagement,
@@ -4286,197 +4530,36 @@ const make = Effect.gen(function* () {
         total,
       } satisfies OrchestratorMcpThreadListResult;
     }),
+    readThreadLocal,
     readThread: Effect.fn("OrchestratorMcpService.readThread")(function* (scope, input) {
-      const requestedRunLimit =
-        input.runLimit ??
-        (input.itemId !== undefined || input.afterPosition !== undefined
-          ? 0
-          : DEFAULT_THREAD_RUN_LIMIT);
-      const { parent, target, shell, runCount } = yield* loadReadableThread(
-        scope,
-        input.threadId,
-        requestedRunLimit,
-      );
-      const view = input.view ?? "messages";
-      const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
-      const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
-      const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
-      const visible = yield* threadManagement
-        .getTimelinePage(shell.id, {
-          ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
-          ...(newestFirst
-            ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
-            : {}),
-          limit,
-          view,
-          ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
-      const { itemId } = input;
-      const exactActivity = view === "activity" && itemId !== undefined;
-      let timeline = visible;
-      if (
-        exactActivity &&
-        visible.items.length === 0 &&
-        sideChatContextThreadId(target.thread.lineage) !== null &&
-        target.thread.forkedFrom?.type === "run"
-      ) {
-        const { contextHandoffs } = yield* threadManagement
-          .getThreadRecords(shell.id, ["contextHandoffs"], { fullHandoffOmittingItemId: itemId })
-          .pipe(Effect.mapError(threadManagementFailure));
-        // The handoff records fork-time visibility. Live timelines hide side chat prefixes
-        // and runs the source later rewound, even when a descendant inherited them.
-        if (contextHandoffs.length > 0) {
-          const seen = new Set([shell.id]);
-          let current = target.thread;
-          while (current.forkedFrom?.type === "run" && !seen.has(current.forkedFrom.threadId)) {
-            const { threadId } = current.forkedFrom;
-            seen.add(threadId);
-            const source: Pick<OrchestrationV2ThreadProjection, "thread" | "turnItems"> | null =
-              yield* loadTargetThread(scope, threadId, itemId).pipe(
-                Effect.catchIf(
-                  (error) => error.code === "thread_not_found",
-                  () => Effect.succeed(null),
-                ),
+      return yield* readThreadLocal(scope, input).pipe(
+        Effect.catchIf(
+          (error) => error.code === "thread_not_found",
+          (error) =>
+            Effect.gen(function* () {
+              // Resolve the originating client only after a local miss.
+              const { parent } = yield* loadCaller(scope, ["runs"]);
+              if (parent === undefined) return yield* error;
+              const authority = yield* resolveReadAuthority(parent);
+              if (authority === undefined) {
+                return yield* failure(
+                  "environment_unavailable",
+                  "This run has no connected client authorized to read other environments. Send a new message from the client connected to those environments and retry.",
+                );
+              }
+              // The destination sees an authenticated client rather than the requesting agent.
+              const remoteInput =
+                input.afterPosition === undefined && input.beforePosition === undefined
+                  ? { ...input, beforePosition: Number.MAX_SAFE_INTEGER }
+                  : input;
+              return yield* threadReadBroker.read(
+                authority.threadId,
+                authority.messageId,
+                remoteInput,
               );
-            if (source === null) break;
-            const item: OrchestrationV2TurnItem | undefined = source.turnItems[0];
-            if (item?.id === itemId) {
-              const row = {
-                sourceThreadId: threadId,
-                sourceItemId: itemId,
-                position: item.ordinal,
-                item,
-              };
-              timeline = { ...visible, items: [{ ...row, visibility: "inherited" }] };
-              break;
-            }
-            current = source.thread;
-          }
-        }
-      }
-      const messageIdsByThread = new Map<ThreadId, Array<MessageId>>();
-      for (const row of timeline.items) {
-        if (row.item.type !== "user_message" && row.item.type !== "assistant_message") continue;
-        const ids = messageIdsByThread.get(row.sourceThreadId) ?? [];
-        ids.push(row.item.messageId);
-        messageIdsByThread.set(row.sourceThreadId, ids);
-      }
-      const sourceMessages = yield* Effect.forEach(
-        [...messageIdsByThread],
-        ([threadId, messageIds]) =>
-          threadManagement.getThreadRecords(threadId, ["messages"], { messageIds }).pipe(
-            Effect.map((records) => [threadId, records.messages] as const),
-            Effect.mapError(threadManagementFailure),
-          ),
-        { concurrency: 1 },
+            }),
+        ),
       );
-      const messagesByThreadId = new Map(sourceMessages);
-      const firstPage =
-        input.afterPosition === undefined &&
-        input.itemId === undefined &&
-        (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-      const thread = threadDetail(
-        scope,
-        target,
-        runCount,
-        timeline.totalItems,
-        shell,
-        yield* Clock.currentTimeMillis,
-        firstPage,
-      );
-      const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
-      const recentRuns =
-        effectiveRunLimit === 0
-          ? []
-          : target.runs
-              .toSorted((left, right) => right.ordinal - left.ordinal)
-              .slice(0, effectiveRunLimit)
-              .map((run) => threadRun(target, run));
-      const { items, start } = timelineItemsWithinBudget(
-        {
-          thread,
-          recentRuns,
-          nextPosition: null,
-          hasMore: false,
-          ...(timeline.hasEarlier ? { earlierPosition: 0 } : {}),
-          note: THREAD_READ_TRUNCATED_NOTE,
-        },
-        timeline.items.map((row) => ({
-          row,
-          maxChars,
-          messagesByThreadId,
-          pastedTextSources:
-            exactActivity && row.item.type === "user_message"
-              ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)
-              : "",
-          ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
-        })),
-        newestFirst,
-      );
-      const page = timeline.items.slice(start, start + items.length);
-      const returnedRunIds = new Set(
-        page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
-      );
-      const tasks =
-        parent === undefined
-          ? []
-          : directAppOwnedChildTasks(
-              {
-                thread: parent.thread,
-                subagents: yield* loadTasks(
-                  parent.thread.id,
-                  directChildTaskIds(target, returnedRunIds),
-                ),
-              },
-              target,
-              returnedRunIds,
-            );
-      // A read past the end of an item's text shows the agent nothing to acknowledge.
-      const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
-      if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
-        for (const task of tasks) {
-          const transfer = taskResultTransfer(parent.thread.id, target, task);
-          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
-          const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
-          const resultRecords = yield* threadManagement
-            .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
-              messageRoles: ["assistant"],
-              messageRunIds: resultRunIds,
-              turnItemRunIds: resultRunIds,
-              turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-            })
-            .pipe(Effect.mapError(threadManagementFailure));
-          if (
-            pageIncludesTerminalTaskResult({
-              parentThreadId: parent.thread.id,
-              items,
-              task,
-              target: { ...target, ...resultRecords },
-            })
-          ) {
-            yield* readTask(
-              scope as McpThreadInvocationScope,
-              task.id,
-              false,
-              true,
-              "thread-read-acknowledge",
-            );
-          }
-        }
-      }
-      const earlierPosition =
-        timeline.hasEarlier || start > 0 ? (items[0]?.position ?? null) : null;
-      if (!readPastEnd) observe?.(view === "messages" ? "agentMessages" : "agentActivity", page);
-      return {
-        thread,
-        recentRuns,
-        items,
-        nextPosition: visible.items.length > 0 ? (items.at(-1)?.position ?? null) : null,
-        hasMore: timeline.hasMore || (!newestFirst && items.length < timeline.items.length),
-        ...(earlierPosition === null ? {} : { earlierPosition }),
-        ...(items.some((item) => item.textTruncated) ? { note: THREAD_READ_TRUNCATED_NOTE } : {}),
-      } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
@@ -4515,6 +4598,21 @@ const make = Effect.gen(function* () {
           creationSource: "mcp",
         })
         .pipe(
+          Effect.provideService(ThreadReadAuthorization, {
+            authorize: (threadId, messageId) =>
+              Effect.gen(function* () {
+                if (parent === undefined) return;
+                const authority = yield* resolveReadAuthority(parent);
+                if (authority === undefined) return;
+                const existing = yield* loadThreadRecords(threadId, ["runs"]);
+                yield* threadReadBroker.authorize({
+                  threadId,
+                  messageId,
+                  sessionId: authority.sessionId,
+                  alreadyStored: existing.runs.some((run) => run.userMessageId === messageId),
+                });
+              }).pipe(Effect.catch(() => Effect.void)),
+          }),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)
@@ -4772,6 +4870,7 @@ export const layer: Layer.Layer<
   | ServerConfig.ServerConfig
   | SecureRandom.SecureRandom
   | Digest.Digest
+  | ThreadReadBroker.ThreadReadBroker
   | ThreadManagementService.ThreadManagementService
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver

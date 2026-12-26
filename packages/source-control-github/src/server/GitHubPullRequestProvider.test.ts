@@ -549,6 +549,65 @@ describe("getViewerPermissions", () => {
   );
 });
 
+it.effect("preserves the newest activity commit and its stats", () =>
+  Effect.gen(function* () {
+    const provider = yield* make;
+    const activity = yield* provider.getChangeRequestActivity({
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+    });
+
+    expect(activity.commits.map((commit) => commit.oid)).toEqual(["graphql-newest"]);
+    expect(activity.commits[0]).toMatchObject({
+      messageHeadline: "the newest commit gh pr view drops",
+      additions: 18,
+      deletions: 7,
+      changedFiles: 12,
+    });
+  }).pipe(
+    Effect.provide(
+      mockApi({
+        getPullRequestActivity: () =>
+          Effect.succeed({
+            author: null,
+            comments: [],
+            commentCount: 0,
+            truncated: false,
+            commits: [
+              {
+                oid: "graphql-newest",
+                messageHeadline: "the newest commit gh pr view drops",
+                committedDate: "2026-07-06T00:00:00Z",
+                additions: 18,
+                deletions: 7,
+                changedFiles: 12,
+                authors: [],
+              },
+            ],
+          }),
+        listReviewThreadComments: () =>
+          Effect.succeed({
+            comments: [],
+            dismissalsByReviewId: new Map(),
+            reviewThreads: [],
+            commentCount: 0,
+            truncated: false,
+            reviewThreadsTruncated: false,
+            reactions: [],
+            reactionsById: new Map(),
+            editedAtById: new Map(),
+            reviewers: [],
+            avatarsByLogin: new Map(),
+            botLogins: new Set(),
+            viewer: { canUpdate: true, didAuthor: false },
+          }),
+      }),
+    ),
+  ),
+);
+
 describe("getChangeRequestActivity", () => {
   const readActivity = Effect.gen(function* () {
     const provider = yield* make;
@@ -563,7 +622,13 @@ describe("getChangeRequestActivity", () => {
   const failingThreadRead = (error: GitHubPullRequestApi.GitHubPullRequestApiError) =>
     mockApi({
       getPullRequestActivity: () =>
-        Effect.succeed({ author: null, comments: [], commits: [], truncated: false }),
+        Effect.succeed({
+          author: null,
+          comments: [],
+          commentCount: 0,
+          commits: [],
+          truncated: false,
+        }),
       listReviewThreadComments: () => Effect.fail(error),
     });
   const retryAt = 1_900_000_000_000;

@@ -208,12 +208,11 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     reload: vi.fn(async () => {}),
     emulateMedia: vi.fn(async () => {}),
     waitForLoadState: vi.fn(async (_state?: string, _options?: { timeout?: number }) => {}),
-    evaluate: vi.fn(async () => ({
-      url,
-      title: "test page",
-      loading: false,
-      visibleText: "delete",
-    })),
+    evaluate: vi.fn(async (expression?: string) =>
+      expression === "document.readyState"
+        ? "complete"
+        : { url, title: "test page", loading: false, visibleText: "delete" },
+    ),
     ariaSnapshot: vi.fn(async () => '- button "delete" [ref=e1]'),
     locator: vi.fn((): unknown => {
       throw new Error("Unexpected locator action");
@@ -399,6 +398,11 @@ const shownDesktopTabs = new (class extends Set<string> {
     return this;
   }
 })();
+const presentedDesktopTabs = new Set<string>();
+const presentDesktopTab = (tabId: string) => {
+  presentedDesktopTabs.add(tabId);
+  desktopDetaches.emit("presentation", { threadId: scope.thread.threadId, tabId });
+};
 const releasedDesktopTabs: Array<string> = [];
 const desktopConnections: Array<{
   endpoint: string;
@@ -432,6 +436,17 @@ const dependencies = Layer.mergeAll(
   PreviewBrowser.layer.pipe(Layer.provide(FetchHttpClient.layer)),
   Layer.succeed(DesktopChannel.DesktopBrowserChannel, {
     available: true,
+    resolveUrl: ({ url }) => Effect.succeed(url),
+    getProfiles: () => Effect.succeed(null),
+    subscribeCommands: () => Stream.empty,
+    receiveEvent: () => Effect.void,
+    connectedHosts: Stream.empty,
+    popups: Stream.empty,
+    closedPopups: Stream.empty,
+    probePopup: () => Effect.succeed(false),
+    bindPopup: () => Effect.void,
+    closePopup: () => Effect.void,
+    surface: () => Effect.succeed(null),
     awaitAttached: (key) => Effect.sync(() => desktopRenders(key.tabId)),
     detached: Stream.callback<{ threadId: string; tabId: string }>((queue) =>
       Effect.acquireRelease(
@@ -470,6 +485,29 @@ const dependencies = Layer.mergeAll(
             return Effect.sync(() => desktopDetaches.off("shown", onShown));
           }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
     loadFailure: () => undefined,
+    isPresented: (key) => presentedDesktopTabs.has(key.tabId),
+    awaitPresented: (key, timeout) =>
+      presentedDesktopTabs.has(key.tabId)
+        ? Effect.succeed(true)
+        : Effect.callback<boolean>((resume) => {
+            const onPresentation = (presented: DesktopChannel.DesktopTabKey) => {
+              if (presented.threadId === key.threadId && presented.tabId === key.tabId)
+                resume(Effect.succeed(true));
+            };
+            desktopDetaches.on("presentation", onPresentation);
+            return Effect.sync(() => desktopDetaches.off("presentation", onPresentation));
+          }).pipe(Effect.timeoutOrElse({ duration: timeout, orElse: () => Effect.succeed(false) })),
+    presentations: Stream.callback<DesktopChannel.DesktopTabKey>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const onPresentation = (key: DesktopChannel.DesktopTabKey) =>
+            Queue.offerUnsafe(queue, key);
+          desktopDetaches.on("presentation", onPresentation);
+          return onPresentation;
+        }),
+        (onPresentation) => Effect.sync(() => desktopDetaches.off("presentation", onPresentation)),
+      ),
+    ),
     endpoint: (key) =>
       Effect.acquireRelease(Effect.succeed(`ws://desktop/${key.tabId}`), () =>
         Effect.sync(() => {
@@ -550,6 +588,7 @@ beforeEach(() => {
   keyCopy = "";
   desktopTabs.clear();
   shownDesktopTabs.clear();
+  presentedDesktopTabs.clear();
   desktopRendersNext = false;
   desktopPageUrl = "about:blank";
   desktopSizeAnswer = null;
@@ -3532,7 +3571,8 @@ it.effect("the tab the desktop shows is visible and picked for agents without a 
       // Opened first and used last, so recency or insertion order alone picks it.
       yield* broker.invoke({ scope, tabId: recentTab, operation: "status", input: {} });
 
-      shownDesktopTabs.add(shownTab);
+      shownDesktopTabs.add(recentTab);
+      presentDesktopTab(shownTab);
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope: asSession("agent-b"),
         operation: "status",
@@ -3541,6 +3581,7 @@ it.effect("the tab the desktop shows is visible and picked for agents without a 
       expect(status).toMatchObject({
         tabId: shownTab,
         visible: true,
+        nativePresented: true,
         tabs: [
           expect.objectContaining({ tabId: recentTab, visible: false }),
           expect.objectContaining({ tabId: shownTab, visible: true }),

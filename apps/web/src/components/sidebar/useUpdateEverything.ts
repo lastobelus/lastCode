@@ -1,9 +1,9 @@
-import { getMessages, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { getMessages, useMessages } from "gt-react";
 
 import { APP_VERSION } from "~/branding";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
@@ -32,6 +32,7 @@ import {
   machineProviderFailure,
   resolveFleetTargetVersion,
   runUpdateEverything,
+  SKIPPED_SERVER_UPDATE,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
 import {
@@ -205,7 +206,7 @@ export function useUpdateEverything(
               quiet: true,
               onMachineFinished(environmentId, completed) {
                 const batch = completed.map((run) => getProviderUpdateRunOutcome(run, resolve));
-                const failure = machineProviderFailure(batch, resolve);
+                const failure = machineProviderFailure(batch);
                 providerResults.set(environmentId, { outcomes: batch, failure });
                 setUpdateEverythingRun(
                   (run) =>
@@ -255,11 +256,18 @@ export function useUpdateEverything(
             );
             const serverOutcome = await updateServer(server, { quiet: true });
             const providerFailure = providerResults.get(server.environmentId)?.failure ?? null;
+            const skipped = serverOutcome.status === "skipped" && !channelSwitch;
             settleUpdateRunMachine(
               server.environmentId,
-              serverOutcome.status === "failed" ? serverOutcome.message : providerFailure,
+              serverOutcome.status === "failed"
+                ? serverOutcome.message
+                : skipped
+                  ? [resolve(SKIPPED_SERVER_UPDATE), providerFailure].filter(Boolean).join(" ")
+                  : providerFailure,
               {
-                serverUpdated: serverOutcome.status !== "failed",
+                serverUpdated:
+                  serverOutcome.status === "updated" ||
+                  (!skipped && serverOutcome.status === "skipped"),
                 providerFailure,
               },
             );
@@ -275,7 +283,9 @@ export function useUpdateEverything(
             {
               localVersion: null,
               localFailures,
-              servers: finished,
+              servers: channelSwitch
+                ? finished.filter(({ outcome }) => outcome.status !== "skipped")
+                : finished,
               providers: outcome.providers,
             },
             resolve,

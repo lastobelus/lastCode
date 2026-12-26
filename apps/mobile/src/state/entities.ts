@@ -203,7 +203,7 @@ export function useSideChats(ref: ScopedThreadRef | null) {
 
 const NO_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
 
-/** `linked` names the machines `environmentId` links to, whose threads open read-only. */
+/** Labels thread links with their current titles, or with the machine they can be read through. */
 export function useLiveThreadLinkLabels(
   markdown: string,
   environmentId: EnvironmentId,
@@ -219,17 +219,21 @@ export function useLiveThreadLinkLabels(
   return relabelThreadLinks(
     markdown,
     environmentId,
-    (ref, label) => {
+    (ref) => {
       const title = titles.get(threadKey(ref));
-      if (typeof title === "string") return title;
-      // A thread only the message's environment can reach keeps its written name.
+      return typeof title === "string" ? title : undefined;
+    },
+    resolve,
+    (ref, label) => {
       const machine = linked.get(ref.environmentId);
       if (machine !== undefined) {
         return label?.trim() || gt`Thread on ${{ label: machine }}`;
       }
-      return title && resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+      if (titles.get(threadKey(ref)) === FALLBACK_THREAD_TITLE) {
+        return resolve(msg({ context: "fallback title of a linked thread" })`Thread`);
+      }
+      return undefined;
     },
-    resolve,
   );
 }
 

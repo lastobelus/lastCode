@@ -41,7 +41,10 @@ import {
   ProviderDriverKind,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
-import type { ProviderRequestKind } from "@t3tools/contracts/providerPolicy";
+import type {
+  ProviderApprovalDecision,
+  ProviderRequestKind,
+} from "@t3tools/contracts/providerPolicy";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import { settingsSecretLiteral } from "@t3tools/contracts/settingsSecretValue";
@@ -621,6 +624,10 @@ interface PendingOpenCodeRequest {
   readonly createdAt: DateTime.Utc;
   readonly permission?: PermissionRequest;
   readonly question?: QuestionRequest;
+  approvalReply?: {
+    readonly decision: ProviderApprovalDecision;
+    readonly delivered: Deferred.Deferred<boolean>;
+  };
 }
 
 export interface OpenCodeAdapterOptions {
@@ -2622,9 +2629,23 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         const resolveRuntimeRequest = Effect.fnUntraced(function* (
           nativeRequestId: string,
           status: "resolved" | "cancelled",
+          nativeReply?: ReturnType<typeof OpenCodeRuntime.toOpenCodePermissionReply>,
         ) {
           const pending = pendingRequestsByNativeId.get(nativeRequestId);
           if (pending === undefined) return;
+          const localReply = pending.approvalReply;
+          let decision =
+            nativeReply === undefined
+              ? undefined
+              : OpenCodeRuntime.fromOpenCodePermissionReply(nativeReply);
+          // A matching native event can arrive before the SDK reports whether our send succeeded.
+          if (
+            localReply !== undefined &&
+            OpenCodeRuntime.toOpenCodePermissionReply(localReply.decision) === nativeReply &&
+            (yield* Deferred.await(localReply.delivered))
+          ) {
+            decision = localReply.decision;
+          }
           const now = yield* DateTime.now;
           const current = pending.state.runtimeRequests.get(String(pending.requestId));
           if (current !== undefined) {
@@ -2632,6 +2653,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               ...current,
               status,
               resolvedAt: now,
+              ...(decision === undefined ? {} : { decision }),
             };
             pending.state.runtimeRequests.set(String(pending.requestId), resolved);
             yield* emitProviderEvent({
@@ -3605,7 +3627,11 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             case "permission.replied":
             case "question.replied":
               rememberSettledRequest(event.properties.requestID);
-              yield* resolveRuntimeRequest(event.properties.requestID, "resolved");
+              yield* resolveRuntimeRequest(
+                event.properties.requestID,
+                "resolved",
+                event.type === "permission.replied" ? event.properties.reply : undefined,
+              );
               return;
             case "question.rejected":
               rememberSettledRequest(event.properties.requestID);
@@ -5495,18 +5521,33 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }
               const reply = OpenCodeRuntime.toOpenCodePermissionReply(requestInput.decision);
-              yield* sdkCall(
-                "permission.reply",
-                { requestID: pending.nativeRequestId, reply },
-                (signal) =>
-                  client.permission.reply(
-                    {
-                      requestID: pending.nativeRequestId,
-                      reply,
-                    },
-                    { signal },
+              const approvalReply = {
+                decision: requestInput.decision,
+                delivered: yield* Deferred.make<boolean>(),
+              };
+              yield* Effect.sync(() => {
+                pending.approvalReply = approvalReply;
+              }).pipe(
+                Effect.andThen(
+                  sdkCall(
+                    "permission.reply",
+                    { requestID: pending.nativeRequestId, reply },
+                    (signal) =>
+                      client.permission.reply(
+                        {
+                          requestID: pending.nativeRequestId,
+                          reply,
+                        },
+                        { signal, throwOnError: true },
+                      ),
+                  ).pipe(Effect.timeout("10 seconds")),
+                ),
+                Effect.onExit((exit) =>
+                  Deferred.succeed(approvalReply.delivered, Exit.isSuccess(exit)).pipe(
+                    Effect.asVoid,
                   ),
-              ).pipe(Effect.timeout("10 seconds"));
+                ),
+              );
             },
             (effect, requestInput) =>
               effect.pipe(

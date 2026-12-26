@@ -671,19 +671,19 @@ export const PullRequestMergeRules = Schema.Struct({
 })
 export interface PullRequestMergeRules extends Schema.Struct.Type<typeof PullRequestMergeRules.fields> {}
 
+/** A user is an individual's account on GitHub that owns repositories and can make new content. */
+export const PullRequestActivityViewerUser = Schema.Struct({
+  /** The username used to login. */
+  login: Schema.String
+})
+export interface PullRequestActivityViewerUser extends Schema.Struct.Type<typeof PullRequestActivityViewerUser.fields> {}
+
 /** The connection type for Commit. */
 export const CommitConnection = Schema.Struct({
   /** Identifies the total count of items in the connection. */
   totalCount: Shared.Int
 })
 export interface CommitConnection extends Schema.Struct.Type<typeof CommitConnection.fields> {}
-
-/** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const UserUser = Schema.Struct({
-  /** The username used to login. */
-  login: Schema.String
-})
-export interface UserUser extends Schema.Struct.Type<typeof UserUser.fields> {}
 
 /** Represents an actor in a Git commit (ie. an author or committer). */
 export const GitActor = Schema.Struct({
@@ -692,7 +692,7 @@ export const GitActor = Schema.Struct({
   /** A URL pointing to the author's public avatar. */
   avatarUrl: Shared.URI,
   /** The GitHub user corresponding to the email field. Null if no such user exists. */
-  user: Schema.NullOr(UserUser)
+  user: Schema.NullOr(PullRequestActivityViewerUser)
 })
 export interface GitActor extends Schema.Struct.Type<typeof GitActor.fields> {}
 
@@ -737,6 +737,24 @@ export const PullRequestActivityFieldsCommitsPullRequestCommitConnection = Schem
 })
 export interface PullRequestActivityFieldsCommitsPullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestActivityFieldsCommitsPullRequestCommitConnection.fields> {}
 
+/** The connection type for Reactor. */
+export const ReactorConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int
+})
+export interface ReactorConnection extends Schema.Struct.Type<typeof ReactorConnection.fields> {}
+
+/** A group of emoji reactions to a particular piece of content. */
+export const ReactionGroup = Schema.Struct({
+  /** Identifies the emoji reaction. */
+  content: GraphQL.enumLiterals(Shared.ReactionContent.literals),
+  /** Whether or not the authenticated user has left a reaction on the subject. */
+  viewerHasReacted: Schema.Boolean,
+  /** Reactors to the reaction subject with the emotion represented by this reaction group. */
+  reactors: ReactorConnection
+})
+export interface ReactionGroup extends Schema.Struct.Type<typeof ReactionGroup.fields> {}
+
 /** Represents a comment on an Issue. */
 export const NodesIssueComment = Schema.Struct({
   /** The Node ID of the IssueComment object */
@@ -755,12 +773,16 @@ export const NodesIssueComment = Schema.Struct({
   author: Schema.NullOr(Schema.Union([
     MergedByUser,
     ActorOther
-  ]))
+  ])),
+  /** A list of reactions grouped by content left on the subject. */
+  reactionGroups: Schema.NullOr(Schema.Array(ReactionGroup))
 })
 export interface NodesIssueComment extends Schema.Struct.Type<typeof NodesIssueComment.fields> {}
 
 /** The connection type for IssueComment. */
 export const IssueCommentConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
   /** Information to aid in pagination. */
   pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
@@ -996,13 +1018,13 @@ export const PullRequestActionFields = Schema.Struct({
 export interface PullRequestActionFields extends Schema.Struct.Type<typeof PullRequestActionFields.fields> {}
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
-export const ViewerUser = Schema.Struct({
+export const RoutingIdentityViewerViewerUser = Schema.Struct({
   /** Identifies the primary key from the database. */
   databaseId: Schema.NullOr(Shared.Int),
   /** The username used to login. */
   login: Schema.String
 })
-export interface ViewerUser extends Schema.Struct.Type<typeof ViewerUser.fields> {}
+export interface RoutingIdentityViewerViewerUser extends Schema.Struct.Type<typeof RoutingIdentityViewerViewerUser.fields> {}
 
 /** `query RoutingIdentityViewer` */
 export const RoutingIdentityViewer = GraphQL.query("RoutingIdentityViewer", {
@@ -1015,7 +1037,7 @@ export const RoutingIdentityViewer = GraphQL.query("RoutingIdentityViewer", {
   },
   result: Schema.Struct({
     /** The currently authenticated user. */
-    viewer: ViewerUser
+    viewer: RoutingIdentityViewerViewerUser
   })
 })
 export declare namespace RoutingIdentityViewer {
@@ -1899,6 +1921,8 @@ export interface PullRequestActivityRepositoryPullRequestReviewsNodesPullRequest
 
 /** The connection type for PullRequestReview. */
 export const PullRequestActivityRepositoryPullRequestReviewsPullRequestReviewConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
   /** Information to aid in pagination. */
   pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
@@ -1935,10 +1959,12 @@ export const PullRequestActivity = GraphQL.query("PullRequestActivity", {
       { name: "reviewsAfter", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state isMinimized submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
+      { name: "viewer", body: ["{login}"] },
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){totalCount pageInfo{hasNextPage endCursor}nodes{id body state isMinimized submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
+      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", " orderBy:{field:UPDATED_AT direction:DESC})@include(if:$", "withComments", "){totalCount pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}...Reactions}}}"] },
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] }
     ]
   },
   variables: {
@@ -1952,6 +1978,8 @@ export const PullRequestActivity = GraphQL.query("PullRequestActivity", {
     reviewsAfter: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
+    /** The currently authenticated user. */
+    viewer: PullRequestActivityViewerUser,
     /** Lookup a given repository by the owner and repository name. */
     repository: Schema.NullOr(PullRequestActivityRepositoryRepository)
   })
@@ -1985,6 +2013,8 @@ export interface PullRequestActivityLegacyRepositoryPullRequestReviewsNodesPullR
 
 /** The connection type for PullRequestReview. */
 export const PullRequestActivityLegacyRepositoryPullRequestReviewsPullRequestReviewConnection = Schema.Struct({
+  /** Identifies the total count of items in the connection. */
+  totalCount: Shared.Int,
   /** Information to aid in pagination. */
   pageInfo: ContextsPageInfoPageInfo,
   /** A list of nodes. */
@@ -2021,10 +2051,12 @@ export const PullRequestActivityLegacy = GraphQL.query("PullRequestActivityLegac
       { name: "reviewsAfter", body: "String" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
+      { name: "viewer", body: ["{login}"] },
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "PullRequestActivityFields", " reviews(first:100 after:$", "reviewsAfter", ")@include(if:$", "withReviews", "){totalCount pageInfo{hasNextPage endCursor}nodes{id body state submittedAt lastEditedAt url author{__typename login avatarUrl...on User{name}}}}}}"] }
     ],
     fragments: [
-      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", ")@include(if:$", "withComments", "){pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}}}}"] }
+      { name: "PullRequestActivityFields", body: ["on PullRequest{author@include(if:$", "head", "){__typename login avatarUrl...on User{name}}commits(last:100)@include(if:$", "head", "){nodes{commit{id oid messageHeadline committedDate parents{totalCount}authors(first:3){nodes{name avatarUrl user{login}}}}}}comments(first:100 after:$", "commentsAfter", " orderBy:{field:UPDATED_AT direction:DESC})@include(if:$", "withComments", "){totalCount pageInfo{hasNextPage endCursor}nodes{id body createdAt lastEditedAt url isMinimized author{__typename login avatarUrl...on User{name}}...Reactions}}}"] },
+      { name: "Reactions", body: ["on Reactable{__typename reactionGroups{content viewerHasReacted reactors{totalCount}}}"] }
     ]
   },
   variables: {
@@ -2038,6 +2070,8 @@ export const PullRequestActivityLegacy = GraphQL.query("PullRequestActivityLegac
     reviewsAfter: Schema.optional(Schema.NullOr(Schema.String))
   },
   result: Schema.Struct({
+    /** The currently authenticated user. */
+    viewer: PullRequestActivityViewerUser,
     /** Lookup a given repository by the owner and repository name. */
     repository: Schema.NullOr(PullRequestActivityLegacyRepositoryRepository)
   })

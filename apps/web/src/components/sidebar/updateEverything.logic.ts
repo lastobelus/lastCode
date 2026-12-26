@@ -590,13 +590,8 @@ export interface UpdateEverythingRun {
 
 export function machineProviderFailure(
   outcomes: readonly ProviderUpdateRunOutcome[],
-  resolve: MessageResolver = mSource,
 ): string | null {
-  const failed = outcomes.find((outcome) => outcome.status === "failed");
-  if (failed) return failed.line;
-  return outcomes.some((outcome) => outcome.status === "interrupted")
-    ? resolve(msg("Provider update interrupted"))
-    : null;
+  return outcomes.find((outcome) => outcome.status === "failed")?.line ?? null;
 }
 
 export function finishMachineProviders(
@@ -792,6 +787,10 @@ export interface UpdateEverythingResult {
   readonly restarting: ReadonlyArray<string>;
 }
 
+export const SKIPPED_SERVER_UPDATE = msg(
+  "Not updated: it was already updating, the update was interrupted, or this session can no longer update it.",
+);
+
 export function collectUpdateEverythingResult(
   input: {
     readonly localVersion: string | null;
@@ -812,7 +811,11 @@ export function collectUpdateEverythingResult(
     failures: [
       ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
       ...input.servers.flatMap(({ label, outcome }) =>
-        outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
+        outcome.status === "failed"
+          ? [`${label}: ${outcome.message}`]
+          : outcome.status === "skipped"
+            ? [`${label}: ${m(SKIPPED_SERVER_UPDATE)}`]
+            : [],
       ),
       ...input.providers.flatMap((outcome) => (outcome.status === "failed" ? [outcome.line] : [])),
     ],

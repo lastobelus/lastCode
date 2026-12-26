@@ -51,6 +51,7 @@ import {
   type PullRequestListState,
   type PullRequestMergeCapabilities,
   type PullRequestOmittedFileStat,
+  type PullRequestReaction,
   type PullRequestReactionContent,
   type PullRequestReviewCommentDraft,
   type PullRequestReviewVerdict,
@@ -583,6 +584,13 @@ function trackCursors(start: string | null = null) {
   };
 }
 
+function withNamedReactions(named: ReadonlyMap<string, ReadonlyArray<PullRequestReaction>>) {
+  return <Remark extends Pick<PullRequestComment, "id" | "reactions">>(remark: Remark): Remark => {
+    const reactions = named.get(remark.id);
+    return reactions === undefined ? remark : { ...remark, reactions };
+  };
+}
+
 function threadConversation(
   entries: ReadonlyArray<GitHubReviewThreadEntry>,
   cursor: string | null,
@@ -971,6 +979,8 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly repository: string;
       readonly checks: ReadonlyArray<ProviderCheckReference>;
+      readonly runId?: number;
+      readonly jobId?: number;
     }) => Effect.Effect<ReadonlyArray<ProviderCheckRerun>, GitHubPullRequestApiError>;
     readonly runPullRequestAction: (input: {
       readonly cwd: string;
@@ -1483,6 +1493,25 @@ export const make = Effect.gen(function* () {
             : (error as Exclude<typeof error, GraphQLClientError.GraphQLClientError>),
         ),
       );
+
+  const readNamedReactions = (
+    input: { readonly cwd: string; readonly host: string; readonly operation: string },
+    remarks: ReadonlyArray<Pick<PullRequestComment, "id" | "reactions">>,
+  ) => {
+    const ids = Arr.dedupe(
+      remarks.flatMap(({ id, reactions }) => (hasReactorsToName(reactions) ? [id] : [])),
+    );
+    return Effect.forEach(
+      Arr.chunksOf(ids, 100),
+      (ids) =>
+        client.ReactorNames({ ids }, { partial: true }).pipe(
+          graphql(input),
+          Effect.map(({ data }) => toNamedReactions(data)),
+          Effect.orElseSucceed(() => []),
+        ),
+      { concurrency: 4 },
+    ).pipe(Effect.map((pages) => new Map(pages.flat())));
+  };
 
   const found =
     (input: { readonly host: string; readonly operation: string }) =>
@@ -3036,17 +3065,25 @@ export const make = Effect.gen(function* () {
           if (!commentsAfter && !reviewsAfter && !threadsAfter && !dismissalsAfter) break;
         }
         const threads = threadConversation(entries, threadsAfter);
+        const hydrate = withNamedReactions(
+          yield* readNamedReactions(target, [...remarks, ...threads.comments]),
+        );
         const topLevelCommentsTruncated = commentsAfter !== null || reviewsAfter !== null;
         return {
           comments: [
             ...remarks.map((comment) => ({ ...comment, body: reviewBody(comment, dismissals) })),
             ...threads.comments,
-          ].sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+          ]
+            .map(hydrate)
+            .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
           commentCount: remarks.length + threads.commentCount,
           commentsTruncated: topLevelCommentsTruncated || threads.truncated,
           ...(remarksReadAt !== undefined && { remarksReadAt }),
           ...(topLevelCommentsTruncated ? { nextRemarks: { commentsAfter, reviewsAfter } } : {}),
-          reviewThreads: threads.reviewThreads,
+          reviewThreads: threads.reviewThreads.map((thread) => ({
+            ...thread,
+            comments: thread.comments.map(hydrate),
+          })),
           reviewThreadsTruncated: threads.reviewThreadsTruncated,
           commits: [],
         };
@@ -3060,6 +3097,8 @@ export const make = Effect.gen(function* () {
         let commits: ReadonlyArray<PullRequestCommit> = [];
         let nonMergeCommitIds: ReadonlyArray<string> = [];
         const remarks: PullRequestComment[] = [];
+        let totalCount = 0;
+        let rawCount = 0;
         let commentsAfter: string | null = null;
         let reviewsAfter: string | null = null;
         let withComments = true;
@@ -3092,8 +3131,10 @@ export const make = Effect.gen(function* () {
             author = read.author ?? null;
             commits = read.commits ?? [];
             nonMergeCommitIds = read.nonMergeCommitIds;
+            totalCount = read.totalCount;
           }
           remarks.push(...read.remarks);
+          rawCount += read.rawCount;
           commentsAfter = read.nextCommentsCursor;
           reviewsAfter = read.nextReviewsCursor;
           withComments = withComments && commentsAfter !== null;
@@ -3129,13 +3170,15 @@ export const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         );
+        const hydrate = withNamedReactions(yield* readNamedReactions(target, remarks));
         return {
           author,
-          comments: remarks.toSorted((left, right) =>
-            left.createdAt.localeCompare(right.createdAt),
-          ),
+          comments: remarks
+            .map(hydrate)
+            .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+          commentCount: remarks.length + Math.max(0, totalCount - rawCount),
+          truncated: withComments || withReviews,
           commits: commits.map((commit) => ({ ...commit, ...commitStats.get(commit.oid) })),
-          truncated: commentsAfter !== null || reviewsAfter !== null,
         } satisfies GitHubPullRequestActivity;
       },
     ),
@@ -3241,19 +3284,25 @@ export const make = Effect.gen(function* () {
           mode === "conversation"
             ? client.ConversationThreadComments(variables)
             : client.ReviewThreadComments(variables);
+        const target = { ...input, operation: "getReviewThreadComments" };
         return read.pipe(
-          graphql({ ...input, operation: "getReviewThreadComments" }),
+          graphql(target),
           Effect.map(toReviewThreadCommentsPage),
-          Effect.flatMap(({ belongsToPullRequest, ...page }) =>
-            belongsToPullRequest
-              ? Effect.succeed(page)
-              : Effect.fail(
-                  new GitHubSubjectScopeError({
-                    cwd: input.cwd,
-                    operation: "getReviewThreadComments",
-                  }),
-                ),
-          ),
+          Effect.flatMap(({ belongsToPullRequest, ...page }) => {
+            if (!belongsToPullRequest) {
+              return Effect.fail(
+                new GitHubSubjectScopeError({ cwd: input.cwd, operation: target.operation }),
+              );
+            }
+            return mode === "conversation"
+              ? readNamedReactions(target, page.comments).pipe(
+                  Effect.map((named) => ({
+                    ...page,
+                    comments: page.comments.map(withNamedReactions(named)),
+                  })),
+                )
+              : Effect.succeed(page);
+          }),
         );
       },
     ),
@@ -3329,26 +3378,15 @@ export const make = Effect.gen(function* () {
               dismissalsByReviewId.set(id, message);
         }
 
-        const unnamed = [
+        const named = yield* readNamedReactions(target, [
           ...entries.flatMap(({ thread }) => thread.comments),
           ...Array.from(reactionsById, ([id, reactions]) => ({ id, reactions })),
-        ].flatMap(({ id, reactions }) => (hasReactorsToName(reactions) ? [id] : []));
-        // Only a hover shows the names, so without an answer the totals stand alone.
-        const named = yield* Effect.forEach(
-          Arr.chunksOf(unnamed, 100),
-          (ids) =>
-            client.ReactorNames({ ids }, { partial: true }).pipe(
-              graphql(target),
-              Effect.map(({ data }) => toNamedReactions(data)),
-              Effect.orElseSucceed(() => []),
-            ),
-          { concurrency: 4 },
-        );
+        ]);
         return {
           ...threadConversation(entries, cursor),
           dismissalsByReviewId,
           reactions,
-          reactionsById: new Map([...reactionsById, ...named.flat()]),
+          reactionsById: new Map([...reactionsById, ...named]),
           editedAtById,
           reviewers,
           avatarsByLogin,
@@ -4008,6 +4046,23 @@ export const make = Effect.gen(function* () {
     rerunChecks: Effect.fn("GitHubPullRequestApi.rerunChecks")(function* (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
       const root = `repos/${owner}/${name}/actions`;
+      if (input.runId !== undefined || input.jobId !== undefined) {
+        const path =
+          input.runId !== undefined
+            ? `${root}/runs/${input.runId}/rerun-failed-jobs`
+            : `${root}/jobs/${input.jobId}/rerun`;
+        return yield* api
+          .rest({ host: input.host, operation: "rerunChecks", method: "POST", path })
+          .pipe(
+            Effect.as([
+              {
+                name: input.runId !== undefined ? `Run ${input.runId}` : `Job ${input.jobId}`,
+                rerun: true,
+                detail: null,
+              },
+            ]),
+          );
+      }
       const located = yield* Effect.forEach(
         input.checks,
         (check): Effect.Effect<LocatedCheckJob, GitHubPullRequestApiError> => {
