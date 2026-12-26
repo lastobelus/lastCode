@@ -477,6 +477,9 @@ export function showContextMenuFallback<T extends string>(
           m(msg("Context menu")),
       );
       menu.tabIndex = -1;
+      // The detached menu owns presses, including SVG targets; row selection
+      // dismissal must not consume the press before the leaf action runs.
+      menu.addEventListener("mousedown", (event) => event.stopPropagation());
 
       const inner = document.createElement("div");
       inner.className =

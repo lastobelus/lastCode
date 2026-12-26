@@ -207,14 +207,16 @@ export function BrowserDocumentFrame(props: {
       actions={props.pdfActions}
     />
   ) : props.htmlRender ? (
-    <HtmlRenderDocument
-      key={key}
-      src={props.src}
-      title={props.title}
-      threadRef={props.threadRef}
-      className="min-h-0 flex-1"
-      {...(props.onComplete ? { onComplete: props.onComplete } : {})}
-    />
+    <div className="flex min-h-0 flex-1 flex-col p-(--app-scrollbar-lane-width)">
+      <HtmlRenderDocument
+        key={key}
+        src={props.src}
+        title={props.title}
+        threadRef={props.threadRef}
+        className="min-h-0 flex-1"
+        {...(props.onComplete ? { onComplete: props.onComplete } : {})}
+      />
+    </div>
   ) : (
     <FileDocument
       key={props.documentId ?? key}

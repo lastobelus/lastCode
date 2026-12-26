@@ -188,6 +188,13 @@ describe("mobile connection storage", () => {
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
+  it.effect("preserves the device-local project icon shape preference", () =>
+    Effect.gen(function* () {
+      mocks.setPreferencesJson(JSON.stringify({ roundedProjectIcons: true }), 10);
+      expect(yield* loadPreferences).toEqual({ roundedProjectIcons: true });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
   it.effect("falls back to secure storage when SQLite cannot save preferences", () =>
     Effect.gen(function* () {
       mocks.setDatabaseFailures(true, true);

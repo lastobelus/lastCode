@@ -6,7 +6,6 @@ import {
   selectPairingEndpoint,
 } from "@t3tools/client-runtime/environment-access";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { Navigate, useLocation, useNavigate } from "@tanstack/react-router";
@@ -34,7 +33,6 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
-
 import { isPinnedSectionBoundary } from "../../hooks/useEnvironmentPin";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
 import {
@@ -154,6 +152,7 @@ import {
   SavedBackendListRow,
 } from "./SavedEnvironmentRows";
 import { AddEnvironmentDialog } from "./AddEnvironmentDialog";
+import { ConnectedEnvironmentIcon } from "../../environmentIcons";
 
 const DEFAULT_TAILSCALE_SERVE_PORT = 443;
 const EMPTY_ADVERTISED_ENDPOINTS: ReadonlyArray<AdvertisedEndpoint> = [];
@@ -1160,13 +1159,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               (desktopBridge ? gt`This machine` : gt`Primary environment`)
             }
             icon={
-              <EnvironmentMachineIcon
-                aria-hidden
-                kind={
-                  accessServerConfig ? resolveEnvironmentMachineKind(accessServerConfig) : "desktop"
-                }
-                className="size-4"
-              />
+              accessEnvironmentId !== null ? (
+                <ConnectedEnvironmentIcon
+                  environmentId={accessEnvironmentId}
+                  context="settings"
+                  aria-hidden
+                  className="size-4"
+                />
+              ) : (
+                <EnvironmentMachineIcon
+                  aria-hidden
+                  kind={
+                    accessServerConfig
+                      ? resolveEnvironmentMachineKind(accessServerConfig)
+                      : "desktop"
+                  }
+                  className="size-4"
+                />
+              )
             }
             headerAction={
               accessEnvironmentId !== null ? (
