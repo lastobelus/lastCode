@@ -7,18 +7,20 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import {
+  compareNightlyTags,
   LASTCODE_CHECKPOINT_TAG_PREFIX,
   LASTCODE_REVISION_TAG_PREFIX,
   nightlyTagFromCheckpointTag,
   parseLastCodeInstallableTag,
   parseNightlyTag,
   versionFromLastCodeInstallableTag,
-  type LastCodeInstallableTag,
   type NightlyTag,
 } from "./lib/lastcode-installable-tag.ts";
 import { cleanGitEnvironment } from "./lib/lastcode-git.ts";
 
 export {
+  compareLastCodeInstallableTags,
+  compareNightlyTags,
   LASTCODE_CHECKPOINT_TAG_PREFIX,
   LASTCODE_REVISION_TAG_PREFIX,
   nightlyTagFromCheckpointTag,
@@ -38,14 +40,6 @@ export class LastCodeNightlyError extends Schema.TaggedError<LastCodeNightlyErro
   "LastCodeNightlyError",
   { message: Schema.String, cause: Schema.optional(Schema.Unknown) },
 ) {}
-
-export function compareNightlyTags(left: NightlyTag, right: NightlyTag): number {
-  if (left.major !== right.major) return left.major - right.major;
-  if (left.minor !== right.minor) return left.minor - right.minor;
-  if (left.patch !== right.patch) return left.patch - right.patch;
-  if (left.date !== right.date) return left.date - right.date;
-  return left.runNumber - right.runNumber;
-}
 
 export function resolveLatestNightlyTag(tags: ReadonlyArray<string>): NightlyTag | undefined {
   return tags
@@ -69,14 +63,6 @@ export function revisionTagFromNightlyTag(tag: string, revision: number): string
     throw new Error(`Invalid LastCode revision '${revision}'.`);
   }
   return `${LASTCODE_REVISION_TAG_PREFIX}${tag}.${revision}`;
-}
-
-export function compareLastCodeInstallableTags(
-  left: LastCodeInstallableTag,
-  right: LastCodeInstallableTag,
-): number {
-  const nightlyOrder = compareNightlyTags(left.nightly, right.nightly);
-  return nightlyOrder === 0 ? left.revision - right.revision : nightlyOrder;
 }
 
 export function buildTagFromInstallableTag(installableTag: string, buildNumber: number): string {

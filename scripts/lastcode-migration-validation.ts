@@ -3,7 +3,11 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assertMigrationHistory } from "./lastcode-migration-history.ts";
-import { compareLastCodeInstallableTags, parseLastCodeInstallableTag } from "./lastcode-nightly.ts";
+// The pinned preflight runs these scripts without a tooling dependency install.
+import {
+  compareLastCodeInstallableTags,
+  parseLastCodeInstallableTag,
+} from "./lib/lastcode-installable-tag.ts";
 
 const installedWorktrees = new Set<string>();
 export function migrationDependenciesInstalled(worktree: string): void {
@@ -20,6 +24,13 @@ function run(cwd: string, command: string, args: string[]): string {
   }).trim();
 }
 
+function isCleanCandidate(checkout: string, candidateRef: string): boolean {
+  return (
+    run(checkout, "git", ["rev-parse", "HEAD"]) === candidateRef &&
+    run(checkout, "git", ["status", "--porcelain", "--untracked-files=all"]) === ""
+  );
+}
+
 /** Every installable publication and package validates the exact candidate independently of smoke. */
 export function validateInstallableMigrations(input: {
   readonly repoRoot: string;
@@ -27,11 +38,13 @@ export function validateInstallableMigrations(input: {
   readonly upstreamRef: string;
   readonly installableTag: string;
   readonly sourceRef?: string;
+  readonly preparedCandidateCheckout?: string;
 }): void {
   const { repoRoot } = input;
   const upstreamRef = run(repoRoot, "git", ["rev-parse", `${input.upstreamRef}^{commit}`]);
   const candidateRef = run(repoRoot, "git", ["rev-parse", `${input.candidateRef}^{commit}`]);
-  const target = parseLastCodeInstallableTag(input.installableTag)!;
+  const target = parseLastCodeInstallableTag(input.installableTag);
+  if (!target) throw new Error(`Invalid LastCode installable tag: ${input.installableTag}`);
   const previous = run(repoRoot, "git", [
     "tag",
     "--list",
@@ -54,16 +67,23 @@ export function validateInstallableMigrations(input: {
       ...(previousRef ? { previousRef } : {}),
     });
   }
-  const worktrees = run(repoRoot, "git", ["worktree", "list", "--porcelain"]);
-  let checkout = worktrees
-    .split("\n\n")
-    .flatMap((entry) => {
-      const lines = entry.split("\n");
-      return lines.includes(`HEAD ${candidateRef}`) && lines[0]?.startsWith("worktree ")
-        ? [lines[0].slice("worktree ".length)]
-        : [];
-    })
-    .find((path) => run(path, "git", ["status", "--porcelain", "--untracked-files=all"]) === "");
+  const prepared = input.preparedCandidateCheckout;
+  let checkout = prepared;
+  if (prepared) {
+    if (!isCleanCandidate(prepared, candidateRef)) {
+      throw new Error(`Expected a clean migration preflight checkout at ${candidateRef}.`);
+    }
+  } else {
+    checkout = run(repoRoot, "git", ["worktree", "list", "--porcelain"])
+      .split("\n\n")
+      .flatMap((entry) => {
+        const lines = entry.split("\n");
+        return lines.includes(`HEAD ${candidateRef}`) && lines[0]?.startsWith("worktree ")
+          ? [lines[0].slice("worktree ".length)]
+          : [];
+      })
+      .find((path) => isCleanCandidate(path, candidateRef));
+  }
   let disposable: string | undefined;
   if (!checkout) {
     const common = run(repoRoot, "git", [
@@ -76,7 +96,7 @@ export function validateInstallableMigrations(input: {
     run(repoRoot, "git", ["worktree", "add", "--detach", checkout, candidateRef]);
   }
   try {
-    if (!installedWorktrees.has(checkout)) {
+    if (!prepared && !installedWorktrees.has(checkout)) {
       run(checkout, NodePath.join(repoRoot, "node_modules/.bin/vp"), [
         "install",
         "--frozen-lockfile",
@@ -90,11 +110,8 @@ export function validateInstallableMigrations(input: {
       "apps/server/src/persistence/reconcileV2PreviewMigration.test.ts",
       "apps/server/src/persistence/Migrations/055_OrchestrationV2.test.ts",
     ]);
-    if (
-      run(checkout, "git", ["rev-parse", "HEAD"]) !== candidateRef ||
-      run(checkout, "git", ["status", "--porcelain", "--untracked-files=all"])
-    ) {
-      throw new Error("Migration validation changed the candidate checkout; refusing publication.");
+    if (!isCleanCandidate(checkout, candidateRef)) {
+      throw new Error("Migration validation changed the candidate checkout.");
     }
   } finally {
     if (disposable) {

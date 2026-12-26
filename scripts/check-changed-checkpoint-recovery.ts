@@ -158,6 +158,40 @@ export const checkpointRecoveryTestEnvironment = Effect.fn(
   });
 });
 
+export const runCheckpointMigrationPreflight = Effect.fn(
+  "checkChanged.runCheckpointMigrationPreflight",
+)(function* <E, R>(
+  git: (args: ReadonlyArray<string>) => Effect.Effect<Buffer, E, R>,
+  checkout: string,
+  tooling: string,
+  candidate: string,
+  upstream: string,
+  installableTag: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Publication loads these scripts from the pinned tooling, which may differ from the replay.
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "lastcode-migration-tooling-" });
+  const archive = path.join(directory, "tooling.tar");
+  yield* git(["archive", "--output", archive, tooling, "--", "package.json", "scripts"]);
+  const extract = yield* runCheckpointRecoveryTests(directory, "tar", ["-xf", archive], env);
+  if (!extract.ok) return extract;
+  const entry = path.join(directory, "scripts/lastcode-checkpoint-migration-preflight.ts");
+  if (!(yield* fs.exists(entry))) {
+    return {
+      ok: false,
+      output: `Publication tooling ${tooling} predates migration preflight. Use a service source commit that includes it.`,
+    };
+  }
+  return yield* runCheckpointServiceTests(
+    checkout,
+    "node",
+    [entry, candidate, upstream, installableTag, tooling],
+    env,
+  );
+});
+
 export const runCheckpointServiceTests = Effect.fn("checkChanged.runCheckpointServiceTests")(
   function* (cwd: string, command: string, args: ReadonlyArray<string>, env: NodeJS.ProcessEnv) {
     const fs = yield* FileSystem.FileSystem;
