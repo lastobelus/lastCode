@@ -858,6 +858,10 @@
     "./markdownRanges": {
       "types": "./src/markdownRanges.ts",
       "import": "./src/markdownRanges.ts"
+    },
+    "./generatedBuildOwnership": {
+      "types": "./src/generatedBuildOwnership.ts",
+      "import": "./src/generatedBuildOwnership.ts"
     }
   },
   "dependencies": {

@@ -26,8 +26,8 @@ export function readMigrationIdentities(
   if (body === undefined) throw new Error(`Missing literal migration registry ${exportName}.`);
   const imports = new Map(
     Array.from(
-      source.matchAll(/import (\w+) from "(\.[^"]+)";/gu),
-      (match) => [match[1]!, match[2]!] as const,
+      source.matchAll(/import (?:(\w+)|\{\s*(\w+)\s*\}) from "(\.[^"]+)";/gu),
+      (match) => [match[1] ?? match[2]!, match[3]!] as const,
     ),
   );
   const identities: Array<MigrationIdentity> = [];
@@ -36,10 +36,13 @@ export function readMigrationIdentities(
     // Skip comments only between entries, never inside an identity's string.
     remaining = remaining.replace(/^(?:\s+|\/\/[^\r\n]*(?:\r?\n|$)|\/\*[\s\S]*?\*\/)+/u, "");
     if (remaining.length === 0) break;
-    const match = /^\[(\d+),\s*"([^"]+)",\s*(\w+)\],?\s*/u.exec(remaining);
+    const match =
+      /^\[\s*(\d+),\s*"([^"]+)",\s*(?:(\w+)|\(\)\s*=>\s*import\("(\.{1,2}\/[\w./-]+)"\)),?\s*\],?\s*/u.exec(
+        remaining,
+      );
     if (!match) throw new Error(`Unsupported entry in ${exportName}: ${remaining.slice(0, 80)}`);
-    const implementation = imports.get(match[3]!);
-    if (!implementation) throw new Error(`Migration ${match[3]} has no local default import.`);
+    const implementation = match[4] ?? imports.get(match[3]!);
+    if (!implementation) throw new Error(`Migration ${match[3]} has no supported local import.`);
     identities.push({ id: Number(match[1]), name: match[2]!, implementation });
     remaining = remaining.slice(match[0].length);
   }
@@ -133,6 +136,24 @@ function migrationPath(registry: string, implementation: string): string {
   return resolved;
 }
 
+function releasedMigrationSource(source: string, path: string): string {
+  // ActionResumeState was re-exported by the contracts barrel before its removal.
+  if (path === "apps/server/src/persistence/ActionRunMigration.ts") {
+    source = source.replace(
+      /^import \{ ActionResumeState \} from "@t3tools\/contracts";(?=\r?\n)/u,
+      'import { ActionResumeState } from "@t3tools/contracts/actionResume";',
+    );
+  }
+  // Effect 4 moved SqlClient without changing our SQL. Only recognize that
+  // namespace import in the leading import block; keep the body byte-exact.
+  return source.replace(/^(?:import [^\r\n]+;\r?\n)+/u, (imports) =>
+    imports.replace(
+      /^(import \* as [\w$]+ from ")effect\/unstable\/sql\/SqlClient(";\r?$)/gmu,
+      "$1effect/sql/SqlClient$2",
+    ),
+  );
+}
+
 export function assertMigrationHistory(input: {
   readonly repoRoot: string;
   readonly candidateRef: string;
@@ -189,7 +210,10 @@ export function assertMigrationHistory(input: {
   for (const [index, entry] of prior.entries()) {
     const oldPath = migrationPath(LASTCODE_REGISTRY, entry.implementation);
     const newPath = migrationPath(LASTCODE_REGISTRY, next[index]!.implementation);
-    if (read(previous, oldPath) !== read(candidate, newPath)) {
+    if (
+      releasedMigrationSource(read(previous, oldPath), oldPath) !==
+      releasedMigrationSource(read(candidate, newPath), newPath)
+    ) {
       throw new Error(
         `LastCode migration ${entry.id}_${entry.name} changed after release. Append a repair migration instead.`,
       );

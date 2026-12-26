@@ -97,19 +97,31 @@ describe("resolvePendingThreadCreation", () => {
     ).toBeNull();
   });
 
-  it("preserves rejected task recovery", () => {
-    const failed: PendingThreadCreation = {
-      message: creation,
-      outcome: { kind: "failed", message: creation, reason: "Checkout failed" },
-    };
-    expect(
-      resolvePendingThreadCreation({
-        threadKey,
-        pending: failed,
-        previous: pending,
-        detail: { messages: [], runs: [] },
-      }),
-    ).toBe(failed);
+  it.each([{ runs: [] }, { runs: [{ status: "failed" }] }])(
+    "preserves rejected task recovery",
+    ({ runs }) => {
+      const failed: PendingThreadCreation = {
+        message: creation,
+        outcome: { kind: "failed", message: creation, reason: "Checkout failed" },
+      };
+      expect(
+        resolvePendingThreadCreation({
+          threadKey,
+          pending: failed,
+          previous: pending,
+          detail: { messages: [], runs },
+        }),
+      ).toBe(failed);
+    },
+  );
+
+  it("shows preparation while a queued thread is waiting for its first shell", () => {
+    expect(pendingThreadCreationShell(creation)?.runtime).toMatchObject({
+      status: "preparing",
+      activeRunId: null,
+      providerInstanceId: creation.modelSelection!.instanceId,
+      updatedAt: creation.createdAt,
+    });
   });
 });
 

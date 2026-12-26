@@ -1079,7 +1079,7 @@ async function resolve({ github, context, core }) {
       owner,
       repo,
       workflow_id: source.workflow_id,
-      branch: pull.base.ref,
+      branch: context.payload.repository.default_branch,
       event: "push",
       status: "success",
       per_page: 20,

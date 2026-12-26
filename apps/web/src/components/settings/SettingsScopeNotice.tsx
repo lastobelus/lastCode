@@ -35,14 +35,7 @@ interface ScopeChoice {
   action?: ReactNode;
 }
 
-export function SettingsScopeNotice({
-  children,
-  target,
-  targetId,
-  eligibleEnvironmentIds,
-  renderProjectAction,
-  inline = false,
-}: {
+interface SettingsScopeNoticeProps {
   /** A line above the choices; leave it out when the page already says what to pick. */
   children?: string;
   /** Renders inside a section instead of as its own page. */
@@ -52,7 +45,22 @@ export function SettingsScopeNotice({
   eligibleEnvironmentIds?: readonly EnvironmentId[];
   /** A project row's own control, shown on hover, on focus and always on touch. Phones leave it out. */
   renderProjectAction?: (group: SidebarProjectSnapshot) => ReactNode;
-}) {
+}
+
+/** Offer an explicit target change when a category has no settings at this scope. */
+export function SettingsScopeNotice({ inline = false, ...props }: SettingsScopeNoticeProps) {
+  const notice = <SettingsScopeNoticeContent {...props} />;
+  return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
+}
+
+/** Scope recovery within a section that already belongs to a settings page. */
+export function SettingsScopeNoticeContent({
+  children,
+  target,
+  targetId,
+  eligibleEnvironmentIds,
+  renderProjectAction,
+}: SettingsScopeNoticeProps) {
   const gt = useGT();
   const { selectScope, search, groups } = useSettingsScope();
   const navigate = useNavigate({ from: "/settings" });
@@ -198,7 +206,7 @@ export function SettingsScopeNotice({
       );
     });
   };
-  const notice = (
+  return (
     <div className="space-y-3">
       {children ? (
         <p role="status" className="px-3 text-sm text-muted-foreground sm:px-4">
@@ -218,5 +226,4 @@ export function SettingsScopeNotice({
       </div>
     </div>
   );
-  return inline ? notice : <SettingsPageContainer>{notice}</SettingsPageContainer>;
 }
