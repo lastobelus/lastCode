@@ -17,7 +17,6 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2DomainEvent,
-  OrchestrationV2Run,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2ServerCommand,
   OrchestrationV2ThreadProjection,
@@ -46,7 +45,6 @@ import {
   actionProtocolFrame,
 } from "@t3tools/shared/actionResumeProtocol";
 import { parseActionResumeFollowUp } from "@t3tools/shared/actionResume";
-
 import * as CommandReceipts from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -194,7 +192,6 @@ const makeHarness = Effect.gen(function* () {
   const shellReads: ThreadId[] = [];
   let listener: ((event: TerminalEvent) => Effect.Effect<void>) | undefined;
   const state = {
-    busy: false,
     callerRunId: null as RunId | null,
     missingShell: false,
     deleted: false,
@@ -224,7 +221,7 @@ const makeHarness = Effect.gen(function* () {
   });
   const projection = (): OrchestrationV2ThreadProjection => ({
     thread: appThread(),
-    runs: state.busy ? [{ status: "running" } as OrchestrationV2Run] : [],
+    runs: [],
     runtimeRequests:
       state.request === null
         ? []
@@ -303,7 +300,10 @@ const makeHarness = Effect.gen(function* () {
       ensureLegacyTranscript: () => Effect.void,
       getThreadRecords: (_id, collections) =>
         Effect.gen(function* () {
-          if (state.recordsReceipt !== null && collections.includes("runtimeRequests"))
+          if (
+            state.recordsReceipt !== null &&
+            collections.some((collection) => collection === "runtimeRequests")
+          )
             yield* Deferred.succeed(state.recordsReceipt, undefined);
           return projection();
         }),
@@ -471,7 +471,7 @@ const makeHarness = Effect.gen(function* () {
     emit: (event: TerminalEvent) =>
       Effect.suspend(() => listener?.(event) ?? Effect.die("not subscribed")),
     pendingResultBarrier: Effect.gen(function* () {
-      // A busy, pending result checks admission after preceding queued events.
+      // A request-held result checks admission after preceding queued events.
       const receipt = yield* Deferred.make<void>();
       state.recordsReceipt = receipt;
       yield* PubSub.publish(events, {
@@ -617,14 +617,14 @@ it.effect.each(["command", "user_input"] as const)(
 );
 
 it.effect(
-  "cancels the exact process while busy, ignores late exit, and disposes archive results",
+  "cancels the exact process while a request is pending, ignores late exit, and disposes archive results",
   () =>
     Effect.gen(function* () {
       const h = yield* makeHarness;
       yield* Effect.gen(function* () {
         const actions = yield* ActionResume.ActionResume;
         const run = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* actions.cancelByUser(threadId);
         yield* h.emit({
           type: "exited",
@@ -636,7 +636,7 @@ it.effect(
         assert.include(h.closed, run.terminalId);
         assert.equal(h.state.latest?.outcome, "cancelled_by_user");
         assert.equal(h.followUps().length, 0);
-        h.state.busy = false;
+        h.state.request = null;
         yield* actions.retryPendingFollowUps;
         assert.equal(h.followUps().length, 1);
         const replacement = yield* actions.runProjectActionAndResume(invocation, "qa");
@@ -672,10 +672,10 @@ it.effect("recovers running and pending states only after explicit resume", () =
       assert.equal(h.state.latest?.delivery, "available");
       assert.equal(h.followUps().length, 0);
       assert.equal(h.opened.length, 0);
-      h.state.busy = true;
+      h.state.request = "command";
       assert.equal((yield* Effect.result(actions.resumeInterrupted(threadId)))._tag, "Failure");
       assert.equal(h.state.latest?.delivery, "available");
-      h.state.busy = false;
+      h.state.request = null;
       yield* actions.resumeInterrupted(threadId);
       assert.equal(h.followUps().length, 1);
       assert.equal(
@@ -1090,7 +1090,7 @@ it.effect.each(["failed", "running", "archive-race"] as const)(
         );
         assert.equal(h.otherThreads.get(blockedId)?.archivePending?.status, "stopping");
         const run = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* h.emit({
           type: "exited",
           threadId,
@@ -1099,7 +1099,7 @@ it.effect.each(["failed", "running", "archive-race"] as const)(
           exitSignal: null,
         });
         assert.lengthOf(h.followUps(), 0);
-        h.state.busy = false;
+        h.state.request = null;
         yield* PubSub.publish(h.events, {
           id: EventId.make("event:action-after-refused-restart"),
           threadId,
@@ -1153,7 +1153,7 @@ it.effect.each([
         assert.equal(heldShell.actionResume?.outcome, "running");
         assert.equal(saved.outcome, outcome === "running" ? "process_lost" : "failed");
         const barrierRun = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* h.emit({
           type: "exited",
           threadId,
@@ -1187,8 +1187,8 @@ it.effect.each([
           },
         };
         if (raceRetry) {
-          // A second hold wins the retry's shell-read/publication race. A later
-          // thread's publication proves the shared listener still processes events.
+          // A second hold wins the retry's shell-read/publication race. The
+          // pending-result barrier proves this event was processed before inspection.
           h.archiveOnOtherMetadata.add(blockedId);
           yield* PubSub.publish(h.events, ended);
           yield* h.pendingResultBarrier;
@@ -1262,7 +1262,7 @@ it.effect.each(["archived", "deleted"] as const)(
         const actions = yield* ActionResume.ActionResume;
         yield* Deferred.await(h.state.metadataReceipt!);
         const barrierRun = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* h.emit({
           type: "exited",
           threadId,
@@ -1335,7 +1335,7 @@ it.effect.each([
         const actions = yield* ActionResume.ActionResume;
         yield* Deferred.await(h.state.metadataReceipt!);
         const barrierRun = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* h.emit({
           type: "exited",
           threadId,
@@ -1418,7 +1418,7 @@ it.effect(
       yield* Effect.gen(function* () {
         const actions = yield* ActionResume.ActionResume;
         const run = yield* actions.runProjectActionAndResume(invocation, "qa");
-        h.state.busy = true;
+        h.state.request = "command";
         yield* h.emit({
           type: "exited",
           threadId,
@@ -1427,7 +1427,7 @@ it.effect(
           exitSignal: null,
         });
         assert.equal(h.followUps().length, 0);
-        h.state.busy = false;
+        h.state.request = null;
         yield* Deferred.await(h.subscribed);
         yield* PubSub.publish(h.events, {
           id: EventId.make("event:action-thread-idle"),
