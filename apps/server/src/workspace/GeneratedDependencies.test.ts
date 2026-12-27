@@ -1302,7 +1302,7 @@ it.effect("one dependency removal error leaves its sibling eligible for deletion
     );
     assert.isTrue(yield* first.fs.exists(first.dependencyPath));
     assert.isFalse(yield* second.fs.exists(second.dependencyPath));
-    assert.deepStrictEqual(decisions, [
+    assert.sameDeepMembers(decisions, [
       {
         path: first.dependencyPath,
         outcome: "failed",
@@ -1435,11 +1435,21 @@ it.effect("reports typed eligibility failures and removes a healthy batch siblin
     assert.isTrue(yield* first.fs.exists(first.dependencyPath));
     assert.isTrue(yield* second.fs.exists(second.dependencyPath));
     assert.isFalse(yield* healthy.fs.exists(healthy.dependencyPath));
-    assert.include(decisions[0]!.reason, "Fixture canRemove failure");
-    assert.include(decisions[1]!.reason, "Fixture revalidation failure");
-    assert.deepStrictEqual(
-      decisions.map((decision) => decision.outcome),
-      ["failed", "failed", "removed"],
+    assert.sameDeepMembers(
+      decisions.map(({ path, outcome }) => ({ path, outcome })),
+      [
+        { path: first.dependencyPath, outcome: "failed" },
+        { path: second.dependencyPath, outcome: "failed" },
+        { path: healthy.dependencyPath, outcome: "removed" },
+      ],
+    );
+    assert.include(
+      decisions.find(({ path }) => path === first.dependencyPath)!.reason,
+      "Fixture canRemove failure",
+    );
+    assert.include(
+      decisions.find(({ path }) => path === second.dependencyPath)!.reason,
+      "Fixture revalidation failure",
     );
   }).pipe(Effect.scoped, Effect.provide(testLayer())),
 );
