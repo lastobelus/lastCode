@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -93,12 +93,13 @@ const runTimedOutCheck = (options: {
         if (bin === "git") {
           if (args.includes("merge-base")) stdout = "0000000000000000000000000000000000000001\n";
           else if (args.includes("rev-list")) stdout = "1\n";
-          else if (args.includes("--name-only")) stdout = `${options.changedFile}\n`;
+          else if (args.includes("--name-only")) stdout = `${options.changedFile}\0`;
         }
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(1),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),
@@ -117,6 +118,7 @@ const runTimedOutCheck = (options: {
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(2),
             exitCode: Effect.never,
+            exitStatus: Effect.never,
             isRunning: Effect.succeed(true),
             kill: () => Effect.void,
             unref: Effect.succeed(Effect.void),

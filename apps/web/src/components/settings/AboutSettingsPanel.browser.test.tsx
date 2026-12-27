@@ -6,6 +6,9 @@ import { render, stubGlobal } from "../../../test/render";
 
 const upToDateNightly: DesktopUpdateState = {
   enabled: true,
+  source: "hosted",
+  localBuildProgress: null,
+  localBuildFailure: null,
   status: "up-to-date",
   channel: "nightly",
   currentVersion: "0.1.18-nightly.20261226.6805",

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Workflow fixture reads use Node directly.
+// oxlint-disable effecttsgo/node-builtin-import -- Workflow fixture reads use Node directly.
 import * as NodeFS from "node:fs";
 import * as NodeChildProcess from "node:child_process";
 

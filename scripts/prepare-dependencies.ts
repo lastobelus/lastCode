@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off -- Dependency-free worktree preparation.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- Dependency-free worktree preparation.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -55,7 +55,7 @@ export function prepareDependencies(cwd: string, execute = NodeChildProcess.spaw
     )
       return;
     try {
-      // @effect-diagnostics-next-line globalDate:off -- This dependency-free Node bootstrap cannot import the Effect clock.
+      // oxlint-disable-next-line effecttsgo/global-date -- This dependency-free Node bootstrap cannot import the Effect clock.
       observeDependencyActivity(location.stdout.trim(), target, Date.now(), true);
     } catch {
       // Optional aging evidence must not prevent repairing or preparing packages.

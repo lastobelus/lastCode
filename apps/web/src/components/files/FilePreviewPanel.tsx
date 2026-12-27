@@ -17,7 +17,11 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { Button } from "~/components/ui/button";
 import { Spinner } from "~/components/ui/spinner";
 import type { AssetResource } from "@t3tools/contracts/assets";
-import { AuthPreviewOperateScope, AuthFilesystemWriteScope } from "@t3tools/contracts/auth";
+import {
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthPreviewOperateScope,
+} from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -81,6 +85,7 @@ import { fileManagerActionForPath } from "~/components/chat/OpenInPicker.logic";
 import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { useRemoteOpenState } from "~/remoteOpen";
+import { hasFileHandoff, recordKnownFileHandoff } from "~/handoffs/handoffsStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { useStableCallback } from "~/hooks/useStableCallback";
@@ -110,7 +115,7 @@ import { useEnvironmentHttpBaseUrl, usePrimaryEnvironmentId } from "~/state/envi
 import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { previewEnvironment } from "~/state/preview";
 import { serverEnvironment } from "~/state/server";
-import { useEnvironmentScope } from "~/state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 
@@ -309,6 +314,7 @@ interface HtmlPreviewFrame {
   readonly url: string;
   /** The reconnect it was loaded after: a frame does not tell a cut or failed page from a whole one. */
   readonly reconnects: number;
+  readonly refreshRevision: number;
   /** When the loaded page's grant is about to expire and a fresh URL has to replace it. */
   readonly renewAt: number;
 }
@@ -324,12 +330,14 @@ const htmlPreviewFrame = (
     readonly url: string;
     readonly reconnects: number;
     readonly expiresAt: number;
+    readonly refreshRevision: number;
   },
   now: number,
 ): HtmlPreviewFrame => ({
   revision: minted.revision,
   url: minted.url,
   reconnects: minted.reconnects,
+  refreshRevision: minted.refreshRevision,
   renewAt: Math.min(
     Math.max(
       minted.expiresAt - HTML_PREVIEW_RENEW_BEFORE_EXPIRY_MS,
@@ -363,17 +371,20 @@ export function WorkspaceBrowserPreview(props: {
   const messages = useMessages();
   const isLocalFile = useAtomValue(clientHostEnvironmentAtom(props.environmentId));
   const pdf = isPdfPreviewFile(props.absolutePath);
+  const insideWorkspace =
+    mediaFileReference(props.absolutePath, props.workspaceRoot).relativePath !== undefined;
   const resource = workspaceAssetResource({
-    kind: pdf ? "media-file" : "workspace-file",
+    kind: pdf || !insideWorkspace ? "media-file" : "workspace-file",
     threadRef: props.threadRef,
     draft: props.draft,
     workspaceRoot: props.workspaceRoot,
     absolutePath: props.absolutePath,
   });
-  const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
+  const refreshRevision = props.refreshRevision ?? 0;
+  const assetRevision = withRefreshRevision(props.workspaceMutationId, refreshRevision);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const { assetUrl, reconnects } = useOpenAssetUrlState(
+  const { assetUrl, reconnects, isRetained } = useOpenAssetUrlState(
     props.environmentId,
     resource,
     assetRevision,
@@ -391,14 +402,19 @@ export function WorkspaceBrowserPreview(props: {
     !pdf &&
     assetUrl._tag === "Success" &&
     (frame === null ||
-      (!assetUrl.waiting &&
+      (!isRetained &&
+        !assetUrl.waiting &&
         (frame.revision !== latestRevision ||
+          frame.refreshRevision !== refreshRevision ||
           frame.reconnects !== reconnects ||
           (grantEnding && frame.url !== assetUrl.url))))
   ) {
     const { url, expiresAt } = assetUrl;
     setFrame(() =>
-      htmlPreviewFrame({ revision: latestRevision, url, reconnects, expiresAt }, Date.now()),
+      htmlPreviewFrame(
+        { revision: latestRevision, url, reconnects, expiresAt, refreshRevision },
+        Date.now(),
+      ),
     );
   }
   const renewGrant = useEffectEvent((url: string) => {
@@ -441,10 +457,15 @@ export function WorkspaceBrowserPreview(props: {
     );
   }
   const documentId = `${props.environmentId}:${resource._tag}:${props.threadRef.threadId}:${props.absolutePath}`;
+  const src = `${url}${revisionSuffix}`;
+  const htmlSrc =
+    !pdf && frame
+      ? `${src}${src.includes("?") ? "&" : "?"}preview-revision=${frame.refreshRevision}`
+      : src;
   return (
     <BrowserDocumentFrame
-      src={`${url}${revisionSuffix}`}
-      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.renewAt}:${frame?.reconnects}`}`}
+      src={htmlSrc}
+      documentKey={`${documentId}:${revision}${pdf ? "" : `:${frame?.refreshRevision}:${frame?.renewAt}:${frame?.reconnects}`}`}
       documentId={documentId}
       reconnects={reconnects}
       title={props.title}
@@ -1681,13 +1702,15 @@ function FilePreviewPanelContent({
   const isHostFile =
     attachment !== undefined || (relativePath !== null && isHostPath(relativePath));
   const fileAccess = useFilesystemReadAccess(environmentId, m);
-  const { canReadFiles } = fileAccess;
+  const { canReadFiles, canReadThreadFiles } = fileAccess;
+  const canRead = canReadFiles || canReadThreadFiles;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
   const file = useProjectFileQuery(
     environmentId,
     cwd,
     relativePath,
     attachment === undefined && relativePath !== null,
+    threadRef.threadId,
     m,
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
@@ -1716,11 +1739,13 @@ function FilePreviewPanelContent({
   const [selectedFiles, setSelectedFiles] = useState<readonly string[]>([]);
   const [savingFiles, setSavingFiles] = useState<readonly string[] | null>(null);
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
-  const showExplorer = shouldShowFileExplorer({
-    relativePath: previewPath,
-    explorerOpen,
-    attachmentOpen: attachment !== undefined,
-  });
+  const showExplorer =
+    canReadFiles &&
+    shouldShowFileExplorer({
+      relativePath: previewPath,
+      explorerOpen,
+      attachmentOpen: attachment !== undefined,
+    });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     dialog ? RENDER_MARKDOWN_IN_DIALOG_STORAGE_KEY : RENDER_MARKDOWN_STORAGE_KEY,
     dialog,
@@ -1886,6 +1911,7 @@ function FilePreviewPanelContent({
         ? setRenderTablePreferred
         : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
+    canRead &&
     canOperatePreview &&
     previewPath !== null &&
     attachment === undefined &&
@@ -1920,14 +1946,19 @@ function FilePreviewPanelContent({
   const fileLineReveal = useFileLineReveal(relativePath, positionKey, revealLine, revealRequestId);
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
-    canReadFiles &&
+    canRead &&
       attachment === undefined &&
       relativePath !== null &&
       // Skip mutation reads for media and documents; folders still detect conversion to files.
       (isFolder || (!isMedia && !isPdf && !isDocument)) &&
       !selectedFilePending
       ? revisionedQuery(
-          getProjectFileQueryAtom(environmentId, cwd, relativePath),
+          getProjectFileQueryAtom(
+            environmentId,
+            cwd,
+            relativePath,
+            canReadFiles ? undefined : threadRef.threadId,
+          ),
           workspaceMutationId,
         )
       : NO_FILE_REVISION_ATOM,
@@ -1962,7 +1993,7 @@ function FilePreviewPanelContent({
       width = bounds.width;
     });
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
-  }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
+  }, [breadcrumbPath, breadcrumbTrail, canRead, canReadFiles]);
 
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
@@ -1978,19 +2009,24 @@ function FilePreviewPanelContent({
   };
 
   const handleOpenInBrowser = () => {
-    if (!canReadFiles || !canOperatePreview || !absolutePath || !environmentHttpBaseUrl) return;
+    if (!canOpenInBrowser || !absolutePath || !environmentHttpBaseUrl) return;
     void (async () => {
       const result = await openFileInPreview({
         threadRef,
         filePath: absolutePath,
         workspaceRoot: cwd,
+        canReadFiles: readEnvironmentScope(environmentId, AuthFilesystemReadScope),
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,
       });
-      if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
+      if (result._tag === "Success") {
+        if (hasFileHandoff(threadRef, absolutePath)) {
+          recordKnownFileHandoff(threadRef, absolutePath);
+        }
         return;
       }
+      if (isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
       toastManager.add(
         stackedThreadToast({
@@ -2002,7 +2038,7 @@ function FilePreviewPanelContent({
     })();
   };
 
-  if (attachment === undefined && !canReadFiles) {
+  if (attachment === undefined && !canRead) {
     if (fileAccess.isPending) {
       return (
         <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -2034,16 +2070,20 @@ function FilePreviewPanelContent({
             data-file-breadcrumbs
           >
             <div className="flex h-full w-max min-w-full items-center text-xs">
-              <FileBreadcrumbs
-                cwd={cwd}
-                environmentId={environmentId}
-                onNavigateFolder={navigateToFolder}
-                onOpenFile={onOpenFile}
-                projectName={projectName}
-                relativePath={breadcrumbPath}
-                trail={breadcrumbTrail}
-                workspaceMutationId={workspaceMutationId}
-              />
+              {canReadFiles ? (
+                <FileBreadcrumbs
+                  cwd={cwd}
+                  environmentId={environmentId}
+                  onNavigateFolder={navigateToFolder}
+                  onOpenFile={onOpenFile}
+                  projectName={projectName}
+                  relativePath={breadcrumbPath}
+                  trail={breadcrumbTrail}
+                  workspaceMutationId={workspaceMutationId}
+                />
+              ) : (
+                <span className="px-3">{relativePath}</span>
+              )}
             </div>
           </ScrollArea>
           {absolutePath &&
@@ -2154,7 +2194,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {!isHostFile && previewPath !== null ? (
+          {canReadFiles && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}
@@ -2327,7 +2367,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
-              key={absolutePath}
+              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}

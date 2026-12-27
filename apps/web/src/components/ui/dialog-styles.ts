@@ -1,8 +1,18 @@
+import type { CSSProperties } from "react";
+
 const DIALOG_BACKDROP_BASE_CLASS =
   "fixed inset-0 z-50 transition-all duration-200 data-ending-style:opacity-0 data-starting-style:opacity-0";
 
 const DIALOG_BACKDROP_CLASS = `dialog-backdrop ${DIALOG_BACKDROP_BASE_CLASS}`;
 const DIALOG_MEDIA_BACKDROP_CLASS = `${DIALOG_BACKDROP_BASE_CLASS} bg-black/75 backdrop-blur-none`;
+
+function resolveDialogBackdropStyle(
+  open: boolean,
+  style: CSSProperties | undefined,
+): CSSProperties | undefined {
+  if (open) return style;
+  return { ...style, pointerEvents: "none" };
+}
 
 // Placement only, without the open and close motion.
 const DIALOG_POPUP_LAYOUT_CLASS =
@@ -25,4 +35,5 @@ export {
   DIALOG_POPUP_LAYOUT_CLASS,
   DIALOG_MEDIA_POPUP_CLASS,
   DIALOG_SURFACE_CLASS,
+  resolveDialogBackdropStyle,
 };

@@ -153,19 +153,20 @@ describe("Spec: Queue and Holds", () => {
           assert.deepEqual(p.thread.modelSelection, picked);
         }),
 
-        // Scheduled task delivery follows a provider/model change made while the queue was held.
+        // Scheduled task delivery follows a provider change made during the old provider's turn.
         Story.runningTurn(t2, "busy"),
         Story.when(
           Thread.queue(t2, "scheduled prompt", {
             scheduledTaskId: ScheduledTaskId.make("task:later-pick"),
           }),
         ),
-        Story.when(Thread.stop(t2)),
-        Story.call(story.providers.codex.interruptTurn, { threadId: t2 }),
-        Story.succeed(story.providers.codex.interruptTurn),
-        Story.emit(Provider.turnInterrupted(t2)),
         Story.when(Thread.setModel(t2, altModel)),
-        Story.when(Thread.resumeQueue(t2)),
+        Story.runs(t2, ["running", "queued"]),
+        Story.projection(t2, (p) => {
+          assert.deepEqual(p.thread.modelSelection, altModel);
+          assert.deepEqual(p.runs[0]?.modelSelection, codexModel);
+        }),
+        Story.emit(Provider.turnCompleted(t2)),
         Story.call(story.providers.codex.unloadThread, { threadId: t2 }),
         Story.succeed(story.providers.codex.unloadThread),
         Story.call(story.providers.codex_alt.startTurn, {

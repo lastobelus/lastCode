@@ -35,7 +35,6 @@ import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
-
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -59,6 +58,7 @@ import {
   resolveManagedProjectActionPendingState,
 } from "./projectActionReconciliation.ts";
 import * as RunningServer from "./runningServer.ts";
+import { projectIconCommand } from "./projectIcon.ts";
 
 type ProjectMutationTarget = {
   readonly id: ProjectId;
@@ -70,6 +70,12 @@ type ProjectCliDispatchCommand = ProjectMutation;
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
+const isRunningServerTransportError = Schema.is(
+  Schema.Union([
+    RunningServer.RunningServerUnreachableError,
+    RunningServer.RunningServerNoReplyError,
+  ]),
+);
 
 export class ProjectCommandIdGenerationError extends Schema.TaggedError<ProjectCommandIdGenerationError>()(
   "ProjectCommandIdGenerationError",
@@ -118,10 +124,7 @@ export class ProjectLiveServerRequestError extends Schema.TaggedError<ProjectLiv
   },
 ) {
   override get message(): string {
-    if (
-      this.cause instanceof RunningServer.RunningServerUnreachableError ||
-      this.cause instanceof RunningServer.RunningServerNoReplyError
-    ) {
+    if (isRunningServerTransportError(this.cause)) {
       return this.cause.message;
     }
     return "Failed to call the running server.";
@@ -458,18 +461,22 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
   let resolved = exactWorkspaceMatch;
   if (resolved === undefined) {
-    const target = yield* realPath(normalizedWorkspaceRoot);
-    const matches = yield* Effect.filter(activeProjects, (project) =>
-      realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
-    );
-    if (matches.length > 1) {
-      return yield* new ProjectAmbiguousError({
-        operation: "resolveProjectTarget",
-        identifier: trimmedIdentifier,
-        workspaceRoots: matches.map((project) => project.workspaceRoot),
-      });
+    const entry = yield* fileSystem.lstat(normalizedWorkspaceRoot).pipe(Effect.option);
+    // A separately named symlink must be registered under its own path.
+    if (Option.isSome(entry) && entry.value.type !== "SymbolicLink") {
+      const target = yield* realPath(normalizedWorkspaceRoot);
+      const matches = yield* Effect.filter(activeProjects, (project) =>
+        realPath(project.workspaceRoot).pipe(Effect.map((root) => root === target)),
+      );
+      if (matches.length > 1) {
+        return yield* new ProjectAmbiguousError({
+          operation: "resolveProjectTarget",
+          identifier: trimmedIdentifier,
+          workspaceRoots: matches.map((project) => project.workspaceRoot),
+        });
+      }
+      resolved = matches[0];
     }
-    resolved = matches[0];
   }
   if (!resolved) {
     // An unreadable path may still belong to a project, so report why it could not be checked.
@@ -561,8 +568,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
         () => Effect.succeed(Option.none<string>()),
       ),
       Effect.mapError((cause) =>
-        cause instanceof RunningServer.RunningServerUnreachableError ||
-        cause instanceof RunningServer.RunningServerNoReplyError
+        isRunningServerTransportError(cause)
           ? new ProjectLiveServerRequestError({ operation: "callLiveServer", cause })
           : cause,
       ),
@@ -577,9 +583,13 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
   }
 
   // Before ownership and clearing, so a failed import leaves server state alone.
-  const { layerProjectOffline, projectService } = yield* Effect.promise(
-    () => import("./projectOffline.ts"),
-  );
+  const [{ layerProjectOffline, projectService }, WorktreeSuspensionRegistry] =
+    yield* Effect.promise(() =>
+      Promise.all([
+        import("./projectOffline.ts"),
+        import("../workspace/WorktreeSuspensionRegistry.ts"),
+      ]),
+    );
   return yield* Effect.acquireUseRelease(
     ServerOwnerLease.acquireServerOwnerLease(config.stateDir),
     (lease) =>
@@ -596,6 +606,7 @@ const runProjectMutation = Effect.fn("runProjectMutation")(function* (
           yield* clearPersistedServerRuntimeState(config.serverRuntimeStatePath);
         }
         const layerOfflineRuntime = layerProjectOffline.pipe(
+          Layer.provide(WorktreeSuspensionRegistry.layer),
           Layer.provide(ServerConfig.layer(config)),
           Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
         );
@@ -1093,5 +1104,6 @@ export const projectCommand = Command.make("project").pipe(
     projectRemoveCommand,
     projectRenameCommand,
     projectReconcileActionsCommand,
+    projectIconCommand,
   ]),
 );

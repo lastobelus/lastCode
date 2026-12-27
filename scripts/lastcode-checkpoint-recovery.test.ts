@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Host-side disposable Git fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Host-side disposable Git fixtures.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

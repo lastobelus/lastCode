@@ -1,6 +1,10 @@
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import type * as Result from "effect/Result";
+import type * as Scope from "effect/Scope";
+
+import * as ProcessRunner from "../processRunner.ts";
 
 export interface TerminalProcessSnapshotState {
   processSnapshotGeneration: number;
@@ -16,11 +20,12 @@ export function makeTerminalProcessSnapshots<Snapshot extends object>(
   pollTimeout: Duration.Input,
 ) {
   let processTableGeneration = 0;
-  const fresh = (timeout: Duration.Input) =>
+  const withGeneration = <A>(sample: Effect.Effect<A>) =>
     Effect.suspend(() => {
       const generation = ++processTableGeneration;
-      return read(timeout).pipe(Effect.map((result) => ({ ...result, generation })));
+      return sample.pipe(Effect.map((result) => ({ ...result, generation })));
     });
+  const fresh = (timeout: Duration.Input) => withGeneration(read(timeout));
   let sharedSnapshot: ReturnType<typeof fresh> | undefined;
 
   // Spawn and input require a new table. Output invalidates only its session
@@ -47,8 +52,41 @@ export function makeTerminalProcessSnapshots<Snapshot extends object>(
     );
   });
 
-  return { fresh, shared, invalidate };
+  return { fresh, shared, invalidate, withGeneration };
 }
+
+export const readDarwinStartupShellIdentity = Effect.fn("terminal.readDarwinStartupShellIdentity")(
+  function* (
+    psCommand: string,
+    terminalPid: number,
+    normalizeRootCommandName: (raw: string, platform: NodeJS.Platform) => string | null,
+    workerScope: Scope.Scope,
+  ) {
+    const processRunner = yield* ProcessRunner.ProcessRunner;
+    const probe = processRunner.run({
+      command: psCommand,
+      args: ["-p", String(terminalPid), "-o", "comm="],
+      timeoutBehavior: "timedOutResult",
+    });
+    // Cancel the probe without making the input deadline wait for process reaping.
+    return yield* Effect.acquireUseRelease(
+      probe.pipe(Effect.forkIn(workerScope)),
+      Fiber.join,
+      (fiber) => Effect.sync(() => fiber.interruptUnsafe()),
+    ).pipe(
+      Effect.map((result) =>
+        result.code === 0 && !result.timedOut && !result.stdoutInvalidUtf8
+          ? normalizeRootCommandName(result.stdout.trim(), "darwin")
+          : null,
+      ),
+      Effect.orElseSucceed(() => null),
+      // Unavailable PID evidence must leave the shared census in the race.
+      Effect.flatMap((identity) =>
+        identity === null ? Effect.never : Effect.succeed({ identity }),
+      ),
+    );
+  },
+);
 
 export function isCurrentProcessTableSnapshot(
   session: TerminalProcessSnapshotState,

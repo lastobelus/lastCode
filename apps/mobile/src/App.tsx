@@ -31,6 +31,7 @@ import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
 import { environmentCatalog } from "./connection/catalog";
 import { AccountSheetHost } from "./features/layout/account-presentation";
+import { LastCodeMobileArchiveDialogHost } from "./features/archive/LastCodeMobileArchiveDialog";
 import { CloudAuthProvider } from "./features/cloud/CloudAuthProvider";
 import { prepareNativeShowcaseCapture } from "./features/showcase/nativeShowcaseScene";
 import { installShowcaseCapture } from "./features/showcase/ShowcaseCaptureCoordinator";
@@ -143,6 +144,7 @@ import { installAppUpdateChecks } from "./features/updates/app-updates";
 import { installStoreUpdateChecks } from "./features/app-store/storeUpdate";
 import { markLaunchSettled } from "./lib/launchSettled";
 import { perfProbe } from "./features/development/perf-probe-hooks";
+import { recordMobileOwnerInteraction } from "./connection/owner-interaction";
 
 import "../global.css";
 
@@ -432,7 +434,11 @@ function AppContent() {
       <ConnectDeviceApprovalCoordinator />
       <GestureHandlerRootView
         className="flex-1"
-        onTouchStartCapture={perfProbe?.touchStart}
+        onTouchStartCapture={() => {
+          perfProbe?.touchStart();
+          recordMobileOwnerInteraction();
+        }}
+        onTouchMoveCapture={recordMobileOwnerInteraction}
         onTouchEndCapture={perfProbe?.touchEnd}
         onTouchCancelCapture={perfProbe?.touchEnd}
       >
@@ -450,6 +456,7 @@ function AppContent() {
                   onStateChange={handleNavigationStateChange}
                 />
                 <Dialog.Host />
+                <LastCodeMobileArchiveDialogHost />
                 <ThreadArrangementHost />
                 <AccountSheetHost />
                 <ProjectChipIconRasterizer />

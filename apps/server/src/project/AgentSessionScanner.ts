@@ -1305,8 +1305,14 @@ export const make = Effect.gen(function* () {
           processRunner
             .run({
               command: "sh",
-              // Text files hold no NUL, so one after each file keeps them apart.
-              args: ["-c", `for f do cat -- "$f" || exit 1; printf '\\0'; done`, "sh", ...batch],
+              // Batch regular files only. A FIFO must go through the concurrent fallback.
+              // Prefix each result before its NUL delimiter to distinguish an empty file.
+              args: [
+                "-c",
+                `for f do if [ -f "$f" ]; then printf r; cat -- "$f" || exit 1; else printf s; fi; printf '\\0'; done`,
+                "sh",
+                ...batch,
+              ],
               timeout: GIT_FILE_READ_DEADLINE,
               timeoutBehavior: "timedOutResult",
               maxOutputBytes: MAX_GIT_FILE_BATCH_BYTES,
@@ -1318,7 +1324,9 @@ export const make = Effect.gen(function* () {
                 const texts = result.stdout.split("\0");
                 if (texts.length !== batch.length + 1) return;
                 batch.forEach((filePath, index) => {
-                  const text = texts[index]!;
+                  const entry = texts[index]!;
+                  if (!entry.startsWith("r")) return;
+                  const text = entry.slice(1);
                   if (Buffer.byteLength(text) <= MAX_GIT_FILE_BYTES) batched.set(filePath, text);
                 });
               }),

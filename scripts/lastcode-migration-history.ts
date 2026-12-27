@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Release gates inspect immutable Git objects without loading candidate code.
+// oxlint-disable effecttsgo/node-builtin-import -- Release gates inspect immutable Git objects without loading candidate code.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 

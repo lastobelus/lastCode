@@ -257,6 +257,7 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
     const t1 = Thread.ref("settle-held");
     const sender = Thread.ref("settle-sender");
     return story(
+      Story.when(Thread.create(sender)),
       Story.runningTurn(t1, "active"),
       Story.when(
         Thread.queue(t1, "bg-wake", {
@@ -337,8 +338,8 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.emit(Provider.turnRunning(child)),
       Story.emit(Provider.turnCompleted(parent)),
 
-      Story.when(Thread.archive(parent)),
-      Story.rejected("OrchestratorDispatchError", /has running delegated tasks/),
+      Story.when(Thread.archive(parent, "archive_after_review")),
+      Story.rejected("OrchestratorDispatchError", /now has work that needs attention/),
       Story.projection(parent, (p) => {
         assert.isNull(p.thread.archivedAt);
       }),
@@ -349,7 +350,9 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
       Story.succeed(Provider.startTurn),
       Story.emit(Provider.turnRunning(parent)),
       Story.emit(Provider.turnCompleted(parent)),
-      Story.when(Thread.archive(parent)),
+      Story.when(Thread.archive(parent, "archive_after_review")),
+      Story.call(Provider.unloadThread, { threadId: child }),
+      Story.succeed(Provider.unloadThread),
       Story.call(Provider.unloadThread, { threadId: parent }),
       Story.succeed(Provider.unloadThread),
       Story.projection(parent, (p) => {
@@ -516,22 +519,28 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
   );
 
   it.effect(
-    "[#66252] archiving a thread with a running turn stops it as Stop does and leaves no active turn on unarchive",
+    "[#66252] confirming archive stops a running turn and leaves no active turn on unarchive",
     () => {
       const story = Story.make({ name: "lifecycle-archive-running-turn" });
       const t1 = Thread.ref("archive-running-turn");
       return story(
         Story.runningTurn(t1, "keep working"),
         Story.when(Thread.archive(t1)),
-        // Stop's interrupt mode: a detach's plain interrupt leaves a provider's background work running.
-        Story.call(Provider.interruptTurn, { threadId: t1, requestRuntimeRestart: true }),
+        Story.rejected("OrchestratorDispatchError", /has unfinished work/),
+        Story.runs(t1, ["running"]),
+        Story.when(Thread.archive(t1, "stop_and_archive")),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(t1)),
         Story.call(Provider.unloadThread, { threadId: t1 }),
         Story.succeed(Provider.unloadThread),
-        Story.runs(t1, ["interrupted"]),
+        Story.runs(t1, ["cancelled:held"]),
+        Story.shell(t1, (shell) => assert.isNotNull(shell.archivedAt)),
         Story.when(Thread.unarchive(t1)),
-        Story.shell(t1, (shell) => assert.isNull(shell.activeRunId)),
+        Story.shell(t1, (shell) => {
+          assert.isNull(shell.archivedAt);
+          assert.isNull(shell.activeRunId);
+        }),
       );
     },
   );
@@ -550,16 +559,20 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
         Story.call(Provider.forkThread, { threadId: fork }),
 
         // The fork's run is still starting: startTurn has not been called.
-        Story.when(Thread.archive(fork)),
-        Story.runs(fork, ["interrupted"]),
+        Story.when(Thread.archive(fork, "stop_and_archive")),
+        Story.runs(fork, ["cancelled:held"]),
+        Story.shell(fork, (shell) => assert.isNotNull(shell.archivedAt)),
         Story.when(Thread.unarchive(fork)),
-        Story.shell(fork, (shell) => assert.isNull(shell.activeRunId)),
+        Story.shell(fork, (shell) => {
+          assert.isNull(shell.archivedAt);
+          assert.isNull(shell.activeRunId);
+        }),
       );
     },
   );
 
   it.effect(
-    "[#66252] archiving a restarting turn that holds a delegated result leaves it interrupted",
+    "[#66252] archiving a restarting turn cancels it and the queued wake from its delegated result",
     () => {
       const story = Story.make({
         name: "lifecycle-archive-restarting-cohort",
@@ -582,15 +595,25 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
 
         // The steer puts the run back to starting while its old turn is being interrupted.
         Story.when(Thread.steer(parent, "redirect")),
+        Story.call(Provider.interruptTurn, { threadId: parent }),
+        Story.runs(parent, ["starting", "queued"]),
         Story.when(Thread.archive(parent)),
+        Story.rejected("OrchestratorDispatchError", /Confirm archiving this conversation/),
+        Story.when(Thread.archive(parent, "stop_and_archive")),
+        Story.call(Provider.unloadThread, { threadId: child }),
+        Story.succeed(Provider.unloadThread),
         Story.call(Provider.interruptTurn, { threadId: parent }),
         Story.succeed(Provider.interruptTurn),
         Story.emit(Provider.turnInterrupted(parent)),
         Story.call(Provider.unloadThread, { threadId: parent }),
         Story.succeed(Provider.unloadThread),
-        Story.runs(parent, ["interrupted", "cancelled"]),
+        Story.runs(parent, ["cancelled:held", "cancelled:held"]),
+        Story.shell(parent, (shell) => assert.isNotNull(shell.archivedAt)),
         Story.when(Thread.unarchive(parent)),
-        Story.shell(parent, (shell) => assert.isNull(shell.activeRunId)),
+        Story.shell(parent, (shell) => {
+          assert.isNull(shell.archivedAt);
+          assert.isNull(shell.activeRunId);
+        }),
       );
     },
   );

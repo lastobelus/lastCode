@@ -8,6 +8,9 @@ import {
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthTerminalOperateScope,
+  AuthFilesystemReadScope,
+  AuthFilesystemWriteScope,
+  AuthPreviewOperateScope,
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
@@ -23,7 +26,6 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as EnvironmentSupervisor from "../src/connection/supervisor.ts";
-
 import {
   BearerConnectionCredential,
   BearerConnectionProfile,
@@ -32,6 +34,8 @@ import {
 import { BearerConnectionTarget } from "../src/connection/model.ts";
 import * as EnvironmentSessions from "../src/state/environmentSessions.ts";
 import * as Story from "../testkit/story/Story.ts";
+import { clientRpcRequiredScopes } from "@t3tools/contracts/clientRpcPermissions";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
 
 const { Commands } = Story;
 
@@ -439,5 +443,132 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         ),
       );
     },
+  );
+});
+
+it.effect(
+  "requires destination grants for LastCode workspace, preview, and maintenance commands",
+  () => {
+    const target = Commands.host("target");
+    const other = Commands.host("other");
+    const workspaceRead = [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+    const workspaceWrite = [
+      AuthFilesystemReadScope,
+      AuthFilesystemWriteScope,
+      AuthSourceControlWriteScope,
+      AuthOrchestrationOperateScope,
+    ];
+    const workspaceMaintain = [AuthEnvironmentMaintainScope, ...workspaceWrite];
+    const cases = [
+      ...[
+        WS_METHODS.promptSnippetsSave,
+        WS_METHODS.promptSnippetsRecordUse,
+        WS_METHODS.promptSnippetsRestore,
+        WS_METHODS.promptSnippetsDismiss,
+        WS_METHODS.promptSnippetsDiscover,
+        WS_METHODS.serverSetKeepWorkspace,
+        WS_METHODS.serverPauseEnvironment,
+        WS_METHODS.serverRetryEnvironmentPause,
+        WS_METHODS.serverResumeEnvironment,
+      ].map((method) => ({ method, scopes: [AuthOrchestrationOperateScope] })),
+      ...[WS_METHODS.previewClose, WS_METHODS.previewHostingActivity].map((method) => ({
+        method,
+        scopes: [AuthPreviewOperateScope],
+      })),
+      { method: WS_METHODS.peerLinksPreflight, scopes: [AuthAccessWriteScope] },
+      ...[WS_METHODS.serverListSavedWorkspaces, WS_METHODS.serverPreviewWorkspaceLifecycle].map(
+        (method) => ({ method, scopes: workspaceRead }),
+      ),
+      ...[WS_METHODS.serverRestoreWorktree, WS_METHODS.serverCreateFreshWorktree].map((method) => ({
+        method,
+        scopes: workspaceWrite,
+      })),
+      ...[
+        WS_METHODS.serverPreviewWorktreeSuspension,
+        WS_METHODS.serverSuspendWorktree,
+        WS_METHODS.serverPreviewWorktreeDiscard,
+        WS_METHODS.serverDiscardWorktreeSnapshots,
+      ].map((method) => ({ method, scopes: workspaceMaintain })),
+    ];
+    return Story.make({ name: "lastcode-destination-grants", hosts: [target, other] })(
+      Commands.connect(target),
+      Commands.connect(other),
+      Commands.grant(other, []),
+      ...cases.flatMap(({ method, scopes }) => [
+        Commands.grant(target, []),
+        Commands.expectDenied(target, method),
+        Commands.grant(target, scopes),
+        Commands.expectAllowed(target, method),
+        Commands.expectDenied(other, method),
+        ...scopes.flatMap((missing) => [
+          Commands.grant(
+            target,
+            scopes.filter((scope) => scope !== missing),
+          ),
+          Commands.expectDenied(target, method, { requiredPermission: missing }),
+        ]),
+      ]),
+    );
+  },
+);
+
+it.effect("checks saved workspace disposal grants against the exact command", () => {
+  const target = Commands.host("target");
+  const threadId = ThreadId.make("first");
+  const orphan = { checkoutId: "orphan-checkout", keep: false };
+  const disposal = {
+    commandId: "bulk-delete",
+    threads: [{ threadId }, { threadId: ThreadId.make("second") }],
+    savedWorkspace: { mode: "discard", previewToken: "exact-copy-consent" },
+  };
+  const liveRemoval = {
+    commandId: "bulk-remove",
+    threads: [{ threadId, deleteWorktree: true }],
+    savedWorkspace: { mode: "retain" },
+  };
+  const disposalScopes = [
+    AuthEnvironmentMaintainScope,
+    AuthFilesystemReadScope,
+    AuthFilesystemWriteScope,
+    AuthSourceControlWriteScope,
+    AuthOrchestrationOperateScope,
+  ];
+  expect(() =>
+    clientRpcRequiredScopes(WS_METHODS.serverSetKeepWorkspace, { ...orphan, keep: true }),
+  ).toThrow();
+  return Story.make({ name: "lastcode-workspace-disposal-grants", hosts: [target] })(
+    Commands.connect(target),
+    Commands.grant(target, [AuthOrchestrationOperateScope]),
+    Commands.expectDenied(target, WS_METHODS.serverSetKeepWorkspace, {
+      input: orphan,
+      requiredPermission: AuthEnvironmentMaintainScope,
+    }),
+    Commands.expectAllowed(target, WS_METHODS.serverSetKeepWorkspace, {
+      input: { threadId, keep: true },
+    }),
+    Commands.grant(target, [AuthOrchestrationOperateScope, AuthEnvironmentMaintainScope]),
+    Commands.expectAllowed(target, WS_METHODS.serverSetKeepWorkspace, { input: orphan }),
+    ...[
+      ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      WS_METHODS.projectsMutate,
+      WS_METHODS.serverDeleteThreads,
+    ].flatMap((method) => [
+      Commands.grant(target, disposalScopes),
+      Commands.expectAllowed(target, method, { input: disposal }),
+      ...disposalScopes.flatMap((missing) => [
+        Commands.grant(
+          target,
+          disposalScopes.filter((scope) => scope !== missing),
+        ),
+        Commands.expectDenied(target, method, { input: disposal, requiredPermission: missing }),
+      ]),
+    ]),
+    Commands.grant(target, [AuthOrchestrationOperateScope]),
+    Commands.expectDenied(target, WS_METHODS.serverDeleteThreads, {
+      input: liveRemoval,
+      requiredPermission: AuthSourceControlWriteScope,
+    }),
+    Commands.grant(target, [AuthOrchestrationOperateScope, AuthSourceControlWriteScope]),
+    Commands.expectAllowed(target, WS_METHODS.serverDeleteThreads, { input: liveRemoval }),
   );
 });

@@ -79,6 +79,7 @@ function makeFakeBrowserWindow() {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
   let zoomLevel = 0;
+  let backgroundThrottling = true;
   const webContents = {
     id: 1,
     session: {
@@ -93,7 +94,7 @@ function makeFakeBrowserWindow() {
     copyImageAt: vi.fn(),
     focus: vi.fn(),
     isDestroyed: vi.fn(() => false),
-    getURL: vi.fn(() => "t3code-dev://app/"),
+    getURL: vi.fn(() => "lastcode-dev://app/"),
     getZoomLevel: vi.fn(() => zoomLevel),
     getZoomFactor: vi.fn(() => 1.2 ** zoomLevel),
     setZoomLevel: vi.fn((level: number) => {
@@ -116,7 +117,10 @@ function makeFakeBrowserWindow() {
     reloadIgnoringCache: vi.fn(),
     replaceMisspelling: vi.fn(),
     send: vi.fn(),
-    setBackgroundThrottling: vi.fn(),
+    getBackgroundThrottling: vi.fn(() => backgroundThrottling),
+    setBackgroundThrottling: vi.fn((enabled: boolean) => {
+      backgroundThrottling = enabled;
+    }),
     setIgnoreMenuShortcuts: vi.fn(),
     setWindowOpenHandler: vi.fn(),
     toggleDevTools: vi.fn(),
@@ -377,6 +381,7 @@ function layerTest(input: {
           popupTemplate: input.onPopupTemplate ?? (() => Effect.void),
         }),
         Layer.succeed(ElectronShell.ElectronShell, {
+          openPath: () => Effect.die("unexpected openPath"),
           openExternal: (url) =>
             Effect.sync(() => {
               input.openedExternalUrls?.push(url);
@@ -680,11 +685,11 @@ describe("DesktopWindow", () => {
         // A reload keeps its page and gets the message; a new window opens at Settings.
         yield* openSettingsWhileLoading;
         assert.equal(fakeWindow.send.mock.calls.length, 2);
-        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/");
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "lastcode-dev://app/");
         yield* Ref.set(mainWindow, Option.none());
         yield* openSettingsWhileLoading;
         assert.equal(fakeWindow.send.mock.calls.length, 2);
-        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "t3code-dev://app/#/settings");
+        assert.equal(fakeWindow.loadURL.mock.lastCall?.[0], "lastcode-dev://app/#/settings");
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1050,7 +1055,10 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("will-navigate listener was not registered");
         }
         for (const [url, expectedPrevented] of [
-          ["t3code-dev://app/threads?id=1#latest", false],
+          ["lastcode-dev://app/threads?id=1#latest", false],
+          ["lastcode-dev://other/", true],
+          ["lastcode://app/", true],
+          ["t3code-dev://app/threads?id=1#latest", true],
           ["t3code-dev://other/", true],
           ["t3code://app/", true],
         ] as const) {

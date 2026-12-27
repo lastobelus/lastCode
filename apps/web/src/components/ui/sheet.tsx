@@ -7,6 +7,7 @@ import { Button } from "~/components/ui/button";
 import { ControlledOpenContext, renderRetainedPopup } from "~/components/ui/dialog";
 import { PopupActionsProvider, renderWithCloseOnBack, usePopupActionsRef } from "./open-popups";
 import { usePortalContainer } from "./portal-container";
+import { resolveDialogBackdropStyle } from "~/components/ui/dialog-styles";
 
 function Sheet<Payload>(props: SheetPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
@@ -23,7 +24,9 @@ function SheetPortal(props: SheetPrimitive.Portal.Props) {
   return <SheetPrimitive.Portal container={usePortalContainer()} {...props} />;
 }
 
-function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
+// Sheets are docked panels, not dialogs: their layer (--z-sheet) sits under dialogs that open
+// from inside them and under anything the app floats above panels.
+function SheetBackdrop({ className, style, ...props }: SheetPrimitive.Backdrop.Props) {
   return (
     <SheetPrimitive.Backdrop
       className={cn(
@@ -31,6 +34,9 @@ function SheetBackdrop({ className, ...props }: SheetPrimitive.Backdrop.Props) {
         className,
       )}
       data-slot="sheet-backdrop"
+      style={(state) =>
+        resolveDialogBackdropStyle(state.open, typeof style === "function" ? style(state) : style)
+      }
       {...props}
     />
   );

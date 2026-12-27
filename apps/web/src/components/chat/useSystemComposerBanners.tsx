@@ -1,10 +1,9 @@
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-
 import { useStableCallback } from "../../hooks/useStableCallback";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
@@ -23,7 +22,7 @@ import {
   useEnvironmentStateHeldFor,
 } from "../../hooks/useEnvironmentDisconnectDelay";
 import { serverEnvironment } from "../../state/server";
-import { type EnvironmentPresentation } from "../../state/environments";
+import type { EnvironmentPresentation } from "../../state/environments";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
 import { ENVIRONMENT_RECONNECT_WARNING_GRACE_MS } from "../ChatView.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -221,19 +220,26 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
           : signInMissing
             ? gt`T3 Connect sign-in did not load`
             : environmentReconnecting
-              ? gt`${{ environment: activeEnvironmentUnavailableState.label }} is reconnecting`
-              : gt`${{ environment: activeEnvironmentUnavailableState.label }} is offline`,
+              ? gt`Reconnecting to ${{ environment: activeEnvironmentUnavailableState.label }}…`
+              : gt`Can't connect to ${{ environment: activeEnvironmentUnavailableState.label }}`,
         description: awaitingApproval ? (
           (unavailableConnection.error ?? undefined)
         ) : signInMissing ? (
           gt`Reload to reconnect ${{ environment: activeEnvironmentUnavailableState.label }}.`
         ) : activeEnvironment ? (
-          <ConnectionDiagnosisHeadline environment={activeEnvironment} />
+          <ConnectionDiagnosisHeadline environment={activeEnvironment} showNextStep />
         ) : undefined,
         // Actions are right-aligned, so the retry button stays last and stays mounted: Disconnect
         // appearing later or an attempt starting must never slide Disconnect under the cursor.
         actions: (
           <>
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => void navigate({ to: "/settings/connections" })}
+            >
+              <T>Open Environments</T>
+            </Button>
             {disconnectAction}
             <Button
               size="xs"

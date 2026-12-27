@@ -66,7 +66,8 @@ export function ThreadProjectPicker(props: {
     });
   };
 
-  const groups = pickableProjectGroups(useSortedProjectGroups(environmentLabelById));
+  const { pickerGroups } = useSortedProjectGroups(environmentLabelById);
+  const groups = pickableProjectGroups(pickerGroups);
   const projectGroupByTargetKey = new Map(
     groups.flatMap((group) =>
       group.memberProjects.map((project) => [`${project.environmentId}:${project.id}`, group]),

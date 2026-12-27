@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- These tests use disposable Git repositories.
+// oxlint-disable effecttsgo/node-builtin-import -- These tests use disposable Git repositories.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

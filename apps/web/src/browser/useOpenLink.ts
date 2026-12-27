@@ -6,15 +6,26 @@ import {
 import { recordVisitForThread } from "~/browserHistoryStore";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
-
 import {
   canOpenLinksInApp,
   resolveBrowserLinkTargetPreference,
   resolveLinkTarget,
   type ResolveLinkTargetInput,
+  isWebUrl,
 } from "./browserLinkTarget";
-import { isBrowserSettingsReadError, openUrlInPreview } from "./openFileInPreview";
-import { useOpenInSystemBrowser } from "./useOpenInSystemBrowser";
+import { isBrowserSettingsReadError, openPreparedUrlInPreview } from "./openFileInPreview";
+import { useOpenInSystemBrowser, loopbackWebPort } from "./useOpenInSystemBrowser";
+import { hostedPreviewNavigationUrl } from "@t3tools/client-runtime/preview-hosting";
+import { isLoopbackHost } from "@t3tools/shared/preview";
+import {
+  mayBeHostedPreviewUrl,
+  prepareHostedPreview,
+} from "~/components/preview/previewHostingRecovery";
+import { capturePreviewOpenFocus } from "~/previewStateStore";
+import { rightPanelHostRef, startPanelOpen } from "~/rightPanelStore";
+import { readEnvironmentSupportsServerBrowser } from "~/state/entities";
+import { resolveReachableExternalServerUrl } from "./browserTargetResolver";
+import { openPreparedExternalUrl } from "./openPreparedExternalUrl";
 
 const NO_MODIFIER = { metaKey: false, ctrlKey: false } as const;
 
@@ -29,24 +40,106 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
   return async (url, options = {}) => {
-    const targetThreadRef = options.threadRef ?? threadRef;
+    const openPanel = startPanelOpen();
+    const sourceThreadRef = options.threadRef ?? threadRef;
+    const targetThreadRef =
+      sourceThreadRef == null ? sourceThreadRef : rightPanelHostRef(sourceThreadRef);
+    const event = options.event ?? NO_MODIFIER;
+    const background = event.metaKey || event.ctrlKey || options.event?.button === 1;
+    const potentialHostedLink =
+      targetThreadRef != null && mayBeHostedPreviewUrl(targetThreadRef, url);
+    const focus =
+      targetThreadRef && potentialHostedLink
+        ? capturePreviewOpenFocus(targetThreadRef, background)
+        : undefined;
+    const reachableExternalUrl = (destination: string) =>
+      targetThreadRef && loopbackWebPort(destination) !== null
+        ? resolveReachableExternalServerUrl(targetThreadRef.environmentId, destination)
+        : destination;
+    if (!window.desktopBridge) {
+      await openPreparedExternalUrl(
+        url,
+        async () => {
+          await resolveBrowserLinkTargetPreference();
+          if (!targetThreadRef) return url;
+          const prepared = await prepareHostedPreview(targetThreadRef, url);
+          if (
+            prepared.managed &&
+            isWebUrl(url) &&
+            canOpenLinksInApp(targetThreadRef) &&
+            readEnvironmentSupportsServerBrowser(targetThreadRef.environmentId)
+          ) {
+            const result = await openPreparedUrlInPreview(
+              {
+                threadRef: targetThreadRef,
+                url,
+                openPreview,
+                openPanel,
+                background,
+              },
+              prepared,
+              focus,
+            );
+            if (isAtomCommandInterrupted(result)) return null;
+            if (result._tag === "Success") {
+              recordVisitForThread(targetThreadRef, url);
+              return null;
+            }
+            throw squashAtomCommandFailure(result);
+          }
+          return reachableExternalUrl(hostedPreviewNavigationUrl(prepared));
+        },
+        {
+          allowWithoutPopup: potentialHostedLink && canOpenLinksInApp(targetThreadRef),
+        },
+      );
+      return;
+    }
+    const preference = await resolveBrowserLinkTargetPreference();
+    const prepared = targetThreadRef
+      ? await prepareHostedPreview(targetThreadRef, url)
+      : { url, managed: false, restored: false };
+    const managedRemote =
+      targetThreadRef != null &&
+      prepared.managed &&
+      isWebUrl(url) &&
+      canOpenLinksInApp(targetThreadRef) &&
+      readEnvironmentSupportsServerBrowser(targetThreadRef.environmentId) &&
+      !isLoopbackHost(new URL(prepared.url).hostname);
     const target = resolveLinkTarget({
       url,
-      event: options.event ?? NO_MODIFIER,
-      preference: await resolveBrowserLinkTargetPreference(),
+      event,
+      preference,
       canOpenInApp: canOpenLinksInApp(targetThreadRef),
     });
-    if (target === "app" && targetThreadRef) {
-      const result = await openUrlInPreview({ threadRef: targetThreadRef, url, openPreview });
+    if ((managedRemote || target === "app") && targetThreadRef) {
+      const result = await openPreparedUrlInPreview(
+        {
+          threadRef: targetThreadRef,
+          url,
+          openPreview,
+          openPanel,
+          background: managedRemote && background,
+        },
+        prepared,
+        focus,
+      );
       if (isAtomCommandInterrupted(result)) return;
       if (result._tag === "Success") {
         recordVisitForThread(targetThreadRef, url);
         return;
       }
       const failure = squashAtomCommandFailure(result);
-      if (isBrowserSettingsReadError(failure)) throw failure;
+      if (managedRemote || isBrowserSettingsReadError(failure)) throw failure;
       console.error(result.cause);
     }
-    await openInSystemBrowser(url);
+    const externalUrl = hostedPreviewNavigationUrl(prepared);
+    if (!prepared.managed && targetThreadRef?.environmentId === threadRef?.environmentId) {
+      await openInSystemBrowser(externalUrl);
+      return;
+    }
+    await openPreparedExternalUrl(externalUrl, async () =>
+      prepared.managed ? externalUrl : reachableExternalUrl(externalUrl),
+    );
   };
 }

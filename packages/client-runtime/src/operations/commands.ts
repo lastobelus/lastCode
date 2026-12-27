@@ -26,6 +26,7 @@ import {
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
   type ThreadGroup,
+  type ThreadArchiveChildDisposition,
 } from "@t3tools/contracts/orchestrationV2";
 import type {
   ProjectIconOverride,
@@ -60,6 +61,10 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
+import type { AnnotationHideTriggerInput } from "@t3tools/contracts/threadMetadata";
+import type { SavedWorkspaceDisposition } from "@t3tools/contracts/workspaceLifecycle";
+import type { LinkedArchiveSelection } from "@t3tools/contracts/lastCodePeerArchive";
+import type { ThreadArchiveTemporaryProjectSelection } from "@t3tools/contracts/threadArchive";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -94,9 +99,11 @@ export interface UpdateProjectInput extends CommandMetadata {
   readonly untrackFolders?: ReadonlyArray<string>;
   readonly pinned?: boolean;
   readonly archived?: boolean;
+  readonly keepTemporary?: true;
 }
 
 export interface DeleteProjectInput extends CommandMetadata {
+  readonly savedWorkspace?: SavedWorkspaceDisposition;
   readonly projectId: ProjectId;
   readonly force?: boolean;
   readonly expectedThreadIds?: ReadonlyArray<ThreadId>;
@@ -110,9 +117,43 @@ export interface ThreadCommandInput extends CommandMetadata {
 export interface DeleteThreadInput extends ThreadCommandInput {
   /** The server deletes only a thread with no runs and no messages. */
   readonly onlyIfUnused?: boolean;
+  readonly savedWorkspace?: SavedWorkspaceDisposition;
+  readonly deleteWorktree?: boolean;
+  readonly repositoryKey?: string;
 }
-export type ArchiveThreadInput = ThreadCommandInput;
-export type UnarchiveThreadInput = ThreadCommandInput;
+export type RetryThreadWorktreeCleanupInput = ThreadCommandInput;
+export type AbandonThreadWorktreeCleanupInput = ThreadCommandInput;
+export type ResolveThreadAnnotationInput = ThreadCommandInput & { readonly annotationId?: string };
+export type ReopenThreadAnnotationInput = ResolveThreadAnnotationInput;
+
+export interface SetThreadPersistenceInput extends ThreadCommandInput {
+  readonly persistent: boolean;
+}
+
+export interface UpsertThreadAnnotationInput extends ThreadCommandInput {
+  readonly body?: string;
+  readonly bodyEdited?: true;
+  readonly hideUntil?: AnnotationHideTriggerInput | null;
+  readonly expectedHideTriggerId?: CommandId;
+  readonly createNew?: boolean;
+  readonly annotationId?: string;
+}
+
+export interface ArchiveThreadInput extends ThreadCommandInput {
+  readonly savedWorkspace?: SavedWorkspaceDisposition;
+  readonly childDisposition?: ThreadArchiveChildDisposition;
+  readonly expectedChildThreadIds?: ReadonlyArray<ThreadId>;
+  readonly expectedArchiveThreadIds?: ReadonlyArray<ThreadId>;
+  readonly includeTypedInThreadIds?: ReadonlyArray<ThreadId>;
+  readonly expectedTemporaryProjects?: ReadonlyArray<ThreadArchiveTemporaryProjectSelection>;
+  readonly linkedArchiveSelection?: ReadonlyArray<LinkedArchiveSelection>;
+  readonly expectedLinkedArchiveCommandId?: CommandId;
+  readonly expectedArchiveCommandId?: CommandId;
+}
+export type UnarchiveThreadInput = ThreadCommandInput & {
+  readonly expectedArchiveCommandId?: CommandId;
+  readonly expectedLinkedArchiveCommandId?: CommandId;
+};
 export type SettleThreadInput = ThreadCommandInput;
 
 export interface UnsettleThreadInput extends ThreadCommandInput {
@@ -152,6 +193,7 @@ export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly creatorGrouping?: "grouped" | "independent";
+  readonly groupedUnderThreadId?: ThreadId | null;
   readonly limitRecovery?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2LimitRecoveryUpdate
     | null;
@@ -263,6 +305,10 @@ export interface RespondToThreadUserInputInput extends ThreadCommandInput {
   readonly requestId: RuntimeRequestId;
   readonly answers: ProviderUserInputAnswers;
   readonly modelSelection?: ModelSelection;
+  readonly contextsByQuestionId?: Record<
+    string,
+    import("@t3tools/contracts/composerContext").OrchestrationMessageContext
+  >;
   readonly attachmentsByQuestionId?: import("@t3tools/contracts/providerPolicy").UserInputAttachments;
 }
 
@@ -316,8 +362,12 @@ export interface ReorderQueuedRunInput extends ThreadCommandInput {
   readonly beforeRunId: RunId | null;
 }
 
-export interface RetryWorkspacePreparationInput extends ThreadCommandInput {
-  readonly runId: RunId;
+export type RetryWorkspacePreparationInput = ThreadCommandInput &
+  ({ readonly runId: RunId } | { readonly runId: null; readonly failureCommandId: CommandId });
+
+export interface AcknowledgeWorkspacePreparationInput extends ThreadCommandInput {
+  readonly runId: RunId | null;
+  readonly failureCommandId: CommandId;
 }
 
 export interface EditQueuedRunInput extends ThreadCommandInput {
@@ -522,6 +572,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
       }
     | {
         readonly type: "project.update";
+        readonly keepTemporary?: true;
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly title?: string;
@@ -534,6 +585,7 @@ const mutateProject = Effect.fn("EnvironmentCommands.mutateProject")(function* (
       }
     | {
         readonly type: "project.delete";
+        readonly savedWorkspace?: SavedWorkspaceDisposition;
         readonly commandId: CommandId;
         readonly projectId: ProjectId;
         readonly force?: boolean;
@@ -588,6 +640,7 @@ export const updateProject = Effect.fn("EnvironmentCommands.updateProject")(func
     ...(input.untrackFolders === undefined ? {} : { untrackFolders: input.untrackFolders }),
     ...(input.pinned === undefined ? {} : { pinned: input.pinned }),
     ...(input.archived === undefined ? {} : { archived: input.archived }),
+    ...(input.keepTemporary === true ? { keepTemporary: input.keepTemporary } : {}),
   });
 });
 
@@ -603,11 +656,21 @@ export const deleteProject = Effect.fn("EnvironmentCommands.deleteProject")(func
       ? {}
       : { expectedThreadIds: input.expectedThreadIds }),
     ...(input.snapshotSequence === undefined ? {} : { snapshotSequence: input.snapshotSequence }),
+    ...(input.savedWorkspace === undefined ? {} : { savedWorkspace: input.savedWorkspace }),
   });
 });
 
 function simpleThreadCommand(
-  type: "thread.archive" | "thread.unarchive" | "thread.settle" | "thread.pin" | "thread.unpin",
+  type:
+    | "thread.worktree-cleanup.retry"
+    | "thread.worktree-cleanup.abandon"
+    | "thread.annotation.resolve"
+    | "thread.annotation.reopen"
+    | "thread.archive"
+    | "thread.unarchive"
+    | "thread.settle"
+    | "thread.pin"
+    | "thread.unpin",
   input: ThreadCommandInput,
 ) {
   return allocateCommandId(input).pipe(
@@ -620,9 +683,12 @@ export const deleteThread = Effect.fn("EnvironmentCommands.deleteThread")(functi
 ) {
   return yield* dispatch({
     type: "thread.delete",
+    ...(input.savedWorkspace === undefined ? {} : { savedWorkspace: input.savedWorkspace }),
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
     ...(input.onlyIfUnused === undefined ? {} : { onlyIfUnused: input.onlyIfUnused }),
+    ...(input.deleteWorktree === undefined ? {} : { deleteWorktree: input.deleteWorktree }),
+    ...(input.repositoryKey === undefined ? {} : { repositoryKey: input.repositoryKey }),
   });
 });
 
@@ -672,16 +738,116 @@ export const resolveGuestMessage = Effect.fn("EnvironmentCommands.resolveGuestMe
   });
 });
 
+export const retryThreadWorktreeCleanup = Effect.fn(
+  "EnvironmentCommands.retryThreadWorktreeCleanup",
+)(function* (input: RetryThreadWorktreeCleanupInput) {
+  return yield* simpleThreadCommand("thread.worktree-cleanup.retry", input);
+});
+
+export const abandonThreadWorktreeCleanup = Effect.fn(
+  "EnvironmentCommands.abandonThreadWorktreeCleanup",
+)(function* (input: AbandonThreadWorktreeCleanupInput) {
+  return yield* simpleThreadCommand("thread.worktree-cleanup.abandon", input);
+});
+
+export const resolveThreadAnnotation = Effect.fn("EnvironmentCommands.resolveThreadAnnotation")(
+  function* (input: ResolveThreadAnnotationInput) {
+    return yield* dispatch({
+      type: "thread.annotation.resolve",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      ...(input.annotationId === undefined ? {} : { annotationId: input.annotationId }),
+    });
+  },
+);
+
+export const reopenThreadAnnotation = Effect.fn("EnvironmentCommands.reopenThreadAnnotation")(
+  function* (input: ReopenThreadAnnotationInput) {
+    return yield* dispatch({
+      type: "thread.annotation.reopen",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      ...(input.annotationId === undefined ? {} : { annotationId: input.annotationId }),
+    });
+  },
+);
+
+export const setThreadPersistence = Effect.fn("EnvironmentCommands.setThreadPersistence")(
+  function* (input: SetThreadPersistenceInput) {
+    return yield* dispatch({
+      type: "thread.persistence.set",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      persistent: input.persistent,
+    });
+  },
+);
+
+export const upsertThreadAnnotation = Effect.fn("EnvironmentCommands.upsertThreadAnnotation")(
+  function* (input: UpsertThreadAnnotationInput) {
+    return yield* dispatch({
+      type: "thread.annotation.upsert",
+      commandId: yield* allocateCommandId(input),
+      threadId: input.threadId,
+      ...(input.body === undefined ? {} : { body: input.body }),
+      ...(input.bodyEdited === undefined ? {} : { bodyEdited: input.bodyEdited }),
+      ...(input.hideUntil === undefined ? {} : { hideUntil: input.hideUntil }),
+      ...(input.expectedHideTriggerId === undefined
+        ? {}
+        : { expectedHideTriggerId: input.expectedHideTriggerId }),
+      ...(input.createNew === undefined ? {} : { createNew: input.createNew }),
+      ...(input.annotationId === undefined ? {} : { annotationId: input.annotationId }),
+    });
+  },
+);
+
 export const archiveThread = Effect.fn("EnvironmentCommands.archiveThread")(function* (
   input: ArchiveThreadInput,
 ) {
-  return yield* simpleThreadCommand("thread.archive", input);
+  return yield* dispatch({
+    type: "thread.archive",
+    ...(input.savedWorkspace === undefined ? {} : { savedWorkspace: input.savedWorkspace }),
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    ...(input.childDisposition === undefined ? {} : { childDisposition: input.childDisposition }),
+    ...(input.expectedChildThreadIds === undefined
+      ? {}
+      : { expectedChildThreadIds: input.expectedChildThreadIds }),
+    ...(input.expectedArchiveThreadIds === undefined
+      ? {}
+      : { expectedArchiveThreadIds: input.expectedArchiveThreadIds }),
+    ...(input.includeTypedInThreadIds === undefined
+      ? {}
+      : { includeTypedInThreadIds: input.includeTypedInThreadIds }),
+    ...(input.expectedTemporaryProjects === undefined
+      ? {}
+      : { expectedTemporaryProjects: input.expectedTemporaryProjects }),
+    ...(input.linkedArchiveSelection === undefined
+      ? {}
+      : { linkedArchiveSelection: input.linkedArchiveSelection }),
+    ...(input.expectedLinkedArchiveCommandId === undefined
+      ? {}
+      : { expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId }),
+    ...(input.expectedArchiveCommandId === undefined
+      ? {}
+      : { expectedArchiveCommandId: input.expectedArchiveCommandId }),
+  });
 });
 
 export const unarchiveThread = Effect.fn("EnvironmentCommands.unarchiveThread")(function* (
   input: UnarchiveThreadInput,
 ) {
-  return yield* simpleThreadCommand("thread.unarchive", input);
+  return yield* dispatch({
+    type: "thread.unarchive",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    ...(input.expectedLinkedArchiveCommandId === undefined
+      ? {}
+      : { expectedLinkedArchiveCommandId: input.expectedLinkedArchiveCommandId }),
+    ...(input.expectedArchiveCommandId === undefined
+      ? {}
+      : { expectedArchiveCommandId: input.expectedArchiveCommandId }),
+  });
 });
 
 export const settleThread = Effect.fn("EnvironmentCommands.settleThread")(function* (
@@ -815,6 +981,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.regenerateTitle !== undefined ||
       input.linkedPullRequest !== undefined ||
       input.creatorGrouping !== undefined ||
+      input.groupedUnderThreadId !== undefined ||
       input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
@@ -823,6 +990,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         commandId,
         threadId: input.threadId,
         ...(input.creatorGrouping === undefined ? {} : { creatorGrouping: input.creatorGrouping }),
+        ...(input.groupedUnderThreadId === undefined
+          ? {}
+          : { groupedUnderThreadId: input.groupedUnderThreadId }),
         ...(input.title === undefined ? {} : { title: input.title }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
@@ -1163,6 +1333,9 @@ export const respondToThreadUserInput = Effect.fn("EnvironmentCommands.respondTo
       requestId: input.requestId,
       answers: input.answers,
       ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+      ...(input.contextsByQuestionId === undefined
+        ? {}
+        : { contextsByQuestionId: input.contextsByQuestionId }),
       ...(input.attachmentsByQuestionId === undefined
         ? {}
         : { attachmentsByQuestionId: input.attachmentsByQuestionId }),
@@ -1347,8 +1520,27 @@ export const reorderQueuedRun = Effect.fn("EnvironmentCommands.reorderQueuedRun"
   });
 });
 
+export const acknowledgeWorkspacePreparation = Effect.fn(
+  "EnvironmentCommands.acknowledgeWorkspacePreparation",
+)(function* (input: AcknowledgeWorkspacePreparationInput) {
+  return yield* dispatch({
+    type: "prepared-run.acknowledge",
+    commandId: yield* allocateCommandId(input),
+    threadId: input.threadId,
+    runId: input.runId,
+    failureCommandId: input.failureCommandId,
+  });
+});
+
 export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWorkspacePreparation")(
   function* (input: RetryWorkspacePreparationInput) {
+    if (input.runId === null)
+      return yield* dispatch({
+        type: "thread.preparation.retry",
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        failureCommandId: input.failureCommandId,
+      });
     return yield* dispatch({
       type: "prepared-run.retry",
       commandId: yield* allocateCommandId(input),

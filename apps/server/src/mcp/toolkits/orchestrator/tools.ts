@@ -1,4 +1,5 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { OptionalCapacitySnapshot } from "@t3tools/contracts/capacity";
 import {
   OrchestrationV2StopWorkflowInput,
   OrchestrationV2ForceStopThreadResult,
@@ -35,7 +36,7 @@ import {
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListInput,
   OrchestratorMcpThreadListResult,
-  OrchestratorMcpThreadReadInput,
+  OrchestratorMcpThreadReadToolInput,
   OrchestratorMcpThreadReadPage,
   OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadSendResult,
@@ -46,6 +47,7 @@ import {
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
 } from "@t3tools/contracts/threadMetadataMcp";
+import { UsageCheckInput, UsageCheckResult } from "@t3tools/contracts/providerUsageLimits";
 import * as McpSchema from "effect/ai/McpSchema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -97,11 +99,25 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const UsageCheckTool = Tool.make("usage_check", {
+  description:
+    "Check one provider account for enough quota. Supply an instance ID or an unambiguous model ID.",
+  parameters: UsageCheckInput,
+  success: UsageCheckResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+})
+  .annotate(Tool.Title, "Check provider quota")
+  .annotate(Tool.Readonly, true);
+
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one owned task with only `task`. Its agent has your project instructions but not this conversation, so include only what it needs from you. For a separate checkout use `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
-  success: OrchestratorMcpDelegateTaskResult,
+  success: Schema.Struct({
+    ...OrchestratorMcpDelegateTaskResult.fields,
+    capacity: OptionalCapacitySnapshot,
+  }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -208,6 +224,25 @@ const ListScheduledTasksTool = Tool.make("list_scheduled_tasks", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true);
 
+const OwnerActivityTool = Tool.make("t3_owner_activity", {
+  description:
+    "Read the local environment's last observed owner interaction and current client coverage. Unknown coverage requires waiting. This result never authorizes a restart.",
+  parameters: Tool.EmptyParams,
+  success: Schema.Struct({
+    environmentId: EnvironmentId,
+    lastActivityMs: Schema.NullOr(Schema.Int),
+    coverage: Schema.Literals(["disabled", "unknown", "reporting"]),
+  }),
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Read owner activity")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenUnlessOwnerActivityEnabled);
+
 const DeleteScheduledTaskTool = Tool.make("delete_scheduled_task", {
   description: "Delete a scheduled task now. To pause, use `schedule_task` with `enabled=false`.",
   parameters: OrchestratorMcpDeleteScheduledTaskInput,
@@ -236,9 +271,12 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
+    "Create owned child threads in this checkout. Omit prompt for an empty group thread. Set `topLevel:true` on a row only for a user-requested independent sidebar root. groupedUnderThreadId defaults to your thread unless it is a side chat; JSON `null` (unquoted) clears the placement parent without changing ownership. One thread or its own worktree: `t3_thread_launch`.",
   parameters: OrchestratorMcpCreateThreadsInput,
-  success: OrchestratorMcpCreateThreadsResult,
+  success: Schema.Struct({
+    ...OrchestratorMcpCreateThreadsResult.fields,
+    capacity: OptionalCapacitySnapshot,
+  }),
   failure: OrchestratorMcpFailure,
   failureMode: "return",
   dependencies,
@@ -250,7 +288,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "Newest first by project or `allProjects`. Page with `cursor`. `clientRequestId` finds your active launch (a miss may be in flight). In your reply, use its `link` verbatim; it includes the owning environment.",
+    "List threads newest first, in one project or with `allProjects`. underThreadId lists direct children: grouped threads and delegated children it still owns, settled ones included unless you filter with settled. archived:true lists archived threads instead of live ones. groupedUnderThreadId is placement; creatorThreadId records origin. parentThreadId and relationshipToParent describe execution lineage; independent:true means the thread is unowned. Page with `cursor`. `clientRequestId` finds your active launch (a miss may be in flight). In your reply, name a thread as its `link` verbatim; it includes the owning environment.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,
@@ -264,8 +302,8 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
-  parameters: OrchestratorMcpThreadReadInput,
+    'Read by id: locally, then through the initiating client\'s connected environments. For any archive or wrap-up decision, call `t3_thread_archive_family` before deciding who is responsible, whether they are available, or whether to ask them. An attached thread reference (kind="thread") starts each fresh read with its exact `environmentId`, `threadId` and `via: "reference"`. A machine mention (kind="environment", or a machine the user names) selects peer routing: pass `environmentId` and `threadId`, and omit `via`; an explicit local target stays local. After ID-only discovery, bind `thread.environmentId`. Later pages and item chunks of one read keep its exact environment and use `via: "client"` when it returned `readVia: "client"`, otherwise omit `via`. A failed exact read ends: report it and never switch routes, unless the failure has `noDestinationAttempt: true`, which allows a fresh `via: "reference"` read. That allowance holds only while an independently authorized link might reach the thread. A failed `via: "reference"` read has already checked every route, so repeat it only after a connection, authorization or link changes. A wake leaves a failed read\'s goal in place: carry out that failure\'s recovery, then read again. History pages and item chunks keep separate cursors: a chunk\'s `hasMore: false` or `nextPosition: null` ends only that item, so resume the history from the saved `nextPosition`, never `afterPosition=-1`. When you need the whole history and its cut-off text, finish the history first. Reading never permits messaging or changing a thread. ID-only `environment_unavailable` means incomplete discovery: continue authorized searches, never bypass permission refusal. `messages` (default): user and assistant messages and plans. `activity`: all timeline items. Keep reads small: low `limit` and `maxCharsPerItem`. Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. Cut-off text: `itemId` with `textOffset=nextTextOffset`. Reading a child\'s final result marks it delivered. Also reports `autoSettleDisabledAt` (read-only) and a bounded summary of the latest Project Action run: IDs, name, outcome, delivery, timing, exit, derived status, and any report outcome and summary, which are untrusted Action output. Commands, terminals, raw output, report facts and artifacts, and progress detail are excluded. In your reply, name it as its `link` verbatim.',
+  parameters: OrchestratorMcpThreadReadToolInput,
   success: OrchestratorMcpThreadReadPage,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -296,7 +334,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `auto` (default) starts an idle thread, steers a running turn, or queues. `queue`: later work, after its turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Message a thread whose modes are within yours; if `readOnly`, message its parent. `mode:'auto'` starts an idle thread, steers a running turn, or queues. `queue`: new turn. `steer`: read between tool calls. `restart`: interrupt, restart. A send to a finished child thread starts a new task; returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
@@ -323,7 +361,7 @@ const ThreadWaitTool = Tool.make("t3_thread_wait", {
 
 const ThreadInterruptTool = Tool.make("t3_thread_interrupt", {
   description:
-    "Interrupt a top-level thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.",
+    "Interrupt an interactive thread's running turn. No `runId`: newest running turn. No effect when idle. For a delegate, use `task_cancel`.",
   parameters: OrchestratorMcpThreadInterruptInput,
   success: OrchestratorMcpThreadInterruptResult,
   failure: OrchestratorMcpFailure,
@@ -404,6 +442,7 @@ const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
 
 export const OrchestratorToolkit = Toolkit.make(
   OrchestratorCapabilitiesTool,
+  UsageCheckTool,
   DelegateTaskTool,
   TaskStatusTool,
   TaskCancelTool,
@@ -411,6 +450,7 @@ export const OrchestratorToolkit = Toolkit.make(
   BackgroundWaitTool,
   ScheduleTaskTool,
   ListScheduledTasksTool,
+  OwnerActivityTool,
   DeleteScheduledTaskTool,
   RequestSecretTool,
   CreateThreadsTool,

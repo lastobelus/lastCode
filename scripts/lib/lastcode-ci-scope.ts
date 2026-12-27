@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Quick CI inspects Git before a runtime exists.
+// oxlint-disable effecttsgo/node-builtin-import -- Quick CI inspects Git before a runtime exists.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeModule from "node:module";

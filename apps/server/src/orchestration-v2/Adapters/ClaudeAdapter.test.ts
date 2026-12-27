@@ -1055,8 +1055,9 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
   });
 
   it("redacts MCP credentials and --settings values in logged query options", () => {
+    const mcpSession = makeMcpSession(ThreadId.make("thread-claude-mcp"));
     const overrides = ClaudeAdapter.claudeMcpQueryOverrides({
-      mcpSession: makeMcpSession(ThreadId.make("thread-claude-mcp")),
+      mcpSession,
       readOnlySandbox: false,
       allowedTools: ["Read"],
     });
@@ -1067,6 +1068,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
       cwd: "/workspace",
       allowedTools: overrides.allowedTools ?? [],
       mcpServers: overrides.mcpServers ?? {},
+      browserToolsAvailable: mcpSession.browserToolsAvailable,
       sdkSettings: { env: { ANTHROPIC_API_KEY: "secret-settings-key" } },
       environment: {},
     });
@@ -10464,7 +10466,11 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
             yield* h.awaitTerminal(2);
             assert.isTrue(yield* blocked);
-            yield* h.claude.emitAll([F.init(), F.assistantText("Second done."), wakeResult]);
+            yield* h.claude.emitAll([
+              F.init(),
+              F.assistantText("Second done."),
+              F.result({ result: "Second done.", origin: { kind: "task-notification" } }),
+            ]);
             yield* h.awaitContinuation(2);
             yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
             yield* h.awaitTerminal(3);
@@ -10502,7 +10508,10 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
             yield* h.claude.emitAndWait(F.init());
             yield* h.awaitContinuation(2);
             yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 3 });
-            yield* h.claude.emitAll([F.assistantText("Second done."), wakeResult]);
+            yield* h.claude.emitAll([
+              F.assistantText("Second done."),
+              F.result({ result: "Second done.", origin: { kind: "task-notification" } }),
+            ]);
             yield* h.awaitTerminal(3);
             assert.isTrue(yield* h.runtime.releaseOnNetworkChange!);
           }),
@@ -12973,9 +12982,14 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       yield* h.claude.emitAndWait(subagentStarted({ taskId, toolUseId }));
       yield* h.finishTurn("Review started.");
       assert.isTrue(yield* h.hasPendingBackgroundWork);
-      yield* h.claude.emitAndWait(F.taskNotification({
-        taskId, toolUseId, status: "stopped", summary: "Review stopped.",
-      }));
+      yield* h.claude.emitAndWait(
+        F.taskNotification({
+          taskId,
+          toolUseId,
+          status: "stopped",
+          summary: "Review stopped.",
+        }),
+      );
       yield* h.awaitContinuation(1);
       yield* h.claude.emit(F.result({ result: "The review stopped." }));
       yield* h.startWakeTurn("Background task stopped.", { providerTurnOrdinal: 2 });

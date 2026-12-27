@@ -1,24 +1,20 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { mSource } from "gt-i18n";
+import { mSource, type M } from "gt-i18n";
 import type { Nodes } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import type { M } from "gt-i18n";
-
 import {
   formatThreadLink,
   guessThreadLinkRef,
   hostedThreadLink,
   parseThreadLinkHref,
-  parseThreadLinkReference,
   replaceThreadLinks,
-  resolveThreadLinkRef,
-  resolveThreadLinkReference,
   threadLinkCandidates,
   threadLinkLabelText,
   threadLinkRefs,
+  browserThreadLinkTarget,
 } from "./threadLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import { relabelThreadLinks } from "./threadLinksCopy.ts";
@@ -41,46 +37,14 @@ const japanese: M = (encodedMsg, options) => {
   ) as typeof english;
 };
 
-describe("legacy thread link destinations", () => {
-  it("prefers the local literal id, then the local decoded id, over remote matches", () => {
-    const source = ref("local", "provider%3A1");
-    const decoded = ref("local", "provider:1");
-    const remote = ref("remote", "provider%3A1");
-    expect(resolveThreadLinkRef(source, [remote, decoded, source])).toEqual(source);
-    expect(resolveThreadLinkRef(source, [remote, decoded])).toEqual(decoded);
-  });
-
-  it("opens the unique matching chat in another environment", () => {
-    const destination = ref("remote");
-    expect(resolveThreadLinkRef(ref("local"), [ref("local", "other-chat"), destination])).toEqual(
-      destination,
-    );
-  });
-
-  it("leaves ambiguous or missing destinations unresolved", () => {
-    const source = ref("local", "provider%3A1");
-    const literal = ref("remote", "provider%3A1");
-    const decoded = ref("remote", "provider:1");
-    expect(
-      resolveThreadLinkRef(source, [literal, ref("other-remote", literal.threadId), decoded]),
-    ).toBeNull();
-    expect(
-      resolveThreadLinkRef(source, [decoded, ref("other-remote", decoded.threadId)]),
-    ).toBeNull();
-    expect(resolveThreadLinkRef(source, [ref("remote", "other-chat")])).toBeNull();
-  });
-});
-
 describe("legacy and scoped thread links", () => {
   it("round trips scoped IDs containing slashes, spaces, parentheses, and literal percent escapes", () => {
     const link = formatThreadLink(ref("team/west office", "team/thread%2F(one)"), "Title");
     expect(link).toBe("[Title](t3-thread://v2/team%2Fwest%20office/team%2Fthread%252F%28one%29)");
     const href = link.slice(link.indexOf("](") + 2, -1);
-    const reference = parseThreadLinkReference(href);
-    expect(reference).toEqual({
+    expect(parseThreadLinkHref(href)).toEqual({
       environmentId: "team/west office",
       threadId: "team/thread%2F(one)",
-      version: 2,
     });
     expect(relabelThreadLinks(link, local, () => "Renamed")).toBe(link.replace("Title", "Renamed"));
   });
@@ -104,18 +68,12 @@ describe("legacy and scoped thread links", () => {
       "t3-thread://v2/env/%",
       "t3-thread://v2/env/%20",
     ]) {
-      expect(parseThreadLinkReference(href)).toBeNull();
+      expect(parseThreadLinkHref(href)).toBeNull();
     }
   });
 
   it("does not apply legacy percent-decoding fallback to V2 IDs", () => {
-    const reference = parseThreadLinkReference("t3-thread://v2/remote/literal%252Fid")!;
     const lookup = (id: string) => (id === "literal/id" ? "Different thread" : undefined);
-    expect(resolveThreadLinkReference(reference, lookup)).toMatchObject({
-      threadId: "literal%2Fid",
-      environmentId: "remote",
-      value: undefined,
-    });
     expect(
       relabelThreadLinks("[Kept](t3-thread://v2/remote/literal%252Fid)", local, ({ threadId }) =>
         lookup(threadId),
@@ -126,78 +84,22 @@ describe("legacy and scoped thread links", () => {
     expect(guessThreadLinkRef(link, [ref("elsewhere", "literal%2Fid")])).toBeNull();
   });
 
-  it("resolves legacy local slash paths, preferring an existing scoped V1 destination", () => {
-    const reference = parseThreadLinkReference("t3-thread://v1/team/thread")!;
-    const local = (id: string, env?: string) =>
-      env === undefined && id === "team/thread" ? "Local" : undefined;
-    expect(resolveThreadLinkReference(reference, local)).toMatchObject({
-      threadId: "team/thread",
-      environmentId: undefined,
-      value: "Local",
-    });
-    const both = (id: string, env?: string) =>
-      env === "team" && id === "thread" ? "" : local(id, env);
-    expect(resolveThreadLinkReference(reference, both)).toMatchObject({
-      threadId: "thread",
-      environmentId: "team",
-      value: "",
-    });
-    expect(
-      relabelThreadLinks(
-        "[Old](t3-thread://v1/team/thread)",
-        EnvironmentId.make("local"),
-        ({ threadId, environmentId }) =>
-          local(threadId, environmentId === "local" ? undefined : environmentId),
-      ),
-    ).toBe("[Local](t3-thread://v1/team/thread)");
-    const encodedLegacy = parseThreadLinkReference("t3-thread://v1/team/thread%3Aone")!;
-    expect(
-      resolveThreadLinkReference(encodedLegacy, (id, env) =>
-        env === undefined && id === "team/thread:one" ? "Decoded local" : undefined,
-      ),
-    ).toMatchObject({
-      threadId: "team/thread:one",
-      environmentId: undefined,
-      value: "Decoded local",
-    });
-  });
-
-  it("keeps an uncached archived legacy slash ID local without changing its label", () => {
+  it("treats the entire V1 path as a thread ID in the message's environment", () => {
     const markdown = "[Archived task](t3-thread://v1/team/thread%3Aone)";
-    const reference = parseThreadLinkReference("t3-thread://v1/team/thread%3Aone")!;
-    expect(resolveThreadLinkReference(reference, () => undefined)).toEqual({
-      threadId: "team/thread%3Aone",
-      environmentId: undefined,
-      value: undefined,
-    });
-    expect(relabelThreadLinks(markdown, local, () => undefined)).toBe(markdown);
-    expect(
-      relabelThreadLinks("<t3-thread://v1/team/thread%3Aone>", local, () => undefined),
-    ).toBe("Thread no longer available");
-    const link = parseThreadLinkHref("t3-thread://v1/team/thread%3Aone")!;
-    expect(threadLinkCandidates(link, local)).toEqual([
-      ref("team", "thread%3Aone"),
-      ref("team", "thread:one"),
+    expect(threadLinkRefs(markdown, local)).toEqual([
       ref("local", "team/thread%3Aone"),
       ref("local", "team/thread:one"),
     ]);
-  });
-
-  it("keeps an uncached V2 archived thread in its explicit remote environment", () => {
-    const markdown = "[Archived remote](t3-thread://v2/team%2Fwest/thread%2Ftask)";
-    const reference = parseThreadLinkReference("t3-thread://v2/team%2Fwest/thread%2Ftask")!;
-    expect(resolveThreadLinkReference(reference, () => undefined)).toEqual({
-      threadId: "thread/task",
-      environmentId: "team/west",
-      value: undefined,
-    });
-    expect(relabelThreadLinks(markdown, local, () => undefined)).toBe("Archived remote");
+    const titles = titlesIn({ team: { "thread:one": "Unrelated remote thread" } });
+    expect(relabelThreadLinks(markdown, local, titles)).toBe(markdown);
   });
 
   it("leaves scoped V2 links in code spans and fences untouched", () => {
     const markdown =
       "[Old](t3-thread://v2/env/id) `[Old](t3-thread://v2/env/id)`\n```md\n[Old](t3-thread://v2/env/id)\n```";
-    expect(relabelThreadLinks(markdown, local, () => "New")).toBe(markdown.replace("[Old]", "[New]"));
+    expect(relabelThreadLinks(markdown, local, () => "New")).toBe(
+      markdown.replace("[Old]", "[New]"),
+    );
   });
   it("takes the thread id verbatim, percent escapes included", () => {
     expect(parseThreadLinkHref("t3-thread://v1/mcp:1234")).toEqual(v1("mcp:1234"));
@@ -210,67 +112,6 @@ describe("legacy and scoped thread links", () => {
     expect(parseThreadLinkHref("https://t3.codes")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v1/")).toBeNull();
     expect(parseThreadLinkHref("t3-thread://v1/ ")).toBeNull();
-  });
-
-  it("round trips an environment-scoped reference without decoding its thread id", () => {
-    const href = "t3-thread://v1/remote/thread:delegated:mcp%3A1";
-    expect(parseThreadLinkReference(href)).toEqual({
-      environmentId: "remote",
-      threadId: "thread:delegated:mcp%3A1",
-      version: 1,
-      legacyThreadId: "remote/thread:delegated:mcp%3A1",
-    });
-    expect(parseThreadLinkHref(href)).toEqual({
-      ...ref("remote", "thread:delegated:mcp%3A1"),
-      version: 1,
-      legacyThreadId: "remote/thread:delegated:mcp%3A1",
-    });
-    expect(formatThreadLink(ref("remote", "thread:delegated:mcp%3A1"), "Task")).toBe(
-      "[Task](t3-thread://v2/remote/thread%3Adelegated%3Amcp%253A1)",
-    );
-    expect(parseThreadLinkReference("t3-thread://v1/local-thread")).toEqual({
-      threadId: "local-thread",
-      version: 1,
-    });
-    expect(parseThreadLinkReference("t3-thread://v1//thread")).toEqual({
-      threadId: "/thread",
-      version: 1,
-    });
-    expect(parseThreadLinkReference("t3-thread://v1/remote/")).toEqual({
-      threadId: "remote/",
-      version: 1,
-    });
-  });
-
-  it("resolves titles and percent-decoded fallback only in the link's owning environment", () => {
-    const titles = new Map([
-      ["local:shared", "Local title"],
-      ["remote:shared", "Remote title"],
-      ["remote:thread:1", "Decoded remote"],
-      ["remote:literal%3A1", "Literal remote"],
-      ["local:missing", "Unrelated local thread"],
-    ]);
-    expect(
-      relabelThreadLinks(
-        [
-          "[old](t3-thread://v1/shared)",
-          "[old](t3-thread://v1/remote/shared)",
-          "[old](t3-thread://v1/remote/thread%3A1)",
-          "[old](t3-thread://v1/remote/literal%3A1)",
-          "[Kept](t3-thread://v1/remote/missing)",
-        ].join(" "),
-        local,
-        ({ threadId, environmentId }) => titles.get(`${environmentId}:${threadId}`),
-      ),
-    ).toBe(
-      [
-        "[Local title](t3-thread://v1/shared)",
-        "[Remote title](t3-thread://v2/remote/shared)",
-        "[Decoded remote](t3-thread://v2/remote/thread%3A1)",
-        "[Literal remote](t3-thread://v2/remote/literal%253A1)",
-        "[Kept](t3-thread://v1/remote/missing)",
-      ].join(" "),
-    );
   });
 
   it("leaves links inside code spans and fences as written", () => {
@@ -301,8 +142,11 @@ describe("legacy and scoped thread links", () => {
   });
 
   it("formats a label that would otherwise break the Markdown link", () => {
-    expect(formatThreadLink(v1("t1"), "Fix [ci] \\ build")).toBe("[Fix ci build](t3-thread://v1/t1)");
-    expect(formatThreadLink(v1("t1"), " ] ")).toBe("<t3-thread://v1/t1>");
+    expect(formatThreadLink(v1("t1"), "Fix [ci] \\ build")).toBe(
+      String.raw`[Fix \[ci\] \\ build](t3-thread://v1/t1)`,
+    );
+    expect(formatThreadLink(v1("t1"), " ] ")).toBe(String.raw`[\]](t3-thread://v1/t1)`);
+    expect(formatThreadLink(v1("t1"), "   ")).toBe("<t3-thread://v1/t1>");
   });
 });
 
@@ -352,8 +196,65 @@ describe("thread links", () => {
         title,
       ),
     ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
+    expect(
+      relabelThreadLinks("<t3-thread://v2/there/t2>", local, title, mSource, ({ environmentId }) =>
+        environmentId === "there" ? "Thread on workstation" : undefined,
+      ),
+    ).toBe("[Thread on workstation](t3-thread://v2/there/t2)");
   });
 
+  it("reads an angle-bracketed destination as the labeled link, not an autolink", () => {
+    const title = titlesIn({ local: { t1: "Here" }, there: { t1: "There" } });
+    expect(
+      relabelThreadLinks(
+        "[old](<t3-thread://v2/there/t1>) and [older](<t3-thread://v2/local/t1>)",
+        local,
+        title,
+      ),
+    ).toBe("[There](t3-thread://v2/there/t1) and [Here](t3-thread://v2/local/t1)");
+    expect(
+      relabelThreadLinks("[Kept label](<t3-thread://v2/local/t1>)", local, () => undefined),
+    ).toBe("Kept label");
+    expect(threadLinkRefs("[a](<t3-thread://v2/there/t2>)", local)).toEqual([ref("there", "t2")]);
+    for (const [threadId, destination] of [
+      ["mcp:launch:qa(1)", "t3-thread://v2/there/mcp%3Alaunch%3Aqa%281%29"],
+      ["mcp:launch:qa)", "t3-thread://v2/there/mcp%3Alaunch%3Aqa%29"],
+    ]) {
+      const thread = ref("there", threadId);
+      const formatted = formatThreadLink(thread, "Original");
+      expect(formatted).toBe(`[Original](${destination})`);
+      for (const link of [formatted, `[Original](<t3-thread://v2/there/${threadId}>)`]) {
+        expect(threadLinkRefs(link, local)).toEqual([thread]);
+        expect(relabelThreadLinks(link, local, () => "Renamed")).toBe(`[Renamed](${destination})`);
+        expect(relabelThreadLinks(link, local, () => undefined)).toBe("Original");
+      }
+    }
+    for (const [threadId, encodedId] of [
+      ["mcp:launch:qa(1)", "mcp%3Alaunch%3Aqa%281%29"],
+      ["feature(a(b))", "feature%28a%28b%29%29"],
+    ]) {
+      const thread = ref("there", threadId);
+      const unbracketed = `[Original](t3-thread://v2/there/${threadId})`;
+      expect(threadLinkRefs(unbracketed, local)).toEqual([thread]);
+      expect(relabelThreadLinks(unbracketed, local, () => "Renamed")).toBe(
+        `[Renamed](t3-thread://v2/there/${encodedId})`,
+      );
+      expect(relabelThreadLinks(unbracketed, local, () => undefined)).toBe("Original");
+    }
+    expect(threadLinkRefs("[Original](t3-thread://v2/there/feature\\(test\\))", local)).toEqual([
+      ref("there", "feature(test)"),
+    ]);
+    expect(
+      relabelThreadLinks(
+        "[Original](t3-thread://v2/there/feature\\(test\\))",
+        local,
+        () => undefined,
+      ),
+    ).toBe("Original");
+    const unbalanced = "[Original](t3-thread://v2/there/feature(test)";
+    expect(threadLinkRefs(unbalanced, local)).toEqual([]);
+    expect(relabelThreadLinks(unbalanced, local, () => "Renamed")).toBe(unbalanced);
+  });
   it("turns a v2 link it cannot resolve into plain text, never the raw link", () => {
     expect(
       relabelThreadLinks(
@@ -609,7 +510,7 @@ describe("hosted thread links", () => {
         local,
         titlesIn({ local: { "task%3A1": "Literal", "task:1": "Other" } }),
       ),
-    ).toBe("[Literal](t3-thread://v2/local/task%3A1)");
+    ).toBe("[Literal](t3-thread://v2/local/task%253A1)");
   });
 
   it("reads only a bare thread path on the hosted app", () => {
@@ -691,5 +592,47 @@ describe("hosted thread links", () => {
     expect(threadLinkRefs("https://app.t3.codes/threads/local/task.foo?prompt=go", local)).toEqual(
       [],
     );
+  });
+
+  it("keeps relabeled links navigable when the thread id contains a space", () => {
+    const linkUrl = (markdown: string) => {
+      const paragraph = unified().use(remarkParse).parse(markdown).children[0];
+      const node = paragraph?.type === "paragraph" ? paragraph.children[0] : undefined;
+      return node?.type === "link" ? node.url : undefined;
+    };
+    const thread = ref("local", "work item");
+    const titles = titlesIn({ local: { "work item": "Review", "work%20item": "Encoded" } });
+
+    const relabeled = relabelThreadLinks(hostedThreadLink(thread), local, titles);
+    expect(linkUrl(relabeled)).toBe("t3-thread://v2/local/work%20item");
+    expect(parseThreadLinkHref(linkUrl(relabeled) ?? "")).toEqual(thread);
+    expect(threadLinkRefs(relabeled, local)).toEqual([thread]);
+
+    const v1Relabeled = relabelThreadLinks("[old](t3-thread://v1/work%20item)", local, titles);
+    expect(linkUrl(v1Relabeled)).toBe("t3-thread://v1/work%20item");
+    expect(formatThreadLink(v1("work item"))).toBe("<t3-thread://v1/work%20item>");
+  });
+});
+
+describe("Browser link destinations", () => {
+  it("keeps missing explicit targets and resolves unscoped V1 links", () => {
+    const environmentId = EnvironmentId.make("source");
+    const target = {
+      environmentId: EnvironmentId.make("linked"),
+      threadId: ThreadId.make("mcp:thread"),
+    };
+    expect(
+      browserThreadLinkTarget("t3-thread://v2/linked/unknown", environmentId, [target]),
+    ).toEqual({ environmentId: "linked", threadId: "unknown" });
+    expect(browserThreadLinkTarget("t3-thread://v1/mcp:thread", environmentId, [target])).toEqual(
+      target,
+    );
+    expect(browserThreadLinkTarget("t3-thread://v1/unknown", environmentId, [target])).toEqual({
+      environmentId,
+      threadId: "unknown",
+    });
+    expect(browserThreadLinkTarget(hostedThreadLink(target), environmentId, [])).toEqual(target);
+    expect(browserThreadLinkTarget("https://app.t3.codes/settings", environmentId, [])).toBeNull();
+    expect(browserThreadLinkTarget("t3-thread://v2/linked/%ZZ", environmentId, [])).toBeNull();
   });
 });

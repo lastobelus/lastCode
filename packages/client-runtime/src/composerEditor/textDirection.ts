@@ -15,7 +15,6 @@ interface ComposerTextDirections {
 // only recounts the block it changed, and every reader of one document shares
 // one result.
 const blockDirections = new WeakMap<ProseMirrorNode, TextDirection | null>();
-const docDirections = new WeakMap<ProseMirrorNode, ComposerTextDirections>();
 
 function proseText(block: ProseMirrorNode): string {
   let text = "";
@@ -38,49 +37,71 @@ function blockDirection(block: ProseMirrorNode): TextDirection | null {
   return direction;
 }
 
+export function createComposerTextDirectionResolver(
+  readDocument: (
+    doc: ProseMirrorNode,
+  ) => (block: ProseMirrorNode, index: number) => TextDirection | "code" | null,
+  decorateCodeBlocks = false,
+) {
+  // All readers of an immutable document share its directions.
+  const docDirections = new WeakMap<ProseMirrorNode, ComposerTextDirections>();
+  return (doc: ProseMirrorNode): ComposerTextDirections => {
+    const cached = docDirections.get(doc);
+    if (cached) return cached;
+    const readBlock = readDocument(doc);
+    const blocks: Array<TextDirection | null> = [];
+    const decorations: Decoration[] = [];
+    let previous: TextDirection | null = null;
+    doc.forEach((block, offset, index) => {
+      const detected = readBlock(block, index);
+      const dir = detected === "code" ? "ltr" : (detected ?? previous);
+      blocks.push(dir);
+      if (dir && (detected !== "code" || decorateCodeBlocks)) {
+        decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
+      }
+      if (detected !== "code") previous = dir;
+    });
+    const directions = { blocks, decorations: DecorationSet.create(doc, decorations) };
+    docDirections.set(doc, directions);
+    return directions;
+  };
+}
+
 /**
  * Lines inside a list or quote follow the block around them, which keeps the
  * bullets and the quote rule on the same side as the text. A line without
  * letters yet continues the one above, so a new line after Arabic starts on
  * the right. Code blocks stay left to right.
  */
-export function composerTextDirections(doc: ProseMirrorNode): ComposerTextDirections {
-  const cached = docDirections.get(doc);
-  if (cached) return cached;
-  const blocks: Array<TextDirection | null> = [];
-  const decorations: Decoration[] = [];
-  let previous: TextDirection | null = null;
-  doc.forEach((block, offset) => {
-    if (block.type.spec.code) {
-      blocks.push("ltr");
-      return;
-    }
-    const dir = blockDirection(block) ?? previous;
-    blocks.push(dir);
-    if (dir) decorations.push(Decoration.node(offset, offset + block.nodeSize, { dir }));
-    previous = dir;
-  });
-  const directions = { blocks, decorations: DecorationSet.create(doc, decorations) };
-  docDirections.set(doc, directions);
-  return directions;
+export const composerTextDirections = createComposerTextDirectionResolver(
+  () => (block) => (block.type.spec.code ? "code" : blockDirection(block)),
+);
+
+export function caretLineDirection(
+  state: EditorState,
+  resolveDirections = composerTextDirections,
+): TextDirection | null {
+  return resolveDirections(state.doc).blocks[state.selection.$head.index(0)] ?? null;
 }
 
-export function caretLineDirection(state: EditorState): TextDirection | null {
-  return composerTextDirections(state.doc).blocks[state.selection.$head.index(0)] ?? null;
-}
-
-export const ComposerTextDirectionExtension = Extension.create({
+export const ComposerTextDirectionExtension = Extension.create<{
+  resolveDirections: typeof composerTextDirections;
+}>({
   name: "composer-text-direction",
+  addOptions() {
+    return { resolveDirections: composerTextDirections };
+  },
   addProseMirrorPlugins() {
+    const { resolveDirections } = this.options;
     return [
       new Plugin({
         key: new PluginKey("composer-text-direction"),
         props: {
-          decorations: (state) => composerTextDirections(state.doc).decorations,
+          decorations: (state) => resolveDirections(state.doc).decorations,
           // On Chrome, ProseMirror reads the arrow keys' direction from the
           // editor root, so the root follows the line holding the caret.
           attributes: (state): Record<string, string> => {
-            const dir = caretLineDirection(state);
+            const dir = caretLineDirection(state, resolveDirections);
             return dir ? { dir } : {};
           },
         },

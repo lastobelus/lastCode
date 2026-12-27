@@ -645,7 +645,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
           send: (clientId, request, transferables) =>
             Effect.suspend(() => {
               if (request._tag === "Request") {
-                awaitingReply.openUnsafe();
+                // The passive thread-read stream only emits when a remote read arrives.
+                if (request.tag !== WS_METHODS.threadReadConnect) {
+                  awaitingReply.openUnsafe();
+                }
                 const id = String(request.id);
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);

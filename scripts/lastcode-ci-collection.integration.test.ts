@@ -1,39 +1,11 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
-import {
-  assertSupportedNodeVersion,
-  FULL_CI_ANCHOR_WORKSPACES,
-  resolveFullCiStampPath,
-} from "./lastcode-local-ci.ts";
-
-function fixtureNodeExecutable(): string {
-  // Vite+ may host tests on a newer Node than the runtime required by the CI CLI.
-  const candidates = [
-    process.execPath,
-    ...(process.env.PATH?.split(NodePath.delimiter).map((directory) =>
-      NodePath.join(directory, "node"),
-    ) ?? []),
-  ];
-  for (const node of new Set(candidates)) {
-    if (!NodeFS.existsSync(node)) continue;
-    const version = NodeChildProcess.spawnSync(node, ["-p", "process.versions.node"], {
-      encoding: "utf8",
-      timeout: 2_000,
-    });
-    if (version.status !== 0) continue;
-    try {
-      assertSupportedNodeVersion(version.stdout.trim());
-      return node;
-    } catch {
-      // Ignore an unrelated runtime on PATH.
-    }
-  }
-  throw new Error("CI collection fixture requires the supported project Node on PATH.");
-}
+import { FULL_CI_ANCHOR_WORKSPACES, resolveFullCiStampPath } from "./lastcode-local-ci.ts";
+import { fixtureNodeExecutable } from "./lastcode-node.fixture.ts";
 
 it.each(
   [
@@ -220,6 +192,11 @@ it.each(
           env: {
             ...env,
             T3CODE_LOCAL_CI_SETTINGS_PATH: settingsPath,
+            LASTCODE_CHECKPOINT_FAILURE_STEPS_PATH: NodePath.join(
+              root,
+              ".git",
+              "checkpoint-failing-steps.json",
+            ),
             PATH: [bin, NodePath.dirname(node), env.PATH ?? ""].join(NodePath.delimiter),
           },
         },
@@ -249,6 +226,11 @@ it.each(
               : "passed"
             : "failed",
       );
+      expect(
+        JSON.parse(
+          NodeFS.readFileSync(NodePath.join(root, ".git", "checkpoint-failing-steps.json"), "utf8"),
+        ),
+      ).toEqual(report.steps.filter((step) => step.status === "failed").map((step) => step.label));
       expect(report.commit).toBe(head);
       expect(report.context).toMatchObject({
         kind: candidate ? "checkpoint-candidate" : "checkpoint",

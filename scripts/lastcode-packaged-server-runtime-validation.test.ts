@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- This test exercises the host runtime using real Node fixture APIs.
 import { createPackage } from "@electron/asar";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";

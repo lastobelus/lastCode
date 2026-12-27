@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Compiler/release adapters transform exact known assets before publication.
+// oxlint-disable effecttsgo/node-builtin-import -- Compiler/release adapters transform exact known assets before publication.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { assertUnpublishedGeneratedBuildTarget } from "@t3tools/shared/generatedBuildOwnership";

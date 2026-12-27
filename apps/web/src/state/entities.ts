@@ -164,6 +164,18 @@ export function useProjectOrganizationEnvironmentIds(): ReadonlySet<EnvironmentI
   return useAtomValue(projectOrganizationEnvironmentIdsAtom);
 }
 
+export function useThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    enabled ? environmentThreadShells.threadShellsAtom : EMPTY_THREAD_SHELLS_ATOM,
+  );
+}
+
+export function useThreadShellsForProjectRefs(
+  refs: ReadonlyArray<ScopedProjectRef>,
+): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
+}
+
 /** Whether any connected environment is hiding tagged threads right now. */
 export function useAnyEnvironmentHiding(): boolean {
   return useAtomValue(environmentThreadShells.anyEnvironmentHidingAtom);
@@ -201,8 +213,8 @@ const paletteThreadShellsAtom = quietThreadShellList(
 );
 
 /** Visible thread shells held through streaming ticks while mounted. */
-export function usePaletteThreadShells(): ReadonlyArray<EnvironmentThreadShell> {
-  return useAtomValue(paletteThreadShellsAtom);
+export function usePaletteThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(enabled ? paletteThreadShellsAtom : EMPTY_THREAD_SHELLS_ATOM);
 }
 
 export function useAllEnvironmentShellsBootstrapped(): boolean {
@@ -644,12 +656,19 @@ export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId)
   );
 }
 
-/** Whether the environment supports persistent thread annotations. Missing is
-    unsupported so clients do not send annotation commands to older servers. */
+/** Current family payload and consent policy; the original capability is insufficient. */
+export function readEnvironmentSupportsArchiveFamilies(environmentId: EnvironmentId): boolean {
+  return (
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .threadArchiveFamiliesV2 === true
+  );
+}
+
+/** History-aware clients must not overwrite singleton notes on older servers. */
 export function readEnvironmentSupportsThreadAnnotations(environmentId: EnvironmentId): boolean {
   return (
     appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-      .threadAnnotations === true
+      .threadAnnotationHistory === true
   );
 }
 

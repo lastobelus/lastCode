@@ -8,7 +8,7 @@ import {
   mediaReferenceFileName,
   type MediaReference,
 } from "@t3tools/client-runtime/media-reference";
-import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { resolveAssetUrl, fileAssetResourceForAccess } from "@t3tools/client-runtime/state/assets";
 import { previewFileMimeType } from "@t3tools/client-runtime/state/attachments";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -16,26 +16,26 @@ import {
   AuthFilesystemReadScope,
   sessionGrantsScope,
   type SessionGrantInput,
+  AuthOrchestrationReadScope,
 } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
-
 import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
-
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { canCopyFiles, copyFileToClipboard } from "../files/useFileCopy";
 import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
+import * as Option from "effect/Option";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -54,7 +54,11 @@ function mediaFileName(source: MediaActionSource): string {
 }
 
 function allowsHostMedia(session: SessionGrantInput | null) {
-  return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
+  return (
+    session === null ||
+    sessionGrantsScope(session, AuthFilesystemReadScope) ||
+    sessionGrantsScope(session, AuthOrchestrationReadScope)
+  );
 }
 
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
@@ -96,7 +100,20 @@ export function useMediaActions(source: MediaActionSource) {
     const { environmentId, resource } = source.asset;
     const connection = readPreparedConnection(environmentId);
     if (!connection) throw new Error(m(msg("Reconnect to this environment and try again.")));
-    const result = await createAssetUrl({ environmentId, input: { resource } });
+    const sessionResult = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+    const session = Option.getOrNull(AsyncResult.value(sessionResult));
+    const result = await createAssetUrl({
+      environmentId,
+      input: {
+        resource:
+          session !== null && sessionGrantsScope(session, AuthOrchestrationReadScope)
+            ? fileAssetResourceForAccess(
+                resource,
+                sessionGrantsScope(session, AuthFilesystemReadScope),
+              )
+            : resource,
+      },
+    });
     if (result._tag === "Failure") throw squashAtomCommandFailure(result);
     assertCanReadMedia();
     const url = resolveAssetUrl(connection.httpBaseUrl, result.value.relativeUrl);

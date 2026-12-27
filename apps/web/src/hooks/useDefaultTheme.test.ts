@@ -2,8 +2,8 @@ import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
-  settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
-  configs: null as unknown as import("effect/reactivity").Atom.Writable<
+  settings: null as unknown as import("effect/reactivity/Atom").Writable<ServerSettings>,
+  configs: null as unknown as import("effect/reactivity/Atom").Writable<
     ReadonlyMap<string, { readonly settings: ServerSettings }>
   >,
 }));

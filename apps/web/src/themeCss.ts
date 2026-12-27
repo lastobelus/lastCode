@@ -118,21 +118,67 @@ export function subscribeThemeCss(listener: () => void): () => void {
   return () => themeCssListeners.delete(listener);
 }
 
-export function applyThemeCss(css: string | undefined): void {
-  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
-  const next = css ?? "";
-  if (next === appliedCss) return;
+function ensureThemeSheet(): CSSStyleSheet {
   if (!themeSheet) {
     // Adopted sheets order after the document's own, and they cannot hold @import.
     themeSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, themeSheet];
   }
+  return themeSheet;
+}
+
+function replaceSafeThemeCss(sheet: CSSStyleSheet, css: string): void {
+  sheet.replaceSync(withoutFetchingShorthands(css));
+  stripFetches(sheet);
+}
+
+export function createThemeCssOverlay(css: string, target: Document): CSSStyleSheet {
+  const overlay = new CSSStyleSheet();
+  replaceSafeThemeCss(overlay, css);
+  if (target === document) {
+    ensureThemeSheet();
+    return overlay;
+  }
+  const targetWindow = target.defaultView;
+  if (targetWindow === null) throw new Error("Theme preview window is closed.");
+  const copy = new targetWindow.CSSStyleSheet();
+  copy.replaceSync(Array.from(overlay.cssRules, (rule) => rule.cssText).join("\n"));
+  return copy;
+}
+
+const activePreviews = new WeakMap<Document, CSSStyleSheet>();
+
+/** A document shows one preview even when it hosts several conversations. */
+export function openThemeCssPreview(target: Document) {
+  let ownedSheet: CSSStyleSheet | undefined;
+  const set = (css: string | null) => {
+    const next = css === null ? undefined : createThemeCssOverlay(css, target);
+    const previous = activePreviews.get(target);
+    const base = target.adoptedStyleSheets.filter((sheet) => sheet !== previous);
+    target.adoptedStyleSheets = next === undefined ? base : [...base, next];
+    if (next === undefined) activePreviews.delete(target);
+    else activePreviews.set(target, next);
+    ownedSheet = next;
+  };
+  return {
+    set,
+    isActive: () => activePreviews.has(target),
+    dispose: () => {
+      if (ownedSheet !== undefined && activePreviews.get(target) === ownedSheet) set(null);
+    },
+  };
+}
+
+export function applyThemeCss(css: string | undefined): void {
+  if (typeof document === "undefined" || typeof CSSStyleSheet === "undefined") return;
+  const next = css ?? "";
+  if (next === appliedCss) return;
+  const sheet = ensureThemeSheet();
   try {
-    themeSheet.replaceSync(withoutFetchingShorthands(next));
-    stripFetches(themeSheet);
+    replaceSafeThemeCss(sheet, next);
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
-    themeSheet.replaceSync("");
+    sheet.replaceSync("");
     appliedCss = "";
     for (const listener of themeCssListeners) listener();
     throw error;

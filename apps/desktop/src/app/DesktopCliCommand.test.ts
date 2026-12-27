@@ -350,7 +350,8 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* Effect.promise(() => store.read())).toBe("C:\\Alpha;%USERPROFILE%\\Beta");
     }),
   );
-  it.effect.skipIf(!hasPosixShell)(
+  // Windows is unsupported in LastCode.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
     "in WSL-only mode installs t3 in the distro, where it follows the backend's runtime",
     () =>
       Effect.gen(function* () {

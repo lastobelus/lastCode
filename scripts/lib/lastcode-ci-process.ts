@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalTimers:off -- Host-side CI owns these subprocesses and cancellation timers.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-timers -- Host-side CI owns these subprocesses and cancellation timers.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -20,7 +20,7 @@ export interface CiProcessOptions {
 }
 
 /** An ordinary check failure; cancellation and process-ownership failures stay fatal. */
-// @effect-diagnostics-next-line extendsNativeError:off -- Promise CI sentinel; callers use instanceof.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Promise CI sentinel; callers use instanceof.
 export class CiCommandFailure extends Error {}
 
 // macOS ps accepts -S but does not include exited children in its time column.

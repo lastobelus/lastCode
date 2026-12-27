@@ -28,6 +28,8 @@ import { applyToProjection, emptyProjection } from "./ProjectionStore.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
+const layerIdAllocator = IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom));
+
 const threadId = ThreadId.make("thread:delete-plan");
 const providerInstanceId = ProviderInstanceId.make("codex");
 const driver = ProviderDriverKind.make("codex");
@@ -226,7 +228,7 @@ it.effect("cancels active work without reviving a run while disposing delegated 
       (event) => event.type === "run.updated" && event.payload.id === queuedRun.id,
     );
     assert.lengthOf(queuedRunUpdates, 1);
-  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+  }).pipe(Effect.provide(layerIdAllocator)),
 );
 
 it.effect("queues provider and resource cleanup and preserves an earlier deletion timestamp", () =>
@@ -307,7 +309,63 @@ it.effect("queues provider and resource cleanup and preserves an earlier deletio
         { type: "thread-content.purge" },
       ],
     );
-  }).pipe(Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))),
+  }).pipe(Effect.provide(layerIdAllocator)),
+);
+
+it.effect(
+  "deletion detaches an unbound native child's referenced session and excludes inherited owners",
+  () =>
+    Effect.gen(function* () {
+      const projection = makeProjection();
+      const nativeSessionId = ProviderSessionId.make("session:native-without-binding");
+      const native = {
+        id: providerThreadId,
+        driver,
+        providerInstanceId,
+        providerSessionId: nativeSessionId,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: { driver, nativeId: "native-child", strength: "strong" as const },
+        nativeConversationHeadRef: null,
+        status: "active" as const,
+        firstRunOrdinal: null,
+        lastRunOrdinal: null,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      const plan = yield* planThreadDeletion({
+        command,
+        projection: {
+          ...projection,
+          providerSessions: [],
+          providerThreads: [
+            native,
+            { ...native, id: ProviderThreadId.make("native-child-duplicate-session") },
+            {
+              ...native,
+              id: ProviderThreadId.make("inherited-independent-thread"),
+              appThreadId: ThreadId.make("independent-owner"),
+              providerSessionId: ProviderSessionId.make("session:unrelated"),
+            },
+          ],
+        },
+        attachmentIds: [],
+        now: deletedAt,
+        idAllocator: yield* IdAllocator.IdAllocatorV2,
+      });
+      const detaches = plan.effects.filter(
+        (effect) => effect.request.type === "provider-session.detach",
+      );
+      assert.equal(detaches.length, 1);
+      assert.deepEqual(detaches[0]?.request, {
+        type: "provider-session.detach",
+        providerSessionId: nativeSessionId,
+        detail: "Thread deleted.",
+        revokeMcpCredential: true,
+      });
+    }).pipe(Effect.provide(layerIdAllocator)),
 );
 
 it.effect("ends the running provider turn and thread of a run it cancels", () =>

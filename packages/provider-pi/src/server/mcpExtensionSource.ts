@@ -2,7 +2,6 @@
 import * as NodeFS from "node:fs";
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
-  T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3CodeOrchestrationSections,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -99,16 +98,23 @@ export default function t3Compaction(pi: Pi.ExtensionAPI) {
 }
 `;
 
+function piMcpInstructions(nativeSubagents: boolean) {
+  const sections = t3CodeOrchestrationSections({ nativeSubagents });
+  return [
+    [...sections, PULL_REQUEST_LINKING_INSTRUCTIONS].join("\n\n"),
+    [...sections, T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(), PULL_REQUEST_LINKING_INSTRUCTIONS].join(
+      "\n\n",
+    ),
+  ] as const;
+}
+
 export const piMcpConfig = {
   URL_ENV: T3_MCP_URL_ENV,
   TOKEN_ENV: T3_MCP_BEARER_ENV,
   RUNTIME_MODE_ENV: T3_PI_RUNTIME_MODE_ENV,
   EXTENSION_PATH_ENV: T3_PI_MCP_EXTENSION_PATH_ENV,
   BROWSER_TOOLS_ENV: T3_MCP_BROWSER_TOOLS_ENV,
-  BROWSER_INSTRUCTIONS: T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
-  ORCHESTRATION_INSTRUCTIONS: T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
-  DELEGATE_ONLY_INSTRUCTIONS: t3CodeOrchestrationSections(false).join("\n\n"),
-  PULL_REQUEST_LINKING_INSTRUCTIONS,
+  T3_INSTRUCTIONS: [piMcpInstructions(false), piMcpInstructions(true)] as const,
   SERVICE_TIER_COMMAND: PI_T3_SERVICE_TIER_COMMAND,
   PREPARED_COMPACTION_COMMAND: PI_T3_PREPARED_COMPACTION_COMMAND,
   COMPACTION_POINT_STATUS: PI_T3_COMPACTION_POINT_STATUS,

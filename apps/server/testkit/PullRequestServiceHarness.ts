@@ -41,9 +41,11 @@ import * as PullRequestReadCache from "../src/pullRequest/PullRequestReadCache.t
 import * as PullRequestService from "../src/pullRequest/PullRequestService.ts";
 import * as ServerSettingsService from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
+import * as UpdateDrainAdmissionTestkit from "../src/updateDrain/UpdateDrainAdmission.testkit.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../src/workspace/WorktreeSuspensionRegistry.testkit.ts";
 
 export interface PullRequestServiceHarnessOptions {
   readonly settings?: ServerSettings;
@@ -164,6 +166,8 @@ export function makePullRequestServiceHarness(
           layerServerConfig,
           layerServerSettings,
           layerProjectEnrichment,
+          UpdateDrainAdmissionTestkit.layerOpen,
+          WorktreeSuspensionRegistryTestkit.layer,
         ).pipe(
           Layer.provideMerge(layerDatabase),
           Layer.provideMerge(NodeCrypto.layer),

@@ -12,7 +12,6 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-
 import {
   OrchestratorDispatchError,
   threadHasUnfinishedWork,
@@ -24,6 +23,8 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import { isUnreachableFolder } from "../workspace/WorkspacePaths.ts";
 import * as ManagedProjectFolders from "./ManagedProjectFolders.ts";
 import * as ProjectService from "./ProjectService.ts";
+import { WorkspaceAcquisition } from "../workspace/WorkspaceAcquisition.ts";
+import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
 
 export class ThreadWorkspaceError extends Schema.TaggedError<ThreadWorkspaceError>()(
   "ThreadWorkspaceError",
@@ -76,6 +77,7 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectService.ProjectService;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
+  const acquisition = yield* WorkspaceAcquisition;
   const random = yield* SecureRandom.SecureRandom;
   const path = yield* Path.Path;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -117,47 +119,59 @@ const make = Effect.gen(function* () {
       });
     }
 
-    const snapshot = yield* Effect.flatten(
-      threads.readShellSnapshot({ worktreePath: folder }),
-    ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
-    const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
-    if (isScratch) moveSet.set(thread.id, thread);
-    for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
-      if (candidate.lineage.sideChat) continue;
-      if (yield* managedFolders.isScratchProject(candidate.projectId)) {
-        moveSet.set(candidate.id, candidate);
-      }
-    }
-
-    for (const candidate of moveSet.values()) {
-      const records = yield* threads
-        .getThreadRecords(candidate.id, ["runs", "runtimeRequests"], UNFINISHED_WORK_RECORD_FILTER)
-        .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
-      if (threadHasUnfinishedWork(records)) {
-        return yield* new ThreadWorkspaceError({
-          reason: `"${candidate.title}" is still working. Finish or stop it first.`,
-        });
-      }
-    }
-
-    return yield* Effect.uninterruptible(
+    return yield* withWorkspaceLease(
+      folder,
       Effect.gen(function* () {
-        const projectId = yield* createProject(thread.title, folder);
-        yield* scheduledTasks
-          .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
-          .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
-        for (const candidate of moveSet.values()) {
-          const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
-          yield* threads
-            .dispatch({
-              type: "thread.project.adopt-folder",
-              commandId,
-              threadId: candidate.id,
-              projectId,
-            })
-            .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+        yield* acquisition
+          .acquire({ path: folder, threadId: thread.id, purpose: "file-write" })
+          .pipe(Effect.mapError(fail("Could not restore the thread's folder.")));
+        const snapshot = yield* Effect.flatten(
+          threads.readShellSnapshot({ worktreePath: folder }),
+        ).pipe(Effect.mapError(fail("Could not read the threads in this folder.")));
+        const moveSet = new Map<ThreadId, OrchestrationV2ThreadShell>();
+        if (isScratch) moveSet.set(thread.id, thread);
+        for (const candidate of [...snapshot.threads, ...snapshot.archivedThreads]) {
+          if (candidate.lineage.sideChat) continue;
+          if (yield* managedFolders.isScratchProject(candidate.projectId)) {
+            moveSet.set(candidate.id, candidate);
+          }
         }
-        return { projectId };
+
+        for (const candidate of moveSet.values()) {
+          const records = yield* threads
+            .getThreadRecords(
+              candidate.id,
+              ["runs", "runtimeRequests"],
+              UNFINISHED_WORK_RECORD_FILTER,
+            )
+            .pipe(Effect.mapError(fail(`Could not read "${candidate.title}".`)));
+          if (threadHasUnfinishedWork(records)) {
+            return yield* new ThreadWorkspaceError({
+              reason: `"${candidate.title}" is still working. Finish or stop it first.`,
+            });
+          }
+        }
+
+        return yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            const projectId = yield* createProject(thread.title, folder);
+            yield* scheduledTasks
+              .moveThreadTasks({ threadIds: [...moveSet.keys()], projectId })
+              .pipe(Effect.mapError(fail("Could not move the thread's scheduled tasks.")));
+            for (const candidate of moveSet.values()) {
+              const commandId = CommandId.make(`scratch-promotion:${yield* randomId}`);
+              yield* threads
+                .dispatch({
+                  type: "thread.project.adopt-folder",
+                  commandId,
+                  threadId: candidate.id,
+                  projectId,
+                })
+                .pipe(Effect.mapError(fail(`Could not move "${candidate.title}". Try again.`)));
+            }
+            return { projectId };
+          }),
+        );
       }),
     );
   });

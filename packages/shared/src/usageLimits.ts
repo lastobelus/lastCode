@@ -54,6 +54,76 @@ export function windowLimitsModel(
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
 
+export function isNativeQuotaRefreshTarget(provider: ServerProvider): boolean {
+  return (
+    provider.enabled &&
+    provider.installed &&
+    provider.auth.status === "authenticated" &&
+    !provider.auth.endpoint &&
+    !provider.usageLimits?.needsUsageAccess &&
+    provider.usageLimits?.unavailable?.reason !== "unsupported" &&
+    (provider.driver === "codex" ||
+      provider.driver === "claudeAgent" ||
+      provider.driver === "antigravity")
+  );
+}
+
+export function nativeQuotaRefreshTargets(
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly connection: { readonly phase: string };
+      readonly entry: { readonly target: { readonly label: string } };
+      readonly serverConfig: { readonly providers: ReadonlyArray<ServerProvider> } | null;
+    }
+  >,
+  selected: ReadonlySet<EnvironmentId> | null,
+) {
+  return [...presentations].flatMap(([environmentId, presentation]) => {
+    if (
+      (selected && !selected.has(environmentId)) ||
+      presentation.connection.phase !== "connected"
+    ) {
+      return [];
+    }
+    return (presentation.serverConfig?.providers ?? [])
+      .filter(isNativeQuotaRefreshTarget)
+      .map((provider) => ({
+        id: JSON.stringify([environmentId, provider.instanceId]),
+        needsReading:
+          !provider.usageLimits?.windows.length ||
+          provider.usageLimits.unavailable?.reason === "probeFailed",
+        environmentId,
+        environmentLabel: presentation.entry.target.label,
+        instanceId: provider.instanceId,
+        label:
+          provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.instanceId,
+      }));
+  });
+}
+
+export function externalQuotaRefreshEnvironmentIds(
+  presentations: ReadonlyMap<
+    EnvironmentId,
+    {
+      readonly connection: { readonly phase: string };
+      readonly serverConfig: {
+        readonly settings: Pick<ServerSettings, "usageLimitSources">;
+      } | null;
+    }
+  >,
+  selected: ReadonlySet<EnvironmentId> | null,
+): EnvironmentId[] {
+  return [...presentations].flatMap(([environmentId, { connection, serverConfig }]) =>
+    (selected === null || selected.has(environmentId)) &&
+    connection.phase === "connected" &&
+    serverConfig !== null &&
+    Object.values(serverConfig.settings.usageLimitSources).some((source) => source.enabled)
+      ? [environmentId]
+      : [],
+  );
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,

@@ -68,7 +68,11 @@ it.each([
           new Map([
             [
               EnvironmentId.make("primary"),
-              { entry: { target: { label: "Local" } }, serverConfig: { providers } },
+              {
+                connection: { phase: "connected" },
+                entry: { target: { label: "Local" } },
+                serverConfig: { providers },
+              },
             ],
           ])
         }

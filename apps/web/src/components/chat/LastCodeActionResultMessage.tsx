@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   actionResultDetails,
   actionResultPresentation,
@@ -18,6 +17,8 @@ import {
 } from "lucide-react";
 import { cn } from "~/lib/utils";
 import ChatMarkdown from "../ChatMarkdown";
+import { T } from "gt-react";
+import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
 
 type Props = {
   text: string;
@@ -25,7 +26,7 @@ type Props = {
   onToggle: () => void;
   cwd: string | undefined;
   threadRef?: ScopedThreadRef | undefined;
-  skills: ReadonlyArray<ServerProviderSkill>;
+  skills: ReadonlyArray<ProviderMentionSkill>;
 };
 
 const outcomeStyles = {
@@ -136,11 +137,6 @@ function ActionResultBody({
     <div className="px-3 pb-2.5 pt-1">
       <p className="truncate text-sm text-foreground/90">{summary}</p>
       {details.length > 0 && expanded ? <ActionDetails details={details} /> : null}
-      {followUp.detailedOutputAvailable && details.length === 0 ? (
-        <p className="mt-0.5 text-xs text-muted-foreground">
-          Detailed output retained in the Action terminal.
-        </p>
-      ) : null}
     </div>
   );
 }
@@ -181,7 +177,7 @@ function AutomatedFollowUp({
     <div className="mx-1 rounded-lg border border-warning/25 bg-warning/6 px-3 py-2.5">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-warning-foreground">
         <BotIcon aria-hidden className="size-3.5" />
-        Automated follow-up
+        <T>Automated follow-up</T>
       </div>
       <div className="text-sm text-foreground/90">
         <ChatMarkdown

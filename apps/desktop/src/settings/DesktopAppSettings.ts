@@ -17,7 +17,6 @@ import * as PlatformError from "effect/PlatformError";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SynchronizedRef from "effect/SynchronizedRef";
-
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import {
   DEFAULT_LINUX_PASSWORD_STORE,

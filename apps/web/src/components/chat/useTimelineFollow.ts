@@ -8,8 +8,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type Dispatch,
+  type RefObject,
 } from "react";
-import { type LegendListRef } from "@legendapp/list/react";
+import type { LegendListRef } from "@legendapp/list/react";
 import {
   CHAT_TIMELINE_ANCHOR_OFFSET,
   timelineContentOverflowsViewport,
@@ -41,11 +43,11 @@ import {
   releaseChatTimelineAnchor,
   shouldReleaseTimelineAnchorForToolActivity,
 } from "../ChatView.logic";
-import type { Dispatch, RefObject } from "react";
 import type { ThreadStructureVisibleTurnItem } from "@t3tools/client-runtime/state/shell";
 import type { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentThreadStatus } from "@t3tools/client-runtime/state/threads";
 import type { TimelineEntry } from "../../session-logic";
+import { getClientSettings } from "../../hooks/useSettings";
 
 interface TimelineAnchor {
   readonly threadKey: string | null;
@@ -124,7 +126,11 @@ function createTimelineFollowStore() {
       composerOverlay = element;
     },
     readPageScrollDistancePx: (viewport: HTMLElement) =>
-      getTimelinePageScrollDistancePx(viewport, composerOverlay),
+      getTimelinePageScrollDistancePx(
+        viewport,
+        composerOverlay,
+        getClientSettings().pageScrollOverlapEnabled,
+      ),
     dispatch: (visit: TimelineFollowVisit, event: TimelineFollowEvent) => {
       const before = read(visit);
       const after = transitionTimelineFollow(before, event);

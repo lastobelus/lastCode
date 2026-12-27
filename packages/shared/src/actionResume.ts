@@ -3,10 +3,47 @@ import {
   ActionResumeOutcome,
   type ActionReport as ActionReportType,
   type ActionResumeOutcome as ActionResumeOutcomeType,
-  type ActionResumeState,
 } from "@t3tools/contracts/actionResume";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { UpdateDrainBlocker } from "@t3tools/contracts/updateDrain";
+
+export function environmentPauseBlockerLabel(blocker: UpdateDrainBlocker) {
+  switch (blocker.type) {
+    case "thread-turn":
+      return "Agent turn";
+    case "thread-background":
+      return "Background work";
+    case "terminal-process":
+      return blocker.label || "Terminal process";
+    case "provider-runtime":
+      return "Provider activity";
+    case "thread-cleanup":
+      return "Thread cleanup";
+    case "provider-teardown":
+      return "Provider shutdown";
+  }
+}
+
+const ENVIRONMENT_PAUSE_COPY = {
+  pause_pausing: {
+    label: "Pausing",
+    detail:
+      "Threads in this environment are pausing. Automatic wake-ups are held until you resume.",
+  },
+  pause_paused: {
+    label: "Paused",
+    detail: "Automatic wake-ups in this environment are held until you resume.",
+  },
+  pause_resuming: {
+    label: "Resuming",
+    detail: "Automatic wake-ups are back on. Held messages may still be processing.",
+  },
+} as const;
+
+export function environmentPausePresentation(phase: "pausing" | "paused" | "resuming") {
+  return ENVIRONMENT_PAUSE_COPY[`pause_${phase}`];
+}
 
 const ACTION_FOLLOW_UP_HEADER = "Automated Project Action follow-up.";
 const ACTION_OUTPUT_HEADER =
@@ -46,30 +83,6 @@ export interface ActionResumeFollowUp {
   readonly output: string;
   readonly lastOutputLine: string;
   readonly detailedOutputAvailable: boolean;
-}
-
-export function formatActionResumeFollowUp(input: {
-  readonly actionName: string;
-  readonly actionId: string;
-  readonly runId: string;
-  readonly validatedStatus: string;
-  readonly lifecycleOutcome: ActionResumeOutcomeType;
-  readonly exitCode: number | null;
-  readonly report: ActionReportType | undefined;
-  readonly output: string | undefined;
-}): string {
-  const outputSummary = summarizeActionOutput(input.output);
-  return [
-    ACTION_FOLLOW_UP_HEADER,
-    `Action identity: ${JSON.stringify({ name: input.actionName, id: input.actionId })}`,
-    `Run identity: ${JSON.stringify(input.runId)}`,
-    `Validated status: ${input.validatedStatus}.`,
-    `Lifecycle outcome: ${JSON.stringify(input.lifecycleOutcome)}`,
-    `Exit code: ${input.exitCode ?? "unavailable"}`,
-    `${ACTION_COMPACT_RESULT_PREFIX}${JSON.stringify(input.report ?? { summary: outputSummary })}`,
-    `${ACTION_INSPECTION_PREFIX}${JSON.stringify({ tool: "inspect_action_run", runId: input.runId })}`,
-    "Continue the originating task using this result.",
-  ].join("\n");
 }
 
 export function parseActionResumeFollowUp(text: string): ActionResumeFollowUp | null {
@@ -230,21 +243,6 @@ export function actionResultDetails(
   return details;
 }
 
-export function actionRunningPresentation(
-  action: Pick<ActionResumeState, "actionName" | "progress">,
-): {
-  readonly state: "working" | "waiting";
-  readonly label: "Working" | "Waiting";
-  readonly summary: string;
-} {
-  const state = action.progress?.state ?? "waiting";
-  return {
-    state,
-    label: state === "working" ? "Working" : "Waiting",
-    summary: action.progress?.summary ?? action.actionName,
-  };
-}
-
 export function actionResultPresentation(
   followUp: Pick<
     ActionResumeFollowUp,
@@ -285,16 +283,6 @@ export function actionResultPresentation(
     label: followUp.validatedStatus,
     summary,
   };
-}
-
-function summarizeActionOutput(output: string | undefined): string {
-  if (!output) return "No Action stdout/stderr was captured.";
-  const summary = output
-    .replace(ANSI_SGR_ESCAPE, "")
-    .split("\n")
-    .map((line) => line.trim())
-    .findLast((line) => line.length > 0);
-  return summary?.slice(0, 1_000) ?? "No Action stdout/stderr was captured.";
 }
 
 function parseJsonString(value: string): string | null {

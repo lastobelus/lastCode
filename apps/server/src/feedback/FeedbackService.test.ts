@@ -1,3 +1,5 @@
+import * as UpdateDrainAdmissionTestkit from "../updateDrain/UpdateDrainAdmission.testkit.ts";
+import * as SuspensionRegistryTestkit from "../workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeOS from "node:os";
@@ -324,6 +326,8 @@ const withHarness = <A, E>(
       ),
       Layer.provideMerge(layerDb),
       Layer.provideMerge(layerSettings),
+      Layer.provide(UpdateDrainAdmissionTestkit.layerOpen),
+      Layer.provide(SuspensionRegistryTestkit.layer),
       Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "feedback-service-test-" })),
       Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     );

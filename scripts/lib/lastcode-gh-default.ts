@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - worktree setup runs before dependencies exist.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- worktree setup runs before dependencies exist.
 import * as NodeChildProcess from "node:child_process";
 
 const git = (cwd: string, args: ReadonlyArray<string>) =>

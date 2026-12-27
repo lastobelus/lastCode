@@ -59,6 +59,27 @@ const { logInfo: logUpdaterInfo } = makeComponentLogger("desktop-updater");
 
 const { logError: logMenuError } = makeComponentLogger("desktop-menu");
 
+const openProductGuideFromMenu = Effect.fn("desktop.menu.openProductGuide")(function* (
+  guidePath: string,
+) {
+  const electronShell = yield* ElectronShell.ElectronShell;
+  const electronDialog = yield* ElectronDialog.ElectronDialog;
+  yield* electronShell.openPath(guidePath).pipe(
+    Effect.catch((error) =>
+      Effect.gen(function* () {
+        yield* logMenuError(error.message, { error });
+        yield* electronDialog.showMessageBox({
+          type: "warning",
+          title: "Product guide unavailable",
+          message: "Could not open the local product guide.",
+          detail: guidePath,
+          buttons: ["OK"],
+        });
+      }),
+    ),
+  );
+});
+
 const dispatchMenuAction = Effect.fn("desktop.menu.dispatchMenuAction")(function* (
   action: string,
 ): Effect.fn.Return<void, DesktopWindow.DesktopWindowError, DesktopWindow.DesktopWindow> {
@@ -92,15 +113,17 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
 ) {
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
+  const { branding } = yield* DesktopEnvironment.DesktopEnvironment;
+  const appName = branding.baseName;
   const checked = yield* updates.check("menu").pipe(
-    Effect.flatMap((result) =>
-      result.error || result.checkpointRequested
-        ? Effect.succeed(result)
-        : Effect.repeat(updates.getState, {
-            while: ({ status }) => status === "checking",
-            schedule: Schedule.spaced("1 second"),
-            times: 90,
-          }).pipe(Effect.map((state) => ({ ...result, state }))),
+    Effect.filterOrElse(
+      (result) => Boolean(result.error) || result.checkpointRequested,
+      (result) =>
+        Effect.repeat(updates.getState, {
+          while: ({ status }) => status === "checking",
+          schedule: Schedule.spaced("1 second"),
+          times: 90,
+        }).pipe(Effect.map((state) => ({ ...result, state }))),
     ),
     checkLock.withPermitsIfAvailable(1),
   );
@@ -134,9 +157,11 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       title: m(msg("Update ready")),
       message:
         version === null
-          ? m(msg("A new version of T3 Code is ready to install."))
-          : m(msg`T3 Code ${{ version }} is ready to install.`),
-      detail: m(msg("T3 Code will restart to install it. Any running tasks will be interrupted.")),
+          ? m(msg`A new version of ${{ appName }} is ready to install.`)
+          : m(msg`${{ appName }} ${{ version }} is ready to install.`),
+      detail: m(
+        msg`${{ appName }} will restart to install it. Any running tasks will be interrupted.`,
+      ),
       buttons: [m(msg({ context: "button, restarts the app" })`Restart`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -153,7 +178,7 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       type: "info",
       title: m(msg("You're up to date!")),
       message: m(
-        msg`T3 Code ${{ version: updateState.currentVersion }} is currently the newest version available.`,
+        msg`${{ appName }} ${{ version: updateState.currentVersion }} is currently the newest version available.`,
       ),
       buttons: [m(msg("OK"))],
     });
@@ -161,7 +186,7 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
     const { response } = yield* electronDialog.showMessageBox({
       type: "info",
       title: m(msg("Manual update required")),
-      message: m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
+      message: m(msg`${{ appName }} ${{ version: updateState.availableVersion }} is available.`),
       detail: m(
         msg(
           "This copy can’t install updates. Run the AppImage directly or install the .deb on Ubuntu or Debian.",
@@ -181,9 +206,9 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       title: m(msg("Update available")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is available."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is available.`),
-      detail: m(msg`You're running T3 Code ${{ version: updateState.currentVersion }}.`),
+          ? m(msg`A new version of ${{ appName }} is available.`)
+          : m(msg`${{ appName }} ${{ version: updateState.availableVersion }} is available.`),
+      detail: m(msg`You're running ${{ appName }} ${{ version: updateState.currentVersion }}.`),
       buttons: [m(msg({ context: "button, downloads an app update" })`Download`), m(msg("Later"))],
       defaultId: 0,
       cancelId: 1,
@@ -195,8 +220,10 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
       title: m(msg("Update downloading")),
       message:
         updateState.availableVersion === null
-          ? m(msg("A new version of T3 Code is already downloading."))
-          : m(msg`T3 Code ${{ version: updateState.availableVersion }} is already downloading.`),
+          ? m(msg`A new version of ${{ appName }} is already downloading.`)
+          : m(
+              msg`${{ appName }} ${{ version: updateState.availableVersion }} is already downloading.`,
+            ),
       buttons: [m(msg("OK"))],
     });
   } else if (updateState.status === "error") {
@@ -249,6 +276,12 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const electronApp = yield* ElectronApp.ElectronApp;
   const clientSettings = yield* Effect.serviceOption(DesktopClientSettings.DesktopClientSettings);
+  const productGuidePath = environment.path.join(
+    environment.baseDir,
+    "local-docs",
+    "eli5-product-guide",
+    "index.html",
+  );
   const context = yield* Effect.context<DesktopApplicationMenuRuntimeServices>();
   const runPromise = Effect.runPromiseWith(context);
   const runFork = Effect.runForkWith(context);
@@ -280,6 +313,9 @@ export const make = Effect.gen(function* () {
       frontend.choose,
     );
 
+    const productGuideClick = () => {
+      runMenuEffect("open-product-guide", openProductGuideFromMenu(productGuidePath));
+    };
     const checkForUpdatesClick = () => {
       runMenuEffect("check-for-updates", handleCheckForUpdatesClick(updateCheckLock));
     };
@@ -516,6 +552,11 @@ export const make = Effect.gen(function* () {
         role: "help",
         label: m(msg({ context: "menu bar title" })`Help`),
         submenu: [
+          {
+            label: m(msg("Product Guide")),
+            click: productGuideClick,
+          },
+          { type: "separator" },
           {
             label: m(msg("Check for Updates...")),
             click: checkForUpdatesClick,

@@ -4,7 +4,6 @@ import {
   SIDEBAR_ROW_LAYOUT_GUIDE,
   sidebarRowLayoutProblem,
 } from "@t3tools/shared/sidebarRowLayout";
-import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { MOBILE_THEME_IDS } from "@t3tools/shared/themePalettes";
 import * as Effect from "effect/Effect";
 import * as Struct from "effect/Struct";
@@ -13,14 +12,19 @@ import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandE
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { unavailable } from "../../threadAccess.ts";
+import { ClientThemePreview } from "./ClientThemePreview.ts";
+import { CLIENT_THEME_GUIDE } from "./clientThemeGuide.ts";
+import { themeSetInputProblem } from "./themeSetInput.ts";
 import { ThemeToolkit } from "./tools.ts";
 
 export const layer = McpToolAccess.toLayer(ThemeToolkit, {
   t3_theme_read: McpToolAccess.reads(({ themeId }) =>
     Effect.gen(function* () {
       const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+      const previews = yield* ClientThemePreview;
+      const scope = yield* McpInvocationContext.McpInvocationContext;
       const {
-        current,
+        current: environmentDefault,
         sidebarRowLayout,
         themesDir,
         themes: published,
@@ -35,8 +39,8 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
         }),
       );
       return {
-        current,
-        // Written out, so an agent moving one item knows where the others are.
+        ...(yield* previews.read(scope)),
+        environmentDefault,
         sidebarRowLayout:
           Object.keys(sidebarRowLayout).length > 0
             ? sidebarRowLayout
@@ -50,22 +54,22 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
         })),
         ...(theme === undefined ? {} : { theme: Struct.omit(theme, ["id", "background"]) }),
         themesDir,
-        guide: `${THEME_GUIDE}\n\n${SIDEBAR_ROW_LAYOUT_GUIDE}`,
+        guide: `${CLIENT_THEME_GUIDE}\n\n${SIDEBAR_ROW_LAYOUT_GUIDE}`,
       };
     }),
   ),
   t3_theme_set: McpToolAccess.writesEnvironment(
-    ({ themeId, theme, appearance, sidebarRowLayout }, check) =>
+    ({ themeId, theme, appearance, previewCss, sidebarRowLayout }, check) =>
       Effect.gen(function* () {
-        if (
-          (themeId === undefined && theme !== undefined) ||
-          (themeId === undefined && appearance === undefined && sidebarRowLayout === undefined)
-        ) {
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message:
-              "Give `themeId`, `appearance`, `sidebarRowLayout`, or several. `theme` needs a `themeId`.",
-          });
+        const problem = themeSetInputProblem({
+          themeId,
+          theme,
+          appearance,
+          previewCss,
+          sidebarRowLayout,
+        });
+        if (problem !== undefined) {
+          return yield* new OrchestratorMcpFailure({ code: "invalid_request", message: problem });
         }
         const layoutProblem =
           sidebarRowLayout === undefined ? null : sidebarRowLayoutProblem(sidebarRowLayout);
@@ -75,14 +79,20 @@ export const layer = McpToolAccess.toLayer(ThemeToolkit, {
             message: `\`sidebarRowLayout\` was not set: ${layoutProblem}`,
           });
         }
-        const input =
-          themeId === undefined
-            ? { appearance, sidebarRowLayout }
-            : { themeId, theme, appearance, sidebarRowLayout };
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
         const set = Effect.gen(function* () {
+          if (previewCss !== undefined) {
+            const previews = yield* ClientThemePreview;
+            const css = previewCss.trim() === "" ? null : previewCss;
+            yield* previews.set(scope, css, check);
+            return { published: false, previewing: css !== null };
+          }
+          const input =
+            themeId !== undefined
+              ? { themeId, theme, appearance, sidebarRowLayout }
+              : { appearance, sidebarRowLayout };
           // The turn may have ended, or the thread's modes changed, while this waited for the lock.
           yield* check;
           yield* themes.apply(input).pipe(

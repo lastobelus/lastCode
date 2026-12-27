@@ -48,6 +48,8 @@ import * as VcsProjectConfig from "../src/vcs/VcsProjectConfig.ts";
 import * as LayoutCommandApprovals from "../src/workspace/LayoutCommandApprovals.ts";
 import * as TaskFolders from "../src/workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../src/workspace/TaskFolderStore.ts";
+import * as WorkspaceAcquisitionTestkit from "../src/workspace/WorkspaceAcquisition.testkit.ts";
+import * as WorktreeSuspensionRegistryTestkit from "../src/workspace/WorktreeSuspensionRegistry.testkit.ts";
 import * as WorkspacePaths from "../src/workspace/WorkspacePaths.ts";
 
 const layerNode = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer);
@@ -78,6 +80,8 @@ const makeIsolatedSupport = (prefix: string) => {
     layerSettings,
     layerPolicy,
     layerDatabase,
+    WorkspaceAcquisitionTestkit.layer,
+    WorktreeSuspensionRegistryTestkit.layer,
     FeatureFlags.layer,
     FetchHttpClient.layer,
   ).pipe(Layer.provideMerge(layerNode));
@@ -243,6 +247,8 @@ export const layerNoTaskFolders = isolateMemoMap(
 
 export const layer = Layer.mergeAll(
   BackgroundCompactionService.layer,
+  WorkspaceAcquisitionTestkit.layer,
+  WorktreeSuspensionRegistryTestkit.layer,
   layerNoScriptRunner,
   isolateMemoMap(
     Layer.unwrap(

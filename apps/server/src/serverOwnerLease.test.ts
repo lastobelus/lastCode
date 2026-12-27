@@ -1,25 +1,24 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Exercises Darwin's kernel-owned local lock.
+// oxlint-disable effecttsgo/node-builtin-import -- Exercises Darwin's kernel-owned local lock.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
-import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 
 import { assert, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import * as ServerConfig from "./config.ts";
 import * as DesktopBrowserChannel from "./preview/DesktopBrowserChannel.ts";
-import { runServer } from "./server.ts";
 import {
   acquireServerOwnerLease,
   getServerOwnerLeaseLockPath,
   ServerOwnerLeaseHeldError,
   ServerOwnerLeaseUnavailableError,
 } from "./serverOwnerLease.ts";
+import { runServer } from "./serverStartup.ts";
 
 const temporaryDirectories: Array<string> = [];
 
@@ -27,66 +26,6 @@ const makeTemporaryDirectory = () => {
   const directory = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-server-owner-lease-"));
   temporaryDirectories.push(directory);
   return directory;
-};
-
-const makeServerConfig = (baseDir: string) => {
-  const stateDir = NodePath.join(baseDir, "userdata");
-  const logsDir = NodePath.join(stateDir, "logs");
-  const providerLogsDir = NodePath.join(logsDir, "provider");
-  const config = {
-    logLevel: "Error",
-    traceMinLevel: "Info",
-    traceTimingEnabled: true,
-    traceBatchWindowMs: 200,
-    traceMaxBytes: 10 * 1024 * 1024,
-    traceMaxFiles: 10,
-    otlpTracesUrl: undefined,
-    otlpMetricsUrl: undefined,
-    otlpLogsUrl: undefined,
-    otlpTracesExport: DEFAULT_SIGNAL_EXPORT,
-    otlpMetricsExport: DEFAULT_SIGNAL_EXPORT,
-    otlpLogsExport: DEFAULT_SIGNAL_EXPORT,
-    otlpServiceName: "t3-server",
-    otelEnvironment: OtelEnvironment.none,
-    mode: "web",
-    port: 0,
-    host: "127.0.0.1",
-    cwd: process.cwd(),
-    baseDir,
-    stateDir,
-    dbPath: NodePath.join(stateDir, "statev2.sqlite"),
-    keybindingsConfigPath: NodePath.join(stateDir, "keybindings.json"),
-    settingsPath: NodePath.join(stateDir, "settings.json"),
-    environmentThemesDir: NodePath.join(stateDir, "themes"),
-    providerStatusCacheDir: NodePath.join(baseDir, "caches"),
-    worktreesDir: NodePath.join(baseDir, "worktrees"),
-    attachmentsDir: NodePath.join(stateDir, "attachments"),
-    browserArtifactsDir: NodePath.join(stateDir, "browser-artifacts"),
-    logsDir,
-    serverLogPath: NodePath.join(logsDir, "server.log"),
-    serverTracePath: NodePath.join(logsDir, "server.trace.ndjson"),
-    providerLogsDir,
-    providerEventLogPath: NodePath.join(providerLogsDir, "events.log"),
-    terminalLogsDir: NodePath.join(logsDir, "terminals"),
-    anonymousIdPath: NodePath.join(stateDir, "anonymous-id"),
-    environmentIdPath: NodePath.join(stateDir, "environment-id"),
-    serverRuntimeStatePath: NodePath.join(stateDir, "server-runtime.json"),
-    secretsDir: NodePath.join(stateDir, "secrets"),
-    staticDir: undefined,
-    devUrl: undefined,
-    devAllowedOrigins: [],
-    noBrowser: true,
-    startupPresentation: "headless",
-    desktopBootstrapToken: undefined,
-    desktopTelemetryFd: undefined,
-    desktopTelemetryControlFd: undefined,
-    resourceMonitorPath: undefined,
-    autoBootstrapProjectFromCwd: false,
-    logWebSocketEvents: false,
-    tailscaleServeEnabled: false,
-    tailscaleServePort: 443,
-  } as const;
-  return config;
 };
 
 const spawnLeaseOwner = (source: string, argument: string) =>
@@ -195,17 +134,19 @@ it.effect("fails before the server can construct persistence or listen", () => {
     Effect.gen(function* () {
       // oxlint-disable-next-line t3code/no-global-process-runtime -- The lease is intentionally Darwin-only.
       if (process.platform !== "darwin") return;
-      const config = makeServerConfig(home);
+      const config = yield* ServerConfig.ServerConfig;
       yield* acquireScopedLease(config.stateDir);
       const error = yield* runServer.pipe(
         Effect.provide(
           Layer.mergeAll(
-            ServerConfig.layer(config),
-            NodeServices.layer,
+            NodeCrypto.layer,
             Layer.mock(DesktopBrowserChannel.DesktopBrowserChannel)({
               available: false,
               isShown: () => false,
+              isRecording: () => false,
+              loadFailure: () => undefined,
               isPresented: () => false,
+              isRendering: () => false,
             }),
           ),
         ),
@@ -215,7 +156,12 @@ it.effect("fails before the server can construct persistence or listen", () => {
       assert.instanceOf(error, ServerOwnerLeaseHeldError);
       assert.isFalse(NodeFS.existsSync(config.dbPath));
     }),
-  ).pipe(Effect.ensuring(cleanup));
+  ).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), home).pipe(Layer.provideMerge(NodeServices.layer)),
+    ),
+    Effect.ensuring(cleanup),
+  );
 });
 
 it.effect("fails closed instead of following a Darwin lock-path symlink", () => {

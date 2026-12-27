@@ -19,6 +19,7 @@ import type {
 } from "@t3tools/contracts/providerRuntime";
 import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import { codexRetryCopy } from "@t3tools/client-runtime/work-log/codex-retry-copy";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -469,7 +470,8 @@ function projectedWorkEntry(
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
       };
     case "error": {
-      const presentation = providerErrorPresentation(item, resolve, locale);
+      const presentation =
+        codexRetryCopy(item, resolve) ?? providerErrorPresentation(item, resolve, locale);
       return {
         ...common,
         ...presentation,
@@ -665,6 +667,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
               ...(item.idleCompaction !== undefined ? { idleCompaction: item.idleCompaction } : {}),
               ...(item.scheduledTaskId !== undefined
                 ? { scheduledTaskId: item.scheduledTaskId }
+                : {}),
+              ...(item.incomingSummary !== undefined
+                ? { incomingSummary: item.incomingSummary }
                 : {}),
             }
           : {}),

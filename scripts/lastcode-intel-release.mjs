@@ -198,8 +198,9 @@ function assertExactNames(actual, expected, label) {
   const foreign = actualSorted.filter((name) => !expectedSet.has(name));
   fail(
     `${label} asset set disagrees with the build manifest` +
-      `${missing.length > 0 ? `; missing: ${missing.join(", ")}` : ""}` +
-      `${foreign.length > 0 ? `; foreign: ${foreign.join(", ")}` : ""}.`,
+      (missing.length > 0 ? `; missing: ${missing.join(", ")}` : "") +
+      (foreign.length > 0 ? `; foreign: ${foreign.join(", ")}` : "") +
+      ".",
   );
 }
 

@@ -9,14 +9,17 @@ const paintSource = (canvas: HTMLCanvasElement, color: string) => {
   context.fillRect(0, 0, canvas.width, canvas.height);
 };
 
-const samplePixel = (video: HTMLVideoElement, x: number, y: number) => {
+const sampleFrame = (video: HTMLVideoElement) => {
   const canvas = document.createElement("canvas");
   canvas.width = video.videoWidth;
   canvas.height = video.videoHeight;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("Sample canvas is unavailable.");
   context.drawImage(video, 0, 0);
-  return Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3));
+  return {
+    size: [canvas.width, canvas.height],
+    pixel: (x: number, y: number) => Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3)),
+  };
 };
 
 describe("recording compositor", () => {
@@ -37,8 +40,9 @@ describe("recording compositor", () => {
     try {
       await output.play();
       await vi.waitFor(() => {
-        expect([output.videoWidth, output.videoHeight]).toEqual([320, 180]);
-        expect(samplePixel(output, 160, 90)).toEqual([255, 0, 0]);
+        const frame = sampleFrame(output);
+        expect(frame.size).toEqual([320, 180]);
+        expect(frame.pixel(160, 90)).toEqual([255, 0, 0]);
       });
 
       source.width = 90;
@@ -47,10 +51,11 @@ describe("recording compositor", () => {
 
       await vi.waitFor(() => {
         paintSource(source, "#0f0");
-        expect(samplePixel(output, 160, 90)).toEqual([0, 255, 0]);
+        const frame = sampleFrame(output);
+        expect(frame.size).toEqual([320, 180]);
+        expect(frame.pixel(160, 90)).toEqual([0, 255, 0]);
+        expect(frame.pixel(10, 90)).toEqual([0, 0, 0]);
       });
-      expect([output.videoWidth, output.videoHeight]).toEqual([320, 180]);
-      expect(samplePixel(output, 10, 90)).toEqual([0, 0, 0]);
     } finally {
       output.srcObject = null;
       compositor.dispose();

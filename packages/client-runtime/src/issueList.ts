@@ -8,13 +8,12 @@ import type {
   IssueScopeRef,
   IssueTrackerSummary,
 } from "@t3tools/contracts/issue";
-import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
-
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
 import { mergeIssueListPage } from "./state/issues.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import type { EnvironmentProject } from "./state/shell.ts";
+import { selectLastCodeIssueRepository } from "@t3tools/source-control-core/shared/definition";
 
 export interface EnvironmentIssueEntry extends IssueListEntry {
   readonly environmentId: EnvironmentId;
@@ -294,10 +293,12 @@ export function groupIssues(
       const project = projects.find(
         (p) => p.environmentId === environmentId && p.id === error.projectId,
       );
-      const kind = project?.repositoryIdentity?.provider as SourceControlProviderKind | undefined;
-      const host = kind
-        ? sourceControlClients.changeRequestHost(project?.repositoryIdentity, kind)
-        : null;
+      const identity = selectLastCodeIssueRepository(
+        project?.repositoryIdentity ?? null,
+        sourceControlClients,
+      );
+      const kind = identity?.provider;
+      const host = kind ? sourceControlClients.changeRequestHost(identity, kind) : null;
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
@@ -332,7 +333,7 @@ export function issueFilterScopes(
     for (const project of projects) {
       if (project.environmentId !== environmentId) continue;
       for (const { tracker: kind, host, scope } of sourceControlClients.issueBindings(
-        project.repositoryIdentity,
+        selectLastCodeIssueRepository(project.repositoryIdentity ?? null, sourceControlClients),
       )) {
         const tracker = page.answer.trackers.find(
           (t) => String(t.tracker) === kind && t.host.toLowerCase() === host.toLowerCase(),

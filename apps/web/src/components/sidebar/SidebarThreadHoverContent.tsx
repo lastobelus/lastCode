@@ -1,20 +1,37 @@
-import type { ReactNode } from "react";
-import { ArrowRightLeftIcon, CircleAlertIcon, GitBranchIcon, TerminalIcon } from "lucide-react";
+import type { ReactNode, MouseEvent } from "react";
+import {
+  ArrowRightLeftIcon,
+  CircleAlertIcon,
+  GitBranchIcon,
+  TerminalIcon,
+  CornerDownRightIcon,
+  FolderGit2Icon,
+} from "lucide-react";
 import type { ProjectIconOverride } from "@t3tools/contracts/project";
 import type { EnvironmentIconColor } from "@t3tools/contracts/settings";
-import { actionRunningPresentation } from "@t3tools/shared/actionResume";
-
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { SidebarThreadSummary } from "../../types";
 import type { ThreadStatusPill } from "../Sidebar.logic";
 import { useLastCodeThreadStatus } from "./useLastCodeThreadStatus";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
-import { ProjectFavicon } from "../ProjectFavicon";
-import type { TerminalStatusIndicator } from "../ThreadStatusIndicators";
+import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import {
+  type TerminalStatusIndicator,
+  ThreadPullRequestsMiniList,
+} from "../ThreadStatusIndicators";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { ConnectedEnvironmentIcon } from "../../environmentIcons";
-import { RotateCcwClockIcon } from "../icons/RotateCcwClockIcon";
+import { msg, T, useGT, useMessages, Var, part, plural } from "gt-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { MessageResolver } from "../../i18n/messages";
+import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { MiddleTruncate } from "../ui/middle-truncate";
+import { useKnownTerminalSessions } from "../../state/terminalSessions";
+import { useThreadPreviewLeases } from "../../state/previewHosting";
+import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
+import { threadTerminalProcessLabels } from "./threadTerminalPresentation";
+import { HoverTags } from "../../lastcode/thread-tags/HoverTags";
 
 type SidebarHoverProviderEntry = Pick<
   ProviderInstanceEntry,
@@ -23,9 +40,13 @@ type SidebarHoverProviderEntry = Pick<
 
 export interface SidebarThreadHoverContentProps {
   thread: SidebarThreadSummary;
+  /** A parent heading marks the title as its child; a subagent heading only labels it. */
+  heading?: { label: string; kind: "parent" | "subagent" } | null | undefined;
   threadStatus?: ThreadStatusPill | null | undefined;
   renderStatusGlyph?: (status: ThreadStatusPill) => ReactNode;
   projectTitle: string | null;
+  project?: ProjectFaviconProject | null | undefined;
+  projectIconFallbacks?: ReadonlyArray<ProjectFaviconProject> | undefined;
   projectDisplayName?: string | null;
   projectCwd: string | null;
   projectFaviconPath: string | null;
@@ -45,15 +66,35 @@ export interface SidebarThreadHoverContentProps {
   terminalProcessCount: number;
   cleanupBlockerTitle?: string | null;
   showCleanup?: boolean;
+  openAsks?: ReactNode;
+  onOpenPullRequest?: ((event: MouseEvent<HTMLAnchorElement>, url: string) => void) | undefined;
 }
 
-function terminalProcessLabel(count: number): string {
-  return `${count} terminal ${count === 1 ? "process" : "processes"} running`;
+function terminalProcessLabel(count: number, resolve: MessageResolver): string {
+  return resolve(
+    msg`${plural({ count }, { one: part`${{ count }} terminal process running`, other: part`${{ count }} terminal processes running` })}`,
+  );
 }
 
 export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps) {
+  const gt = useGT();
+  const messages = useMessages();
+  const supportsMultiplePullRequests = useSupportsMultiplePullRequests(props.thread.environmentId);
   const driverKind = props.providerEntry?.driverKind ?? null;
   const projectDisplayName = props.projectDisplayName ?? props.projectTitle;
+  const worktreePath = props.thread.worktreePath?.trim();
+  const sessions = useKnownTerminalSessions({
+    environmentId: props.thread.environmentId,
+    threadId: props.thread.id,
+  });
+  const previews = useThreadPreviewLeases(
+    scopeThreadRef(props.thread.environmentId, props.thread.id),
+  );
+  const terminalLabels = threadTerminalProcessLabels(
+    (sessions ?? []).flatMap((session) => (session.state.summary ? [session.state.summary] : [])),
+    previews,
+    messages,
+  );
   const previousProviderNames = props.thread.providerInstanceHistory
     .filter((instanceId) => instanceId !== props.modelInstanceId)
     .map(
@@ -66,30 +107,67 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
     threadStatus?.label === "Waiting" && watchedPullRequests.length > 0
       ? `Watching ${watchedPullRequests.length === 1 ? "PR" : "PRs"} ${watchedPullRequests.map((pr) => `#${pr.number}`).join(", ")}`
       : threadStatus?.label;
-  const actionPresentation =
-    props.thread.actionResume?.outcome === "running"
-      ? actionRunningPresentation(props.thread.actionResume)
-      : null;
+  const hasPullRequests =
+    supportsMultiplePullRequests &&
+    props.thread.pullRequests.some((link) => link.source !== "stack-dismissed");
 
   return (
-    <div className="flex min-w-0 max-w-80 flex-col gap-2 p-(--floating-content-inset)">
-      <div className="min-w-0 truncate text-xs leading-tight font-medium text-foreground">
-        {props.thread.title}
-      </div>
-      {props.thread.persistent ? (
-        <div className="text-xs text-muted-foreground">
-          Persistent thread · protected from archive and deletion
+    <div
+      className={cn(
+        "grid min-h-0 min-w-0 max-h-(--available-height) max-w-80 gap-2 p-(--floating-content-inset)",
+        hasPullRequests
+          ? "grid-rows-[auto_minmax(0,auto)_minmax(3rem,1fr)]"
+          : "grid-rows-[auto_minmax(0,1fr)]",
+      )}
+    >
+      <div className="flex min-w-0 flex-col gap-2">
+        <div className="grid min-w-0 gap-1 text-xs leading-tight">
+          {props.heading ? (
+            <div
+              data-hover-heading={props.heading.kind}
+              className={cn(
+                "min-w-0 truncate",
+                props.heading.kind === "parent"
+                  ? "font-medium text-muted-foreground"
+                  : "text-sidebar-muted-foreground",
+              )}
+            >
+              {props.heading.label}
+            </div>
+          ) : null}
+          <div className="flex min-w-0 items-center gap-1">
+            {props.heading?.kind === "parent" ? (
+              <CornerDownRightIcon aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+            ) : null}
+            <div className="min-w-0 truncate font-medium text-foreground">{props.thread.title}</div>
+          </div>
         </div>
-      ) : null}
-      <div className="grid gap-1.5 pl-0.5 text-xs text-muted-foreground">
+        {props.thread.persistent ? (
+          <div className="text-xs text-muted-foreground">
+            <T>Persistent thread · protected from archive and deletion</T>
+          </div>
+        ) : null}
+      </div>
+      <div
+        role="region"
+        aria-label={gt`Thread metadata`}
+        tabIndex={0}
+        className="grid min-h-0 gap-1.5 overflow-y-auto overscroll-contain pl-0.5 text-xs text-muted-foreground"
+      >
+        {props.thread.source.tags?.length ? <HoverTags tags={props.thread.source.tags} /> : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
             <ProjectFavicon
-              environmentId={props.thread.environmentId}
-              cwd={props.projectCwd ?? ""}
-              projectName={props.projectTitle ?? ""}
-              faviconPath={props.projectFaviconPath}
-              projectIcon={props.projectIcon ?? null}
+              project={
+                props.project ?? {
+                  environmentId: props.thread.environmentId,
+                  workspaceRoot: props.projectCwd ?? "",
+                  title: props.projectTitle ?? "",
+                  faviconPath: props.projectFaviconPath,
+                  projectIcon: props.projectIcon ?? null,
+                }
+              }
+              fallbackProjects={props.projectIconFallbacks ?? []}
               className="size-3 shrink-0"
             />
             <div
@@ -102,7 +180,8 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
         ) : null}
         {props.environmentLabel ? (
           <div className="flex min-w-0 items-center gap-2">
-            {props.thread.lineage.relationshipToParent !== "subagent" ? (
+            {props.thread.lineage.relationshipToParent !== "subagent" ||
+            props.thread.lineage.independent === true ? (
               <ConnectedEnvironmentIcon
                 environmentId={props.thread.environmentId}
                 context="hover"
@@ -121,14 +200,22 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
         {props.thread.branch ? (
           <div className="flex min-w-0 items-center gap-2">
             <GitBranchIcon className="size-3 shrink-0 stroke-muted-foreground" />
-            <div className="min-w-0 truncate text-foreground/75">{props.thread.branch}</div>
+            <div className="min-w-0 text-foreground/75">
+              <MiddleTruncate value={props.thread.branch} className="flex" />
+            </div>
+          </div>
+        ) : null}
+        {worktreePath ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <FolderGit2Icon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+            <MiddleTruncate value={formatWorktreePathForDisplay(worktreePath)} className="flex" />
           </div>
         ) : null}
         {props.branchMismatch ? (
           <div className="flex min-w-0 items-start gap-2 text-warning">
             <CircleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
             <div className="min-w-0 flex-1 wrap-break-word leading-5">
-              You're currently checked out on another branch.
+              <T>You're currently checked out on another branch.</T>
             </div>
           </div>
         ) : null}
@@ -147,7 +234,7 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
               showBadge={props.showInstanceBadge && props.providerEntry?.accentColor !== undefined}
               badgeContent="none"
               badgeClassName="h-2 min-w-2 px-0"
-              iconClassName="size-3 shrink-0 grayscale opacity-60"
+              iconClassName="size-3 shrink-0 opacity-60"
             />
             <div className="min-w-0 truncate text-foreground/75">
               {props.showInstanceBadge && props.providerEntry
@@ -160,18 +247,27 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
           <div className="flex min-w-0 items-center gap-2">
             <ArrowRightLeftIcon className="size-3 shrink-0 stroke-muted-foreground" />
             <div className="min-w-0 truncate text-foreground/75">
-              Handed off from {previousProviderNames.join(", ")}
+              <T>
+                Handed off from <Var>{previousProviderNames.join(", ")}</Var>
+              </T>
             </div>
           </div>
         ) : null}
-        {props.terminalStatus ? (
-          <div className="flex min-w-0 items-center gap-2">
+        {props.terminalStatus || terminalLabels.length > 0 ? (
+          <div className="flex min-w-0 items-start gap-2">
             <TerminalIcon
               aria-hidden
-              className={cn("size-3 shrink-0", props.terminalStatus.colorClass)}
+              className={cn("mt-0.5 size-3 shrink-0", props.terminalStatus?.colorClass)}
             />
-            <div className="min-w-0 truncate text-foreground/75">
-              {terminalProcessLabel(props.terminalProcessCount)}
+            <div className="grid min-w-0 gap-1 text-foreground/75">
+              {props.terminalStatus ? (
+                <div>{terminalProcessLabel(props.terminalProcessCount, messages)}</div>
+              ) : null}
+              {terminalLabels.map((terminal) => (
+                <div key={terminal.terminalId} className="wrap-anywhere">
+                  {terminal.label}
+                </div>
+              ))}
             </div>
           </div>
         ) : null}
@@ -187,21 +283,6 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
             <div className="min-w-0 truncate">{statusLabel}</div>
           </div>
         ) : null}
-        {actionPresentation ? (
-          <div
-            className={cn(
-              "flex min-w-0 items-center gap-2",
-              actionPresentation.state === "working"
-                ? "text-info-foreground"
-                : "text-warning-foreground",
-            )}
-          >
-            <RotateCcwClockIcon aria-hidden className="size-3 shrink-0" />
-            <div className="min-w-0 truncate">
-              {actionPresentation.label}: {actionPresentation.summary}
-            </div>
-          </div>
-        ) : null}
         {props.thread.runtime?.lastError ? (
           <div
             className={cn(
@@ -214,12 +295,24 @@ export function SidebarThreadHoverContent(props: SidebarThreadHoverContentProps)
             <CircleAlertIcon className="size-3 shrink-0 stroke-current" />
             <div className="min-w-0 truncate">
               {props.thread.runtime.lastErrorClass === "usage_limit"
-                ? "Usage limit reached"
-                : "Error occurred"}
+                ? gt`Usage limit reached`
+                : gt`Error occurred`}
             </div>
           </div>
         ) : null}
+        {props.openAsks}
       </div>
+      {hasPullRequests ? (
+        <div className="min-h-0 overflow-y-auto overscroll-contain border-t border-border/60 pt-2 pl-0.5 text-xs text-muted-foreground">
+          <ThreadPullRequestsMiniList
+            environmentId={props.thread.environmentId}
+            projectId={props.thread.projectId}
+            pullRequests={props.thread.pullRequests}
+            onOpenPullRequest={props.onOpenPullRequest}
+            plain
+          />
+        </div>
+      ) : null}
       {props.showCleanup === false ? null : (
         <SidebarThreadCleanupHoverContent
           thread={props.thread}
@@ -242,19 +335,23 @@ export function SidebarThreadCleanupHoverContent(props: {
     <div
       className={cn(
         !props.standalone && "-mx-(--floating-content-inset) -mb-(--floating-content-inset)",
-        "border-t border-warning/25 bg-warning px-(--floating-content-inset) py-2 text-xs text-warning-foreground",
+        "shrink-0 border-t border-warning/25 bg-warning px-(--floating-content-inset) py-2 text-xs text-warning-foreground",
       )}
     >
       {cleanup.status === "deleting" ? (
         <>
-          <div className="font-medium">Deleting worktree</div>
+          <div className="font-medium">
+            <T>Deleting worktree</T>
+          </div>
           <div className="mt-1 break-all font-mono text-3xs text-left [text-wrap-style:auto] opacity-80">
             {cleanup.worktreePath}
           </div>
         </>
       ) : (
         <>
-          <div className="font-medium">Waiting for cleanup</div>
+          <div className="font-medium">
+            <T>Waiting for cleanup</T>
+          </div>
           <div className="mt-1 truncate">
             {cleanup.blockedByThreadId}
             {props.blockerTitle ? `: ${props.blockerTitle}` : ""}

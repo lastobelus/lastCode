@@ -34,7 +34,7 @@ import {
 } from "./config.ts";
 import { resolveRootCliCommand } from "./invocation.ts";
 import { serverClient } from "./runningServer.ts";
-import { ThreadServerNotRunningError } from "./thread.ts";
+import { ThreadServerNotRunningError } from "./threadMcp.ts";
 
 export class BrowserSetupStepError extends Schema.TaggedError<BrowserSetupStepError>()(
   "BrowserSetupStepError",

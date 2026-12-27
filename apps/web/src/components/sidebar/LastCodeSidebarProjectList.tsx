@@ -1,14 +1,19 @@
-import { type ComponentProps, type ReactNode } from "react";
+import { useContext, type ComponentProps, type ReactNode } from "react";
 import { DndContext } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { restrictToFirstScrollableAncestor, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { CSS } from "@dnd-kit/utilities";
-import { SidebarMenu, SidebarMenuItem } from "../ui/sidebar";
+import { T } from "gt-react";
+import { FolderIcon } from "lucide-react";
+import { useClientSetting } from "../../hooks/useSettings";
+import { lastcodeSidebarScaleStyle } from "../../lastcodeSidebarScale";
+import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "../ui/sidebar";
 import { LastCodeSidebarProject } from "./LastCodeSidebarProject";
-import type { LastCodeProjectDragHandle } from "./LastCodeProjectHeader";
+import { LastCodeProjectDisclosure, type LastCodeProjectDragHandle } from "./LastCodeProjectHeader";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useLastCodeProjectSorting } from "./useLastCodeProjectSorting";
 import { useLastCodeSidebarListAnimation } from "./useLastCodeSidebarListAnimation";
+import { ReadyMatchesContext } from "../../lastcode/openDocket/sidebar/readyAsks";
 function SortableProjectItem({
   projectId,
   children,
@@ -40,6 +45,12 @@ function SortableProjectItem({
 }
 interface Props {
   projects: readonly SidebarProjectSnapshot[];
+  threadIndex?: ComponentProps<typeof LastCodeSidebarProject>["threadIndex"];
+  temporarySection?: {
+    project: SidebarProjectSnapshot;
+    expanded: boolean;
+    onExpandedChange: (expanded: boolean) => void;
+  };
   orderedProjectKeys: readonly string[];
   activeRoute: { projectKey: string | null; threadKey: string | null };
   expandedLists: ReadonlySet<string>;
@@ -57,16 +68,21 @@ export function LastCodeSidebarProjectList(props: Props) {
     onExpandedChange,
     jumpLabels,
     newThread,
+    temporarySection,
   } = props;
   const sorting = useLastCodeProjectSorting(projects, orderedProjectKeys);
   const animate = useLastCodeSidebarListAnimation();
+  const scale = useClientSetting("legacySidebarScale");
+  const filtered = useContext(ReadyMatchesContext) !== null;
   const { gestures } = sorting;
   const renderProject = (
     project: SidebarProjectSnapshot,
     dragHandle: LastCodeProjectDragHandle | null,
+    threadsOnly = false,
   ) => (
     <LastCodeSidebarProject
       project={project}
+      threadIndex={props.threadIndex}
       dragHandle={dragHandle}
       gestures={gestures}
       activeThreadKey={activeRoute.projectKey === project.projectKey ? activeRoute.threadKey : null}
@@ -74,7 +90,42 @@ export function LastCodeSidebarProjectList(props: Props) {
       onListExpandedChange={onExpandedChange}
       jumpLabels={jumpLabels}
       newThread={newThread}
+      threadsOnly={threadsOnly}
     />
+  );
+  const temporaryRow = temporarySection && (
+    <SidebarMenuItem key={temporarySection.project.projectKey}>
+      <div
+        data-lastcode-sidebar-scale={scale}
+        style={{
+          ...lastcodeSidebarScaleStyle(scale),
+          marginLeft: "calc(8px * var(--lastcode-sidebar-content-zoom) - 8px)",
+        }}
+      >
+        <SidebarMenuButton
+          size="tree"
+          render={<button type="button" />}
+          aria-expanded={filtered || temporarySection.expanded}
+          aria-disabled={filtered || undefined}
+          onClick={
+            filtered
+              ? undefined
+              : () => temporarySection.onExpandedChange(!temporarySection.expanded)
+          }
+        >
+          <LastCodeProjectDisclosure
+            expanded={filtered || temporarySection.expanded}
+            status={null}
+          />
+          <FolderIcon aria-hidden />
+          <span className="truncate text-sm font-medium text-sidebar-foreground/90">
+            <T>Temporary projects</T>
+          </span>
+        </SidebarMenuButton>
+      </div>
+      {(filtered || temporarySection.expanded) &&
+        renderProject(temporarySection.project, null, true)}
+    </SidebarMenuItem>
   );
   if (sorting.manual)
     return (
@@ -97,6 +148,7 @@ export function LastCodeSidebarProjectList(props: Props) {
               </SortableProjectItem>
             ))}
           </SortableContext>
+          {temporaryRow}
         </SidebarMenu>
       </DndContext>
     );
@@ -105,6 +157,7 @@ export function LastCodeSidebarProjectList(props: Props) {
       {projects.map((project) => (
         <SidebarMenuItem key={project.projectKey}>{renderProject(project, null)}</SidebarMenuItem>
       ))}
+      {temporaryRow}
     </SidebarMenu>
   );
 }

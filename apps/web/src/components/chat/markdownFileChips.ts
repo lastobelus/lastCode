@@ -1,4 +1,4 @@
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
+import { classifyMarkdownImageSource } from "@t3tools/shared/markdownImages";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { shouldRenderMarkdownImageAsFileLink } from "@t3tools/shared/markdownLinks";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";

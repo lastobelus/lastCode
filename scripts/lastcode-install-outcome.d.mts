@@ -16,6 +16,7 @@ export function beginInstallOutcome(
     readonly targetPath: string;
     readonly staging: string;
     readonly version: string;
+    readonly previousVersion?: string;
     readonly t3Home: string;
   },
 ): Pick<DesktopInstallOutcome, "path" | "record">;
@@ -29,7 +30,6 @@ export function readDesktopInstallOutcome(
   stateDir: string,
 ): DesktopInstallOutcome | null;
 
-export function recordReplacementBackend(
-  outcome: DesktopInstallOutcome,
-  ready: boolean,
-): Promise<void>;
+export function recordReplacementBackend(outcome: DesktopInstallOutcome, ready: boolean): void;
+
+export function pruneAfterBackendReady(outcome: DesktopInstallOutcome): Promise<void>;

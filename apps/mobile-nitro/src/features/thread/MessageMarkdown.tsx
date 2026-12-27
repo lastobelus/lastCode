@@ -21,12 +21,12 @@ import {
   agentGitDirectories,
   agentWorkingDirectories,
   findReplyFileBeyondWorkspacePath,
-  WORKSPACE_BASENAME_LOOKUP_LIMIT,
   workspaceLinkLookupQuery,
 } from "@t3tools/client-runtime/workspace-basename-lookup";
 import { renderCodexInlineDirectivesAsMarkdown } from "@t3tools/shared/codexMarkdownDirectives";
 import { resolveMarkdownLinkPath, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { WORKSPACE_BASENAME_LOOKUP_LIMIT } from "@t3tools/shared/workspaceBasenameLookup";
 import {
   fileBasename,
   isAbsolutePath,

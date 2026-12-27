@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { runCollectedCiSteps, type CiStepResult } from "./lastcode-ci-collection.ts";
 
-// @effect-diagnostics-next-line extendsNativeError:off -- Promise CI fixture sentinel; callers use instanceof.
+// oxlint-disable-next-line effecttsgo/extends-native-error -- Promise CI fixture sentinel; callers use instanceof.
 class CheckFailure extends Error {}
 
 const isCheckFailure = (error: unknown) => error instanceof CheckFailure;

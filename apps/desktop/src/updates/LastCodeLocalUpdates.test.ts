@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Progress transport tests use isolated host-side log fixtures.
+// oxlint-disable effecttsgo/node-builtin-import -- Progress transport tests use isolated host-side log fixtures.
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

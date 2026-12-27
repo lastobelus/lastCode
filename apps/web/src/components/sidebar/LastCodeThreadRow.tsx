@@ -2,6 +2,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useEnvironmentScope } from "../../state/session";
 import { useThreadSelectionStore } from "../../threadSelectionStore";
+import {
+  SidebarThreadPaneIndicator,
+  useThreadVisibleInPane,
+} from "../../lastcode/SidebarThreadPaneIndicator";
 import type { LastCodeSidebarFamilyRow } from "../lastcodeSidebarFamilies.logic";
 import { useSidebarRowSubscriptionLease } from "../Sidebar.logic";
 import { WorktreeCleanupFailureDialog } from "../WorktreeCleanupFailureDialog";
@@ -26,10 +30,12 @@ import { useLastCodeThreadDetails } from "./useLastCodeThreadDetails";
 import { useLastCodeThreadFamily } from "./useLastCodeThreadFamily";
 import { LastCodeThreadFamilyDisclosure } from "./LastCodeThreadFamily";
 import { useLastCodeThreadSourceControl } from "./useLastCodeThreadSourceControl";
+import { useThreadPullRequestClick } from "./LastCodeThreadSourceControl";
 import { useLastCodeThreadProcesses } from "./useLastCodeThreadProcesses";
 import { LastCodeThreadProcesses } from "./LastCodeThreadProcesses";
 import { LastCodeThreadLeadingControls } from "./LastCodeThreadTitle";
 import { LastCodeThreadRowLayout } from "./LastCodeThreadRowLayout";
+import { ReadyAskBadge } from "../../lastcode/openDocket/sidebar/ReadyAsksButton";
 import type {
   LastCodeRenameTarget,
   LastCodeThreadEditingCapabilities,
@@ -64,6 +70,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
   const { leaseLiveStatus, rowRef } = useSidebarRowSubscriptionLease(isActive);
   const cleanup = thread.worktreeCleanup ?? null;
   const isSelected = useThreadSelectionStore((state) => state.selectedThreadKeys.has(threadKey));
+  const inSidePanel = useThreadVisibleInPane(threadRef);
   const processes = useLastCodeThreadProcesses(threadRef);
   const identity = useLastCodeThreadIdentity(
     props.familyRow,
@@ -72,6 +79,12 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
     providerBadgePreferences,
   );
   const sourceControl = useLastCodeThreadSourceControl(thread, leaseLiveStatus, props.projectCwd);
+  const onOpenPullRequest = useThreadPullRequestClick(
+    thread,
+    sourceControl,
+    isActive,
+    navigation.navigateToThread,
+  );
   const threadStatus = useLastCodeThreadStatus(thread);
   const canArchive = canOperateThread && !thread.persistent && cleanup === null;
   const familyPresentation = useLastCodeThreadFamily(props.familyRow, threadStatus);
@@ -84,8 +97,13 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
       identity,
       familyPresentation,
       projectCwdFallback: props.projectCwd,
+      onOpenPullRequest,
     });
-  const detailsLifetime = useLastCodeThreadDetails(threadRef, editing);
+  const detailsLifetime = useLastCodeThreadDetails(
+    threadRef,
+    editing,
+    thread.annotation?.resolvedAt === null,
+  );
   const gestures = useLastCodeThreadRowGestures(
     thread,
     navigation,
@@ -114,6 +132,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
         gestures={gestures}
         active={isActive}
         selected={isSelected}
+        inSidePanel={inSidePanel}
         fileDragOver={isFileDragOver}
       >
         <LastCodeThreadCleanupOverlay thread={thread} content={threadHoverDetails} />
@@ -130,6 +149,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
           editing={editing}
           sourceControl={sourceControl}
           active={isActive}
+          readyAskBadge={<ReadyAskBadge thread={threadRef} />}
           navigateToThread={navigation.navigateToThread}
         />
         <LastCodeThreadMetadataControls
@@ -145,6 +165,7 @@ function LastCodeThreadRow(props: LastCodeThreadRowProps) {
           }}
           annotationHandle={detailsLifetime.annotationPopoverHandle}
         >
+          {inSidePanel ? <SidebarThreadPaneIndicator /> : null}
           <LastCodeThreadProcesses
             threadRef={threadRef}
             processes={processes}

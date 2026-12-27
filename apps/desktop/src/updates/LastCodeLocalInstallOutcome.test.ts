@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import * as NetService from "@t3tools/shared/Net";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -23,7 +24,7 @@ import {
 } from "./LastCodeLocalInstallOutcome.ts";
 
 it.live(
-  "waits for the replacement backend's real readiness pipe before retiring the old bundle",
+  "waits for the replacement backend's real readiness pipe before marking the install healthy",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -119,6 +120,7 @@ it.live(
           HttpClient.HttpClient,
           HttpClient.make(() => Effect.die("Unexpected HTTP readiness probe")),
         ),
+        Effect.provide(Layer.mock(NetService.NetService, {})),
         Effect.forkScoped,
       );
 
@@ -128,6 +130,6 @@ it.live(
       yield* Deferred.succeed(allowStartup, undefined);
       yield* Deferred.await(confirmed);
       assert.equal((yield* read)?.status, "healthy");
-      assert.isFalse(yield* fs.exists(backup));
+      assert.isTrue(yield* fs.exists(backup));
     }).pipe(Effect.provide(NodeServices.layer)),
 );

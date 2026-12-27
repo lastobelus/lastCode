@@ -1,11 +1,31 @@
+import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import {
   autoSettleDaysField,
   type AutoSettleDaysField,
+  buildRestoreDefaultsPatch,
   commitAutoSettleDaysField,
   editAutoSettleDaysField,
+  getChangedRestorableSettingLabels,
   syncAutoSettleDaysField,
 } from "./SettingsPanels.logic";
+
+describe("restore defaults", () => {
+  it("clears a retained custom search URL and groups font changes under one label", () => {
+    const settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      browserCustomSearchUrl: "https://search.example/?q=%s",
+      fontFamilyComposer: "monospace",
+      fontSizePrompt: 19,
+      agentFeedback: { mode: "on-request" as const },
+    };
+
+    expect(getChangedRestorableSettingLabels(settings)).toEqual(["Prompt font", "Search engine"]);
+    const restored = { ...settings, ...buildRestoreDefaultsPatch() };
+    expect(getChangedRestorableSettingLabels(restored)).toEqual([]);
+    expect(restored.agentFeedback).toEqual(settings.agentFeedback);
+  });
+});
 
 describe("auto-settle days field", () => {
   const type = (field: AutoSettleDaysField, ...drafts: string[]) =>

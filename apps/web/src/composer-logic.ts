@@ -33,9 +33,14 @@ export type ComposerSlashCommand =
   | "side"
   | "btw"
   | "clear"
+  | "annotate"
   | "fork"
   | "wrapped";
 export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
+
+export type ThreadAnnotationSlashCommand =
+  | { readonly kind: "open-editor" }
+  | { readonly kind: "save"; readonly body: string };
 
 /** Past a space, an `@` search that no name fits may be prose, so it shows no menu and owns no keys. */
 export function isComposerMenuShown(trigger: ComposerTrigger | null, itemCount: number): boolean {
@@ -303,6 +308,15 @@ export function extendReplacementRangeForTrailingSpace(
     return rangeEnd;
   }
   return text[rangeEnd] === " " ? rangeEnd + 1 : rangeEnd;
+}
+
+export function parseThreadAnnotationSlashCommand(
+  text: string,
+): ThreadAnnotationSlashCommand | null {
+  const match = /^\/annotate(?:\s+([\s\S]*))?$/i.exec(text.trim());
+  if (!match) return null;
+  const body = match[1]?.trim() ?? "";
+  return body ? { kind: "save", body } : { kind: "open-editor" };
 }
 
 export { replaceTextRange } from "@t3tools/shared/composerTrigger";
