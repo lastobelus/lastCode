@@ -5,6 +5,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
 import { acquirePortableLock } from "../lastcode-lock.mjs";
+import { lastcodeCachedTestGitHubEnv } from "./lastcode-cached-test-env.ts";
 
 interface CachedTestTask {
   command: string;
@@ -286,11 +287,10 @@ export function cachedTestTasks(
                 "!**/node_modules/.vitest-cache/**",
               ],
               output: [],
-              // Advisory keys track the whole environment except the per-run request. Regular CI
-              // still passes GitHub's reporting variables to Vitest without hashing their values.
+              // Advisory keys track the whole environment except the per-run request.
               ...(advisoryRuntime
                 ? { env: ["*", "!T3_CACHED_TESTS_FILE"] }
-                : { untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"] }),
+                : lastcodeCachedTestGitHubEnv(group)),
             }
           : false,
       };
