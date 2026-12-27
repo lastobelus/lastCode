@@ -2,12 +2,14 @@ import type * as Electron from "electron";
 
 import { WINDOW_HIDDEN_STATE_CHANNEL } from "../ipc/channels.ts";
 
-const holds = new WeakMap<Electron.WebContents, Set<string>>();
-const toldHidden = new WeakSet<Electron.WebContents>();
+const holds = new WeakMap<
+  Electron.WebContents,
+  { reasons: Set<string>; restore: boolean; toldHidden: boolean }
+>();
 
 /** Reading the state of a crashed page's frame throws. */
 const pageVisibility = ({ mainFrame }: Electron.WebContents) =>
-  mainFrame.isDestroyed() ? undefined : mainFrame.visibilityState;
+  mainFrame?.isDestroyed() === false ? mainFrame.visibilityState : undefined;
 
 /**
  * Keeps a hidden page running while `reason` needs it. Chromium has one throttling switch per
@@ -15,22 +17,29 @@ const pageVisibility = ({ mainFrame }: Electron.WebContents) =>
  */
 export function holdBackgroundThrottlingOff(
   contents: Electron.WebContents,
-  reason: "frame-capture" | "thread-popouts",
+  reason: "frame-capture" | "thread-popouts" | "browser-rendering",
   held: boolean,
 ): void {
-  const reasons = holds.get(contents) ?? new Set<string>();
-  holds.set(contents, reasons);
-  if (held) reasons.add(reason);
-  else reasons.delete(reason);
-  const throttled = reasons.size === 0;
-  // An unthrottled page reads as visible, so a hidden one is told first that nobody came back.
-  if (!throttled && pageVisibility(contents) === "hidden") {
-    toldHidden.add(contents);
-    contents.send(WINDOW_HIDDEN_STATE_CHANNEL, true);
-  }
-  contents.setBackgroundThrottling(throttled);
-  // Still visible once throttled: the window came into view during the hold.
-  if (throttled && toldHidden.delete(contents) && pageVisibility(contents) === "visible") {
-    contents.send(WINDOW_HIDDEN_STATE_CHANNEL, false);
+  const active = holds.get(contents);
+  if (held) {
+    if (active) {
+      active.reasons.add(reason);
+      return;
+    }
+    if (contents.isDestroyed()) return;
+    const restore = contents.getBackgroundThrottling();
+    // An unthrottled page reads as visible, so tell a hidden page before changing the switch.
+    const toldHidden = pageVisibility(contents) === "hidden";
+    if (toldHidden) contents.send(WINDOW_HIDDEN_STATE_CHANNEL, true);
+    contents.setBackgroundThrottling(false);
+    holds.set(contents, { reasons: new Set([reason]), restore, toldHidden });
+  } else if (active?.reasons.delete(reason) && active.reasons.size === 0) {
+    holds.delete(contents);
+    if (contents.isDestroyed()) return;
+    contents.setBackgroundThrottling(active.restore);
+    // Still visible with throttling restored: the window came into view during the hold.
+    if (active.restore && active.toldHidden && pageVisibility(contents) === "visible") {
+      contents.send(WINDOW_HIDDEN_STATE_CHANNEL, false);
+    }
   }
 }

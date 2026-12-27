@@ -13,6 +13,47 @@ const paginatedServerConfig = {
 } as const;
 
 describe("Spec: Thread Detail State, History Paging, and Deferred Turn Resolution", () => {
+  it.effect("loads a missing thread once the shell confirms its creation", () => {
+    const box = Thread.box("env-thread-created-after-miss", {
+      serverConfig: paginatedServerConfig,
+    });
+    const created = Thread.projection({ title: "Newly created thread" });
+
+    return Story.make({ name: "thread-created-after-miss", hosts: [box] })(
+      Thread.open(box, {
+        bounded: () =>
+          Thread.httpJson(404, {
+            _tag: "EnvironmentResourceNotFoundError",
+            code: "not_found",
+            reason: "thread_not_found",
+            traceId: "trace-thread-created-after-miss",
+          }),
+      }),
+      Thread.mount(box, THREAD_ID),
+      Thread.acceptSub(box, { without: ["afterSequence"] }),
+      Thread.rejectSub(box, "Thread not found"),
+      Thread.await(box, THREAD_ID, { status: "deleted" }),
+      Thread.expectHost(box, {
+        boundedRequests: 1,
+        threadLoads: 1,
+        subs: { opened: 1, active: 0 },
+      }),
+
+      Thread.confirmCreation(box, THREAD_ID),
+      Thread.acceptSub(box, { without: ["afterSequence"] }),
+      Thread.push(box, Thread.snapshot(7, created), Thread.synced()),
+      Thread.await(box, THREAD_ID, { status: "live", projection: created }),
+      Thread.expectHost(box, {
+        boundedRequests: 1,
+        threadLoads: 2,
+        subs: { opened: 2, active: 1 },
+      }),
+
+      Thread.unmount(box, THREAD_ID),
+      Thread.awaitSubClosed(box),
+    );
+  });
+
   it.effect(
     "retains warm thread data across remounts and aborts in-flight history loads on unmount",
     () => {

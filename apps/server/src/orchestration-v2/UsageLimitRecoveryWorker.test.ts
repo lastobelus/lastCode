@@ -24,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as OrchestratorMcpService from "../mcp/OrchestratorMcpService.ts";
+import * as ThreadReadBroker from "../mcp/ThreadReadBroker.ts";
 import type { McpInvocationScope } from "../mcp/McpInvocationContext.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -241,7 +242,7 @@ describe("limitRecoveryCommand arming", () => {
           ),
         });
         const layerTest = Layer.merge(
-          OrchestratorMcpService.layer,
+          OrchestratorMcpService.layer.pipe(Layer.provide(ThreadReadBroker.layer)),
           UsageLimitRecoveryWorker.layer.pipe(
             Layer.provide(
               Layer.succeed(Scheduler.Scheduler, {

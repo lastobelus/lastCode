@@ -278,6 +278,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.remarkIds.join("\n") === right.remarkIds.join("\n") &&
     left.reportedPreMergeFailures?.remarkId === right.reportedPreMergeFailures?.remarkId &&
     left.reportedPreMergeFailures?.digest === right.reportedPreMergeFailures?.digest &&
+    left.reactionKeys.join("\n") === right.reactionKeys.join("\n") &&
+    JSON.stringify(left.reactionCounts) === JSON.stringify(right.reactionCounts) &&
     left.conflicting === right.conflicting &&
     left.rebaseRequired === right.rebaseRequired &&
     left.mergeQueueRemovalId === right.mergeQueueRemovalId &&
@@ -821,7 +823,11 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
         );
         for (const comment of page.comments) {
-          if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
+          // A reaction can arrive on a comment whose text predates the watch.
+          if (
+            Date.parse(comment.editedAt ?? comment.createdAt) >= since ||
+            (comment.reactions?.length ?? 0) > 0
+          ) {
             pending.comments.set(comment.id, comment);
           }
         }

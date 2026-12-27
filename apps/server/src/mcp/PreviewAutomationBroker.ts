@@ -28,6 +28,7 @@ import {
   type PreviewAutomationResponse,
   type PreviewAutomationStreamEvent,
 } from "@t3tools/contracts/previewAutomation";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import type * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -60,6 +61,12 @@ export interface PreviewAutomationInvokeInput {
 
 export interface PreviewAutomationConnectOptions {
   readonly preferred?: boolean;
+  /**
+   * Evict an unanswered foreground request's host (default: true). The trusted
+   * in-process browser disables this so one slow operation cannot disconnect
+   * its shared host and abort work in other sessions.
+   */
+  readonly disconnectOnTimeout?: boolean;
 }
 
 export class PreviewAutomationBroker extends Context.Service<
@@ -73,6 +80,15 @@ export class PreviewAutomationBroker extends Context.Service<
     readonly respond: (
       response: PreviewAutomationResponse,
     ) => Effect.Effect<void, PreviewAutomationError>;
+    /** Run in-process host work only while its invocation is still live. */
+    readonly runRequest: <E, R>(
+      request: {
+        readonly clientId: string;
+        readonly connectionId: string;
+        readonly requestId: string;
+      },
+      execute: (remainingTimeoutMs: number) => Effect.Effect<void, E, R>,
+    ) => Effect.Effect<void, E, R>;
     readonly invoke: <A = unknown>(
       request: PreviewAutomationInvokeInput,
     ) => Effect.Effect<A, PreviewAutomationError>;
@@ -86,6 +102,7 @@ interface ClientConnection {
   readonly supportedOperations: ReadonlySet<PreviewAutomationOperation>;
   readonly focused: boolean;
   readonly preferred: boolean;
+  readonly disconnectOnTimeout: boolean;
   readonly liveTabs: NonNullable<PreviewAutomationHostFocus["liveTabs"]>;
   readonly focusOrder: number;
   readonly queue: Queue.Queue<PreviewAutomationStreamEvent, Cause.Done>;
@@ -94,6 +111,8 @@ interface ClientConnection {
 interface PendingRequest {
   readonly queue: ClientConnection["queue"];
   readonly deferred: Deferred.Deferred<unknown, PreviewAutomationError>;
+  readonly retired: Deferred.Deferred<void>;
+  readonly deadlineMs?: number;
   readonly context: PreviewAutomationRequestErrorContext;
 }
 
@@ -439,6 +458,7 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       supportedOperations: new Set(host.supportedOperations ?? PREVIEW_AUTOMATION_V1_OPERATIONS),
       focused: false,
       preferred: options?.preferred ?? false,
+      disconnectOnTimeout: options?.disconnectOnTimeout ?? true,
       liveTabs: [],
       focusOrder: 0,
       queue,
@@ -532,11 +552,50 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
     }
   });
 
+  const runRequest: PreviewAutomationBroker["Service"]["runRequest"] = Effect.fn(
+    "PreviewAutomationBroker.runRequest",
+  )(function* <E, R>(
+    request: {
+      readonly clientId: string;
+      readonly connectionId: string;
+      readonly requestId: string;
+    },
+    execute: (remainingTimeoutMs: number) => Effect.Effect<void, E, R>,
+  ): Effect.fn.Return<void, E, R> {
+    // Queue delivery can wake the host before dispatch commits the deadline.
+    // Read under the same lock as dispatch so the guard sees the complete entry.
+    const current = yield* SynchronizedRef.modify(state, (current) => [current, current] as const);
+    const pending = current.pending.get(request.requestId);
+    if (
+      !pending ||
+      pending.context.clientId !== request.clientId ||
+      pending.context.connectionId !== request.connectionId ||
+      current.clients.get(request.clientId)?.queue !== pending.queue ||
+      pending.deadlineMs === undefined
+    ) {
+      return;
+    }
+    const deadlineMs = pending.deadlineMs;
+    // Retirement interrupts host work, while execution failures keep their
+    // error channel. Interruption aborts the host's native signal so its
+    // dispatcher can revoke actions that have not started yet.
+    yield* Effect.raceFirst(
+      Deferred.await(pending.retired),
+      Effect.gen(function* () {
+        const live = yield* SynchronizedRef.modify(state, (current) => [current, current] as const);
+        const remainingTimeoutMs = deadlineMs - (yield* Clock.currentTimeMillis);
+        if (live.pending.get(request.requestId) !== pending || remainingTimeoutMs <= 0) return;
+        yield* execute(remainingTimeoutMs);
+      }),
+    );
+  });
+
   const invoke = Effect.fn("PreviewAutomationBroker.invoke")(function* <A = unknown>(
     input: Parameters<PreviewAutomationBroker["Service"]["invoke"]>[0],
   ): Effect.fn.Return<A, PreviewAutomationError> {
     const deferred = yield* Deferred.make<unknown, PreviewAutomationError>();
-    const route = yield* SynchronizedRef.modify(state, (current) => {
+    const retired = yield* Deferred.make<void>();
+    const acquireRoute = SynchronizedRef.modify(state, (current) => {
       const assignments = new Map(
         Array.from(current.assignments).filter(([, assignment]) => {
           const connection = current.clients.get(assignment.clientId);
@@ -616,151 +675,181 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
         ...selectorDiagnostics,
       };
       const pending = new Map(current.pending);
-      pending.set(requestId, { queue: connection.queue, deferred, context });
+      pending.set(requestId, { queue: connection.queue, deferred, retired, context });
       return [
         { connection, requestId, requestContext: context, requestSequence },
         { ...current, assignments, pending, requestSequence: current.requestSequence + 1 },
       ] as const;
     });
-    if (!route) {
-      return yield* new PreviewAutomationNoAvailableHostError({
-        operation: input.operation,
-        environmentId: input.scope.environmentId,
-        threadId: input.scope.thread.threadId,
-        providerSessionId: input.scope.thread.providerSessionId,
-        providerInstanceId: input.scope.thread.providerInstanceId,
-      });
-    }
-    const { connection, requestId, requestContext, requestSequence } = route;
-    const { timeoutMs } = requestContext;
-    input.onTargetTab?.(requestContext.tabId);
-    const removePending = SynchronizedRef.update(state, (next) => {
-      if (!next.pending.has(requestId)) return next;
-      const pending = new Map(next.pending);
-      pending.delete(requestId);
-      return { ...next, pending };
-    });
-    const awaitResponse = Effect.fn("PreviewAutomationBroker.awaitResponse")(function* () {
-      const offered = yield* SynchronizedRef.modifyEffect(state, (current) => {
-        // Serialize generation checks and offers with queue closure; routes can outlive eviction.
-        if (
-          current.clients.get(connection.clientId)?.queue !== connection.queue ||
-          !current.pending.has(requestId)
-        ) {
-          return Effect.succeed([false, current] as const);
-        }
-        return Queue.offer(connection.queue, {
-          type: "request",
-          connectionId: connection.connectionId,
-          request: {
-            requestId,
-            threadId: input.scope.thread.threadId,
-            tabId: requestContext.tabId,
-            tabIdExplicit: input.tabId !== undefined,
-            agentSessionId: hostAssignmentKey(input.scope),
-            operation: input.operation,
-            input: input.input,
-            timeoutMs,
-          },
-        }).pipe(Effect.map((offered) => [offered, current] as const));
-      });
-      if (!offered) {
-        const completion = yield* Deferred.poll(deferred);
-        if (Option.isSome(completion)) {
-          return (yield* completion.value) as A;
-        }
-        return yield* new PreviewAutomationRequestQueueClosedError(requestContext);
-      }
-      // The browser timer starts on delivery; allow its timeout response before evicting the host.
-      const responseTimeoutMs =
-        input.updateCurrentTab === false ? timeoutMs : timeoutMs + HOST_RESPONSE_GRACE_MS;
-      const result = yield* Deferred.await(deferred).pipe(Effect.timeoutOption(responseTimeoutMs));
-      return yield* Option.match(result, {
-        // The enclosing operation owns the span for this inline handler.
-        onNone: Effect.fnUntraced(function* () {
-          // Never replay possibly applied actions; slow metadata reads must not evict the host.
-          // The in-process server browser is shared by every thread and cannot hang its stream.
-          if (
-            input.updateCurrentTab !== false &&
-            connection.clientId !== SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ) {
-            yield* disconnect(connection.clientId, connection.queue, true);
+    // Install cleanup with registration, including interruption before delivery.
+    return yield* Effect.acquireUseRelease(
+      acquireRoute,
+      (route) =>
+        Effect.gen(function* () {
+          if (!route) {
+            return yield* new PreviewAutomationNoAvailableHostError({
+              operation: input.operation,
+              environmentId: input.scope.environmentId,
+              threadId: input.scope.thread.threadId,
+              providerSessionId: input.scope.thread.providerSessionId,
+              providerInstanceId: input.scope.thread.providerInstanceId,
+            });
           }
-          return yield* new PreviewAutomationTimeoutError(requestContext);
+          const { connection, requestId, requestContext, requestSequence } = route;
+          const { timeoutMs } = requestContext;
+          input.onTargetTab?.(requestContext.tabId);
+          const awaitResponse = Effect.fn("PreviewAutomationBroker.awaitResponse")(function* () {
+            const deadlineMs = yield* SynchronizedRef.modifyEffect(state, (current) => {
+              // Serialize generation checks and offers with queue closure; routes can outlive eviction.
+              if (
+                current.clients.get(connection.clientId)?.queue !== connection.queue ||
+                !current.pending.has(requestId)
+              ) {
+                return Effect.succeed([undefined, current] as const);
+              }
+              return Effect.gen(function* () {
+                // Remote hosts start their own timer after delivery; give their timeout
+                // response time to arrive. In-process work keeps its original budget.
+                const responseTimeoutMs =
+                  connection.disconnectOnTimeout && input.updateCurrentTab !== false
+                    ? timeoutMs + HOST_RESPONSE_GRACE_MS
+                    : timeoutMs;
+                const deadlineMs = (yield* Clock.currentTimeMillis) + responseTimeoutMs;
+                const pending = new Map(current.pending);
+                pending.set(requestId, {
+                  queue: connection.queue,
+                  deferred,
+                  retired,
+                  context: requestContext,
+                  deadlineMs,
+                });
+                const offered = yield* Queue.offer(connection.queue, {
+                  type: "request",
+                  connectionId: connection.connectionId,
+                  request: {
+                    requestId,
+                    threadId: input.scope.thread.threadId,
+                    tabId: requestContext.tabId,
+                    tabIdExplicit: input.tabId !== undefined,
+                    agentSessionId: hostAssignmentKey(input.scope),
+                    operation: input.operation,
+                    input: input.input,
+                    timeoutMs,
+                  },
+                });
+                return [offered ? deadlineMs : undefined, { ...current, pending }] as const;
+              });
+            });
+            if (deadlineMs === undefined) {
+              const completion = yield* Deferred.poll(deferred);
+              if (Option.isSome(completion)) {
+                return (yield* completion.value) as A;
+              }
+              return yield* new PreviewAutomationRequestQueueClosedError(requestContext);
+            }
+            const remainingTimeoutMs = Math.max(0, deadlineMs - (yield* Clock.currentTimeMillis));
+            const result = yield* Deferred.await(deferred).pipe(
+              Effect.timeoutOption(remainingTimeoutMs),
+            );
+            return yield* Option.match(result, {
+              // The enclosing operation owns the span for this inline handler.
+              onNone: Effect.fnUntraced(function* () {
+                // In-process hosts stay registered so slow work cannot abort other sessions.
+                // Never replay possibly applied actions; slow metadata reads must not evict the host.
+                if (connection.disconnectOnTimeout && input.updateCurrentTab !== false) {
+                  yield* disconnect(connection.clientId, connection.queue, true);
+                }
+                return yield* new PreviewAutomationTimeoutError(requestContext);
+              }),
+              onSome: (value) => Effect.succeed(value as A),
+            });
+          });
+          const assignmentKey = hostAssignmentKey(input.scope);
+          const updateAssignment = (
+            update: (assignment: HostAssignment, nextSequence: number) => HostAssignment,
+          ) =>
+            SynchronizedRef.update(state, (current) => {
+              const assignment = current.assignments.get(assignmentKey);
+              if (
+                !assignment ||
+                assignment.connectionId !== connection.connectionId ||
+                assignment.queue !== connection.queue
+              ) {
+                return current;
+              }
+              const assignments = new Map(current.assignments);
+              assignments.set(assignmentKey, update(assignment, current.requestSequence));
+              return { ...current, assignments };
+            });
+          // The newest pick wins in any answer order; it also outdates every report asked before it landed.
+          const rememberCurrentTab = (tabId: PreviewTabId | null) =>
+            updateAssignment((assignment, nextSequence) => {
+              const isPick =
+                tabId !== null &&
+                (input.operation === "open" ||
+                  (input.tabId !== undefined && input.operation !== "status"));
+              const newest = isPick ? assignment.pickSequence : assignment.tabSequence;
+              const goneAt = tabId === null ? undefined : assignment.goneTabs?.get(tabId);
+              if (Math.max(newest ?? 0, goneAt ?? 0) > requestSequence) return assignment;
+              return {
+                ...assignment,
+                tabId: tabId ?? undefined,
+                ...(isPick
+                  ? { tabSequence: nextSequence, pickSequence: requestSequence }
+                  : { tabSequence: requestSequence }),
+              };
+            });
+          const forgetTab = (tabId: PreviewTabId) =>
+            updateAssignment((assignment, nextSequence) => ({
+              ...assignment,
+              goneTabs: new Map(assignment.goneTabs).set(tabId, nextSequence),
+              ...(assignment.tabId === tabId ? { tabId: undefined } : {}),
+            }));
+          const result = yield* awaitResponse().pipe(
+            Effect.catchTags({
+              PreviewAutomationTabNotFoundError: Effect.fnUntraced(function* (error) {
+                if (error.tabId === undefined) return yield* error;
+                if (input.updateCurrentTab !== false) yield* forgetTab(error.tabId);
+                if (input.tabId !== undefined) return yield* error;
+                // The tab came from the assignment, so do not name it.
+                const { tabId: _tabId, ...fields } = error;
+                return yield* new PreviewAutomationTabNotFoundError({
+                  ...fields,
+                  cause: error.cause,
+                });
+              }),
+            }),
+          );
+          if (input.updateCurrentTab === false) return result;
+          const responseTabId = readResultTabId(result);
+          const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
+          if (
+            requestContext.tabId !== undefined &&
+            (input.operation === "close" || responseTabId === null)
+          ) {
+            // The tab is gone: it never becomes current again, and if it was current, none is.
+            yield* forgetTab(requestContext.tabId);
+          } else if (input.operation !== "close" && resultTabId !== undefined) {
+            yield* rememberCurrentTab(resultTabId);
+          }
+          return result;
         }),
-        onSome: (value) => Effect.succeed(value as A),
-      });
-    });
-    const assignmentKey = hostAssignmentKey(input.scope);
-    const updateAssignment = (
-      update: (assignment: HostAssignment, nextSequence: number) => HostAssignment,
-    ) =>
-      SynchronizedRef.update(state, (current) => {
-        const assignment = current.assignments.get(assignmentKey);
-        if (
-          !assignment ||
-          assignment.connectionId !== connection.connectionId ||
-          assignment.queue !== connection.queue
-        ) {
-          return current;
-        }
-        const assignments = new Map(current.assignments);
-        assignments.set(assignmentKey, update(assignment, current.requestSequence));
-        return { ...current, assignments };
-      });
-    // The newest pick wins in any answer order; it also outdates every report asked before it landed.
-    const rememberCurrentTab = (tabId: PreviewTabId | null) =>
-      updateAssignment((assignment, nextSequence) => {
-        const isPick =
-          tabId !== null &&
-          (input.operation === "open" ||
-            (input.tabId !== undefined && input.operation !== "status"));
-        const newest = isPick ? assignment.pickSequence : assignment.tabSequence;
-        const goneAt = tabId === null ? undefined : assignment.goneTabs?.get(tabId);
-        if (Math.max(newest ?? 0, goneAt ?? 0) > requestSequence) return assignment;
-        return {
-          ...assignment,
-          tabId: tabId ?? undefined,
-          ...(isPick
-            ? { tabSequence: nextSequence, pickSequence: requestSequence }
-            : { tabSequence: requestSequence }),
-        };
-      });
-    const forgetTab = (tabId: PreviewTabId) =>
-      updateAssignment((assignment, nextSequence) => ({
-        ...assignment,
-        goneTabs: new Map(assignment.goneTabs).set(tabId, nextSequence),
-        ...(assignment.tabId === tabId ? { tabId: undefined } : {}),
-      }));
-    const result = yield* awaitResponse().pipe(
-      Effect.ensuring(removePending),
-      Effect.catchTags({
-        PreviewAutomationTabNotFoundError: Effect.fnUntraced(function* (error) {
-          if (error.tabId === undefined) return yield* error;
-          if (input.updateCurrentTab !== false) yield* forgetTab(error.tabId);
-          if (input.tabId !== undefined) return yield* error;
-          // The tab came from the assignment, so do not name it.
-          const { tabId: _tabId, ...fields } = error;
-          return yield* new PreviewAutomationTabNotFoundError({ ...fields, cause: error.cause });
+      (route) =>
+        Effect.gen(function* () {
+          yield* SynchronizedRef.update(state, (current) => {
+            if (!route || !current.pending.has(route.requestId)) return current;
+            const pending = new Map(current.pending);
+            pending.delete(route.requestId);
+            return { ...current, pending };
+          });
+          // respond/disconnect may have removed the map entry already. The
+          // invocation still owns retirement on every exit, including interruption.
+          yield* Deferred.succeed(retired, undefined);
         }),
-      }),
     );
-    if (input.updateCurrentTab === false) return result;
-    const responseTabId = readResultTabId(result);
-    const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
-    if (
-      requestContext.tabId !== undefined &&
-      (input.operation === "close" || responseTabId === null)
-    ) {
-      // The tab is gone: it never becomes current again, and if it was current, none is.
-      yield* forgetTab(requestContext.tabId);
-    } else if (input.operation !== "close" && resultTabId !== undefined) {
-      yield* rememberCurrentTab(resultTabId);
-    }
-    return result;
   });
 
-  return PreviewAutomationBroker.of({ connect, focusHost, respond, invoke });
+  return PreviewAutomationBroker.of({ connect, focusHost, respond, runRequest, invoke });
 }).pipe(Effect.withSpan("PreviewAutomationBroker.make"));
 
 export const layer = Layer.effect(PreviewAutomationBroker, make);

@@ -1,5 +1,5 @@
 import { ensureDeviceDirectory } from "./DeviceDirectory.ts";
-import { DeviceOperationError } from "@t3tools/contracts/device";
+import { DeviceOperationError, LOCAL_DEVICE_HOST_ID } from "@t3tools/contracts/device";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -10,8 +10,8 @@ import * as Path from "effect/Path";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
-
-import type { AgentDaemonEndpoint } from "./DeviceHost.ts";
+import * as Semaphore from "effect/Semaphore";
+import * as DeviceHost from "./DeviceHost.ts";
 
 const encodeEndpoint = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -31,18 +31,34 @@ const key = Effect.fn("AgentDeviceTarget.key")(function* (value: string) {
   return Hex.encode(digest).slice(0, 24);
 });
 
-/**
- * A stable file per host lets forwarded endpoints change without retargeting
- * other commands. Hosts with a daemon per device get a file per device.
- */
+/** A thread-specific file keeps issued commands from sharing another thread's credential. */
 export const agentDeviceConfigPath = (
   stateDir: string,
   hostId: string,
   path: Path.Path,
-  deviceId?: string,
+  target?: { readonly threadId: string; readonly deviceId: string },
 ) =>
-  key(deviceId === undefined ? hostId : JSON.stringify([hostId, deviceId])).pipe(
-    Effect.map((hash) => path.join(stateDir, "device", "hosts", `${hash}.json`)),
+  key(target === undefined ? hostId : JSON.stringify([hostId, target.deviceId])).pipe(
+    Effect.map((hash) =>
+      target === undefined
+        ? path.join(stateDir, "device", "hosts", `${hash}.json`)
+        : path.join(
+            agentDeviceThreadConfigDirectory(stateDir, target.threadId, path),
+            `${hash}.json`,
+          ),
+    ),
+  );
+
+export const agentDeviceThreadConfigDirectory = (
+  stateDir: string,
+  threadId: string,
+  path: Path.Path,
+) =>
+  path.join(
+    stateDir,
+    "device",
+    "agent-threads",
+    encodeURIComponent(threadId).replaceAll(".", "%2E"),
   );
 
 export const agentDeviceSession = (threadId: string, hostId: string, deviceId: string) =>
@@ -51,7 +67,7 @@ export const agentDeviceSession = (threadId: string, hostId: string, deviceId: s
 export const writeAgentDeviceConfig = Effect.fn("AgentDeviceTarget.writeConfig")(function* (
   stateDir: string,
   file: string,
-  endpoint: AgentDaemonEndpoint & { readonly stateDir?: string | undefined },
+  endpoint: DeviceHost.AgentDaemonEndpoint & { readonly stateDir?: string | undefined },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -85,7 +101,7 @@ const AgentCloseResult = Schema.Union([
 
 /** Ends an agent-device session on a running daemon; an already-released session succeeds. */
 export const releaseAgentDeviceSession =
-  (http: HttpClient.HttpClient, endpoint: AgentDaemonEndpoint) => (session: string) =>
+  (http: HttpClient.HttpClient, endpoint: DeviceHost.AgentDaemonEndpoint) => (session: string) =>
     HttpClientRequest.post(`${endpoint.baseUrl}/rpc`).pipe(
       HttpClientRequest.bearerToken(endpoint.token),
       HttpClientRequest.bodyJson({
@@ -106,3 +122,53 @@ export const releaseAgentDeviceSession =
           new DeviceOperationError({ operation: "close", reason: "request_failed", cause }),
       ),
     );
+
+/** Retire a raw host credential before this host can issue any scoped credentials. */
+export const retireLegacyAgentDeviceConfig = Effect.fn("AgentDeviceTarget.retireLegacyConfig")(
+  function* (stateDir: string, host: DeviceHost.DeviceHost["Service"]) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const file = yield* agentDeviceConfigPath(stateDir, host.id, path);
+    if (!(yield* fs.exists(file))) return host;
+    const lock = yield* Semaphore.make(1);
+    let pending = true;
+    const retire = lock.withPermit(
+      Effect.gen(function* () {
+        if (!pending) return;
+        yield* host.stopAgent;
+        // Keep the file when the host is offline or cannot stop: it records the work still owed.
+        yield* fs.remove(file, { force: true });
+        pending = false;
+      }).pipe(
+        Effect.mapError((cause) =>
+          cause._tag === "DeviceHostError"
+            ? cause
+            : new DeviceHost.DeviceHostError({
+                hostId: host.id,
+                step: "invalidating recovered agent access",
+                cause,
+              }),
+        ),
+      ),
+    );
+    if (host.id === LOCAL_DEVICE_HOST_ID) {
+      // Provider admission cannot race a local daemon that still accepts a recovered raw token.
+      yield* retire;
+    } else {
+      // An offline SSH host must not hold up the environment's startup.
+      yield* retire.pipe(
+        Effect.catch(() =>
+          Effect.logWarning(
+            "Previous device access could not be retired; agent access will retry first.",
+            { hostId: host.id },
+          ),
+        ),
+        Effect.forkScoped,
+      );
+    }
+    return {
+      ...host,
+      ensureAgentReady: (onPhase) => retire.pipe(Effect.andThen(host.ensureAgentReady(onPhase))),
+    } satisfies DeviceHost.DeviceHost["Service"];
+  },
+);

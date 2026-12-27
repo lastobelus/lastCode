@@ -108,6 +108,17 @@ export const ThreadPullRequestWatch = Schema.Struct({
   reportedPreMergeFailures: Schema.optional(
     Schema.Struct({ remarkId: TrimmedNonEmptyString, digest: TrimmedNonEmptyString }),
   ),
+  /** Named reactions on the own account's comments already reported, keyed by comment/content/actor. */
+  reactionKeys: Schema.Array(TrimmedNonEmptyString).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  /**
+   * The highest reaction total reported on an own comment whose reactors the host named only in
+   * part, keyed by comment/content, so people past the named page still count once.
+   */
+  reactionCounts: Schema.Record(TrimmedNonEmptyString, NonNegativeInt).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   conflicting: Schema.Boolean,
   rebaseRequired: Schema.optional(Schema.Boolean),
   /** Last removal seen; null after an empty read, absent before the first read. */
