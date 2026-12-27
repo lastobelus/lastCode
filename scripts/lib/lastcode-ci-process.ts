@@ -21,7 +21,14 @@ export interface CiProcessOptions {
 
 /** An ordinary check failure; cancellation and process-ownership failures stay fatal. */
 // oxlint-disable-next-line effecttsgo/extends-native-error -- Promise CI sentinel; callers use instanceof.
-export class CiCommandFailure extends Error {}
+export class CiCommandFailure extends Error {
+  readonly exitCode: number | undefined;
+
+  constructor(message: string, options?: ErrorOptions & { readonly exitCode?: number }) {
+    super(message, options);
+    this.exitCode = options?.exitCode;
+  }
+}
 
 // macOS ps accepts -S but does not include exited children in its time column.
 // Read the two child CPU counters from sys/resource.h's rusage_info_v1.
@@ -261,6 +268,7 @@ export function runCiProcess(options: CiProcessOptions): Promise<void> {
             ]
               .filter(Boolean)
               .join("\n"),
+            { exitCode },
           ),
         );
       }

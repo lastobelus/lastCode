@@ -3,6 +3,19 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+const RETRY_NOTICE = "retry-notice.json";
+
+export function retainCiRetryNotice(
+  directory: string,
+  checkpointTag: string,
+  steps: ReadonlyArray<string>,
+): void {
+  const path = NodePath.join(directory, RETRY_NOTICE);
+  const pending = `${path}.pending`;
+  NodeFS.writeFileSync(pending, `${JSON.stringify({ checkpointTag, steps })}\n`, { mode: 0o600 });
+  NodeFS.renameSync(pending, path);
+}
+
 function isProcessRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);

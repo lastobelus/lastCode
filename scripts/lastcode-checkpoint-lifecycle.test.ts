@@ -419,7 +419,15 @@ interface CandidateReport {
     readonly upstreamCommit: string;
     readonly sourceCommit: string;
   };
-  readonly steps: ReadonlyArray<{ readonly label: string; readonly status: string }>;
+  readonly steps: ReadonlyArray<{
+    readonly label: string;
+    readonly status: string;
+    readonly attempts?: ReadonlyArray<{
+      readonly status: string;
+      readonly logPath: string;
+      readonly exitCode?: number;
+    }>;
+  }>;
 }
 
 function candidateReports(commonGitDir: string): CandidateReport[] {
@@ -434,6 +442,139 @@ function candidateReports(commonGitDir: string): CandidateReport[] {
 }
 
 describe("complete checkpoint candidate validation", () => {
+  it.each([
+    "passes on retry",
+    "fails twice",
+    "candidate changed",
+    "second retry invalidated",
+    "app unavailable",
+  ] as const)("retains validation evidence when a revision test step %s", (mode) => {
+    const { fixture, merged, environment } = historicalFixture(false);
+    try {
+      const first = checkpoint(fixture, ["--push-tags"], environment);
+      assert.equal(first.status, 0, first.stderr || first.stdout);
+      git(fixture.repo, ["push", "--quiet", "origin", `${merged}:refs/heads/lastcode/main`]);
+
+      const events = NodePath.join(fixture.root, "ci-events");
+      const failures = NodePath.join(fixture.root, "ci-failures");
+      const noticePath = NodePath.join(fixture.root, "retry-notice");
+      const deliveryFault = NodePath.join(fixture.root, "delivery-fault");
+      NodeFS.mkdirSync(failures);
+      if (mode === "app unavailable") {
+        NodeFS.writeFileSync(deliveryFault, mode);
+      }
+      write(
+        fixture.home,
+        ".lastcode/automation/checkpoint-supervisor.json",
+        JSON.stringify({
+          recoveryThreadId: "fixture-maintenance-thread",
+        }),
+      );
+      write(
+        fixture.home,
+        ".lastcode/bin/t3",
+        `#!/bin/sh
+if [ -f ${JSON.stringify(deliveryFault)} ]; then
+  echo 'The owning LastCode server is not available; thread send has no offline fallback.' >&2
+  exit 1
+fi
+printf '%s\\n' "$@" >> ${JSON.stringify(noticePath)}
+echo '{"kind":"accepted"}'
+`,
+      );
+      NodeFS.chmodSync(NodePath.join(fixture.home, ".lastcode/bin/t3"), 0o755);
+      const tag = `lastcode/revision/${NIGHTLY_B}.1`;
+      const result = checkpoint(fixture, ["--push-tags", "--promote"], {
+        ...environment,
+        FIXTURE_CI_FAILURES: failures,
+        FIXTURE_CI_EVENTS: events,
+        FIXTURE_CI_TEST_RETRY: mode,
+        FIXTURE_UNPUBLISHED_TAG: tag,
+        LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-supervisor",
+      });
+      const changed = mode === "candidate changed";
+      const invalidated = mode === "second retry invalidated";
+      const recovered = !changed && !invalidated && mode !== "fails twice";
+      assert.equal(result.status, recovered ? 0 : 1, result.stderr || result.stdout);
+      const commonGitDir = git(fixture.repo, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ]);
+      const report = candidateReports(commonGitDir).find(
+        (entry) => entry.context.checkpointTag === tag,
+      )!;
+      assert.equal(
+        report.status,
+        recovered ? "passed" : mode === "fails twice" ? "failed" : "incomplete",
+      );
+      assert.equal(remoteMissing(fixture.origin, `refs/tags/${tag}`), !recovered);
+      assert.equal(
+        NodeFS.existsSync(resolveFullCiStampPath(commonGitDir, report.commit)),
+        recovered,
+      );
+
+      const label = "Workspace tests (@fixture/later)";
+      const step = report.steps.find((entry) => entry.label === label)!;
+      const leafEvents = NodeFS.readFileSync(events, "utf8").trim().split("\n");
+      const tests = (workspace: string) =>
+        leafEvents.filter(
+          (event) =>
+            event.startsWith(`vp run --filter ${workspace} `) && event.includes(" --no-cache "),
+        );
+      assert.equal(tests("@fixture/early").length, invalidated ? 2 : 1);
+      assert.equal(tests("@fixture/later").length, changed ? 1 : 2);
+      assert.equal(leafEvents.filter((event) => event === "release-smoke").length, 1);
+      if (invalidated) {
+        assert.match(result.stderr, /Working tree must be clean/u);
+        assert.equal(step.attempts?.length, 2);
+        const notice = NodeFS.readFileSync(noticePath, "utf8");
+        assert.include(
+          notice,
+          `During Full CI for ${tag}, Workspace tests (@fixture/early) passed on retry.`,
+        );
+        assert.notInclude(notice, label);
+        return;
+      }
+      if (changed) {
+        assert.match(result.stderr, /Working tree must be clean/u);
+        assert.isUndefined(step.attempts);
+      } else {
+        assert.equal(step.status, recovered ? "passed" : "failed");
+        const [initial, retry] = step.attempts!;
+        assert.equal(initial!.status, "failed");
+        assert.equal(initial!.exitCode, 1);
+        assert.match(NodeFS.readFileSync(initial!.logPath, "utf8"), /fixture first test failure/u);
+        assert.match(
+          NodeFS.readFileSync(retry!.logPath, "utf8"),
+          recovered ? /fixture passed on retry/u : /fixture second test failure/u,
+        );
+      }
+      assert.equal(NodeFS.existsSync(noticePath), recovered && mode !== "app unavailable");
+      if (recovered) {
+        const reportDir = NodePath.dirname(step.attempts![0]!.logPath);
+        const pending = NodePath.join(reportDir, "retry-notice.json");
+        if (mode === "app unavailable") {
+          assert.equal(NodeFS.existsSync(pending), true);
+          NodeFS.unlinkSync(deliveryFault);
+          const rerun = checkpoint(fixture, ["--push-tags", "--promote"], {
+            ...environment,
+            LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID: "fixture-next-supervisor",
+          });
+          assert.equal(rerun.status, 0, rerun.stderr || rerun.stdout);
+        }
+        assert.equal(NodeFS.existsSync(pending), false);
+        const notice = NodeFS.readFileSync(noticePath, "utf8");
+        assert.include(notice, "fixture-maintenance-thread");
+        assert.include(notice, `During Full CI for ${tag}, ${label} passed on retry.`);
+        assert.include(notice, NodePath.join(reportDir, "report.json"));
+        assert.equal(notice.split("passed on retry.").length, 2);
+      }
+    } finally {
+      NodeFS.rmSync(fixture.root, { recursive: true, force: true });
+    }
+  });
+
   it.each([
     { failure: "lint", checks: ["lint"], failedLabels: ["Format and lint"] },
     { failure: "unused code", checks: ["knip"], failedLabels: ["Check unused code"] },

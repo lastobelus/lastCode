@@ -1,9 +1,39 @@
+import { CiCommandFailure } from "./lastcode-ci-process.ts";
+
 export interface CiStepResult {
   readonly label: string;
   readonly status: "passed" | "failed" | "blocked";
   readonly error?: string;
   readonly blockedBy?: ReadonlyArray<string>;
+  readonly exitCode?: number;
   readonly durationMs: number;
+}
+
+export async function runCiStep(
+  label: string,
+  execute: () => Promise<void>,
+  signal: AbortSignal,
+  isCheckFailure: (error: unknown) => boolean,
+): Promise<CiStepResult> {
+  signal.throwIfAborted();
+  const startedAt = performance.now();
+  try {
+    await execute();
+    signal.throwIfAborted();
+    return { label, status: "passed", durationMs: performance.now() - startedAt };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (!isCheckFailure(error)) throw error;
+    return {
+      label,
+      status: "failed",
+      error: error instanceof Error ? error.message : String(error),
+      ...(error instanceof CiCommandFailure && error.exitCode !== undefined
+        ? { exitCode: error.exitCode }
+        : {}),
+      durationMs: performance.now() - startedAt,
+    };
+  }
 }
 
 export async function runCollectedCiSteps<
@@ -38,21 +68,12 @@ export async function runCollectedCiSteps<
         durationMs: 0,
       };
     } else {
-      const startedAt = performance.now();
-      try {
-        await input.execute(step, index);
-        input.signal.throwIfAborted();
-        result = { label: step.label, status: "passed", durationMs: performance.now() - startedAt };
-      } catch (error) {
-        input.signal.throwIfAborted();
-        if (!input.isCheckFailure(error)) throw error;
-        result = {
-          label: step.label,
-          status: "failed",
-          error: error instanceof Error ? error.message : String(error),
-          durationMs: performance.now() - startedAt,
-        };
-      }
+      result = await runCiStep(
+        step.label,
+        () => input.execute(step, index),
+        input.signal,
+        input.isCheckFailure,
+      );
     }
     results.push(result);
     completed.set(step.label, result);

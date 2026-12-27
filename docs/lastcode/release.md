@@ -541,9 +541,12 @@ publish a passing stamp or proceed to publication.
 Full CI collects independent failures in one pass, including separate test and
 typecheck results for each workspace. Fix the complete candidate's failure list
 as one checkpoint repair batch before opening successive repair PRs. Checks
-that need a failed prerequisite are reported as blocked; cancellation and
-process-ownership failures stop the run. Any failed or blocked check prevents a
-passing CI stamp and packaging. Quick CI retains its fast failure behavior.
+that need a failed prerequisite are reported as blocked. When the only failures
+are one or two workspace test commands that exit with code 1, Full CI on an
+unpublished candidate retries those commands once in the same run. Before
+reusing passing results, it checks the clean candidate and tooling checkouts
+and the candidate's pinned refs. A failed retry or blocked check prevents a
+passing stamp. Cancellation and process-ownership failures stop the run.
 
 For unpublished checkpoint candidates, Full CI gives Vitest tests and hooks at
 least ten minutes, including those that specify a shorter deadline. The Full CI
@@ -553,9 +556,14 @@ progress and records its last process sample in the validation report.
 The command output links a retained JSON report and per-check output under the
 repository's common Git directory, in `lastcode-ci-diagnostics/`. The report
 records the candidate commit, validation-tool commit, runtime, commands and
-each check's result. Use that inventory to distinguish source failures from
-host-specific failures. Each invocation keeps its own report and the ten most
-recent inactive reports, preserving other runs whose owners are still alive.
+each check's result. A retried check records both attempts and their separate
+logs. After validation and publication handling, the service sends successful
+retry notices to its configured maintenance thread. A notice without confirmed
+delivery stays with the report for another service run, so it can arrive twice
+if the first send went through. Each invocation keeps its own report and the
+ten most recent inactive reports, preserving other runs whose owners are
+still alive. Use that inventory to distinguish source failures from
+host-specific failures.
 Copy evidence needed for longer-term comparison before that retention window
 expires. An interrupted report is incomplete evidence.
 
