@@ -12,7 +12,8 @@ export default defineConfig({
           // Vitest reads and rewrites these caches while running otherwise unchanged tests.
           input: [{ auto: true }, "!**/node_modules/.vite/**", "!**/node_modules/.vitest-cache/**"],
           output: [],
-          untrackedEnv: ["GITHUB_ACTIONS", "GITHUB_STEP_SUMMARY"],
+          env: ["GITHUB_ACTIONS"],
+          untrackedEnv: ["GITHUB_STEP_SUMMARY"],
         },
       },
     },
@@ -26,6 +27,7 @@ export default defineConfig({
       "../shared/src/testing/longTempDir.ts",
       "../shared/src/testing/providerEnv.ts",
       "../shared/src/testing/gitEnv.ts",
+      "./testkit/lastcodeRoutingBenchmarkTimeout.ts",
     ],
   },
 });

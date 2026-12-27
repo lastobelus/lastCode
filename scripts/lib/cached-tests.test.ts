@@ -77,6 +77,7 @@ process.kill(process.pid, ${JSON.stringify(signal)});`,
         "test-cached.ts",
         "lib/cached-tests.ts",
         "lib/cli-test-files.ts",
+        "lib/lastcode-cached-test-env.ts",
         "lib/sharded-tests.ts",
         "lastcode-lock.mjs",
       ]) {
