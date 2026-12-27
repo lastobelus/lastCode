@@ -3,7 +3,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 
-const root = path.resolve(__dirname, "../..");
+const workspaceRoot = path.resolve(__dirname, "../..");
 
 const INERT = [
   /^docs\//,
@@ -104,7 +104,7 @@ const VITE_TASK_TEST_PACKAGES = new Set([
   "t3code-relay",
 ]);
 
-function readWorkspace() {
+function readWorkspace(root = workspaceRoot) {
   const patterns = [];
   let inPackages = false;
   for (const line of fs.readFileSync(path.join(root, "pnpm-workspace.yaml"), "utf8").split("\n")) {

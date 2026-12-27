@@ -193,6 +193,10 @@ const env = {
   ),
 };
 
+const fixtureNightly = "v0.1.0-nightly.20250101.1";
+const fixtureInstallableTag = `lastcode/checkpoint/${fixtureNightly}`;
+const migrationPreflight = "scripts/lastcode-checkpoint-migration-preflight.ts";
+
 function launcherFixture(nativeLauncher = false) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
@@ -212,11 +216,13 @@ function launcherFixture(nativeLauncher = false) {
     "scripts/lib/lastcode-ci-workspace-test.ts",
     "scripts/lib/lastcode-ci-process.ts",
     "scripts/lib/lastcode-ci-worker.mjs",
+    "scripts/lib/lastcode-installable-tag.ts",
     "scripts/lastcode-i18n-order.ts",
     ".github/scripts/ci-changes.cjs",
   ]) {
     write(file, NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8"));
   }
+  write(migrationPreflight, "export {};\n");
   write(".gitignore", "node_modules/\nrecords.jsonl\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
   write(
@@ -331,9 +337,17 @@ function launcherFixture(nativeLauncher = false) {
       args: ReadonlyArray<string> = ["HEAD"],
       extraEnv: Record<string, string> = {},
     ) {
-      const runtime = args.includes("--checkpoint-recovery-files")
-        ? ["--checkpoint-service-node", process.execPath, "--checkpoint-ci-source", "HEAD"]
-        : [];
+      const runtime: Array<string> = [];
+      if (args.includes("--checkpoint-recovery-files")) {
+        runtime.push("--checkpoint-service-node", process.execPath);
+        if (!args.includes("--checkpoint-ci-source"))
+          runtime.push("--checkpoint-ci-source", "HEAD");
+        const onto = args[args.indexOf("--onto") + 1];
+        if (args.includes("--onto") && onto && !args.includes("--checkpoint-installable-tag")) {
+          git("tag", "--force", fixtureNightly, onto);
+          runtime.push("--checkpoint-installable-tag", fixtureInstallableTag);
+        }
+      }
       return NodeChildProcess.spawnSync(
         process.execPath,
         ["scripts/check-changed.ts", ...args, ...runtime],
@@ -446,6 +460,7 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   }
   expect(result.stdout).not.toContain("cache:");
   expect(commands).toContainEqual(["exec", "effect-tsgo", "vp", "check"]);
+  expect(commands).toContainEqual(["run", "knip:check"]);
   const focused = calls.findLast(({ args }) => args[0] === "test");
   expect(focused?.args).toEqual(["test", "run", "--passWithNoTests", test]);
   expect(focused?.ambient).toBe("interactive shell only");
@@ -453,9 +468,7 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   expect(
     commands.some(
       ([command = "", ...args]) =>
-        args.includes(unrelated) ||
-        args.includes("knip:check") ||
-        ["fmt", "install", "lint"].includes(command),
+        args.includes(unrelated) || ["fmt", "install", "lint"].includes(command),
     ),
   ).toBe(false);
   const rejectedAfterPass = project.run("", [...args, "--compact"], {
@@ -472,6 +485,36 @@ it("checks format and lint across the replay and scopes tests to repairs", () =>
   expect(ordinary.status, ordinary.stdout + ordinary.stderr).toBe(0);
   expect(ordinary.stdout).not.toContain("Nothing changed since the last passing run");
   expect(project.calls().map(({ args }) => args)).toContainEqual(["run", "knip:check"]);
+});
+
+it("stops before replay checks when the pinned publication tooling rejects the candidate", () => {
+  using project = launcherFixture(true);
+  project.write(
+    migrationPreflight,
+    'throw new Error("LastCode migration 11_ActionResumeRuns changed after release.");\n',
+  );
+  project.git("add", ".");
+  project.git("commit", "-m", "pin publication tooling");
+  const tooling = project.git("rev-parse", "HEAD");
+  project.write(migrationPreflight, "export {};\n");
+  project.git("add", ".");
+  project.git("commit", "-m", "complete replay with different tooling");
+  const files = "node_modules/recovery-files.txt";
+  project.write(files, `${project.source}\n`);
+
+  const result = project.run("", [
+    "--checkpoint-recovery-files",
+    files,
+    "--baseline",
+    tooling,
+    "--onto",
+    tooling,
+    "--checkpoint-ci-source",
+    tooling,
+  ]);
+  expect(result.status, result.stdout + result.stderr).toBe(1);
+  expect(result.stdout).toContain("LastCode migration 11_ActionResumeRuns changed after release.");
+  expect(project.calls()).toEqual([]);
 });
 
 it("checks changed source paths through the Windows launcher", () => {
