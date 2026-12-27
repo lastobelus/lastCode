@@ -2,7 +2,6 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
 import * as NodePath from "node:path";
-
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createPackageWithOptions, extractFile } from "@electron/asar";
 import { assert, it } from "@effect/vitest";
@@ -16,7 +15,6 @@ import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
-
 import {
   buildDesktopBundles,
   BundleNotSelfContainedError,
@@ -47,6 +45,8 @@ import {
   WSL_RUNTIME_ARCHIVE_HASH_NAME,
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
+  stageBrandedServerDist,
+  resolveDesktopUpdateChannel,
 } from "./build-desktop-artifact.ts";
 import {
   ReleasePackageManifestError,
@@ -54,6 +54,136 @@ import {
 } from "./update-release-package-versions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Logger from "effect/Logger";
+import {
+  createGeneratedBuildStage,
+  inspectGeneratedBuildOwnership,
+} from "@t3tools/shared/generatedBuildOwnership";
+import { resolveLastCodeWebIconOverrides } from "./lib/lastcode-brand-assets.ts";
+
+it.effect(
+  "release branding preserves compiler ownership across repeated packaging and rebuilds",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.realPath(
+          yield* fs.makeTempDirectoryScoped({ prefix: "release-branding-" }),
+        );
+        const repoRoot = path.join(tempDir, "repository");
+        const metadata = path.join(tempDir, "git-metadata");
+        yield* fs.makeDirectory(repoRoot);
+        yield* fs.makeDirectory(metadata);
+        yield* fs.writeFileString(path.join(repoRoot, ".git"), `gitdir: ${metadata}\n`);
+        const root = "apps/server/dist";
+        const serverDistDir = path.join(repoRoot, root);
+        const brandingLogs: string[] = [];
+        const captureBrandingLogs = Logger.layer([
+          Logger.make((options) => {
+            brandingLogs.push(Logger.formatJson.log(options));
+          }),
+        ]);
+        const missingOwnership = yield* Effect.exit(
+          stageBrandedServerDist({
+            repoRoot,
+            serverDistDir,
+            destinationDir: path.join(tempDir, "unrecognized-release"),
+            brand: "production",
+          }).pipe(Effect.provide(captureBrandingLogs)),
+        );
+        assert.equal(missingOwnership._tag, "Failure");
+        assert.equal(brandingLogs.length, 0);
+        const icons = resolveLastCodeWebIconOverrides("development", "client");
+        const emit = (directory: string) =>
+          Effect.gen(function* () {
+            yield* fs.makeDirectory(path.join(directory, "client/assets"), { recursive: true });
+            yield* fs.writeFileString(
+              path.join(directory, "client/index.html"),
+              '<link href="/favicon.ico"><script src="/assets/main.js"></script>',
+            );
+            yield* fs.writeFileString(path.join(directory, "client/assets/main.js"), "compiled JS");
+            for (const icon of icons)
+              yield* fs.writeFileString(
+                path.join(directory, icon.targetRelativePath),
+                "development",
+              );
+          });
+        const original = createGeneratedBuildStage(repoRoot, root)!;
+        yield* emit(original.directory);
+        yield* fs.writeFileString(
+          path.join(original.directory, "client/assets/old.js"),
+          "old chunk",
+        );
+        original.publish(100);
+        const current = createGeneratedBuildStage(repoRoot, root)!;
+        yield* emit(current.directory);
+        current.publish(200);
+        yield* fs.writeFileString(
+          path.join(serverDistDir, "client/qa-note.txt"),
+          "retained addition",
+        );
+        const ownership = inspectGeneratedBuildOwnership(repoRoot, root)!;
+        const assetRepoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
+        for (const [index, brand] of (["production", "nightly", "nightly"] as const).entries()) {
+          const destinationDir = path.join(tempDir, `release-${index}`);
+          yield* stageBrandedServerDist({
+            repoRoot,
+            serverDistDir,
+            destinationDir,
+            brand,
+          }).pipe(Effect.provide(captureBrandingLogs));
+          assert.equal(brandingLogs.length, index + 1);
+          assert.include(brandingLogs[index]!, "web client branding");
+          for (const override of resolveLastCodeWebIconOverrides(brand, "client"))
+            assert.deepEqual(
+              yield* fs.readFile(path.join(destinationDir, override.targetRelativePath)),
+              yield* fs.readFile(path.join(assetRepoRoot, override.sourceRelativePath)),
+            );
+          assert.isFalse(yield* fs.exists(path.join(destinationDir, "client/qa-note.txt")));
+          assert.isFalse(yield* fs.exists(path.join(destinationDir, "client/assets/old.js")));
+          assert.deepEqual(inspectGeneratedBuildOwnership(repoRoot, root), ownership);
+        }
+        const rebuild = createGeneratedBuildStage(repoRoot, root)!;
+        yield* emit(rebuild.directory);
+        rebuild.publish(300);
+        assert.isTrue(
+          inspectGeneratedBuildOwnership(repoRoot, root)!.files.every(
+            (file) => file.reason === null,
+          ),
+        );
+        assert.equal(
+          yield* fs.readFileString(path.join(serverDistDir, "client/qa-note.txt")),
+          "retained addition",
+        );
+        yield* fs.writeFileString(
+          path.join(serverDistDir, "client/favicon.ico"),
+          "retained user edit",
+        );
+        const collision = createGeneratedBuildStage(repoRoot, root)!;
+        yield* emit(collision.directory);
+        assert.throws(() => collision.publish(400), "requires file review");
+        collision.discard();
+        assert.equal(
+          yield* fs.readFileString(path.join(serverDistDir, "client/favicon.ico")),
+          "retained user edit",
+        );
+        // An ordinary repository has no linked-worktree ownership ledger.
+        yield* fs.remove(path.join(repoRoot, ".git"));
+        yield* fs.makeDirectory(path.join(repoRoot, ".git"));
+        yield* stageBrandedServerDist({
+          repoRoot,
+          serverDistDir,
+          destinationDir: path.join(tempDir, "ordinary-repository-release"),
+          brand: "production",
+        });
+        assert.equal(
+          yield* fs.readFileString(path.join(serverDistDir, "client/favicon.ico")),
+          "retained user edit",
+        );
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+);
 
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
 
@@ -235,6 +365,27 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
   },
 );
 
+// Run the fixture compiler without invoking the workspace build task runner.
+const buildFixtureDesktopBundles = Effect.fn("test.buildFixtureDesktopBundles")(function* (
+  root: string,
+  version: string,
+  verbose: boolean,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  return yield* buildDesktopBundles(root, version, verbose).pipe(
+    Effect.provideService(
+      ChildProcessSpawner.ChildProcessSpawner,
+      ChildProcessSpawner.make((command) => {
+        assert(ChildProcess.isStandardCommand(command));
+        assert.equal(command.command, "vp");
+        assert.deepEqual(command.args, ["run", "build:desktop"]);
+        assert.equal(command.options.cwd, root);
+        return spawner.spawn(ChildProcess.make(process.execPath, ["build.cjs"], command.options));
+      }),
+    ),
+  );
+});
+
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
   it.effect(
     "builds web, server and desktop with the resolved version, restores changed manifests and preserves edits to matching ones",
@@ -279,7 +430,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           manifest.description = "edited during compilation";
           require("node:fs").writeFileSync("${matchingPath}", JSON.stringify(manifest) + "\\n");`,
         );
-        yield* buildDesktopBundles(root, version, false);
+        yield* buildFixtureDesktopBundles(root, version, false);
         assert.equal(
           yield* fs.readFileString(path.join(root, "version.txt")),
           [version, version, version, version].join("\n"),
@@ -289,7 +440,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         }
         assert.equal(yield* fs.readFileString(path.join(root, "package.json")), packageJson);
         yield* fs.writeFileString(path.join(root, "build.cjs"), "process.exit(1);");
-        const failure = yield* Effect.flip(buildDesktopBundles(root, "0.0.44", false));
+        const failure = yield* Effect.flip(buildFixtureDesktopBundles(root, "0.0.44", false));
         assert.instanceOf(failure, BuildCommandFailedError);
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(yield* fs.readFileString(path.join(root, relativePath)), contents);
@@ -301,7 +452,9 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           path.join(root, "build.cjs"),
           'require("node:fs").writeFileSync("unexpected-build.txt", "started");',
         );
-        const alignmentFailure = yield* Effect.flip(buildDesktopBundles(root, "0.0.44", false));
+        const alignmentFailure = yield* Effect.flip(
+          buildFixtureDesktopBundles(root, "0.0.44", false),
+        );
         assert.instanceOf(alignmentFailure, ReleasePackageManifestError);
         for (const { relativePath, contents } of afterBuild) {
           assert.equal(
@@ -390,6 +543,22 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
+    }),
+  );
+
+  it.effect("names the Electron window class in the Linux desktop entry", () =>
+    Effect.gen(function* () {
+      const linux = yield* createBuildConfig(
+        "linux",
+        "AppImage",
+        "0.0.33",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      assert.nestedPropertyVal(linux, "linux.desktop.entry.StartupWMClass", "lastcode");
     }),
   );
 
@@ -927,7 +1096,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.t3tools.t3code",
+      appId: "codes.lastobelus.lastcode",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -950,7 +1119,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.t3tools.t3code</string>");
+    assert.include(entitlements, "<string>ABC1234567.codes.lastobelus.lastcode</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");
@@ -1196,4 +1365,29 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       }),
     ),
   );
+
+  it.effect("seals local macOS builds with an ad-hoc identity", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "1.2.3",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+
+      const mac = config.mac as Record<string, unknown>;
+      assert.equal(mac.identity, "-");
+      assert.equal(mac.hardenedRuntime, false);
+      assert.notProperty(mac, "sign");
+    }).pipe(Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })))),
+  );
+
+  it("resolves the dedicated nightly updater channel from nightly versions", () => {
+    assert.equal(resolveDesktopUpdateChannel("0.0.17-nightly.20260413.42"), "nightly");
+    assert.equal(resolveDesktopUpdateChannel("0.0.17-nightly.20260413.42.1"), "nightly");
+    assert.equal(resolveDesktopUpdateChannel("0.0.17"), "latest");
+  });
 });

@@ -17,7 +17,6 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { vi } from "vite-plus/test";
-
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -32,6 +31,13 @@ import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendPool from "./DesktopBackendPool.ts";
 import type { DesktopBackendStartConfig } from "./DesktopBackendManager.ts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { DesktopBrowserEvent } from "@t3tools/contracts/desktopBrowser";
+import * as NodeEvents from "node:events";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 
 // These backends use synthetic PIDs; never spawn the native recovery worker against them.
 vi.mock("./DesktopBackendRecoveryProcess.ts", () => ({
@@ -119,6 +125,48 @@ const runningConfig = {
   preflightFailure: Option.none(),
 } satisfies DesktopBackendStartConfig;
 
+const decodeBrowserEvent = Schema.decodeEffect(Schema.fromJsonString(DesktopBrowserEvent));
+
+function makeHiddenBrowserRoot() {
+  let destroyed = false;
+  let attached = false;
+  const debuggerApi = Object.assign(new NodeEvents.EventEmitter(), {
+    isAttached: () => attached,
+    attach: () => {
+      attached = true;
+    },
+    detach: () => {
+      attached = false;
+    },
+    sendCommand: async () => ({}),
+  });
+  const webContents = Object.assign(new NodeEvents.EventEmitter(), {
+    debugger: debuggerApi,
+    isDestroyed: () => destroyed,
+    isLoadingMainFrame: () => false,
+    getURL: () => "about:blank",
+    getTitle: () => "",
+    setWindowOpenHandler: () => undefined,
+    setZoomFactor: () => undefined,
+    getZoomFactor: () => 1,
+  });
+  const window = Object.assign(new NodeEvents.EventEmitter(), {
+    webContents,
+    isDestroyed: () => destroyed,
+    isVisible: () => false,
+    isFocused: () => false,
+    isFocusable: () => false,
+    isMinimized: () => false,
+    getContentSize: () => [390, 844],
+    loadURL: async () => undefined,
+    destroy: () => {
+      destroyed = true;
+      window.emit("closed");
+    },
+  });
+  return window as unknown as Electron.BrowserWindow;
+}
+
 function layerPool(
   labelRef: Ref.Ref<string>,
   options: {
@@ -131,10 +179,16 @@ function layerPool(
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly httpClient?: HttpClient.HttpClient;
     readonly onReady?: Effect.Effect<void>;
+    readonly environment?: Partial<Parameters<typeof DesktopEnvironment.layer>[0]>;
+    readonly showErrorBox?: ElectronDialog.ElectronDialog["Service"]["showErrorBox"];
+    readonly persistFailure?: Effect.Effect<void>;
     readonly backend?: Effect.Success<ReturnType<typeof makeFakeBackendProcess>>;
-    readonly onErrorBox?: (title: string, content: string) => Effect.Effect<void>;
   } = {},
-): Layer.Layer<DesktopBackendPool.DesktopBackendPool> {
+): Layer.Layer<
+  | DesktopBackendPool.DesktopBackendPool
+  | DesktopBrowserHost.DesktopBrowserHost
+  | DesktopState.DesktopState
+> {
   return DesktopBackendPool.layer.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -148,14 +202,21 @@ function layerPool(
           isPackaged: true,
           resourcesPath: "/missing/resources",
           runningUnderArm64Translation: false,
+          ...options.environment,
         }).pipe(
           Layer.provide(
-            Layer.mergeAll(Path.layer, DesktopConfig.layerTest({ T3CODE_HOME: "/test-home" })),
+            Layer.mergeAll(
+              Path.layer,
+              DesktopConfig.layerTest({
+                T3CODE_HOME: options.config?.bootstrap.t3Home ?? "/test-home",
+              }),
+            ),
           ),
           Layer.orDie,
         ),
         FileSystem.layerNoop(options.fileSystem ?? { exists: () => Effect.succeed(true) }),
         Path.layer,
+        NodeCrypto.layer,
         options.backend?.layer ??
           Layer.succeed(
             ChildProcessSpawner.ChildProcessSpawner,
@@ -167,7 +228,9 @@ function layerPool(
           options.httpClient ??
             HttpClient.make((request) =>
               options.backend === undefined
-                ? Effect.die("unexpected HTTP request")
+                ? options.config === undefined
+                  ? Effect.die("unexpected HTTP request")
+                  : Effect.never
                 : Effect.succeed(
                     HttpClientResponse.fromWeb(request, new Response(null, { status: 200 })),
                   ),
@@ -179,7 +242,7 @@ function layerPool(
               beginSession: () => Effect.void,
               writeOutputChunk: () => Effect.void,
               persistFailureSnapshot: () => Effect.void,
-              persistFailure: () => Effect.void,
+              persistFailure: () => options.persistFailure ?? Effect.void,
               discardSession: Effect.void,
             } satisfies DesktopObservability.DesktopBackendOutputLogShape),
         } satisfies DesktopObservability.DesktopBackendOutputLogFactory["Service"]),
@@ -194,7 +257,7 @@ function layerPool(
           updateCommits: Stream.empty,
           updateCancellations: Stream.empty,
         }),
-        DesktopBrowserHost.layer,
+        DesktopBrowserHost.layer.pipe(Layer.provide(DesktopClientSettings.layerTest())),
         Layer.mock(NetService.NetService, {}),
         Layer.succeed(DesktopBackendConfiguration.DesktopBackendConfiguration, {
           resolvePrimary:
@@ -209,16 +272,14 @@ function layerPool(
         DesktopAppSettings.layerTest(),
         DesktopState.layer,
         DesktopWslEnvironment.layerTest(),
+        Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void }),
         Layer.succeed(ElectronDialog.ElectronDialog, {
           pickFolder: () => Effect.die("unexpected folder picker"),
           pickFiles: () => Effect.die("unexpected file picker"),
           showMessageBox: () => Effect.die("unexpected message box"),
           showMessageBoxSync: () => Effect.die("unexpected message box"),
-          showErrorBox: options.onErrorBox ?? (() => Effect.void),
+          showErrorBox: options.showErrorBox ?? (() => Effect.void),
         } satisfies ElectronDialog.ElectronDialog["Service"]),
-        options.onErrorBox
-          ? Layer.mock(ElectronApp.ElectronApp, { quit: Effect.void })
-          : ElectronApp.layer,
         Layer.succeed(DesktopWindow.DesktopWindow, {
           createMain: Effect.die("unexpected window create"),
           ensureMain: Effect.die("unexpected window ensure"),
@@ -427,7 +488,7 @@ describe("DesktopBackendPool", () => {
                 }),
               ),
             ),
-            onErrorBox: (_title, content) =>
+            showErrorBox: (_title, content) =>
               Deferred.succeed(errorBox, content).pipe(Effect.asVoid),
           }),
         ),
@@ -457,5 +518,242 @@ describe("DesktopBackendPool", () => {
       assert.equal(stopped.restartScheduled, false);
       assert.equal(Option.isNone(yield* pool.get(id)), true);
     }).pipe(Effect.provide(layerPool(Ref.makeUnsafe("Windows")))),
+  );
+  it.effect("creates inherited-fd browser roots before a main window or renderer mounts", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const label = yield* Ref.make("Local");
+        const identityRequested = yield* Deferred.make<void>();
+        const identity = yield* Deferred.make<string>();
+        const roots =
+          yield* Queue.unbounded<Extract<DesktopBrowserEvent, { type: "rootCreated" }>>();
+        const remoteRoots = yield* Queue.unbounded<DesktopBrowserEvent>();
+        const created: Array<{
+          environmentId: string;
+          profileId: string;
+          partition: { scope: string; persistent: boolean };
+        }> = [];
+        let factoryInstalled = false;
+        let identityReads = 0;
+        const root = makeHiddenBrowserRoot();
+        const command = {
+          type: "createRoot" as const,
+          threadId: "thread-1",
+          tabId: "tab-1",
+          serverEpoch: "server-epoch-1",
+          requestId: "create-root",
+          profileId: "default",
+          url: "https://fixture.example/",
+        };
+        const poolLayer = layerPool(label, {
+          environment: {
+            homeDirectory: "/home/example",
+            platform: "darwin",
+            processArch: "arm64",
+            resourcesPath: "/resources",
+          },
+          config: {
+            executablePath: "/electron",
+            args: ["/server/bin.mjs"],
+            entryPath: "/server/bin.mjs",
+            cwd: "/server",
+            env: {},
+            extendEnv: true,
+            captureOutput: true,
+            httpBaseUrl: new URL("http://127.0.0.1:3773"),
+            preflightFailure: Option.none(),
+            bootstrapDelivery: "fd3",
+            bootstrap: {
+              mode: "desktop",
+              noBrowser: true,
+              port: 3773,
+              t3Home: "/home/example/.lastcode",
+              host: "127.0.0.1",
+              desktopBootstrapToken: "test-token",
+              tailscaleServeEnabled: false,
+              tailscaleServePort: 443,
+              desktopBrowserFd: 6,
+              desktopBrowserControlFd: 7,
+            },
+          },
+          fileSystem: {
+            exists: () => Effect.succeed(true),
+            readFileString: (path) =>
+              Effect.gen(function* () {
+                assert.equal(path, "/home/example/.lastcode/userdata/environment-id");
+                identityReads += 1;
+                yield* Deferred.succeed(identityRequested, void 0);
+                return yield* Deferred.await(identity);
+              }),
+          },
+          spawner: ChildProcessSpawner.make((process) =>
+            Effect.gen(function* () {
+              const closed = yield* Deferred.make<void>();
+              yield* Effect.addFinalizer(() => Deferred.succeed(closed, void 0));
+              assert.isTrue(factoryInstalled);
+              if (process._tag !== "StandardCommand") throw new Error("Expected standard command");
+              const browserEvents = process.options.additionalFds?.fd6;
+              if (typeof browserEvents !== "object" || browserEvents.type !== "input")
+                throw new Error("Expected inherited browser input fd");
+              const browserSink = Sink.forEach((chunk: Uint8Array) =>
+                decodeBrowserEvent(new TextDecoder().decode(chunk).trim()).pipe(
+                  Effect.flatMap((event) =>
+                    event.type === "rootCreated" ? Queue.offer(roots, event) : Effect.void,
+                  ),
+                  Effect.asVoid,
+                  Effect.orDie,
+                ),
+              );
+              return ChildProcessSpawner.makeHandle({
+                pid: ChildProcessSpawner.ProcessId(123),
+                stdout: Stream.empty,
+                stderr: Stream.empty,
+                all: Stream.empty,
+                exitCode: Deferred.await(closed).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+                exitStatus: Deferred.await(closed).pipe(
+                  Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+                ),
+                isRunning: Effect.succeed(false),
+                kill: () => Effect.void,
+                stdin: Sink.drain,
+                getInputFd: (fd) => (fd === 6 ? browserSink : Sink.drain),
+                getOutputFd: (fd) =>
+                  fd === 7
+                    ? Stream.encodeText(Stream.make(`${JSON.stringify(command)}\n`))
+                    : Stream.empty,
+                unref: Effect.succeed(Effect.void),
+              });
+            }),
+          ),
+          persistFailure: Effect.void,
+          showErrorBox: () => Effect.die("Unexpected startup failure"),
+        });
+        yield* Effect.gen(function* () {
+          const pool = yield* DesktopBackendPool.DesktopBackendPool;
+          const host = yield* DesktopBrowserHost.DesktopBrowserHost;
+          host.setRootFactory((input) =>
+            Effect.sync(() => {
+              created.push(input);
+              return root;
+            }),
+          );
+          factoryInstalled = true;
+          yield* host.remoteEvents.pipe(
+            Stream.runForEach(({ event }) => Queue.offer(remoteRoots, event)),
+            Effect.forkScoped({ startImmediately: true }),
+          );
+          yield* host.handleRemoteCommand({ desktopHostId: "remote-unbound", command });
+          assert.deepInclude(yield* Queue.take(remoteRoots), {
+            type: "rootCreated",
+            rootId: null,
+            reason: "guest-unavailable",
+          });
+          yield* (yield* pool.primary).start;
+          yield* Deferred.await(identityRequested);
+          assert.lengthOf(created, 0);
+          yield* Deferred.succeed(identity, "native-environment\n");
+          const event = yield* Queue.take(roots);
+          assert.isString(event.rootId);
+          assert.isUndefined(event.reason);
+          assert.deepEqual(created, [
+            {
+              environmentId: "native-environment",
+              profileId: "default",
+              partition: { scope: "native-environment", persistent: true },
+            },
+          ]);
+          assert.equal(identityReads, 1);
+          assert.isFalse(root.isDestroyed());
+          host.setMainWindow(makeHiddenBrowserRoot());
+          assert.isFalse(root.isDestroyed());
+          host.setMainWindow(makeHiddenBrowserRoot());
+          assert.isTrue(root.isDestroyed());
+        }).pipe(Effect.provide(poolLayer));
+      }),
+    ),
+  );
+
+  it.effect(
+    "publishes saved startup diagnostics to recovery when the primary exits before readiness",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const label = yield* Ref.make("Local");
+          let persisted = false;
+          const poolLayer = layerPool(label, {
+            environment: {
+              homeDirectory: "/home/example",
+              platform: "darwin",
+              processArch: "arm64",
+              resourcesPath: "/resources",
+            },
+            config: {
+              executablePath: "/electron",
+              args: ["/server/bin.mjs"],
+              entryPath: "/server/bin.mjs",
+              cwd: "/server",
+              env: {},
+              extendEnv: true,
+              captureOutput: true,
+              httpBaseUrl: new URL("http://127.0.0.1:3773"),
+              preflightFailure: Option.none(),
+              bootstrapDelivery: "fd3",
+              bootstrap: {
+                mode: "desktop",
+                noBrowser: true,
+                port: 3773,
+                t3Home: "/home/example/.lastcode",
+                host: "127.0.0.1",
+                desktopBootstrapToken: "test-token",
+                tailscaleServeEnabled: false,
+                tailscaleServePort: 443,
+              },
+            },
+            spawner: ChildProcessSpawner.make(() =>
+              Effect.succeed(
+                ChildProcessSpawner.makeHandle({
+                  pid: ChildProcessSpawner.ProcessId(123),
+                  stdout: Stream.empty,
+                  stderr: Stream.encodeText(Stream.make("saved startup diagnostic\n")),
+                  all: Stream.empty,
+                  exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+                  exitStatus: Effect.succeed({
+                    _tag: "Exited",
+                    code: ChildProcessSpawner.ExitCode(1),
+                  }),
+                  isRunning: Effect.succeed(false),
+                  kill: () => Effect.void,
+                  stdin: Sink.drain,
+                  getInputFd: () => Sink.drain,
+                  getOutputFd: () => Stream.empty,
+                  unref: Effect.succeed(Effect.void),
+                }),
+              ),
+            ),
+            persistFailure: Effect.sync(() => {
+              persisted = true;
+            }),
+            showErrorBox: () => Effect.die("Unexpected duplicate startup dialog"),
+          });
+          yield* Effect.gen(function* () {
+            const pool = yield* DesktopBackendPool.DesktopBackendPool;
+            const primary = yield* pool.primary;
+            const { primaryBackendStartup } = yield* DesktopState.DesktopState;
+            const observing = yield* SubscriptionRef.changes(primaryBackendStartup).pipe(
+              Stream.filter((state) => state._tag === "Failing"),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* primary.start;
+            const failure = yield* Fiber.join(observing);
+            assert.isTrue(persisted);
+            assert.include(failure.reason, "code=1");
+            assert.include(failure.output, "saved startup diagnostic");
+            assert.equal(failure._tag, "Failing");
+            assert.isFalse((yield* primary.snapshot).ready);
+          }).pipe(Effect.provide(poolLayer));
+        }),
+      ),
   );
 });

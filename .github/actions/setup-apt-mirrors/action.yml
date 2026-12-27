@@ -23,9 +23,9 @@ runs:
         done
         (( ${#live[@]} )) || live=("${mirrors[@]}")
 
-        # Replace the existing Blacksmith mirror list as well as direct sources.
+        # Replace both runner mirror lists as well as direct sources.
         for i in "${!live[@]}"; do printf '%s\tpriority:%s\n' "${live[i]}" "$((i + 1))"; done \
-          | sudo tee /etc/apt/blacksmith-ubuntu-mirrors.txt > /dev/null
+          | sudo tee /etc/apt/blacksmith-ubuntu-mirrors.txt /etc/apt/apt-mirrors.txt > /dev/null
 
         # APT's mirror transport retries each file against the next server.
         sudo find /etc/apt -maxdepth 2 -type f \( -name '*.list' -o -name '*.sources' \) \
