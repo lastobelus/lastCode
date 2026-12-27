@@ -50,9 +50,19 @@ const sizeChanged = (height: number) => ({
 
 describe("HtmlRenderDocument", () => {
   it("offers the same selection toolbar for preview text as for replies", async () => {
-    const html = injectHtmlRenderBootstrap(
-      '<!doctype html><html><body style="margin:0;height:1500px"><span style="position:absolute;top:276px">Revenue</span></body></html>',
-    );
+    const html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body style="margin:0;height:1500px">
+      <span style="position:absolute;top:276px">Revenue</span>
+      <script>
+        addEventListener("message", ({ source, data }) => {
+          if (source !== parent || data?.method !== "t3/notifications/shortcuts") return;
+          const canCite = data.params.shortcuts.some(({ key, ctrlKey, shiftKey }) =>
+            key === "u" && ctrlKey && shiftKey
+          );
+          parent.postMessage(canCite ? "cite-shortcut-allowed" : "cite-shortcut-blocked", "*");
+        });
+      </script>
+    </body></html>`);
     const src = URL.createObjectURL(
       new Blob([html, HTML_RENDER_SELECTION_SCRIPT], { type: "text/html" }),
     );
@@ -72,10 +82,30 @@ describe("HtmlRenderDocument", () => {
         </div>
       </div>,
     );
-    const revenue = page.frameLocator(screen.getByTitle("Chart")).getByText("Revenue");
+    const frame = screen.getByTitle("Chart");
+    const frameElement = frame.element() as HTMLIFrameElement;
+    const shortcutConfigured = vi.fn();
+    const messages = new AbortController();
+    using _messages = { [Symbol.dispose]: () => messages.abort() };
+    window.addEventListener(
+      "message",
+      ({ data, source }) => {
+        if (source !== frameElement.contentWindow) return;
+        if (data === "cite-shortcut-allowed" || data === "cite-shortcut-blocked") {
+          shortcutConfigured(data);
+        }
+      },
+      { signal: messages.signal },
+    );
+    const waitForCiteShortcut = (state: "allowed" | "blocked") =>
+      vi.waitFor(() =>
+        expect(shortcutConfigured).toHaveBeenLastCalledWith(`cite-shortcut-${state}`),
+      );
+    const revenue = page.frameLocator(frame).getByText("Revenue");
     await revenue.dblClick();
     const cite = screen.getByRole("button", { name: "Cite selection in composer" });
     await expect.element(cite).toBeVisible();
+    await waitForCiteShortcut("allowed");
     const menu = screen.getByRole("toolbar", { name: "Selection actions" });
     expect(menu.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(
       screen.getByTestId("scrollport").element().getBoundingClientRect().bottom,
@@ -84,17 +114,21 @@ describe("HtmlRenderDocument", () => {
     expect(onAskInSideChat).toHaveBeenCalledWith("Revenue");
     expect(onCite).not.toHaveBeenCalled();
     await expect.element(menu).not.toBeInTheDocument();
+    await waitForCiteShortcut("blocked");
     await revenue.click();
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await waitForCiteShortcut("allowed");
     await userEvent.keyboard("{Tab}");
     await expect.element(cite).toHaveFocus();
     await userEvent.keyboard("{Enter}");
     expect(onCite).toHaveBeenCalledWith("Revenue");
     await expect.element(cite).not.toBeInTheDocument();
+    await waitForCiteShortcut("blocked");
 
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await waitForCiteShortcut("allowed");
     const chord = { modifiers: 10, key: "U", code: "KeyU", windowsVirtualKeyCode: 85 };
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
@@ -102,17 +136,23 @@ describe("HtmlRenderDocument", () => {
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     expect(onCite).toHaveBeenCalledTimes(1);
 
+    // Wait for the frame to receive the cleared selection's shortcut settings.
     await revenue.click();
+    await expect.element(menu).not.toBeInTheDocument();
+    await waitForCiteShortcut("blocked");
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await waitForCiteShortcut("allowed");
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "rawKeyDown" });
     await expect.element(menu).toHaveFocus();
     await cdp().send("Input.dispatchKeyEvent", { ...chord, type: "keyUp" });
     await vi.waitFor(() => expect(onCite).toHaveBeenCalledTimes(2));
     await expect.element(cite).not.toBeInTheDocument();
+    await waitForCiteShortcut("blocked");
 
     await revenue.dblClick();
     await expect.element(cite).toBeVisible();
+    await waitForCiteShortcut("allowed");
     await userEvent.keyboard("{Control>}{Shift>}{u>}");
     await expect.element(menu).toHaveFocus();
     await userEvent.keyboard("{/Shift}{/Control}");
