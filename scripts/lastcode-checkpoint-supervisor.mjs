@@ -333,6 +333,7 @@ function runCommand(phase, cwd, command, args, environment, options = {}) {
       encoding: "utf8",
       env: environment,
       maxBuffer: options.maxBuffer ?? 1024 * 1024,
+      timeout: options.timeout,
       stdio: ["ignore", "pipe", "pipe"],
     });
     if (result.error) throw result.error;
@@ -527,8 +528,8 @@ export function checkpointResolvedMessage(incident) {
 
 // The CLI opens and migrates the live database, so it must be the installed
 // app's own build. Source checkouts can carry migrations the app lacks.
-function sendThread(home, threadId, message, environment) {
-  runCommand(
+function sendThread(home, threadId, message, environment, timeout) {
+  return runCommand(
     "alert-delivery",
     home,
     NodePath.join(home, ".lastcode", "bin", "t3"),
@@ -546,8 +547,54 @@ function sendThread(home, threadId, message, environment) {
     ],
     environment,
     // The CLI logs its errors to stdout; stderr carries only runtime warnings.
-    { capture: true, stdoutDiagnostic: true },
+    { capture: true, stdoutDiagnostic: true, timeout },
   );
+}
+
+// Called from the checked-out checkpoint command after publication handling.
+// The installed supervisor can be older when this code first runs.
+export function deliverCheckpointCiRetryNotices(commonDirectory) {
+  if (!process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID) return;
+  const home = NodeOS.homedir();
+  try {
+    const config = readJson(supervisorPaths(home).configPath, "checkpoint supervisor config");
+    if (!config?.recoveryThreadId) return;
+    const diagnostics = NodePath.join(commonDirectory, "lastcode-ci-diagnostics");
+    if (!NodeFS.existsSync(diagnostics)) return;
+    for (const directory of NodeFS.readdirSync(diagnostics, { withFileTypes: true })) {
+      if (!directory.isDirectory()) continue;
+      const reportPath = NodePath.join(diagnostics, directory.name, "report.json");
+      const noticePath = NodePath.join(diagnostics, directory.name, "retry-notice.json");
+      const notice = readJson(noticePath, "Full CI retry notice");
+      if (!notice) continue;
+      const message = [
+        `During Full CI for ${notice.checkpointTag}, ${notice.steps.join(", ")} passed on retry.`,
+        `Both attempts and their logs are in the [Full CI report](<${reportPath}>).`,
+      ].join("\n");
+      try {
+        const output = sendThread(
+          home,
+          config.recoveryThreadId,
+          message,
+          checkpointEnvironment(),
+          30_000,
+        );
+        if (parseJson(output, "Full CI retry delivery")?.kind !== "accepted") {
+          throw new Error("The maintenance thread did not confirm acceptance.");
+        }
+        NodeFS.unlinkSync(noticePath);
+      } catch (error) {
+        console.error(
+          `[lastcode:checkpoint-supervisor] Could not confirm the Full CI retry notice. Report: ${reportPath}. ${deliveryFailure(error)}`,
+        );
+        break;
+      }
+    }
+  } catch (error) {
+    console.error(
+      `[lastcode:checkpoint-supervisor] Could not process pending Full CI retry notices: ${deliveryFailure(error)}`,
+    );
+  }
 }
 
 const INCIDENT_RECORD_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;

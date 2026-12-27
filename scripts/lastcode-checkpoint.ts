@@ -7,6 +7,7 @@ import * as NodePath from "node:path";
 import { postPublishGateForRun } from "./lastcode-checkpoint/tag-publication.ts";
 import { CheckpointPostPublishError } from "./lastcode-checkpoint-post-publish.ts";
 import { runCheckpoint } from "./lastcode-checkpoint/run.ts";
+import { deliverCheckpointCiRetryNotices } from "./lastcode-checkpoint-supervisor.mjs";
 
 export type { PromotionMode } from "./lastcode-checkpoint/options.ts";
 export {
@@ -96,7 +97,11 @@ function main(argv: ReadonlyArray<string>): void {
     const postPublish = postPublishGateForRun(repoRoot, commonDirectory, options, selectionPath);
     runCheckpoint(repoRoot, { ...options, ...(postPublish ? { postPublish } : {}) }, selectionPath);
   } finally {
-    release();
+    try {
+      deliverCheckpointCiRetryNotices(commonDirectory);
+    } finally {
+      release();
+    }
   }
 }
 

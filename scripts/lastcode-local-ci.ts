@@ -31,13 +31,17 @@ import {
   type QuickCiScope,
 } from "./lib/lastcode-ci-scope.ts";
 import { CiCommandFailure, runCiProcess } from "./lib/lastcode-ci-process.ts";
-import { runCollectedCiSteps, type CiStepResult } from "./lib/lastcode-ci-collection.ts";
+import { runCiStep, runCollectedCiSteps, type CiStepResult } from "./lib/lastcode-ci-collection.ts";
 import {
   CATALOG_ORDER_CHECK,
   PUBLICATION_CHECKS,
   pinnedCatalogOrderCheck,
 } from "./lib/lastcode-publication-checks.ts";
-import { pruneCiDiagnostics, writeCiFailingSteps } from "./lib/lastcode-ci-diagnostics.ts";
+import {
+  pruneCiDiagnostics,
+  retainCiRetryNotice,
+  writeCiFailingSteps,
+} from "./lib/lastcode-ci-diagnostics.ts";
 import {
   assertBaseIsAncestor,
   assertCleanWorktree,
@@ -183,6 +187,7 @@ export function formatLocalCiFailureSummary(error: unknown): string {
 const FORMAT_AND_LINT_LABEL = "Format and lint";
 const WORKSPACE_TYPECHECK_LABEL = "Workspace typecheck";
 const WORKSPACE_TESTS_LABEL = "Workspace tests";
+const MAX_CHECKPOINT_FAILED_TEST_STEPS = 2;
 
 const QUICK_STEPS: ReadonlyArray<LocalCiStep> = [
   { kind: "diff-whitespace", label: "Diff whitespace" },
@@ -1496,13 +1501,31 @@ async function executeLocalCi(
         : undefined;
     const reportPath = diagnosticDirectory && NodePath.join(diagnosticDirectory, "report.json");
     const results: CiStepResult[] = [];
+    const retries = new Map<number, CiStepResult | undefined>();
+    const finalResults = () => results.map((result, index) => retries.get(index) ?? result);
+    const stepLogPath = (index: number, retry: boolean) =>
+      diagnosticDirectory &&
+      NodePath.join(diagnosticDirectory, `${index + 1}${retry ? ".retry" : ""}.log`);
+    const reportAttempt = (result: CiStepResult | undefined, index: number, retry: boolean) => {
+      const logPath = stepLogPath(index, retry);
+      return {
+        ...(result ?? { status: "pending" }),
+        ...(logPath && NodeFS.existsSync(logPath) ? { logPath } : {}),
+      };
+    };
     const startedAt = new Date().toISOString();
     const toolingCommit = runGit(import.meta.dirname, ["rev-parse", "HEAD"]);
+    const readToolingStatus = () =>
+      runGitWithCancellation(
+        import.meta.dirname,
+        ["status", "--porcelain", "--untracked-files=all"],
+        signal,
+      );
     const writeDiagnostics = (
       status: "running" | "failed" | "passed" | "incomplete",
       error?: unknown,
     ) => {
-      writeCiFailingSteps(results);
+      writeCiFailingSteps(finalResults());
       if (!diagnosticDirectory || !reportPath) return;
       NodeFS.mkdirSync(diagnosticDirectory, { recursive: true });
       const pendingReportPath = `${reportPath}.pending`;
@@ -1536,13 +1559,17 @@ async function executeLocalCi(
               locale: Intl.DateTimeFormat().resolvedOptions(),
               temporaryDirectory: NodeFS.realpathSync(NodeOS.tmpdir()),
             },
-            steps: steps.map((step, index) => ({
-              ...step,
-              ...(results.find((result) => result.label === step.label) ?? { status: "pending" }),
-              ...(NodeFS.existsSync(NodePath.join(diagnosticDirectory, `${index + 1}.log`))
-                ? { logPath: NodePath.join(diagnosticDirectory, `${index + 1}.log`) }
-                : {}),
-            })),
+            steps: steps.map((step, index) => {
+              const first = reportAttempt(results[index], index, false);
+              if (!retries.has(index)) return { ...step, ...first };
+              const retry = retries.get(index);
+              const second = reportAttempt(retry, index, true);
+              return {
+                ...step,
+                ...(retry ? second : first),
+                attempts: [first, second],
+              };
+            }),
           },
           null,
           2,
@@ -1569,7 +1596,7 @@ async function executeLocalCi(
         console.warn("[lastcode:ci] Could not record dependency use.");
       }
     };
-    const executeCommandStep = async (step: CommandStep, index: number) => {
+    const executeCommandStep = async (step: CommandStep, logPath: string | undefined) => {
       const inheritedEnv = resolveCiCommandEnvironment(
         step,
         repoRoot,
@@ -1582,6 +1609,7 @@ async function executeLocalCi(
           : null;
       noteDependencyUse(step);
       try {
+        if (logPath) NodeFS.writeFileSync(logPath, "");
         await runCiProcess({
           cwd: repoRoot,
           command: step.command,
@@ -1600,15 +1628,10 @@ async function executeLocalCi(
           },
           ...(step.failureHelp ? { failureHelp: step.failureHelp } : {}),
           ...(step.idleTimeoutMs === undefined ? {} : { idleTimeoutMs: step.idleTimeoutMs }),
-          ...(diagnosticDirectory
+          ...(logPath
             ? {
                 output: process.stdout,
-                onOutput: (output: string) => {
-                  NodeFS.appendFileSync(
-                    NodePath.join(diagnosticDirectory, `${index + 1}.log`),
-                    output,
-                  );
-                },
+                onOutput: (output: string) => NodeFS.appendFileSync(logPath, output),
               }
             : {}),
         });
@@ -1618,13 +1641,14 @@ async function executeLocalCi(
         noteDependencyUse(step);
       }
     };
-    const executeStep = async (step: LocalCiStep, index: number) => {
+    const executeStep = async (step: LocalCiStep, index: number, retry = false) => {
       signal.throwIfAborted();
-      console.log(`\n[lastcode:ci] ${index + 1}/${steps.length} ${step.label}`);
+      const summary = retry ? `Retry: ${step.label}` : step.label;
+      console.log(`\n[lastcode:ci] ${index + 1}/${steps.length} ${summary}`);
       lastCodeAction.progress({
         state: "working",
         phase: step.kind,
-        summary: step.label,
+        summary,
         current: index + 1,
         total: steps.length,
         unit: "step",
@@ -1643,7 +1667,7 @@ async function executeLocalCi(
         runProcess(repoRoot, "git", ["diff", "--check", `${baseCommit!}...${commitBefore}`]);
         return;
       }
-      await executeCommandStep(step, index);
+      await executeCommandStep(step, stepLogPath(index, retry));
     };
     const assertCandidateUnchanged = async () => {
       // Synchronous scope/Git-only runs must also dispatch pending cancellation
@@ -1665,24 +1689,84 @@ async function executeLocalCi(
       }
       await assertRepositoryIntegrity(repoRoot, repositoryIntegrity, signal);
     };
+    const assertRetryInputsUnchanged = async () => {
+      await assertCandidateUnchanged();
+      if (
+        (await readToolingStatus()) ||
+        (await runGitWithCancellation(import.meta.dirname, ["rev-parse", "HEAD"], signal)) !==
+          toolingCommit
+      ) {
+        throw new Error("The validation tooling checkout changed during checkpoint Full CI.");
+      }
+    };
+    const isCheckFailure = (error: unknown) => error instanceof CiCommandFailure;
+    const reportResult = (result: CiStepResult, retry = false) => {
+      writeDiagnostics("running");
+      console.log(
+        `[lastcode:ci] ${result.status}${retry ? " on retry" : ""}: ${result.label}${result.error ? `: ${result.error}` : ""}${result.blockedBy ? ` (blocked by ${result.blockedBy.join(", ")})` : ""}`,
+      );
+    };
     try {
       if (options.mode === "full") {
+        const canRetry = options.candidate && !(await readToolingStatus());
         await runCollectedCiSteps({
           steps,
           signal,
           execute: executeStep,
-          isCheckFailure: (error) => error instanceof CiCommandFailure,
+          isCheckFailure,
           onResult: (result) => {
             results.push(result);
-            writeDiagnostics("running");
-            console.log(
-              `[lastcode:ci] ${result.status}: ${result.label}${result.error ? `: ${result.error}` : ""}${result.blockedBy ? ` (blocked by ${result.blockedBy.join(", ")})` : ""}`,
-            );
+            reportResult(result);
           },
         });
         await assertCandidateUnchanged();
-        const failed = results.filter((result) => result.status === "failed");
+        const failedIndices = results.flatMap((result, index) =>
+          result.status === "failed" ? [index] : [],
+        );
         const blocked = results.filter((result) => result.status === "blocked");
+        if (
+          canRetry &&
+          blocked.length === 0 &&
+          failedIndices.length > 0 &&
+          failedIndices.length <= MAX_CHECKPOINT_FAILED_TEST_STEPS &&
+          failedIndices.every((index) => {
+            const step = steps[index];
+            return (
+              step?.kind === "command" &&
+              step.workspaceTask === "test" &&
+              results[index]?.exitCode === 1
+            );
+          })
+        ) {
+          // Keep the candidate, installed tools, and CI capacity owned by this run.
+          await assertRetryInputsUnchanged();
+          const recovered: string[] = [];
+          for (const index of failedIndices) {
+            // A failed check ran with all of its prerequisites already passing.
+            const step = steps[index]!;
+            retries.set(index, undefined);
+            writeDiagnostics("running");
+            const result = await runCiStep(
+              step.label,
+              () => executeStep(step, index, true),
+              signal,
+              isCheckFailure,
+            );
+            retries.set(index, result);
+            reportResult(result, true);
+            await assertRetryInputsUnchanged();
+            if (
+              result.status === "passed" &&
+              options.candidate &&
+              diagnosticDirectory &&
+              process.env.LASTCODE_CHECKPOINT_SUPERVISOR_RUN_ID
+            ) {
+              recovered.push(result.label);
+              retainCiRetryNotice(diagnosticDirectory, options.candidate.checkpointTag, recovered);
+            }
+          }
+        }
+        const failed = finalResults().filter((result) => result.status === "failed");
         if (failed.length || blocked.length) {
           writeDiagnostics("failed");
           const summary = `Full CI found ${failed.length} failed and ${blocked.length} blocked checks. Report: ${reportPath}`;
