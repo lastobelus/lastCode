@@ -12,6 +12,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import type * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type * as Migrator from "effect/sql/Migrator";
@@ -34,18 +35,20 @@ import * as ProviderInstanceRegistry from "../src/provider/ProviderInstanceRegis
 import * as ServerSettings from "../src/serverSettings.ts";
 import * as SourceControlProviderRegistry from "../src/sourceControl/SourceControlProviderRegistry.ts";
 import * as TextGeneration from "../src/textGeneration/TextGeneration.ts";
+import * as UpdateDrainAdmission from "../src/updateDrain/UpdateDrainAdmission.ts";
 import * as VcsDriverRegistry from "../src/vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../src/vcs/VcsProcess.ts";
 import {
   layerThreadWorktreeRestore,
   ThreadWorktreeRestore,
 } from "../src/workspace/restoreMissingWorktree.ts";
+import type * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import type * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import type * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import type * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartFixtures.ts";
@@ -189,13 +192,21 @@ export const enabledInstanceSettings = (variant: {
   },
 });
 
-export interface ProviderReplayLayerOptions {
-  readonly databaseLayer?: Layer.Layer<
-    SqlClient.SqlClient,
-    Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
-  >;
+type ReplayDatabaseError =
+  | Migrator.MigrationError
+  | Layer.Error<typeof SqlitePersistence.layerMemory>
+  | Schema.SchemaError
+  | PlatformError.PlatformError
+  | SqlError.SqlError;
+
+export interface ProviderReplayLayerOptions<SettingsError = never> {
+  readonly databaseLayer?: Layer.Layer<SqlClient.SqlClient, ReplayDatabaseError>;
+  readonly serverSettingsLayer?: Layer.Layer<ServerSettings.ServerSettingsService, SettingsError>;
+  readonly admissionLayer?: Layer.Layer<UpdateDrainAdmission.UpdateDrainAdmission>;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
+  /** Set false to drop native wake requests, or provide a custom continuationRequests layer. */
+  readonly runContinuationWorker?: boolean;
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
@@ -227,18 +238,18 @@ export interface ProviderReplayLayerOptions {
 export function runOrchestratorV2ProviderReplayScenario<
   Transcript extends ProviderReplayTranscript,
   Error,
+  SettingsError = never,
 >(
   scenario: OrchestratorV2ProviderReplayScenario<Transcript>,
   harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
-  options: ProviderReplayLayerOptions = {},
+  options: ProviderReplayLayerOptions<SettingsError> = {},
 ): Effect.Effect<
   OrchestratorV2ScenarioResult,
   | Orchestrator.OrchestratorV2Error
   | OrchestratorV2ScenarioStepError
   | Error
-  | Migrator.MigrationError
-  | PlatformError.PlatformError
-  | SqlError.SqlError,
+  | SettingsError
+  | ReplayDatabaseError,
   never
 > {
   const replayGate = makeProviderReplayGate(
@@ -260,17 +271,25 @@ export function runOrchestratorV2ProviderReplayScenario<
   }).pipe(Effect.provide(layer));
 }
 
-export function layerProviderReplay<Transcript extends ProviderReplayTranscript, Error>(
+export function layerProviderReplay<
+  Transcript extends ProviderReplayTranscript,
+  Error,
+  SettingsError = never,
+>(
   scenario: OrchestratorV2ProviderReplayScenario<Transcript>,
   harness: OrchestratorV2ProviderReplayHarness<Transcript, Error>,
-  options: ProviderReplayLayerOptions & { readonly replayGate?: ProviderReplayGate } = {},
+  options: ProviderReplayLayerOptions<SettingsError> & {
+    readonly replayGate?: ProviderReplayGate;
+  } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ProviderSessionManager.ProviderSessionManagerV2,
-  Error | Migrator.MigrationError | PlatformError.PlatformError | SqlError.SqlError
+  | ProviderSessionManager.ProviderSessionManagerV2
+  | CommandReceiptStore.CommandReceiptStoreV2
+  | ServerSettings.ServerSettingsService,
+  Error | SettingsError | ReplayDatabaseError
 > {
   const layerRegistry = harness.makeProviderAdapterRegistryLayer(
     scenario.transcript,
@@ -279,14 +298,14 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   return layerWithRegistry(scenario, layerRegistry, options);
 }
 
-export function layerWithRegistry<Error>(
+export function layerWithRegistry<Error, SettingsError = never>(
   scenario: Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">,
   registryLayer: Layer.Layer<
     ProviderAdapterRegistry.ProviderAdapterRegistryV2,
     Error,
     McpProviderSessions.McpProviderSessions
   >,
-  options: ProviderReplayLayerOptions = {},
+  options: ProviderReplayLayerOptions<SettingsError> = {},
 ) {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
@@ -310,25 +329,6 @@ export function layerWithRegistry<Error>(
       };
     }),
   );
-  const layerServerSettings = Layer.unwrap(
-    Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
-      ServerSettings.layerTest(
-        {
-          // Replays were recorded without prompt suggestions, which ask the provider for more.
-          promptSuggestionsEnabled: false,
-          responseStreamingMode: options.responseStreamingMode ?? "turn",
-          ...(options.continueThreadsAfterServerUpdate === undefined
-            ? {}
-            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
-          ...(options.threadGroupsEnabled === undefined
-            ? {}
-            : { threadGroupsEnabled: options.threadGroupsEnabled }),
-          ...options.settings,
-        },
-        policy.summary,
-      ),
-    ),
-  ).pipe(Layer.orDie);
   const wrapProjectionStore = options.wrapProjectionStore;
   // Projection writes go through the event sink's own store; the graph reads through this one.
   const layerProjectionStore =
@@ -347,11 +347,55 @@ export function layerWithRegistry<Error>(
     })),
   ).pipe(Layer.provide(McpProviderSessions.layer));
   const layerContinuationRequests =
-    options.continuationRequests ?? ProviderContinuationRequests.layer;
+    options.continuationRequests ??
+    (options.runContinuationWorker === false ? Layer.empty : ProviderContinuationRequests.layer);
+  const layerProvidedRegistry = registryLayer.pipe(
+    Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
+  );
+  const layerServerSettings =
+    options.serverSettingsLayer ??
+    Layer.unwrap(
+      Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.fromDocument(
+          "/test/policy.json",
+          options.managedPolicy,
+        );
+        const registry = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+        // Continuation dispatches enforce settings enablement for the replay adapters too.
+        const instances = yield* Effect.forEach(yield* registry.list(), (instanceId) =>
+          registry
+            .get(instanceId)
+            .pipe(
+              Effect.map(
+                (adapter) => [instanceId, { driver: adapter.driver, enabled: true }] as const,
+              ),
+            ),
+        );
+        return ServerSettings.layerTest(
+          {
+            providerInstances: Object.fromEntries(instances),
+            // Replays were recorded without prompt suggestions, which ask the provider for more.
+            promptSuggestionsEnabled: false,
+            responseStreamingMode: options.responseStreamingMode ?? "turn",
+            ...(options.continueThreadsAfterServerUpdate === undefined
+              ? {}
+              : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+            ...(options.threadGroupsEnabled === undefined
+              ? {}
+              : { threadGroupsEnabled: options.threadGroupsEnabled }),
+            ...options.settings,
+          },
+          policy.summary,
+        );
+      }),
+    ).pipe(Layer.provide(layerProvidedRegistry), Layer.orDie);
   const layerLeaves = Layer.mergeAll(
-    registryLayer.pipe(
-      Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
-    ),
+    layerProvidedRegistry,
+    options.admissionLayer ??
+      Layer.mock(UpdateDrainAdmission.UpdateDrainAdmission)({
+        admit: (_kind, effect) => effect,
+        admitOrElse: (_kind, effect) => effect,
+      }),
     layerContinuationRequests,
     RuntimePolicy.layerEnforcingCeiling.pipe(
       Layer.provide(
@@ -448,10 +492,10 @@ export function layerWithRegistry<Error>(
             ).pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
-        layerServerSettings,
         layerServerConfig,
       ),
     ),
+    Layer.provideMerge(layerServerSettings),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );

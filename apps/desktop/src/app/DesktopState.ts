@@ -24,6 +24,8 @@ export class DesktopState extends Context.Service<
     readonly canInstallUpdates: Ref.Ref<boolean>;
     /** True only while keepRunningInTray is on and a tray icon exists. */
     readonly closeToTray: Ref.Ref<boolean>;
+    /** An install has committed and closed its windows; its quit already warned about running work. */
+    readonly installQuitCommitted: Ref.Ref<boolean>;
     readonly primaryBackendStartup: SubscriptionRef.SubscriptionRef<PrimaryBackendStartup>;
     readonly databaseMigrationProgress: Ref.Ref<DatabaseMigrationProgress | null>;
   }
@@ -35,6 +37,7 @@ const make = Effect.all({
   quitClosedWindows: Ref.make(false),
   canInstallUpdates: Ref.make(false),
   closeToTray: Ref.make(false),
+  installQuitCommitted: Ref.make(false),
   primaryBackendStartup: SubscriptionRef.make<PrimaryBackendStartup>({ _tag: "Starting" }),
   databaseMigrationProgress: Ref.make<DatabaseMigrationProgress | null>(null),
 });

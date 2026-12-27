@@ -93,19 +93,40 @@ const checkForUpdatesFromMenu = Effect.fn("desktop.menu.checkForUpdates")(functi
   const updates = yield* DesktopUpdates.DesktopUpdates;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const checked = yield* updates.check("menu").pipe(
-    Effect.andThen(
-      // Another check may already be running. A background one can go on to download what it
-      // found, so read the state a moment later instead of on the first change.
-      Effect.repeat(updates.getState, {
-        while: ({ status }) => status === "checking",
-        schedule: Schedule.spaced("1 second"),
-        times: 90,
-      }),
+    Effect.flatMap((result) =>
+      result.error || result.checkpointRequested
+        ? Effect.succeed(result)
+        : Effect.repeat(updates.getState, {
+            while: ({ status }) => status === "checking",
+            schedule: Schedule.spaced("1 second"),
+            times: 90,
+          }).pipe(Effect.map((state) => ({ ...result, state }))),
     ),
     checkLock.withPermitsIfAvailable(1),
   );
+  const checkResult = Option.getOrUndefined(checked);
+  if (checkResult?.error) {
+    yield* electronDialog.showMessageBox({
+      type: "warning",
+      title: m(msg("Update check failed")),
+      message: m(msg("Could not check for updates.")),
+      detail: checkResult.error,
+      buttons: [m(msg("OK"))],
+    });
+    return;
+  }
+  if (checkResult?.checkpointRequested) {
+    yield* electronDialog.showMessageBox({
+      type: "info",
+      title: m(msg("Checkpoint requested")),
+      message: m(DesktopUpdates.checkpointRequestedMessage),
+      buttons: [m(msg("OK"))],
+    });
+    return;
+  }
+
   // While an earlier click waits, show what is known now. "checking" has no dialog of its own.
-  let updateState = Option.isSome(checked) ? checked.value : yield* updates.getState;
+  let updateState = checkResult?.state ?? (yield* updates.getState);
   while (updateState.status === "downloaded") {
     const version = updateState.downloadedVersion ?? updateState.availableVersion;
     const { response } = yield* electronDialog.showMessageBox({

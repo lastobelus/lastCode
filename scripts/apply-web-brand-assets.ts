@@ -11,10 +11,10 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import {
   resolveWebAssetBrandForChannel,
-  resolveWebIconOverrides,
   WEB_ASSET_CHANNELS,
   type WebAssetBrand,
 } from "./lib/brand-assets.ts";
+import { resolveLastCodeWebIconOverrides } from "./lib/lastcode-brand-assets.ts";
 
 const WEB_ASSET_BRANDS = [
   "development",
@@ -31,7 +31,7 @@ export const applyWebBrandAssets = Effect.fn("applyWebBrandAssets")(function* (
   const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
 
   yield* Effect.forEach(
-    resolveWebIconOverrides(brand, path.resolve(repoRoot, targetDirectory)),
+    resolveLastCodeWebIconOverrides(brand, path.resolve(repoRoot, targetDirectory)),
     (override) =>
       fs.copyFile(path.join(repoRoot, override.sourceRelativePath), override.targetRelativePath),
     { concurrency: "unbounded" },
