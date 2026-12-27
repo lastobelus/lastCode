@@ -45,11 +45,12 @@ import * as McpHttpServer from "../../apps/server/src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import {
   liveThreadProjectionsLayer,
-  liveThreadsLayer,
+  liveThreadShell,
 } from "../../apps/server/src/mcp/McpToolAccess.testkit.ts";
 import { DeviceToolkit } from "../../apps/server/src/mcp/toolkits/device/tools.ts";
 import * as ProjectStore from "../../apps/server/src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../apps/server/src/orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagementService from "../../apps/server/src/orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../apps/server/src/project/ProjectService.ts";
 import { ServerSettingsService } from "../../apps/server/src/serverSettings.ts";
 import { shellInvocations } from "./device-grading.ts";
@@ -803,7 +804,11 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       Layer.provideMerge(devices),
       Layer.provideMerge(
         Layer.mergeAll(
-          liveThreadsLayer,
+          // Claim checks only read the synthetic thread. Starting the server test
+          // layer would build unrelated services and a Git workspace for every case.
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+          }),
           liveThreadProjectionsLayer,
           Layer.mock(ProjectStore.ProjectStoreV2)({
             get: (projectId) =>
