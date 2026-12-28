@@ -116,6 +116,12 @@ export {
   TerminalWriteError,
 };
 
+export type TerminalShellFamily = "posix" | "powershell" | "cmd";
+
+export type OpenTerminalSessionSnapshot = TerminalSessionSnapshot & {
+  readonly shellFamily?: TerminalShellFamily;
+};
+
 const DEFAULT_HISTORY_LINE_LIMIT = 5_000;
 const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 // eCryptfs permits 143-byte names.
@@ -207,7 +213,7 @@ export class TerminalManager extends Context.Service<
     readonly open: (
       input: TerminalOpenInput,
       options?: { readonly closeOnInterrupt?: boolean },
-    ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
+    ) => Effect.Effect<OpenTerminalSessionSnapshot, TerminalError>;
 
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
 
@@ -267,6 +273,9 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<void, TerminalError>;
 
     readonly clear: (input: TerminalClearInput) => Effect.Effect<void, TerminalError>;
+
+    /** Read the persisted transcript without opening or restarting the terminal. */
+    readonly history: (input: TerminalClearInput) => Effect.Effect<string, TerminalHistoryError>;
 
     /** Omit terminalId to close all sessions for the thread. */
     readonly close: (
@@ -402,6 +411,7 @@ interface TerminalSessionState
   hasRunningSubprocess: boolean;
   /** Normalized active command name when `hasRunningSubprocess`; cleared when idle. */
   childCommandLabel: string | null;
+  shellFamily: TerminalShellFamily | null;
   /** Startup identity; null when first-input capture could not verify it. */
   spawnedShellName: string | null;
   /** Final capture runs under the thread lock immediately before first input. */
@@ -627,6 +637,22 @@ function snapshotForAttach(
   };
 }
 
+function openSnapshot(
+  session: TerminalSessionState,
+  supportsSnapshotSequenceState?: boolean,
+  maxHistoryBytes?: number,
+): OpenTerminalSessionSnapshot {
+  return {
+    ...snapshot(session, supportsSnapshotSequenceState, maxHistoryBytes),
+    ...(session.shellFamily === null ? {} : { shellFamily: session.shellFamily }),
+  };
+}
+
+function publicSnapshot(snapshot: OpenTerminalSessionSnapshot): TerminalSessionSnapshot {
+  const { shellFamily: _shellFamily, ...terminalSnapshot } = snapshot;
+  return terminalSnapshot;
+}
+
 function summary(session: TerminalSessionState): TerminalSummary {
   return {
     threadId: session.threadId,
@@ -814,6 +840,20 @@ function basenameForPlatform(command: string, platform: NodeJS.Platform): string
     .split(platform === "win32" ? /[\\/]+/ : /\/+/)
     .filter((part) => part.length > 0);
   return parts.at(-1) ?? command;
+}
+
+function shellFamilyForCommand(command: string, platform: NodeJS.Platform): TerminalShellFamily {
+  const shellName = basenameForPlatform(command, platform).toLowerCase();
+  if (
+    shellName === "pwsh" ||
+    shellName === "pwsh.exe" ||
+    shellName === "powershell" ||
+    shellName === "powershell.exe"
+  ) {
+    return "powershell";
+  }
+  if (shellName === "cmd" || shellName === "cmd.exe") return "cmd";
+  return "posix";
 }
 
 function joinWindowsPath(...parts: ReadonlyArray<string>): string {
@@ -1667,7 +1707,10 @@ const LONE_SHORT_RGB_SETTER =
   /^\d+;rgb:(?![\da-f]{4}\/[\da-f]{4}\/[\da-f]{4}$)[\da-f]{1,4}\/[\da-f]{1,4}\/[\da-f]{1,4}$/i;
 
 function shouldStripOscSequence(content: string): boolean {
-  return /^(10|11|12);(?:\?|rgb:)/.test(content) && !LONE_SHORT_RGB_SETTER.test(content);
+  return (
+    (/^(10|11|12);(?:\?|rgb:)/.test(content) && !LONE_SHORT_RGB_SETTER.test(content)) ||
+    content.startsWith("777;T3ActionEvent;")
+  );
 }
 
 // An OSC 4 whose every colour is "?" reports palette entries and sets none. Ghostty skips C0
@@ -3744,6 +3787,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       process: PtyAdapter.PtyProcess;
       shell: string;
       shellLabel: string;
+      shellFamily: TerminalShellFamily;
       shellName: string | null;
     },
     PtyAdapter.PtySpawnError | Cause.TimeoutError
@@ -3831,6 +3875,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         process: attempt.success,
         shell: candidate.shell,
         shellLabel: formatShellCandidate(candidate),
+        shellFamily: shellFamilyForCommand(candidate.shell, platform),
         shellName: normalizeChildCommandName(
           basenameForPlatform(candidate.shell, platform),
           platform,
@@ -3878,6 +3923,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.exitSignal = null;
       session.hasRunningSubprocess = false;
       session.childCommandLabel = null;
+      session.shellFamily = null;
       session.spawnedShellName = null;
       TerminalInput.clearObservedShellIdentity(session);
       session.pendingProcessEvents = [];
@@ -3891,6 +3937,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     let startedShell: string | null = null;
     // Holds the managed installs on this terminal's PATH until its process exits.
     const managedInstallScope = yield* Scope.make();
+    let startedShellFamily: TerminalShellFamily | null = null;
 
     const startResult = yield* Effect.result(
       increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
@@ -3963,6 +4010,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 runFork(Scope.close(managedInstallScope, Exit.void));
               });
             }
+            startedShellFamily = spawnResult.shellFamily;
 
             const processPid = ptyProcess.pid;
             const captureShellIdentity =
@@ -4006,6 +4054,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 }
                 if (eventsActivated) runFork(drainProcessEvents(session, processPid));
               });
+              session.shellFamily = startedShellFamily;
               eventStamp = advanceEventSequence(session);
               resetSessionGeneration(session);
               return [undefined, state] as const;
@@ -4048,6 +4097,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.process = null;
         session.hasRunningSubprocess = false;
         session.childCommandLabel = null;
+        session.shellFamily = null;
         session.spawnedShellName = null;
         TerminalInput.clearObservedShellIdentity(session);
         session.pendingProcessEvents = [];
@@ -4122,6 +4172,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         threadId,
         terminalId,
         sequence: closedEventSequence.value,
+        deleteHistory: deleteHistoryOnClose,
       });
     }
 
@@ -4496,6 +4547,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         unsubscribeExit: null,
         hasRunningSubprocess: false,
         childCommandLabel: null,
+        shellFamily: null,
         spawnedShellName: null,
         captureShellIdentity: null,
         runtimeEnv: normalizedRuntimeEnv(input.env),
@@ -4603,7 +4655,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
         Effect.scoped,
-        Effect.map((session) => snapshot(session, supportsSnapshotSequenceState, maxHistoryBytes)),
+        Effect.map((session) => openSnapshot(session, supportsSnapshotSequenceState, maxHistoryBytes)),
       ),
     );
 
@@ -4653,7 +4705,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes).pipe(
+          Effect.map(publicSnapshot),
+        ),
       );
     }
 
@@ -4674,7 +4728,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         cwd: input.cwd,
       });
       return yield* Effect.uninterruptible(
-        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes),
+        openLocked(resolvedInput, input.supportsSnapshotSequenceState, input.maxHistoryBytes).pipe(
+          Effect.map(publicSnapshot),
+        ),
       );
     }
 
@@ -5185,7 +5241,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         : new TerminalNotRunningError(target);
     const attemptWrite = (
       write: () =>
-        TerminalWriteError | TerminalProcessChangedError | TerminalNotRunningError | void,
+        | TerminalWriteError
+        | TerminalProcessChangedError
+        | TerminalNotRunningError
+        | void,
     ) =>
       Effect.try({ try: write, catch: writeError }).pipe(
         Effect.flatMap((error) => (error ? Effect.fail(error) : Effect.void)),
@@ -5691,6 +5750,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return current?.process !== process || current.pid !== terminalPid ? true : busy;
   });
 
+  const history: TerminalManager["Service"]["history"] = (input) => {
+    return flushPersist(input.threadId, input.terminalId).pipe(
+      Effect.andThen(readHistory(input.threadId, input.terminalId)),
+      Effect.map((history) => history.value()),
+    );
+  };
+
   return TerminalManager.of({
     open,
     getShell,
@@ -5702,6 +5768,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     writeAuthorized,
     resize,
     clear,
+    history,
     close,
     closeIdle,
     closeOnSettle,

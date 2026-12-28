@@ -8,6 +8,7 @@
   "type": "module",
   "exports": {
     "./acpRegistry": "./src/acpRegistry.ts",
+    "./actionResume": "./src/actionResume.ts",
     "./agentFeedback": "./src/agentFeedback.ts",
     "./agentSessions": "./src/agentSessions.ts",
     "./agentTools": "./src/agentTools.ts",
