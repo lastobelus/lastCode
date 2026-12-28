@@ -543,10 +543,13 @@ typecheck results for each workspace. Fix the complete candidate's failure list
 as one checkpoint repair batch before opening successive repair PRs. Checks
 that need a failed prerequisite are reported as blocked. When the only failures
 are one or two workspace test commands that exit with code 1, Full CI on an
-unpublished candidate retries those commands once in the same run. Before
-reusing passing results, it checks the clean candidate and tooling checkouts
-and the candidate's pinned refs. A failed retry or blocked check prevents a
-passing stamp. Cancellation and process-ownership failures stop the run.
+unpublished candidate retries only the failed test files in the same run.
+Vitest must identify the failed files in every failed workspace. If a failure
+has no complete file report, the original failure stands. Before reusing
+passing results, Full CI checks the clean candidate and tooling checkouts and
+the candidate's pinned refs. Every failed file must pass in its original
+project on retry. A failed retry or blocked check prevents a passing stamp.
+Cancellation and process-ownership failures stop the run.
 
 For unpublished checkpoint candidates, Full CI gives Vitest tests and hooks at
 least ten minutes, including those that specify a shorter deadline. The Full CI
@@ -556,9 +559,9 @@ progress and records its last process sample in the validation report.
 The command output links a retained JSON report and per-check output under the
 repository's common Git directory, in `lastcode-ci-diagnostics/`. The report
 records the candidate commit, validation-tool commit, runtime, commands and
-each check's result. A retried check records both attempts and their separate
-logs. After validation and publication handling, the service sends successful
-retry notices to its configured maintenance thread. A notice without confirmed
+each check's result. A retried check records the selected files, both attempts,
+and their separate logs. After validation and publication handling, the service
+tells its configured maintenance thread which files passed on retry. A notice without confirmed
 delivery stays with the report for another service run, so it can arrive twice
 if the first send went through. Each invocation keeps its own report and the
 ten most recent inactive reports, preserving other runs whose owners are
