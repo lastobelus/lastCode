@@ -1,6 +1,9 @@
+import {
+  LASTCODE_TRIAGE_CLI_COMMAND as TRIAGE_CLI_COMMAND,
+  LASTCODE_TRIAGE_CUSTOM_HOME_HINT,
+} from "@t3tools/shared/desktopDistribution";
 import { msg, T, useGT, Var } from "gt-react";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
-import { TRIAGE_CLI_COMMAND } from "~/hooks/useStartTriage";
 
 import { InlineButton } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -13,8 +16,10 @@ export function TriageDraftHero(props: {
   readonly machineLabel: string | null;
   readonly serverVersion: string | null;
   readonly connected: boolean;
+  readonly cliCommand: string | null;
 }) {
   const gt = useGT();
+  const cliCommand = props.cliCommand ?? TRIAGE_CLI_COMMAND;
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -34,7 +39,7 @@ export function TriageDraftHero(props: {
           label={
             <>
               <T>
-                The agent reads T3 Code's logs and source here, and asks before it applies a fix or
+                The agent reads LastCode's logs and source here, and asks before it applies a fix or
                 posts anything.
               </T>
             </>
@@ -57,13 +62,14 @@ export function TriageDraftHero(props: {
           render={
             <InlineButton
               tone="muted"
-              className="pointer-events-auto"
-              onClick={() => copyToClipboard(TRIAGE_CLI_COMMAND, undefined)}
+              className="pointer-events-auto min-w-0"
+              onClick={() => copyToClipboard(cliCommand, undefined)}
             />
           }
           label={
             <>
               <T>Copy command, for a terminal</T>
+              {props.cliCommand === null ? ` ${LASTCODE_TRIAGE_CUSTOM_HOME_HINT}` : ""}
             </>
           }
           side="bottom"
@@ -73,8 +79,8 @@ export function TriageDraftHero(props: {
           ) : (
             <T>
               or run
-              <code className="ml-1 font-mono text-xs">
-                <Var>{TRIAGE_CLI_COMMAND}</Var>
+              <code className="ml-1 min-w-0 truncate font-mono text-xs">
+                <Var>{cliCommand}</Var>
               </code>
             </T>
           )}

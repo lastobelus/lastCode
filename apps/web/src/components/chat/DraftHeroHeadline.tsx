@@ -244,6 +244,7 @@ export function DraftHeroHeadline({
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
         connected={environment?.connection.phase === "connected"}
+        cliCommand={environment?.serverConfig?.triageCliCommand ?? null}
       />
     );
   }

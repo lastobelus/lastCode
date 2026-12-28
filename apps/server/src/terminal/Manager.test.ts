@@ -93,6 +93,8 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   readonly resizeCalls: Array<{ cols: number; rows: number }> = [];
   readonly killSignals: Array<string | undefined> = [];
   readonly pid: number;
+  writeFailure: unknown | undefined;
+  killFailure: unknown | undefined;
   private readonly dataListeners = new Set<(data: string) => void>();
   private readonly exitListeners = new Set<(event: PtyAdapter.PtyExitEvent) => void>();
   killed = false;
@@ -104,6 +106,7 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
   }
 
   write(data: string | Buffer): void {
+    if (this.writeFailure !== undefined) throw this.writeFailure;
     this.writes.push(data);
   }
 
@@ -115,6 +118,9 @@ class FakePtyProcess implements PtyAdapter.PtyProcess {
     this.killed = true;
     this.killSignals.push(signal);
     this.onKill?.(signal);
+    if (this.killFailure !== undefined) {
+      throw this.killFailure;
+    }
     if (signal === this.exitOnKill && this.exitOnKill !== undefined) {
       this.emitExit({ exitCode: 0, signal });
     }
@@ -768,6 +774,22 @@ it.layer(
     }),
   );
 
+  it.effect("refuses to create a missing terminal for read-only attach", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const result = yield* manager
+        .attachStream(openInput(), () => Effect.void, undefined, undefined, false)
+        .pipe(Effect.result);
+
+      assert.equal(result._tag, "Failure");
+      assert.equal(
+        result._tag === "Failure" ? result.failure._tag : null,
+        "TerminalSessionLookupError",
+      );
+      expect(ptyAdapter.spawnInputs).toHaveLength(0);
+    }),
+  );
+
   it.effect("keeps attach streams live when a terminal id is closed and reopened", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -1405,9 +1427,9 @@ it.layer(
   );
 
   it.effect.each([
-    { source: "native", replacement: "restart" },
-    { source: "fallback", replacement: "restart" },
-    { source: "custom", replacement: "restart" },
+    { source: "native", replacement: "context-changing open" },
+    { source: "fallback", replacement: "context-changing open" },
+    { source: "custom", replacement: "context-changing open" },
     { source: "native", replacement: "close and reopen" },
     { source: "fallback", replacement: "close and reopen" },
     { source: "custom", replacement: "close and reopen" },
@@ -1468,8 +1490,8 @@ it.layer(
         const closing = yield* manager.closeIdle(terminal).pipe(Effect.forkScoped);
         yield* Deferred.await(inspectionEntered);
         const replacing = yield* (
-          replacement === "restart"
-            ? manager.restart(restartInput())
+          replacement === "context-changing open"
+            ? manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
             : manager.close(terminal).pipe(Effect.andThen(manager.open(terminal)))
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* TestClock.adjust("100 millis");
@@ -1677,8 +1699,8 @@ it.layer(
   it.effect.each([
     { source: "native", boundary: "open" },
     { source: "fallback", boundary: "open" },
-    { source: "native", boundary: "restart" },
-    { source: "fallback", boundary: "restart" },
+    { source: "native", boundary: "close and reopen" },
+    { source: "fallback", boundary: "close and reopen" },
   ] as const)(
     "captures the actual wrapper shell after $boundary during an older $source snapshot",
     ({ source, boundary }) =>
@@ -1713,7 +1735,7 @@ it.layer(
         yield* manager.open(openInput(exec));
         yield* manager.write({ ...exec, data: "exec command\r" });
         const execProcess = ptyAdapter.processes.at(-1)!;
-        if (boundary === "restart") {
+        if (boundary === "close and reopen") {
           yield* manager.open(openInput(idle));
           ptyAdapter.processes.at(-1)!.exitOnKill = "SIGTERM";
         }
@@ -1721,8 +1743,10 @@ it.layer(
         const checkingHolder = yield* manager.closeIdle(holder).pipe(Effect.forkScoped);
         yield* Deferred.await(staleSnapshotStarted);
 
-        if (boundary === "restart") yield* manager.restart(restartInput(idle));
-        else yield* manager.open(openInput(idle));
+        if (boundary === "close and reopen") {
+          yield* manager.close(idle);
+          yield* manager.open(openInput(idle));
+        } else yield* manager.open(openInput(idle));
         const idleProcess = ptyAdapter.processes.at(-1)!;
         idleProcess.exitOnKill = "SIGTERM";
         const writing = yield* manager.write({ ...idle, data: "noop\r" }).pipe(Effect.forkScoped);
@@ -3023,12 +3047,14 @@ it.layer(
         yield* write(laterTerminal);
         const callsAfterLaterTerminal = snapshotCalls;
         ptyAdapter.processes[0]!.exitOnKill = "SIGTERM";
-        yield* manager.restart(restartInput(terminals[0]!));
+        yield* manager.open(
+          openInput({ ...terminals[0]!, env: { TERMINAL_CONTEXT: "replacement" } }),
+        );
         yield* write(terminals[0]!);
-        const callsAfterRestart = snapshotCalls;
+        const callsAfterReplacement = snapshotCalls;
         yield* exitSnapshotTestProcesses(manager, ptyAdapter, [...terminals, laterTerminal]);
         expect(callsAfterLaterTerminal).toBe(grouping === "threads" ? 7 : 9);
-        expect(callsAfterRestart).toBe(grouping === "threads" ? 10 : 12);
+        expect(callsAfterReplacement).toBe(grouping === "threads" ? 10 : 12);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -4347,7 +4373,7 @@ it.layer(
     }),
   );
 
-  it.effect.each(["restart", "context-changing open"] as const)(
+  it.effect.each(["close and reopen", "context-changing open"] as const)(
     "rejects queued input from the original process after %s",
     (operation) =>
       Effect.gen(function* () {
@@ -4421,8 +4447,8 @@ it.layer(
         // Hold later writers' Deferred resumptions until the replacement owns
         // the thread lock; lock wakeups need not outrun newly runnable input.
         const replacing = yield* (
-          operation === "restart"
-            ? manager.restart(restartInput())
+          operation === "close and reopen"
+            ? manager.close(openInput()).pipe(Effect.andThen(manager.open(openInput())))
             : manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } }))
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* Effect.addFinalizer(() => Effect.sync(resumeInput));
@@ -4555,7 +4581,7 @@ it.layer(
     }),
   );
 
-  it.effect.each(["close", "restart"] as const)(
+  it.effect.each(["close", "context-changing open"] as const)(
     "freezes wrapper identity while first input and %s overlap",
     (operation) =>
       Effect.gen(function* () {
@@ -4611,7 +4637,7 @@ it.layer(
           Effect.andThen(
             operation === "close"
               ? manager.closeIdle({ threadId: "thread-1" })
-              : manager.restart(restartInput()),
+              : manager.open(openInput({ env: { TERMINAL_CONTEXT: "replacement" } })),
           ),
           Effect.forkScoped,
         );
@@ -4627,9 +4653,9 @@ it.layer(
         expect(process.writes).toEqual(
           operation === "close" ? ["exec node\r", "second input\r"] : ["exec node\r"],
         );
-        expect(process.killed).toBe(operation === "restart");
-        if (operation === "restart") {
-          // Restart must capture the new shell, rather than retaining old identity.
+        expect(process.killed).toBe(operation === "context-changing open");
+        if (operation === "context-changing open") {
+          // Replacement must capture the new shell, rather than retaining old identity.
           commandName = "zsh";
           yield* manager.write({
             threadId: "thread-1",
@@ -5349,6 +5375,55 @@ it.layer(
 
       yield* manager.close({ threadId, deleteHistory: true });
       expect(yield* fs.readDirectory(logsDir)).toEqual([]);
+    }),
+  );
+
+  it.effect("keeps a closing terminal in blocker metadata until kill escalation finishes", () =>
+    Effect.gen(function* () {
+      const { manager } = yield* createManager(5, { processKillGraceMs: 10 });
+      yield* manager.open(openInput());
+
+      const closeFiber = yield* manager.close({ threadId: "thread-1" }).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+
+      expect(yield* manager.refreshMetadata).toEqual([
+        expect.objectContaining({
+          threadId: "thread-1",
+          terminalId: DEFAULT_TERMINAL_ID,
+          status: "running",
+          hasRunningSubprocess: true,
+        }),
+      ]);
+
+      yield* TestClock.adjust("10 millis");
+      yield* Fiber.join(closeFiber);
+      yield* Effect.yieldNow;
+
+      expect(yield* manager.metadata).toEqual([]);
+      expect(yield* manager.refreshMetadata).toEqual([]);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a closing terminal blocked when process signaling fails", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      yield* manager.open(openInput());
+      const process = ptyAdapter.processes[0];
+      expect(process).toBeDefined();
+      if (!process) return;
+      process.killFailure = new Error("simulated signal failure");
+
+      yield* manager.close({ threadId: "thread-1" });
+
+      expect(process.killSignals).toEqual(["SIGTERM"]);
+      expect(yield* manager.refreshMetadata).toEqual([
+        expect.objectContaining({
+          threadId: "thread-1",
+          terminalId: DEFAULT_TERMINAL_ID,
+          status: "running",
+          hasRunningSubprocess: true,
+        }),
+      ]);
     }),
   );
 
